@@ -115,7 +115,14 @@ def workspace_layout(
     def handle_rail_click(key):
         """Clic en el ícono YA activo del riel colapsa/expande el panel lateral (estilo VS Code); clic en OTRO
         ícono cambia de pestaña y lo deja expandido. Al colapsar, el separador se corre solo para devolverle
-        ese ancho al panel central."""
+        ese ancho al panel central.
+
+        BUG arreglado acá: antes, el ancho del separador se reajustaba en CUALQUIER clic del riel que dejara
+        `collapsed=False` -- incluyendo un simple cambio de pestaña (sin haber estado colapsado), que pisaba
+        en silencio cualquier ancho que el usuario hubiera arrastrado a mano con el último valor "recordado"
+        (potencialmente viejo). Ahora solo se toca el separador cuando el estado colapsado/expandido REALMENTE
+        cambia de uno a otro."""
+        was_collapsed = S['collapsed']
         if not collapsible:
             S['active_tab'] = key
             return
@@ -125,11 +132,16 @@ def workspace_layout(
             S['active_tab'] = key
             S['collapsed'] = False
         field_panels.set_visibility(not S['collapsed'])
+        if S['collapsed'] == was_collapsed:
+            return
         if S['collapsed']:
-            S['split_before_collapse'] = main_split.value
+            # `or split_value`: resguardo contra un primer clic antes de que el cliente haya sincronizado
+            # `main_split.value` (podría leerse None/0 recién creado el splitter) -- sin esto, un colapso en
+            # ese momento guardaría ese valor falsy y el siguiente "mostrar" restauraría a un ancho inválido.
+            S['split_before_collapse'] = main_split.value or split_value
             main_split.set_value(95)
         else:
-            main_split.set_value(S.get('split_before_collapse', split_value))
+            main_split.set_value(S.get('split_before_collapse') or split_value)
 
     def add_to_center(key):
         if not key or key not in all_panels:
@@ -227,8 +239,15 @@ def workspace_layout(
             field_panels.bind_value_from(field_rail, 'value')
             field_rail.set_value(S['active_tab'])
 
-    with ui.splitter(value=split_value, limits=split_limits,
-                      on_change=lambda e: set_pref(f'{prefix}_split_value', e.value)) \
+    def on_split_change(e):
+        # Nunca persistir el 95 forzado por el colapso (ni nada mientras está colapsado) -- si esto se
+        # guardara como preferencia real, la próxima vez que se abra la página el panel arrancaría
+        # permanentemente angosto (get_pref devolvería ese 95 en vez del default), aunque el usuario nunca
+        # haya elegido ese ancho a propósito.
+        if not S['collapsed']:
+            set_pref(f'{prefix}_split_value', e.value)
+
+    with ui.splitter(value=split_value, limits=split_limits, on_change=on_split_change) \
             .classes('w-full').style('height:100%' if fill_height else '').mark(f'{prefix}-main-split') as main_split:
         with main_split.after:
             with ui.column().classes('w-full gap-4').style('height:100%;overflow:auto' if fill_height else ''):
