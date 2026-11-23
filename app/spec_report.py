@@ -231,7 +231,7 @@ _pair_rows = core.pair_rows   # alias local: ver core.pair_rows (compartido con 
 # _render_sections_html/_write_sections_docx) se exporta secuencial, igual que ya hacía render_spec_markdown —
 # el layout de dos columnas queda solo para la vista en vivo en pantalla.
 
-# _content_to_blocks/_sections_to_blocks/_build_tree_sections/_is_empty_content/_validate_custom_value viven
+# content_to_blocks/_sections_to_blocks/_build_tree_sections/_is_empty_content/validate_custom_value viven
 # en report_tree.py (motor genérico, compartido con reporting.py/evidence_report.py — ver ese módulo).
 
 def _spec_doc(data):

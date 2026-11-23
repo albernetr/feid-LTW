@@ -9,12 +9,16 @@ un campo de un solo registro -- para un reporte simple tipo "listado" de todas l
 Fase 5: 'related' (clona sus hijos una vez por cada Caso de prueba REAL asociado a la Historia de usuario del
 registro -- reusa core.story_coverage, ya usado por la Matriz de pruebas -- con un 'field' hijo con
 source='related' que saca Título/Precondición/Pasos/Resultado esperado/Prioridad/Tipo del Caso de prueba, o
-el estado/fecha de su última corrida real; solo tiene sentido con "Aplica a: Historia de usuario")."""
+el estado/fecha de su última corrida real; solo tiene sentido con "Aplica a: Historia de usuario"). Fase 6
+(por estrangulamiento, hacia unificar con spec_templates.py): un 'field' con source='template' ya no SIEMPRE
+cae a texto plano -- si el campo propio elegido declara un tipo rico (Lista/Tabla/Imagen/Adjunto, ver
+core.CUSTOM_FIELD_TYPES), se resuelve con report_tree.content_to_blocks (el mismo motor que ya usa el reporte
+EXPORTADO de spec_templates.py), nunca un resolvedor propio nuevo."""
 import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
-from .. import core, report_doc as rd, report_render
+from .. import core, report_doc as rd, report_render, report_tree
 from .common import (frame, guard, confirm, empty_state, require_project, protected_page, custom_table_editor,
                      read_upload, remembered, doc_typography, live_doc_html, typography_button)
 from .spec_templates import KNOWN_FIELD_LABELS
@@ -119,6 +123,16 @@ def _field_catalog(applies_to, input_template):
     return options
 
 
+def _field_types_for(input_template_id):
+    """field_key -> field_type de la Plantilla de entrada asociada al diseño (o {} sin una elegida) -- para
+    que un 'field' con source='template' sepa si resolver como texto plano o con report_tree.content_to_blocks
+    (ver _node_to_block)."""
+    if not input_template_id:
+        return {}
+    template = core.get('spec_templates', input_template_id)
+    return core.custom_field_type_catalog(template.get('body')) if template else {}
+
+
 def _template_only_field_keys(input_template):
     if not input_template:
         return set()
@@ -194,7 +208,7 @@ def _file_url(file_ref):
     return f'/evidence/{file_ref["id"]}/{file_ref["id"]}-{file_ref["filename"]}'
 
 
-def layout_to_blocks(nodes, record=None, row=None, applies_to=None, project_id=None, related=None):
+def layout_to_blocks(nodes, record=None, row=None, applies_to=None, project_id=None, related=None, field_types=None):
     """Punto de entrada: empaqueta HERMANOS en filas de 12 columnas (core.pack_grid_rows -- el mismo motor que
     ya usan report_tree.py y el editor de Plantillas) antes de convertir a bloques, así el ancho (col_span) de
     un elemento SUELTO (sin envolverlo a mano en un Contenedor fila) ya alcanza para que quede en línea con
@@ -206,13 +220,16 @@ def layout_to_blocks(nodes, record=None, row=None, applies_to=None, project_id=N
     _listing_table_block), que es siempre del proyecto completo, independiente de cualquier registro elegido.
     `related`: el Caso de prueba actual que un 'related' ancestro está clonando (`{'spec','last_run',
     'automated'}`, un row de core.story_coverage) -- se enhebra sin tocarla hasta un 'field' hijo con
-    source='related', igual criterio que `row`."""
+    source='related', igual criterio que `row`. `field_types`: field_key -> field_type de la Plantilla de
+    entrada asociada al diseño (core.custom_field_type_catalog, calculado UNA vez por el caller) -- lo usa un
+    'field' con source='template' para saber si resolver como texto plano o con report_tree.content_to_blocks
+    (Lista/Tabla/Imagen/Adjunto)."""
     blocks = []
     for row_nodes in core.pack_grid_rows(nodes or []):
         if len(row_nodes) == 1:
-            blocks.append(_node_to_block(row_nodes[0], record, row, applies_to, project_id, related))
+            blocks.append(_node_to_block(row_nodes[0], record, row, applies_to, project_id, related, field_types))
         else:
-            cells = [{'span': core.node_col_span(n), 'children': [_node_to_block(n, record, row, applies_to, project_id, related)]} for n in row_nodes]
+            cells = [{'span': core.node_col_span(n), 'children': [_node_to_block(n, record, row, applies_to, project_id, related, field_types)]} for n in row_nodes]
             blocks.append(rd.row(cells))
     return blocks
 
@@ -233,7 +250,7 @@ def _listing_table_block(node, applies_to, project_id):
     return rd.table(labels, rows)
 
 
-def _node_to_block(node, record=None, row=None, applies_to=None, project_id=None, related=None):
+def _node_to_block(node, record=None, row=None, applies_to=None, project_id=None, related=None, field_types=None):
     """Traduce UN nodo a su bloque de report_doc.py -- casi no hace falta un renderer nuevo, un contenedor
     fila/columna ES `rd.row`/`rd.group` (ver el plan de la sesión)."""
     kind = node.get('kind')
@@ -243,9 +260,9 @@ def _node_to_block(node, record=None, row=None, applies_to=None, project_id=None
             # Fila EXPLÍCITA (pedida a propósito, no por empaquetado automático): todos los hijos van en una
             # sola fila con el ancho que cada uno declare, sin re-empaquetar -- a diferencia de 'column', que
             # sí vuelve a pasar por layout_to_blocks (empaquetado automático también puertas adentro).
-            cells = [{'span': c.get('col_span', 12), 'children': [_node_to_block(c, record, row, applies_to, project_id, related)]} for c in children]
+            cells = [{'span': c.get('col_span', 12), 'children': [_node_to_block(c, record, row, applies_to, project_id, related, field_types)]} for c in children]
             return rd.row(cells, background=node.get('background'), border=bool(node.get('border')), gap=node.get('gap', 16))
-        return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, related), background=node.get('background'), border=bool(node.get('border')))
+        return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, related, field_types), background=node.get('background'), border=bool(node.get('border')))
     if kind == 'line':
         return rd.divider(node.get('orientation', 'horizontal'), node.get('thickness', 1), node.get('color', '#d1d5db'))
     if kind == 'table':
@@ -279,12 +296,12 @@ def _node_to_block(node, record=None, row=None, applies_to=None, project_id=None
         table_value = _resolve_table_field_value(node.get('field_key'), record)
         rows = table_value.get('rows') if table_value else None
         if not rows:
-            return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, related))
+            return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, related, field_types))
         cloned = []
         for i, row_cells in enumerate(rows):
             if i:
                 cloned.append(rd.divider('horizontal', 1, '#e5e7eb'))
-            cloned += layout_to_blocks(children, record, row_cells, applies_to, project_id, related)
+            cloned += layout_to_blocks(children, record, row_cells, applies_to, project_id, related, field_types)
         return rd.group(cloned)
     if kind == 'related':
         # Clona `children` una vez por cada Caso de prueba REAL asociado a la Historia de usuario del
@@ -294,12 +311,12 @@ def _node_to_block(node, record=None, row=None, applies_to=None, project_id=None
         children = node.get('children') or []
         rows = core.story_coverage(record['id'])['rows'] if (applies_to == 'user_story' and record) else None
         if not rows:
-            return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, None))
+            return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, None, field_types))
         cloned = []
         for i, rel in enumerate(rows):
             if i:
                 cloned.append(rd.divider('horizontal', 1, '#e5e7eb'))
-            cloned += layout_to_blocks(children, record, row, applies_to, project_id, rel)
+            cloned += layout_to_blocks(children, record, row, applies_to, project_id, rel, field_types)
         return rd.group(cloned)
     if kind == 'field' and node.get('source') == 'related':
         field_key = node.get('field_key')
@@ -310,6 +327,17 @@ def _node_to_block(node, record=None, row=None, applies_to=None, project_id=None
             return rd.text(_LOREM)
         value = _resolve_related_value(field_key, related)
         return rd.text(value if value is not None else _LOREM)
+    if kind == 'field' and node.get('source') == 'template':
+        field_type = (field_types or {}).get(node.get('field_key'))
+        if field_type and field_type not in ('text', 'textarea'):
+            # Campo propio de tipo rico (Lista/Tabla/Imagen/Adjunto): se resuelve con el mismo motor que ya
+            # usa el reporte EXPORTADO de Plantillas (report_tree.py), nunca un resolvedor propio nuevo --
+            # lorem ipsum (como cualquier otro 'field') si no hay registro, o el valor no matchea su tipo.
+            raw_value = (record.get('custom_fields') or {}).get(node['field_key']) if record else None
+            valid_value = report_tree.validate_custom_value(raw_value, field_type)
+            if valid_value is not None:
+                return rd.group(report_tree.content_to_blocks(valid_value, field_type))
+            return rd.text(_LOREM)
     # 'field': dato real si hay registro elegido y el campo tiene valor; lorem ipsum como respaldo -- nunca
     # una sección vacía/oculta por falta de dato (ese era justo el problema del editor viejo, ver el plan).
     value = _resolve_field_value(node.get('field_key'), node.get('source'), record, row, node.get('column_index'))
@@ -807,9 +835,10 @@ def report_designer_edit(id: str = ''):
         @ui.refreshable
         def document_view():
             record = _get_preview_record()
-            header_blocks = layout_to_blocks(d['header'], record, applies_to=applies_to.value, project_id=pid)
-            body_blocks = layout_to_blocks(d['body'], record, applies_to=applies_to.value, project_id=pid)
-            footer_blocks = layout_to_blocks(d['footer'], record, applies_to=applies_to.value, project_id=pid)
+            field_types = _field_types_for(state['input_template_id'])
+            header_blocks = layout_to_blocks(d['header'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
+            body_blocks = layout_to_blocks(d['body'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
+            footer_blocks = layout_to_blocks(d['footer'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
             if not (header_blocks or body_blocks or footer_blocks):
                 ui.label('Arrastrá elementos al árbol (riel de la derecha) para ver la vista previa acá.').classes('text-sm text-gray-400')
                 return
@@ -825,9 +854,10 @@ def report_designer_edit(id: str = ''):
 
         async def _export(fmt):
             record = _get_preview_record()
-            header_blocks = layout_to_blocks(d['header'], record, applies_to=applies_to.value, project_id=pid)
-            body_blocks = layout_to_blocks(d['body'], record, applies_to=applies_to.value, project_id=pid)
-            footer_blocks = layout_to_blocks(d['footer'], record, applies_to=applies_to.value, project_id=pid)
+            field_types = _field_types_for(state['input_template_id'])
+            header_blocks = layout_to_blocks(d['header'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
+            body_blocks = layout_to_blocks(d['body'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
+            footer_blocks = layout_to_blocks(d['footer'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
             title = name.value or 'Diseño'
             if fmt == 'pdf':
                 body_doc = rd.doc(title, body_blocks)

@@ -97,12 +97,15 @@ def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):
     - 'single': Encabezado se resuelve una sola vez (contra el primer ítem) y Pie una sola vez (contra el
       último), envolviendo todos los Cuerpos concatenados -- para cuando el Encabezado/Pie es contenido
       fijo (logo, título de la empresa) que no tiene sentido repetir por cada ítem."""
+    input_template = core.get('spec_templates', layout['input_template_id']) if layout.get('input_template_id') else None
+    field_types = core.custom_field_type_catalog(input_template['body']) if input_template else {}
+
     def header_for(record):
-        return layout_to_blocks(layout.get('header') or [], record, applies_to=layout['applies_to'], project_id=pid)
+        return layout_to_blocks(layout.get('header') or [], record, applies_to=layout['applies_to'], project_id=pid, field_types=field_types)
     def body_for(record):
-        return layout_to_blocks(layout.get('body') or [], record, applies_to=layout['applies_to'], project_id=pid)
+        return layout_to_blocks(layout.get('body') or [], record, applies_to=layout['applies_to'], project_id=pid, field_types=field_types)
     def footer_for(record):
-        return layout_to_blocks(layout.get('footer') or [], record, applies_to=layout['applies_to'], project_id=pid)
+        return layout_to_blocks(layout.get('footer') or [], record, applies_to=layout['applies_to'], project_id=pid, field_types=field_types)
 
     if len(items) == 1:
         return rd.doc(layout['name'], header_for(items[0]) + body_for(items[0]) + footer_for(items[0]))

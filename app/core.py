@@ -1350,10 +1350,15 @@ def template_field_keys(body):
     return {n['field_key'] for n in iter_template_fields(body) if n.get('field_key')}
 
 
-def _custom_field_catalog(body):
-    """field_key -> field_type de cada campo propio (field_type declarado) de una Plantilla de ENTRADA --
-    la metadata que define qué campos propios existen para esa categoría (HU, TC, etc.) y de qué tipo es
-    cada uno. Sin field_type (plantilla vieja, o un 'field' de los fijos) no cuenta, no es un campo propio."""
+def custom_field_type_catalog(body):
+    """field_key -> field_type de cada campo propio (field_type declarado) de UNA Plantilla de ENTRADA (su
+    propio `body`) -- la metadata que define qué campos propios existen para esa categoría (HU, TC, etc.) y
+    de qué tipo es cada uno. Sin field_type (plantilla vieja, o un 'field' de los fijos) no cuenta, no es un
+    campo propio. No confundir con `custom_field_catalog(project_id, applies_to)` (de más abajo): ese junta
+    campos propios de TODAS las plantillas visibles de un proyecto, para sugerir reusar un field_key al editar
+    una plantilla de SALIDA -- este es el catálogo de UNA sola plantilla, para comparar antes/después al
+    editarla (ver _field_impact) o para resolver el tipo real de un campo en tiempo de render (ver
+    report_designer.py)."""
     return {n['field_key']: n['field_type'] for n in iter_template_fields(body) if n.get('field_key') and n.get('field_type')}
 
 
@@ -1373,8 +1378,8 @@ def _field_impact(template_id, old_body, new_body):
     uno, qué registros YA GUARDADOS (que usan esta plantilla) tienen un valor real ahí. Nunca toca esos
     registros: la decisión del usuario fue dejarlos tal cual para siempre, esto solo informa. None si no hay
     ningún campo eliminado/reescrito con datos reales afectados (no hace falta un aviso vacío)."""
-    old_catalog = _custom_field_catalog(old_body)
-    new_catalog = _custom_field_catalog(new_body)
+    old_catalog = custom_field_type_catalog(old_body)
+    new_catalog = custom_field_type_catalog(new_body)
     records = list(_records_using_input_template(template_id))
 
     def _affected(field_key):

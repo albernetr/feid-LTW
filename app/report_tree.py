@@ -18,7 +18,7 @@ def _file_url(value):
     return f'/evidence/{value["id"]}/{value["id"]}-{value["filename"]}'
 
 
-def _validate_custom_value(value, field_type):
+def validate_custom_value(value, field_type):
     """Un campo custom (field_type declarado por la plantilla) se resuelve desde `custom_fields[field_key]` —
     el tipo con el que se guardó viaja implícito en la FORMA del valor, nunca se re-infiere de ninguna
     plantilla: si el valor no matchea la forma que este field_type espera (p. ej. quedó guardado por una
@@ -65,7 +65,7 @@ def _build_tree_sections(body, resolve_known, custom_fields):
         # agregado y sin nombrar aún puede tener field_key/label vacíos; `or ''` evita que lleguen a None.
         field_key = node.get('field_key') or node.get('field') or ''
         field_type = node.get('field_type')
-        content = resolve_known(field_key) if field_type is None else _validate_custom_value((custom_fields or {}).get(field_key), field_type)
+        content = resolve_known(field_key) if field_type is None else validate_custom_value((custom_fields or {}).get(field_key), field_type)
         if _is_empty_content(content):
             continue
         sections.append({'kind': 'field', 'field': field_key, 'label': node.get('label') or field_key or '',
@@ -74,7 +74,7 @@ def _build_tree_sections(body, resolve_known, custom_fields):
     return sections
 
 
-def _content_to_blocks(content, field_type=None):
+def content_to_blocks(content, field_type=None):
     if content is None:
         return [rd.text('No aplica a este documento.')]
     if field_type in ('text', 'textarea'):
@@ -147,7 +147,7 @@ def _section_to_blocks(section, level):
             blocks.append(rd.heading(section['label'], level=level))
         blocks += _sections_to_blocks(section['children'], level + 1)
         return blocks
-    return [rd.heading(section['label'], level=level)] + _content_to_blocks(section['content'], section['field_type'])
+    return [rd.heading(section['label'], level=level)] + content_to_blocks(section['content'], section['field_type'])
 
 
 def _sections_to_blocks(sections, level=2):
