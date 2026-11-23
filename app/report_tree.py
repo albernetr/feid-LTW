@@ -25,12 +25,14 @@ def validate_custom_value(value, field_type):
     plantilla distinta que declaraba otro tipo para la misma clave), se trata como vacío — nunca revienta."""
     if field_type in ('text', 'textarea'):
         return value if isinstance(value, str) and value else None
-    if field_type == 'list':
+    if field_type in ('list', 'checklist', 'bullet_list'):
         return value if isinstance(value, list) and value else None
     if field_type == 'table':
         return value if isinstance(value, dict) and isinstance(value.get('headers'), list) and value['headers'] else None
     if field_type in ('image', 'attachment'):
         return value if isinstance(value, dict) and value.get('id') and value.get('filename') else None
+    if field_type == 'radio':
+        return value if isinstance(value, str) and value else None
     return None
 
 
@@ -79,9 +81,11 @@ def content_to_blocks(content, field_type=None):
         return [rd.text('No aplica a este documento.')]
     if field_type in ('text', 'textarea'):
         return [rd.text(content if content else '—')]
-    if field_type == 'list':
+    if field_type in ('list', 'checklist'):
         return [rd.checks([{'label': (it.get('text') or '(vacío)') if isinstance(it, dict) else str(it),
                             'ok': bool(it.get('done')) if isinstance(it, dict) else False} for it in content])]
+    if field_type == 'bullet_list':
+        return [rd.bullet_list([str(it) for it in content])]
     if field_type == 'table':
         return [rd.table(content.get('headers') or [], content.get('rows') or [])]
     if field_type == 'image':
@@ -89,6 +93,8 @@ def content_to_blocks(content, field_type=None):
                         path=str(core.ARTIFACTS / f'{content["id"]}-{content["filename"]}'))]
     if field_type == 'attachment':
         return [rd.file(_file_url(content), content.get('filename', ''), note=f'({content.get("size", 0)} bytes)')]
+    if field_type == 'radio':
+        return [rd.text(content)]
     if field_type:
         return [rd.text('(sin datos)')]
     # campos FIJOS conocidos (field_type=None): formas genéricas discriminadas por 'kind' (Suite/Caso/Evidencia,

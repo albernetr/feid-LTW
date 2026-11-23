@@ -490,10 +490,12 @@ def kv_editor(state, key_label='Nombre', value_label='Valor'):
 # genérico de ENTRADA (recorre el árbol `body` de una plantilla — ver core.py, sección «plantillas») y el
 # visor de pestañas/vista dividida reutilizable (mismo recipe que construyó Historias de usuario, Fase 6).
 
-def _custom_list_editor(values, key, on_change):
-    """Lista tipo checklist genérica — mismo shape que ya usan Definición de Listo/Hecho: [{text, done}]. Si el
-    valor guardado no tiene esa forma (p. ej. quedó de cuando este field_key era otro field_type), se trata
-    como vacío en vez de reventar — nunca se asume la forma de un valor ya existente."""
+def custom_list_editor(values, key, on_change, with_done=True):
+    """Lista editable genérica. `with_done=True` (Check/legacy Lista): shape [{text, done}], con casilla por
+    fila (mismo shape que ya usan Definición de Listo/Hecho). `with_done=False` (Lista, viñetas simples):
+    shape [str, ...], sin casilla. Si el valor guardado no matchea la forma esperada (p. ej. quedó de cuando
+    este field_key era otro field_type), se trata como vacío en vez de reventar — nunca se asume la forma de
+    un valor ya existente."""
     items = values.get(key)
     if not isinstance(items, list):
         items = []
@@ -503,17 +505,25 @@ def _custom_list_editor(values, key, on_change):
     def rows():
         if not items:
             ui.label('Ninguno todavía.').classes('text-sm text-gray-400')
-        for item in items:
-            if not isinstance(item, dict):
-                item = {'text': str(item), 'done': False}
-            with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                ui.checkbox(value=bool(item.get('done'))).on_value_change(lambda e, item=item: (item.__setitem__('done', e.value), on_change()))
-                ui.input(value=item.get('text', '')).props('outlined dense').classes('grow') \
-                    .on_value_change(lambda e, item=item: (item.__setitem__('text', e.value), on_change()))
-                ui.button(icon='delete', on_click=lambda _, item=item: (items.remove(item) if item in items else None, rows.refresh(), on_change())) \
-                    .props('flat round dense color=negative')
+        for i, item in enumerate(items):
+            if with_done:
+                if not isinstance(item, dict):
+                    item = {'text': str(item), 'done': False}
+                    items[i] = item
+                with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                    ui.checkbox(value=bool(item.get('done'))).on_value_change(lambda e, item=item: (item.__setitem__('done', e.value), on_change()))
+                    ui.input(value=item.get('text', '')).props('outlined dense').classes('grow') \
+                        .on_value_change(lambda e, item=item: (item.__setitem__('text', e.value), on_change()))
+                    ui.button(icon='delete', on_click=lambda _, item=item: (items.remove(item) if item in items else None, rows.refresh(), on_change())) \
+                        .props('flat round dense color=negative')
+            else:
+                with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                    ui.input(value=str(item)).props('outlined dense').classes('grow') \
+                        .on_value_change(lambda e, i=i: (items.__setitem__(i, e.value), on_change()))
+                    ui.button(icon='delete', on_click=lambda _, i=i: (items.pop(i) if i < len(items) else None, rows.refresh(), on_change())) \
+                        .props('flat round dense color=negative')
     rows()
-    ui.button('Agregar', icon='add', on_click=lambda: (items.append({'text': '', 'done': False}), rows.refresh(), on_change())) \
+    ui.button('Agregar', icon='add', on_click=lambda: (items.append({'text': '', 'done': False} if with_done else ''), rows.refresh(), on_change())) \
         .props('outline dense color=primary')
 
 
@@ -612,12 +622,19 @@ def render_template_tree(body, values, known_renderers, on_change=None):
                 .on_value_change(lambda e, k=field_key: (values.__setitem__(k, e.value), on_change()))
         else:
             ui.label(label).classes('text-sm text-gray-500 mt-1')
-            if field_type == 'list':
-                _custom_list_editor(values, field_key, on_change)
+            if field_type in ('list', 'checklist'):
+                custom_list_editor(values, field_key, on_change, with_done=True)
+            elif field_type == 'bullet_list':
+                custom_list_editor(values, field_key, on_change, with_done=False)
             elif field_type == 'table':
                 custom_table_editor(values, field_key, on_change)
             elif field_type in ('image', 'attachment'):
                 _custom_file_editor(values, field_key, on_change, 'image/*' if field_type == 'image' else '*/*')
+            elif field_type == 'radio':
+                options = [o for o in (node.get('options') or []) if o]
+                value = values.get(field_key) if values.get(field_key) in options else None
+                ui.radio(options, value=value).props('inline' if len(options) <= 4 else '') \
+                    .on_value_change(lambda e, k=field_key: (values.__setitem__(k, e.value), on_change()))
 
     for row in core.pair_rows([n for n in (body or []) if isinstance(n, dict)]):
         if len(row) == 2:

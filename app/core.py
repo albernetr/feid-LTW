@@ -1011,9 +1011,17 @@ def materialize_spec_steps_as_flow(tc):
 TEMPLATE_KINDS = ('input', 'output')
 TEMPLATE_APPLIES_TO = ('user_story', 'test_case', 'report')
 
-CUSTOM_FIELD_TYPES = ('text', 'textarea', 'list', 'table', 'image', 'attachment')
-CUSTOM_FIELD_TYPE_LABELS = {'text': 'Texto corto', 'textarea': 'Texto largo', 'list': 'Lista',
-                            'table': 'Tabla', 'image': 'Imagen', 'attachment': 'Adjunto'}
+CUSTOM_FIELD_TYPES = ('text', 'textarea', 'list', 'bullet_list', 'checklist', 'table', 'image', 'attachment', 'radio')
+# 'list' se mantiene en CUSTOM_FIELD_TYPES (compatibilidad: valida/renderiza igual que siempre para datos YA
+# guardados) pero se retira de CUSTOM_FIELD_TYPE_LABELS -- deja de ofrecerse en el selector "Tipo" para campos
+# NUEVOS. 'checklist' es su reemplazo (misma forma [{'text','done'}], mismo render con casillas); 'bullet_list'
+# ("Lista") es genuinamente nuevo: viñetas simples, sin casillas, forma [str, ...].
+CUSTOM_FIELD_TYPE_LABELS = {'text': 'Texto corto', 'textarea': 'Texto largo', 'bullet_list': 'Lista',
+                            'checklist': 'Check', 'table': 'Tabla', 'image': 'Imagen', 'attachment': 'Adjunto',
+                            'radio': 'Radio (opción única)'}
+# Tipos cuya declaración en la Plantilla necesita config extra más allá de field_key/field_type/label -- hoy
+# solo 'radio' (sus opciones fijas, ver _clean_template_node).
+CUSTOM_FIELD_TYPES_WITH_OPTIONS = ('radio',)
 
 # Campos FIJOS de cada `applies_to`: los que ya tienen su propio editor/renderer especializado, no un `field_type`
 # genérico. Una plantilla puede referenciar cualquiera de estos (field_type=None) además de definir los suyos.
@@ -1285,7 +1293,8 @@ def _clean_template_node(entry, known):
         if not field_key and not label:
             return None
         return {'id': entry.get('id') or uid(), 'kind': 'field', 'label': label or field_key,
-               'field_key': field_key or _slugify_field_key(label), 'field_type': None, 'width': width, 'col_span': col_span}
+               'field_key': field_key or _slugify_field_key(label), 'field_type': None, 'width': width, 'col_span': col_span,
+               'options': None}
     node_id = entry.get('id') or uid()
     if kind == 'group':
         children = [n for n in (_clean_template_node(c, known) for c in (entry.get('children') or [])) if n]
@@ -1314,8 +1323,20 @@ def _clean_template_node(entry, known):
             raise ValueError(f'El campo «{field_key}» declara un field_type inválido — debe ser uno de: {", ".join(CUSTOM_FIELD_TYPES)}')
         if field_key in known:
             raise ValueError(f'«{field_key}» ya es un campo fijo — no puede declarar un tipo propio (field_type)')
+    # 'options' (lista fija de opciones): solo tiene sentido para field_type en CUSTOM_FIELD_TYPES_WITH_OPTIONS
+    # (hoy, 'radio') -- siempre presente en el nodo devuelto (None para cualquier otro tipo) para no obligar a
+    # cada caller a distinguir "no es radio" de "radio sin opciones todavía". Nunca descarta el nodo completo
+    # por quedar vacía (misma filosofía "nunca revienta" del resto de esta función).
+    options = None
+    if field_type in CUSTOM_FIELD_TYPES_WITH_OPTIONS:
+        seen, options = set(), []
+        for opt in (entry.get('options') or []):
+            opt = str(opt).strip() if isinstance(opt, (str, int, float)) else ''
+            if opt and opt not in seen:
+                seen.add(opt)
+                options.append(opt)
     return {'id': node_id, 'kind': 'field', 'label': label or field_key, 'field_key': field_key, 'field_type': field_type,
-           'width': width, 'col_span': col_span}
+           'width': width, 'col_span': col_span, 'options': options}
 
 
 def _clean_template_body(body, applies_to='report'):
@@ -1559,8 +1580,13 @@ def _clean_layout_node(entry):
                 field_key = (col.get('field_key') or '').strip()
                 if not field_key:
                     continue
-                source = col.get('source') if col.get('source') in ('fixed', 'template') else 'fixed'
-                columns.append({'field_key': field_key, 'source': source, 'label': str(col.get('label') or field_key)})
+                source = col.get('source') if col.get('source') in ('fixed', 'template', 'manual') else 'fixed'
+                cleaned = {'field_key': field_key, 'source': source, 'label': str(col.get('label') or field_key)}
+                if source == 'manual':
+                    field_type = col.get('field_type') if col.get('field_type') in CUSTOM_FIELD_TYPES and col.get('field_type') != 'list' else 'text'
+                    cleaned['field_type'] = field_type
+                    cleaned['example'] = _clean_manual_example(col.get('example'), field_type)
+                columns.append(cleaned)
             if not columns:
                 return None
             return {'id': node_id, 'kind': 'table', 'col_span': col_span, 'mode': 'listing', 'columns': columns}
@@ -1612,18 +1638,39 @@ def _clean_layout_node(entry):
     # clonando. Sin field_key (o sin column_index válido en modo 'row') el nodo no sirve de nada todavía (el
     # usuario lo soltó pero no eligió qué mostrar) -- se descarta, mismo criterio que un 'table' en modo
     # 'field' sin field_key.
-    source = entry.get('source') if entry.get('source') in ('fixed', 'template', 'row', 'related') else 'fixed'
+    source = entry.get('source') if entry.get('source') in ('fixed', 'template', 'row', 'related', 'manual') else 'fixed'
     if source == 'row':
         column_index = entry.get('column_index')
         if not isinstance(column_index, int) or column_index < 0:
             return None
         return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': 'row', 'column_index': column_index,
                'label': str(entry.get('label') or f'Columna {column_index + 1}')}
+    if source == 'manual':
+        # Campo "manual" (Fase 6, incremento 2): field_key libre, tipeado a mano -- no referencia ningún
+        # field_key real de ninguna Plantilla. Útil para adelantar el diseño de un reporte ANTES de que la
+        # Plantilla de entrada exista/esté asociada. Si más adelante una Plantilla real declara este mismo
+        # field_key con un valor compatible, el dato real gana solo sobre `example` (ver report_designer.
+        # _node_to_block) -- acá solo se limpia la forma, sin saber nada de eso.
+        field_key = (entry.get('field_key') or '').strip()
+        if not field_key:
+            return None
+        field_type = entry.get('field_type') if entry.get('field_type') in CUSTOM_FIELD_TYPES and entry.get('field_type') != 'list' else 'text'
+        example = _clean_manual_example(entry.get('example'), field_type)
+        return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': 'manual', 'field_key': field_key,
+               'field_type': field_type, 'label': str(entry.get('label') or field_key), 'example': example}
     field_key = (entry.get('field_key') or '').strip()
     if not field_key:
         return None
     return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': source, 'field_key': field_key,
            'label': str(entry.get('label') or field_key)}
+
+
+def _clean_manual_example(value, field_type):
+    """Ejemplo manual de un campo 'manual' (Diseñador, Fase 6 incremento 2) -- misma forma que un valor REAL
+    de ese field_type, validada con el mismo criterio que report_tree.validate_custom_value usa para datos
+    reales, para no mantener dos nociones paralelas de "forma válida" de un field_type."""
+    from . import report_tree  # import perezoso: report_tree importa core a nivel de módulo, evita el ciclo
+    return report_tree.validate_custom_value(value, field_type)
 
 
 def _clean_layout_region(children):

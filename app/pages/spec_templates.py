@@ -52,6 +52,25 @@ def _slug(label):
     return re.sub(r'[^a-z0-9]+', '_', (label or '').strip().lower()).strip('_') or core.uid()
 
 
+def _radio_options_editor(node):
+    """Opciones FIJAS de un campo 'radio' — mismo patrón visual que una lista editable, pero de strings
+    planos (sin casilla): cada registro que use esta plantilla elige UNA de estas opciones, nunca escribe
+    las suyas (ver core._clean_template_node, que las limpia/dedupe al guardar)."""
+    options = node.setdefault('options', [])
+
+    @ui.refreshable
+    def rows():
+        for i, opt in enumerate(options):
+            with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                ui.input(value=opt).props('outlined dense').classes('grow').mark('template-node-radio-option') \
+                    .on_value_change(lambda e, i=i: options.__setitem__(i, e.value))
+                ui.button(icon='delete', on_click=lambda _, i=i: (options.pop(i) if i < len(options) else None, rows.refresh())) \
+                    .props('flat round dense color=negative')
+    rows()
+    ui.button('Agregar opción', icon='add', on_click=lambda: (options.append(''), rows.refresh())) \
+        .props('outline dense color=primary').mark('template-node-radio-add')
+
+
 def _new_field_node():
     return {'id': core.uid(), 'kind': 'field', 'label': '', 'field_key': '', 'field_type': 'text', 'width': 'full'}
 
@@ -369,7 +388,9 @@ def spec_template_detail(id: str = ''):
                                     if choice == CUSTOM_SENTINEL:
                                         ui.select(core.CUSTOM_FIELD_TYPE_LABELS, value=node.get('field_type') or 'text', label='Tipo') \
                                             .props('outlined dense').classes('w-40').mark('template-node-type') \
-                                            .on_value_change(lambda e, node=node: node.__setitem__('field_type', e.value))
+                                            .on_value_change(lambda e, node=node: (node.__setitem__('field_type', e.value), _refresh()))
+                                        if node.get('field_type') == 'radio':
+                                            _radio_options_editor(node)
                                 ui.select({'full': 'Completo', 'half': 'Mitad'}, value=node.get('width', 'full'), label='Ancho') \
                                     .props('outlined dense').classes('w-32').mark('template-node-width') \
                                     .on_value_change(lambda e, node=node: (node.__setitem__('width', e.value), _refresh()))

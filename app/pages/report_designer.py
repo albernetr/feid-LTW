@@ -10,17 +10,23 @@ Fase 5: 'related' (clona sus hijos una vez por cada Caso de prueba REAL asociado
 registro -- reusa core.story_coverage, ya usado por la Matriz de pruebas -- con un 'field' hijo con
 source='related' que saca Título/Precondición/Pasos/Resultado esperado/Prioridad/Tipo del Caso de prueba, o
 el estado/fecha de su última corrida real; solo tiene sentido con "Aplica a: Historia de usuario"). Fase 6
-(por estrangulamiento, hacia unificar con spec_templates.py): un 'field' con source='template' ya no SIEMPRE
-cae a texto plano -- si el campo propio elegido declara un tipo rico (Lista/Tabla/Imagen/Adjunto, ver
-core.CUSTOM_FIELD_TYPES), se resuelve con report_tree.content_to_blocks (el mismo motor que ya usa el reporte
-EXPORTADO de spec_templates.py), nunca un resolvedor propio nuevo."""
+(por estrangulamiento, hacia unificar con spec_templates.py), incremento 1: un 'field' con source='template'
+ya no SIEMPRE cae a texto plano -- si el campo propio elegido declara un tipo rico (Lista/Tabla/Imagen/
+Adjunto, ver core.CUSTOM_FIELD_TYPES), se resuelve con report_tree.content_to_blocks (el mismo motor que ya
+usa el reporte EXPORTADO de spec_templates.py), nunca un resolvedor propio nuevo. Incremento 2: un 'field'
+(o una columna de Tabla en modo 'listing') puede tener source='manual' -- field_key tipeado a mano, Tipo
+explícito y un valor de `example` propio, útil para adelantar el diseño de un reporte ANTES de que exista o
+se asocie la Plantilla de entrada real; si más adelante una Plantilla real declara ese mismo field_key con
+un valor compatible, el dato real gana solo sobre `example` (mismo orden de prioridad que 'template', ver
+_node_to_block)."""
+import json
 import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
 from .. import core, report_doc as rd, report_render, report_tree
 from .common import (frame, guard, confirm, empty_state, require_project, protected_page, custom_table_editor,
-                     read_upload, remembered, doc_typography, live_doc_html, typography_button)
+                     custom_list_editor, read_upload, remembered, doc_typography, live_doc_html, typography_button)
 from .spec_templates import KNOWN_FIELD_LABELS
 from ..layouts import Panel, workspace_layout
 
@@ -208,6 +214,34 @@ def _file_url(file_ref):
     return f'/evidence/{file_ref["id"]}/{file_ref["id"]}-{file_ref["filename"]}'
 
 
+def _manual_example_editor(node, on_change):
+    """Valor de EJEMPLO de un 'field'/columna de listado con source='manual' (Fase 6, incremento 2) -- se usa
+    en la vista previa/exportación en vez de lorem ipsum cuando no hay dato real todavía. Reusa los mismos
+    editores que ya existen para datos reales (common.custom_table_editor/custom_list_editor), nunca un
+    editor en paralelo -- `node` sirve directo de `values` (ya tiene su propia clave 'example')."""
+    field_type = node.get('field_type') or 'text'
+    ui.label('Valor de ejemplo (se usa en la vista previa/exportación en vez de lorem ipsum cuando no hay '
+             'dato real):').classes('text-xs text-gray-500 mt-2')
+    if field_type in ('text', 'textarea'):
+        widget = ui.textarea if field_type == 'textarea' else ui.input
+        widget(value=node.get('example') or '').props('outlined dense').classes('w-full') \
+            .on_value_change(lambda e, node=node: (node.__setitem__('example', e.value), on_change()))
+    elif field_type == 'table':
+        if not isinstance(node.get('example'), dict):
+            node['example'] = {'headers': ['Columna 1', 'Columna 2'], 'rows': []}
+        custom_table_editor(node, 'example', on_change)
+    elif field_type in ('bullet_list', 'checklist', 'list'):
+        if not isinstance(node.get('example'), list):
+            node['example'] = []
+        custom_list_editor(node, 'example', on_change, with_done=(field_type != 'bullet_list'))
+    elif field_type == 'radio':
+        ui.input(value=node.get('example') or '').props('outlined dense').classes('w-64') \
+            .on_value_change(lambda e, node=node: (node.__setitem__('example', e.value), on_change()))
+    else:
+        ui.label('Sin ejemplo configurable para Imagen/Adjunto -- se usa el placeholder de texto si no hay '
+                 'dato real.').classes('text-xs text-gray-400')
+
+
 def layout_to_blocks(nodes, record=None, row=None, applies_to=None, project_id=None, related=None, field_types=None):
     """Punto de entrada: empaqueta HERMANOS en filas de 12 columnas (core.pack_grid_rows -- el mismo motor que
     ya usan report_tree.py y el editor de Plantillas) antes de convertir a bloques, así el ancho (col_span) de
@@ -234,6 +268,23 @@ def layout_to_blocks(nodes, record=None, row=None, applies_to=None, project_id=N
     return blocks
 
 
+def _resolve_listing_cell(col, record):
+    """Valor de UNA celda de una Tabla-listado. Una columna 'manual' (Fase 6, incremento 2) puede declarar
+    cualquiera de los 8 Tipos -- pero una celda de tabla es siempre texto plano, así que un valor de forma
+    rica (Lista/Tabla/Imagen/Adjunto) se vuelca como JSON en vez de intentar mostrar su forma real (que acá
+    no cabe) -- trade-off explícito, aceptado para no restringir qué Tipo puede usarse en una columna."""
+    if col.get('source') == 'manual':
+        field_type = col.get('field_type') or 'text'
+        raw_value = (record.get('custom_fields') or {}).get(col['field_key']) if record else None
+        value = report_tree.validate_custom_value(raw_value, field_type)
+        if value is None:
+            value = col.get('example')
+        if value is None:
+            return None
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return _resolve_field_value(col['field_key'], col['source'], record)
+
+
 def _listing_table_block(node, applies_to, project_id):
     """Tabla 'listing': una fila por cada registro REAL del proyecto (todas las Historias de usuario o Casos
     de prueba, según `applies_to` del DISEÑO) -- a diferencia de 'field' (los datos de UN registro elegido),
@@ -246,7 +297,7 @@ def _listing_table_block(node, applies_to, project_id):
     if not table or not project_id:
         return rd.table(labels, [])
     records = core.list_project_items(table, project_id)
-    rows = [[_resolve_field_value(c['field_key'], c['source'], record) or '—' for c in columns] for record in records]
+    rows = [[_resolve_listing_cell(c, record) or '—' for c in columns] for record in records]
     return rd.table(labels, rows)
 
 
@@ -327,6 +378,20 @@ def _node_to_block(node, record=None, row=None, applies_to=None, project_id=None
             return rd.text(_LOREM)
         value = _resolve_related_value(field_key, related)
         return rd.text(value if value is not None else _LOREM)
+    if kind == 'field' and node.get('source') == 'manual':
+        # Campo manual (Fase 6, incremento 2): field_key tipeado a mano, sin Plantilla asociada (o la
+        # Plantilla asociada no declara este field_key todavía). Dato real primero (si existe y matchea el
+        # Tipo declarado acá), después el `example` que cargó quien diseñó el reporte, recién al final lorem
+        # ipsum -- así, el día que una Plantilla real declare este mismo field_key con un valor compatible,
+        # el dato real empieza a ganar solo, sin tocar este nodo.
+        field_type = node.get('field_type') or 'text'
+        raw_value = (record.get('custom_fields') or {}).get(node['field_key']) if record else None
+        valid_value = report_tree.validate_custom_value(raw_value, field_type)
+        if valid_value is None:
+            valid_value = node.get('example')
+        if valid_value is not None:
+            return rd.group(report_tree.content_to_blocks(valid_value, field_type))
+        return rd.text(_LOREM)
     if kind == 'field' and node.get('source') == 'template':
         field_type = (field_types or {}).get(node.get('field_key'))
         if field_type and field_type not in ('text', 'textarea'):
@@ -568,15 +633,44 @@ def report_designer_edit(id: str = ''):
                         .on('dragover.prevent', lambda: None).on('drop', lambda s=nodes: _drop(s, len(s))):
                     ui.label('Soltar acá').classes('text-xs text-gray-400')
 
+        def _draggable_palette_item(new_kind, label, icon, tooltip_only=False):
+            """UN elemento arrastrable de la paleta -- `tooltip_only=True` (estilo 'solo íconos') muestra nada
+            más el ícono, con el nombre como tooltip; si no, ícono + etiqueta corta dentro del mismo botón."""
+            base = 'flex items-center justify-center gap-1' if tooltip_only else 'flex flex-col items-center justify-center gap-1'
+            with ui.element('div').classes(f'{base} rounded-borders cursor-grab hover:bg-blue-50 transition-colors') \
+                    .style('border:1px solid #d1d5db;padding:8px;min-height:56px;color:#1976d2') \
+                    .props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{new_kind}\')"') as el:
+                el.on('dragstart', lambda new_kind=new_kind: drag_state.update(kind='new', new_kind=new_kind, siblings=None))
+                ui.icon(icon).classes('text-xl')
+                if not tooltip_only:
+                    ui.label(label).classes('text-xs text-center leading-tight')
+            if tooltip_only:
+                el.tooltip(label)
+            return el
+
+        _PALETTE_STYLE_KEY = 'report_designer_palette_style'
+
+        @ui.refreshable
         def _palette():
             # Panel del riel lateral ("Elementos") -- a propósito separado del Lienzo: éste solo tiene
-            # Encabezado/Cuerpo/Pie, nada más (pedido explícito del usuario).
-            ui.label('Elementos (arrastrá a una región)').classes('text-xs text-gray-500 font-semibold')
-            with ui.column().classes('gap-1 w-full').style('overflow-x:hidden'):
+            # Encabezado/Cuerpo/Pie, nada más (pedido explícito del usuario). Dos estilos intercambiables
+            # (recordado por usuario, mismo mecanismo `remembered` que el resto de la página): 'compact'
+            # (ícono + etiqueta corta, grilla de 2) e 'icons' (solo ícono, grilla de 4, nombre en tooltip).
+            style, set_style = remembered(_PALETTE_STYLE_KEY, 'compact')
+
+            def toggle_style():
+                set_style('icons' if style == 'compact' else 'compact')
+                _palette.refresh()
+            with ui.row().classes('items-center justify-between w-full no-wrap'):
+                ui.label('Elementos').classes('text-xs text-gray-500 font-semibold')
+                ui.button(icon='apps' if style == 'compact' else 'view_comfy', on_click=toggle_style) \
+                    .props('flat round dense').mark('palette-style-toggle') \
+                    .tooltip('Ver solo íconos' if style == 'compact' else 'Ver íconos con etiqueta')
+            ui.label('(arrastrá a una región)').classes('text-xs text-gray-400 -mt-1')
+            cols = 2 if style == 'compact' else 4
+            with ui.element('div').classes('w-full').style(f'display:grid;grid-template-columns:repeat({cols},1fr);gap:6px'):
                 for new_kind, label, icon in PALETTE_ITEMS:
-                    chip = ui.chip(label, icon=icon).props('outline dense square').style('width:100%;justify-content:flex-start')
-                    chip.props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{new_kind}\')"') \
-                        .on('dragstart', lambda new_kind=new_kind: drag_state.update(kind='new', new_kind=new_kind, siblings=None))
+                    _draggable_palette_item(new_kind, label, icon, tooltip_only=(style == 'icons'))
 
         @ui.refreshable
         def _tree():
@@ -652,22 +746,39 @@ def report_designer_edit(id: str = ''):
                     else:
                         catalog = _field_catalog(applies_to.value, input_template)
                         template_only = _template_only_field_keys(input_template)
+                        ui.label('Columnas (en orden, una fila real por cada registro del proyecto):').classes('text-xs text-gray-500 mt-2')
+
+                        def open_example_dialog(col, node=node):
+                            # Ojo: NO refrescar _listing_columns_rows en cada tecla acá -- esa refreshable vive
+                            # en el panel de atrás (el diálogo no es su hijo), pero igual interfiere con el
+                            # input abierto si se la hace reconstruirse en cada keystroke (mismo gotcha que
+                            # feedback_nicegui_refreshable_keystroke_loses_focus). Nada en la fila de columnas
+                            # depende del `example`, así que no hace falta refrescarla desde acá.
+                            with ui.dialog() as dialog, ui.card().classes('w-96'):
+                                _manual_example_editor(col, lambda: _refresh(document=True))
+                                ui.button('Cerrar', on_click=dialog.close).props('flat')
+                            dialog.open()
+
+                        @ui.refreshable
+                        def _listing_columns_rows(node=node):
+                            columns = node.setdefault('columns', [])
+                            for i, col in enumerate(columns):
+                                with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                                    ui.label(col.get('label') or col.get('field_key')).classes('grow text-sm')
+                                    if col.get('source') == 'manual':
+                                        ui.icon('tune').classes('text-xs text-gray-400').tooltip(
+                                            core.CUSTOM_FIELD_TYPE_LABELS.get(col.get('field_type'), col.get('field_type')))
+                                        ui.button(icon='edit', on_click=lambda col=col: open_example_dialog(col)) \
+                                            .props('flat round dense').tooltip('Editar valor de ejemplo')
+                                    ui.button(icon='delete', on_click=lambda columns=columns, i=i: (
+                                        columns.pop(i), _listing_columns_rows.refresh(), _refresh(tree=True, document=True))) \
+                                        .props('flat round dense color=negative')
+                        _listing_columns_rows()
+
                         if not catalog:
-                            ui.label('No hay campos para elegir todavía.').classes('text-xs text-amber-700 mt-2')
+                            ui.label('No hay campos para elegir todavía: usá "Agregar columna manual" abajo.') \
+                                .classes('text-xs text-amber-700 mt-2')
                         else:
-                            ui.label('Columnas (en orden, una fila real por cada registro del proyecto):').classes('text-xs text-gray-500 mt-2')
-
-                            @ui.refreshable
-                            def _listing_columns_rows(node=node):
-                                columns = node.setdefault('columns', [])
-                                for i, col in enumerate(columns):
-                                    with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                                        ui.label(col.get('label') or col.get('field_key')).classes('grow text-sm')
-                                        ui.button(icon='delete', on_click=lambda columns=columns, i=i: (
-                                            columns.pop(i), _listing_columns_rows.refresh(), _refresh(tree=True, document=True))) \
-                                            .props('flat round dense color=negative')
-                            _listing_columns_rows()
-
                             def on_add_column(e, node=node, catalog=catalog, template_only=template_only):
                                 if not e.value:
                                     return
@@ -679,6 +790,22 @@ def report_designer_edit(id: str = ''):
                                 _refresh(tree=True, document=True)
                             add_column = ui.select(catalog, value=None, label='Agregar columna').props('outlined dense').classes('w-72 mt-2') \
                                 .on_value_change(on_add_column)
+
+                        with ui.row().classes('items-center gap-2 mt-2'):
+                            manual_key = ui.input('Clave manual (field_key)').props('outlined dense').classes('w-48')
+                            manual_type = ui.select(core.CUSTOM_FIELD_TYPE_LABELS, value='text', label='Tipo').props('outlined dense').classes('w-44')
+
+                            def on_add_manual_column(node=node, manual_key=manual_key, manual_type=manual_type):
+                                key = (manual_key.value or '').strip()
+                                if not key:
+                                    return
+                                columns = node.setdefault('columns', [])
+                                columns.append({'field_key': key, 'source': 'manual', 'field_type': manual_type.value,
+                                               'label': key, 'example': None})
+                                manual_key.set_value('')
+                                _listing_columns_rows.refresh()
+                                _refresh(tree=True, document=True)
+                            ui.button('Agregar columna manual', icon='add', on_click=on_add_manual_column).props('outline dense')
                 else:
                     ui.label('Contenido de la tabla:').classes('text-xs text-gray-500 mt-2')
                     custom_table_editor({'data': node}, 'data', lambda: document_view.refresh())
@@ -818,19 +945,40 @@ def report_designer_edit(id: str = ''):
                         _refresh(tree=True, document=True)
                     ui.select(related_catalog, value=current_key, label='Dato del Caso de prueba').props('outlined dense').classes('w-72 mt-2') \
                         .on_value_change(on_related_field_change)
-                elif not catalog:
-                    ui.label('No hay campos para elegir todavía: "Aplica a" no tiene campos fijos conocidos y no hay '
-                             'Plantilla de entrada asociada (arriba) con campos propios.').classes('text-xs text-amber-700 mt-2')
                 else:
-                    current_key = node.get('field_key') if node.get('field_key') in catalog else None
+                    def on_manual_toggle(e, node=node):
+                        if e.value:
+                            node['source'] = 'manual'
+                            node['field_key'] = node.get('field_key') or ''
+                            node['field_type'] = node.get('field_type') or 'text'
+                            node.setdefault('example', None)
+                        else:
+                            node['source'] = 'fixed'
+                            node['field_key'] = ''
+                            node['label'] = ''
+                        _refresh(tree=True, inspector=True, document=True)
+                    ui.checkbox('Campo manual (sin Plantilla / valor de ejemplo)', value=node.get('source') == 'manual') \
+                        .classes('mt-2').on_value_change(on_manual_toggle)
+                    if node.get('source') == 'manual':
+                        ui.input('Clave del campo (field_key)', value=node.get('field_key', '')).props('outlined dense').classes('w-64 mt-2') \
+                            .on_value_change(lambda e, node=node: (node.__setitem__('field_key', e.value), node.__setitem__('label', e.value), _refresh(tree=True, document=True)))
+                        ui.select(core.CUSTOM_FIELD_TYPE_LABELS, value=node.get('field_type') or 'text', label='Tipo') \
+                            .props('outlined dense').classes('w-48 mt-2') \
+                            .on_value_change(lambda e, node=node: (node.__setitem__('field_type', e.value), _refresh(inspector=True, document=True)))
+                        _manual_example_editor(node, lambda: _refresh(document=True))
+                    elif not catalog:
+                        ui.label('No hay campos para elegir todavía: "Aplica a" no tiene campos fijos conocidos y no hay '
+                                 'Plantilla de entrada asociada (arriba) con campos propios.').classes('text-xs text-amber-700 mt-2')
+                    else:
+                        current_key = node.get('field_key') if node.get('field_key') in catalog else None
 
-                    def on_field_change(e, node=node, catalog=catalog, template_only=template_only):
-                        node['field_key'] = e.value or ''
-                        node['source'] = 'template' if e.value in template_only else 'fixed'
-                        node['label'] = catalog.get(e.value, e.value or '')
-                        _refresh(tree=True, document=True)
-                    ui.select(catalog, value=current_key, label='Campo').props('outlined dense').classes('w-72 mt-2') \
-                        .on_value_change(on_field_change)
+                        def on_field_change(e, node=node, catalog=catalog, template_only=template_only):
+                            node['field_key'] = e.value or ''
+                            node['source'] = 'template' if e.value in template_only else 'fixed'
+                            node['label'] = catalog.get(e.value, e.value or '')
+                            _refresh(tree=True, document=True)
+                        ui.select(catalog, value=current_key, label='Campo').props('outlined dense').classes('w-72 mt-2') \
+                            .on_value_change(on_field_change)
 
         @ui.refreshable
         def document_view():
