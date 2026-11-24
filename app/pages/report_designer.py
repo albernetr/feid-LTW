@@ -24,13 +24,18 @@ import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
-from .. import core, report_doc as rd, report_render, report_tree
+from .. import core, domain_bootstrap as db_bootstrap, report_doc as rd, report_render, report_tree
 from .common import (frame, guard, confirm, empty_state, require_project, protected_page, custom_table_editor,
                      custom_list_editor, read_upload, remembered, doc_typography, live_doc_html, typography_button)
 from .spec_templates import KNOWN_FIELD_LABELS
 from ..layouts import Panel, RailAction, workspace_layout
 
 APPLIES_LABELS = {'user_story': 'Historia de usuario', 'test_case': 'Caso de prueba', 'report': 'Reporte (Suite/Caso/Evidencia/Matriz)'}
+# Edit route por origen legacy (ver domain_bootstrap.split_legacy_ref) -- el detalle de cada uno sigue
+# siendo su editor de siempre, sin cambios; acá solo se decide A CUÁL de los dos redirigir.
+_LEGACY_EDIT_ROUTE = {'spec_templates': '/spec-templates/edit', 'report_layouts': '/report-designer/edit'}
+# Las únicas 2 categorías con "plantilla por defecto" (ver core.set_default_template) -- mismo límite de hoy.
+_CATEGORY_TO_DEFAULT_APPLIES_TO = {'category_user_story': 'user_story', 'category_test_case': 'test_case'}
 WIDTH_OPTIONS = {12: 'Completo (12/12)', 6: 'Mitad (6/12)', 4: 'Tercio (4/12)', 3: 'Cuarto (3/12)'}
 # Tabla del proyecto donde viven los registros reales para previsualizar un 'field' con su valor real (en vez
 # de lorem ipsum) -- 'report' no tiene una tabla única (Suite/Caso/Evidencia/HU/TC/Matriz comparten el pool
@@ -419,30 +424,118 @@ def report_designer_list():
         if not require_project():
             return
         pid = core.get_active_project_id()
-        ui.label('Diseñador visual tipo Dreamweaver/Webflow: contenedores en fila/columna dentro de Encabezado/'
-                 'Cuerpo/Pie -- complementa (no reemplaza) el editor de Plantillas.').classes('text-sm text-gray-500')
+        ui.label('Biblioteca global (compartida entre proyectos) y las propias de este proyecto -- sobre la '
+                 'misma estructura de Categoría/Plantilla que Plantillas, fusionando acá además los diseños '
+                 'visuales (Dreamweaver/Webflow) de este Diseñador.').classes('text-sm text-gray-500')
         ui.button('Nuevo diseño', icon='add', on_click=lambda: ui.navigate.to('/report-designer/edit')).props('color=primary')
 
-        layouts = sorted(core.list_project_items('report_layouts', pid), key=lambda t: t['name'])
-        if not layouts:
-            empty_state('Ningún diseño todavía.')
-            return
-        for layout in layouts:
+        templates, categories_by_id = db_bootstrap.list_merged_templates()
+        global_templates = sorted([t for t in templates if t.project_id is None], key=lambda t: t.name)
+        local_templates = sorted([t for t in templates if t.project_id == pid], key=lambda t: t.name)
+
+        def goto(t):
+            table, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+            ui.navigate.to(f'{_LEGACY_EDIT_ROUTE[table]}?id={legacy_id}')
+
+        def template_row(t, badge_label, badge_color, actions=()):
+            # Mismo patrón que spec_templates.py::template_row -- `actions`: lista de dicts {name, icon,
+            # tooltip, color, on_click, disabled}, siempre el mismo ui.button (con o sin handler/disable) para
+            # que el tamaño no cambie entre filas.
             with ui.row().classes('items-center gap-2 w-full no-wrap cursor-pointer hover:bg-gray-50') \
-                    .on('click', lambda _, lid=layout['id']: ui.navigate.to(f'/report-designer/edit?id={lid}')):
-                ui.badge(APPLIES_LABELS.get(layout['applies_to'], layout['applies_to']), color='primary')
-                ui.label(layout['name']).classes('text-sm font-medium')
+                    .on('click', lambda _, t=t: goto(t)):
+                ui.badge(badge_label, color=badge_color)
+                ui.label(t.name).classes('text-sm font-medium')
+                _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+                n = core.count_template_usage(legacy_id)
+                ui.label(f'— {n}').classes('text-xs text-gray-400').tooltip('Historias/Casos de prueba que la tienen asignada')
                 ui.space()
+                for a in actions:
+                    ui.button(icon=a['icon'], on_click=(lambda _, t=t, fn=a['on_click']: fn(t)) if a.get('on_click') else None) \
+                        .props(f'flat dense round color={a["color"]}' + (' disable' if a.get('disabled') else '')) \
+                        .tooltip(a['tooltip']).on('click.stop', lambda: None).mark(f'report-designer-row-{a["name"]}-{t.id}')
 
-                def remove(layout=layout):
-                    core.delete_report_layout(layout['id'])
-                    ui.notify('Diseño eliminado', type='positive')
-                    ui.navigate.reload()
+        def do_adopt(t):
+            _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+            core.adopt_template(legacy_id, pid)
+            ui.notify(f'«{t.name}» adoptada a este proyecto', type='positive')
+            ui.navigate.reload()
 
-                def ask_remove(_, layout=layout, remove=remove):
-                    confirm(f'¿Eliminar el diseño «{layout["name"]}»? No se puede deshacer.', remove)
-                ui.button(icon='delete', on_click=ask_remove) \
-                    .props('flat dense round color=negative').tooltip('Eliminar').on('click.stop', lambda: None)
+        def do_promote(t):
+            _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+            core.promote_template(legacy_id)
+            ui.notify(f'Copia de «{t.name}» publicada en la biblioteca global', type='positive')
+            ui.navigate.reload()
+
+        def do_set_default(t):
+            _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+            applies_to = _CATEGORY_TO_DEFAULT_APPLIES_TO[t.category.id]
+            core.set_default_template(pid, applies_to, legacy_id)
+            ui.notify(f'«{t.name}» es ahora la plantilla por defecto', type='positive')
+            ui.navigate.reload()
+
+        def do_remove(t, inherited):
+            table, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+
+            def remove():
+                core.delete_spec_template(legacy_id) if table == 'spec_templates' else core.delete_report_layout(legacy_id)
+                ui.notify('Plantilla desvinculada de este proyecto' if inherited else 'Eliminada', type='positive')
+                ui.navigate.reload()
+            message = (f'¿Desvincular «{t.name}» de este proyecto? No se borra ningún contenido -- sigue '
+                      f'disponible en la Biblioteca global, la podés volver a adoptar cuando quieras.' if inherited
+                      else f'¿Eliminar «{t.name}»? No se puede deshacer.')
+            confirm(message, remove, confirm_label='Desvincular' if inherited else 'Eliminar')
+
+        def tabbed_templates(templates, row_actions, storage_key):
+            tab_key, set_tab_key = remembered(storage_key, default=db_bootstrap.CATEGORY_ORDER[0])
+            with ui.tabs(value=tab_key, on_change=lambda e: set_tab_key(e.value)).props('dense no-caps').classes('w-full') as tabs:
+                for cat_id in db_bootstrap.CATEGORY_ORDER:
+                    label = categories_by_id[cat_id].name
+                    ui.tab(cat_id, label=f'{label} ({sum(1 for t in templates if t.category.id == cat_id)})')
+            with ui.tab_panels(tabs, value=tab_key).classes('w-full'):
+                for cat_id in db_bootstrap.CATEGORY_ORDER:
+                    with ui.tab_panel(cat_id).classes('p-0'):
+                        rows = [t for t in templates if t.category.id == cat_id]
+                        if not rows:
+                            empty_state('Nada acá todavía.')
+                        for t in rows:
+                            template_row(t, *row_actions(t))
+
+        with ui.card().classes('w-full'):
+            ui.label(f'Disponibles en este proyecto ({len(local_templates)})').classes('font-semibold')
+
+            def local_row(t):
+                table, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+                if table == 'report_layouts':
+                    n = core.count_template_usage(legacy_id)
+                    actions = [{'name': 'remove', 'icon': 'delete', 'tooltip': 'Eliminar', 'color': 'negative',
+                               'on_click': lambda t: do_remove(t, False)}]
+                    return ('Propia', 'grey-7', actions)
+                inherited = bool(t.cloned_from)
+                actions = []
+                if not inherited:   # promover solo tiene sentido para una plantilla de verdad propia
+                    actions.append({'name': 'promote', 'icon': 'publish', 'tooltip': 'Promover a la biblioteca global', 'color': 'primary', 'on_click': do_promote})
+                if t.category.id in _CATEGORY_TO_DEFAULT_APPLIES_TO:
+                    applies_to = _CATEGORY_TO_DEFAULT_APPLIES_TO[t.category.id]
+                    if core.get_default_template_id(pid, applies_to) == legacy_id:
+                        actions.append({'name': 'default', 'icon': 'star', 'tooltip': 'Es la plantilla por defecto', 'color': 'amber-8'})
+                    else:
+                        actions.append({'name': 'default', 'icon': 'star_outline', 'tooltip': 'Establecer como plantilla por defecto', 'color': 'grey-7', 'on_click': do_set_default})
+                n = core.count_template_usage(legacy_id)
+                remove_tooltip = ('Desvincular de este proyecto' if inherited else 'Eliminar') if n == 0 else \
+                    (f'No se puede {"desvincular" if inherited else "eliminar"}: {n} Historia(s)/Caso(s) de prueba la tienen asignada -- '
+                     f'no es posible mientras esté en uso, para esta versión.')
+                actions.append({'name': 'remove', 'icon': 'link_off' if inherited else 'delete', 'tooltip': remove_tooltip, 'color': 'negative',
+                               'on_click': (lambda t, inherited=inherited: do_remove(t, inherited)) if n == 0 else None, 'disabled': n > 0})
+                return ('Heredada' if inherited else 'Propia', 'blue-grey-6' if inherited else 'grey-7', actions)
+            tabbed_templates(local_templates, local_row, 'report_designer_tab')
+
+        with ui.card().classes('w-full'):
+            ui.label('Biblioteca global').classes('font-semibold')
+
+            def global_row(t):
+                return ('Del sistema' if t.is_builtin else 'Global', 'primary',
+                       [{'name': 'adopt', 'icon': 'get_app', 'tooltip': 'Adoptar a este proyecto', 'color': 'primary', 'on_click': do_adopt}])
+            tabbed_templates(global_templates, global_row, 'report_designer_tab')
 
 
 @protected_page('/report-designer/edit')
