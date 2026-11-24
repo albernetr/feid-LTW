@@ -10,16 +10,17 @@
 | `TemplateType` | ✅ Aprobado |
 | `TemplateStatus` | ✅ Aprobado |
 | `CategoryStatus` | ✅ Aprobado |
-| `Region` | ⏳ Pendiente de revisión |
-| `Node` | ⏳ Pendiente de revisión |
-| `StructuralNode` (+ `Group`/`Container`/`Line`/`Repeat`/`Related`) | ⏳ Pendiente de revisión |
-| `FieldNode` | ⏳ Pendiente de revisión -- `source` es un placeholder sin tipar hasta que `Source` se revise |
-| `Source` (+ sus 6 subclases) | ⏳ Pendiente de revisión |
+| `Region` | ✅ Aprobado |
+| `Element` | ✅ Aprobado -- reemplaza a `Node`/`StructuralNode`/`Group`/`Container`/`Line`/`Repeat`/`Related`/`FieldNode`: una sola clase (`id`+`kind`+`attributes`+`children`), igual que `Element` en el DOM |
+| `ElementSchema` (+ `AttributeSpec`/`RenderSpec`) | ✅ Aprobado -- el "content model" por `kind`: valida, informa el panel de propiedades y dirige el render, todo desde el mismo registro |
+| `ElementSlot` | ✅ Aprobado -- la posición de un `Element` dentro de su padre, separada de qué es el `Element` |
+| `ElementKind` | ✅ Aprobado -- el discriminador de `Element`, equivalente a `tagName` |
+| `Source` | ⏳ Pendiente de revisión -- fuera de alcance a propósito: es `attributes.sourceData` de cualquier `Element` que lo declare, su resolución es trabajo de un componente externo a este modelo |
 | `FieldType` | ⏳ Pendiente de revisión |
 | `ContainerDirection` | ⏳ Pendiente de revisión |
 | `LineOrientation` | ⏳ Pendiente de revisión |
-| `RegionName` | ⏳ Pendiente de revisión |
-| `SemanticTag` | ⏳ Pendiente de revisión |
+| `RegionName` | ✅ Aprobado |
+| `SemanticTag` | ✅ Aprobado |
 | `Attribute` | ✅ Aprobado |
 | `AttributeType` | ✅ Aprobado |
 | `Metadata` | ⏳ Pendiente de revisión |
@@ -27,7 +28,7 @@
 | `CategoryRepository` (puerto) | ✅ Aprobado |
 | `RegionRepository` (puerto) | ⏳ Pendiente de revisión |
 | `TemplateRepository` (puerto) | ✅ Aprobado |
-| `FieldCalculator`/`FieldValueValidator`/`ContentRenderer` (puertos) | ⏳ Pendiente de revisión |
+| `FieldCalculator`/`FieldValueValidator` (puertos) | ⏳ Pendiente de revisión -- `ContentRenderer` se eliminó: ese trabajo ya lo hace `ElementSchema.RenderSpec` |
 
 ## Diagrama de clases
 
@@ -76,58 +77,14 @@ classDiagram
       +id
       +name : RegionName
     }
-    class Node {
-      <<abstract>>
+    class Element {
       +id
-      +parentId
-      +order
-      +label
-      +width
+      +kind : string
+      +attributes : Map
     }
-    class StructuralNode {
-      <<abstract>>
-      +semanticTag : SemanticTag
+    class ElementSlot {
+      +order : int
     }
-    class Group {
-      +asTab : bool
-    }
-    class Container {
-      +direction : ContainerDirection
-      +backgroundColor
-      +border
-    }
-    class Line {
-      +orientation : LineOrientation
-      +thickness
-      +color
-    }
-    class Repeat {
-      +tableFieldKey
-    }
-    class Related
-    class FieldNode {
-      +fieldKey
-      +fieldType : FieldType
-    }
-    class Source {
-      <<abstract>>
-    }
-    class InputSource
-    class FixedSource
-    class CustomSource {
-      +associatedTemplateId
-    }
-    class ComputedSource {
-      +computation
-      +parameters
-    }
-    class RelatedSource {
-      +relatedFieldKey
-    }
-    class ManualSource {
-      +exampleValue
-    }
-
     Entity <|-- Category
     Entity <|-- Template
     Entity <|-- Attribute
@@ -142,26 +99,9 @@ classDiagram
     Attribute "1" *-- "0..*" Metadata : metadata
     ExternalAttribute ..> Template : references (templateId)
     ExternalAttribute "1" *-- "0..*" Attribute : attributes
-    Region "1" *-- "0..*" Node : composes (roots)
-    StructuralNode "1" *-- "0..*" Node : composes (children)
-    FieldNode "1" *-- "1" Source : composes
-
-    Node <|-- StructuralNode
-    Node <|-- FieldNode
-    StructuralNode <|-- Group
-    StructuralNode <|-- Container
-    StructuralNode <|-- Line
-    StructuralNode <|-- Repeat
-    StructuralNode <|-- Related
-
-    Source <|-- InputSource
-    Source <|-- FixedSource
-    Source <|-- CustomSource
-    Source <|-- ComputedSource
-    Source <|-- RelatedSource
-    Source <|-- ManualSource
-
-    CustomSource ..> Template : references
+    Region "1" *-- "0..*" ElementSlot : composes (children)
+    Element "1" *-- "0..*" ElementSlot : composes (children, recursivo)
+    ElementSlot "1" *-- "1" Element : element
 ```
 
 ## Diccionario de datos
@@ -174,7 +114,7 @@ classDiagram
 | `description` | string (opcional) | Descripción libre | `"Plantilla para HUs de valor de negocio"` | |
 | `createdAt` | timestamp | Fecha de creación | `2026-11-24T10:00:00Z` | |
 | `updatedAt` | timestamp | Fecha de última modificación | `2026-11-24T12:30:00Z` | |
-| `version` | int | Se incrementa en cada guardado | `1`, `2`, `3` | útil para migraciones futuras de `regions`/`Node` |
+| `version` | int | Se incrementa en cada guardado | `1`, `2`, `3` | útil para migraciones futuras de `regions`/`Element` |
 | `entityType` | string | Clasificador técnico de qué CLASE es esta instancia (discriminador, nada de negocio) | `"Template"`, `"Category"` | Cada subclase sobreescribe su valor por defecto |
 
 ### `Category` (extiende `Entity`)
@@ -204,9 +144,8 @@ negocio nueva (para cualquier otro dominio, no solo LTW) es una fila nueva acá,
 | `listExternalAttributes` | `List<ExternalAttribute>` (composición) | Attributes traídos de OTRAS Templates, agrupados por Template de origen | — | generaliza `linked_story_fields` (hoy solo Historia de usuario → Caso de prueba) a cualquier par de Templates |
 
 ### `Region`
-NO extiende `Node` (a propósito): una Región es siempre la raíz, nunca un hijo de otra cosa — no tiene
-padre, no compite por posición con nada, no tiene ancho. Heredar de `Node` le pegaría tres propiedades
-(`parentId`/`order`/`width`) que no significan nada acá. Es su propia clase, sin ancestro.
+NO extiende `Element` (a propósito): una Región es siempre la raíz, nunca un hijo de otra cosa — no tiene
+padre, no compite por posición con nada, no tiene ancho. Es su propia clase, sin ancestro.
 
 `Template` la referencia con tres campos fijos (`header`/`body`/`footer`), nunca una lista — así "dos
 `body`" es imposible por construcción, en vez de algo que haya que validar.
@@ -215,71 +154,140 @@ padre, no compite por posición con nada, no tiene ancho. Heredar de `Node` le p
 |---|---|---|---|---|
 | `id` | Identifier | Identificador | | |
 | `name` | `RegionName` | Clave de la región | `HEADER`, `BODY`, `FOOTER` | una `Template` de tipo `INPUT` normalmente solo usa `BODY` |
-| `rootNodes` | `List<Node>` (composición) | Nodos raíz de esta región | — | |
+| `children` | `List<ElementSlot>` (composición) | Elementos raíz de esta región, cada uno con su posición | — | mismo nombre de campo que usa `Element` para los suyos (ver abajo) — un solo vocabulario en todo el árbol, como `Document.childNodes` en el DOM |
 
-### `Node` (abstracta)
+### `Element`
+La única pieza visual/de comunicación con el usuario — reemplaza por completo a `Node`/`StructuralNode`/
+`Group`/`Container`/`Line`/`Repeat`/`Related`/`FieldNode`: **una sola clase, no una jerarquía**. Calcado de
+cómo el DOM define `Element` (un `<div>` y un `<input>` son la misma clase, distinguidos por `tagName` +
+atributos, no por subclases) y de cómo OOXML/Word representa su árbol (`<w:p>`, `<w:tbl>`, `<w:sdt>`,
+`<w:fldSimple>` son todos el mismo tipo de nodo XML, distinguidos por su nombre de etiqueta).
+
+No vive en su propia tabla — no tiene identidad fuera del árbol al que pertenece (nadie pide "el Element X"
+de forma aislada). Se serializa completo, anidado, como el valor del campo `children` de la `Region` que lo
+contiene (o de otro `Element` padre) — un documento JSON recursivo, no filas con llave foránea.
+
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
 |---|---|---|---|---|
 | `id` | Identifier | Identificador | | |
-| `parentId` | referencia opcional a otro `Node` | Nodo padre | `null` (si es raíz) | |
-| `order` | entero | Posición entre hermanos | `0`, `1`, `2` | |
-| `label` | string | Etiqueta visible, desacoplada de `fieldKey` | `"Prioridad"` | |
-| `width` | entero (1-12) | Ancho tipo grilla (`colSpan`) | `12` (completo), `6` (mitad) | |
+| `kind` | `ElementKind` | Qué es — equivalente a `tagName` | `CONTAINER`, `LINE`, `TABLE`, `TEXT`, `IMAGE`, `LIST`, `CHECKLIST`, `FIELD`, `REPEAT`, `RELATED` | el único discriminador; no hay una clase Python por `kind` |
+| `attributes` | Map (plano, nombre→valor) | Configuración propia de ESE `kind` | ver tabla de abajo | misma idea que los atributos HTML: la forma depende de la etiqueta, el contenedor es siempre el mismo |
+| `children` | `List<ElementSlot>` (composición, recursiva) | Elementos hijos, cada uno con su posición | — | vacío para los `kind` que son "de hoja" (como los elementos vacíos de HTML: `<hr>`, `<img>`, `<input>`) |
 
-### `StructuralNode` (abstracta, extiende `Node`)
+### `ElementSlot`
+La posición de un `Element` dentro de su padre (una `Region` o un `Element` con `allowsChildren`), separada
+de qué ES el `Element` — dos preocupaciones distintas: "qué es" (`Element`) vs. "dónde vive dentro de su
+padre, de forma estable" (`ElementSlot`). Separarlas dejar a `Element` intacto (sigue siendo exactamente
+`id`+`kind`+`attributes`+`children`, sin campos de posicionamiento) y da un lugar propio para lo que haga
+falta sumar más adelante sobre la relación padre-hijo en sí (p. ej. control de render específico de esa
+posición), sin tocar `Element`.
+
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
 |---|---|---|---|---|
-| `children` | `List<Node>` (composición, recursiva) | Nodos hijos | — | |
-| `semanticTag` | `SemanticTag` (opcional) | Qué etiqueta HTML5 toma al exportar | `NAV`, `ASIDE`, `MAIN` | "subregiones" (barra de menú, panel lateral, panel central) salen gratis anidando `StructuralNode` con `semanticTag`, sin necesitar una clase `Subregion` aparte |
+| `order` | entero | Posición entre hermanos, simple (no con huecos) | `0`, `1`, `2` | se reescribe al reordenar; es la única fuente de verdad del orden -- la lista `children` no necesita guardarse ya ordenada, quien la recorra (UI/render) ordena por este campo |
+| `element` | `Element` (composición) | El elemento en esa posición | — | |
 
-Otras subclases de `StructuralNode` (compactas, todavía sin sección propia — `Container` ya tiene la suya, más abajo):
+### `ElementSchema` — el "content model" por `kind`
 
-| Subclase | Atributos propios | Ejemplos |
+`Element` se queda deliberadamente genérico (igual que `Element` en el DOM) — eso significa que nada en la
+clase misma impide ponerle `direction` a un `TEXT` o dejar un `FIELD` sin `fieldKey`. Esa consistencia no la
+da la clase: la da un registro aparte, **un solo lugar** que describe qué es válido para cada `kind` y
+cómo se edita/renderiza — consultado por los 3 puntos que hoy repiten esa información por separado
+(la limpieza/validación en `core.py`, el panel de propiedades de la UI, y el renderer): en vez de que cada
+uno tenga su propia idea de "qué atributos tiene un `CONTAINER`", los tres leen el mismo registro.
+
+Es un diccionario de Python en código (no JSON en disco, no una tabla) — un catálogo fijo que no cambia
+por request, sin I/O ni parseo al cargar.
+
+| Atributo | Tipo | Descripción | Ejemplos | Notas |
+|---|---|---|---|---|
+| `AttributeSpec.type` | type / Enum | Tipo esperado del valor | `str`, `bool`, `ContainerDirection` | si es un `Enum`, los valores del enum ya son el conjunto permitido |
+| `AttributeSpec.required` | bool | Si el atributo es obligatorio | `true` | |
+| `AttributeSpec.default` | según `type` (opcional) | Valor por defecto si falta | `ContainerDirection.COLUMN` | |
+| `AttributeSpec.allowedValues` | `List` (opcional) | Conjunto cerrado, para los que no son `Enum` | | |
+| `ElementKindSchema.attributes` | `Map<string, AttributeSpec>` | Los atributos válidos de ese `kind` | | reemplaza la validación repartida a mano |
+| `ElementKindSchema.allowsChildren` | bool | Si ese `kind` puede tener `children` | `false` para `LINE`/`TEXT`/`FIELD`/... (como los elementos vacíos de HTML: `<hr>`, `<img>`, `<input>`) | ver nota de `Leaf`/`Composite` abajo |
+| `ElementKindSchema.render` | `RenderSpec` | Cómo se renderiza (ver abajo) | | |
+| `RenderSpec.blockFactory` | string | Función de `report_doc.py` a invocar | `"divider"`, `"table"`, `"text"` | el render sigue pasando por el motor de bloques agnóstico de formato (HTML/Markdown/PDF/DOCX) -- un `kind` nunca se renderiza como HTML crudo, perdería las otras 3 salidas |
+| `RenderSpec.paramMap` | `Map<string, string>` | parámetro de esa función → atributo del `Element` | `{"orientation": "orientation"}` | el renderer deja de tener un `isinstance`/`if` por tipo; una sola función genérica resuelve todos los `kind` a partir de este mapa. Para un `kind` con datos, el parámetro siempre lee de `attributes.elementData` -- nunca de `sourceData` |
+
+#### `Leaf`/`Composite` (patrón GoF *Composite*)
+
+Un `Component` (acá `Element`) tiene variantes `Leaf` (sin hijos) y `Composite` (con hijos, tratados igual
+que el propio `Component`) -- es exactamente lo que ya expresa `allowsChildren`:
+- **Composite** (`allowsChildren: true`): `CONTAINER`, `REPEAT`, `RELATED`
+- **Leaf** (`allowsChildren: false`): `LINE`, `TABLE`, `TEXT`, `IMAGE`, `LIST`, `CHECKLIST`, `FIELD`
+
+#### Dato vs. presentación: `elementData` / `sourceData`
+
+El render de `Element`/`ElementSchema` solo PINTA datos que ya le llegan resueltos -- de dónde salen esos
+datos no es un problema de presentación, es problema de OTRO componente (quien use el `Element`: el
+Diseñador, un reporte, lo que sea). Por eso, para el `kind` que necesita datos, basta con dos atributos más
+en su `ElementKindSchema.attributes`, iguales a cualquier otro:
+
+| Atributo | Descripción | Notas |
 |---|---|---|
-| `Group` | `asTab: bool` | `true` = aparece como pestaña propia en el visor |
-| `Line` | `orientation: LineOrientation`, `thickness`, `color` | `orientation`: `HORIZONTAL`, `VERTICAL` |
-| `Repeat` | `tableFieldKey` | `"risk_matrix"` |
-| `Related` | `relatedEntityType: string` | `"Caso de prueba"` (desde una Historia de usuario) — pendiente: a qué apunta exactamente sin `EntityType`, ver abajo |
+| `elementData` | El valor YA RESUELTO -- lo único que el render necesita | `RenderSpec.paramMap` lee SIEMPRE de acá (o de un atributo literal normal, para los `kind` que nunca tienen datos externos) |
+| `sourceData` | La instrucción de dónde/cómo conseguir ese valor (opcional; forma pendiente, es lo que antes llamábamos `Source`) | Opaca para el render -- la lee únicamente el componente externo que resuelve datos, ANTES de renderizar; `ElementSchema`/`RenderSpec` nunca la tocan |
 
-### `Container` (extiende `StructuralNode`)
-El contenedor en fila/columna (estilo CSS flex) — el bloque más usado del árbol visual, para organizar
-contenido DENTRO de una `Region` (no la `Region` misma — se evaluó y se descartó, ver la nota en `Region`
-arriba: una `Region` no tiene padre/orden/ancho, no debe heredar de `Node`/`StructuralNode`/`Container`).
+No hace falta un flag aparte (`supportsSource` quedó descartado): un `kind` "tiene datos" simplemente porque
+declaró `elementData`/`sourceData` en su `attributes` -- los que no los necesitan (`CONTAINER`, `LINE`)
+no los tienen.
 
-| Atributo | Tipo | Descripción | Ejemplos | Notas |
-|---|---|---|---|---|
-| `direction` | `ContainerDirection` | Hijos en fila o columna | `ROW`, `COLUMN` | |
-| `backgroundColor` | string (opcional) | Color de fondo | `"#f3f4f6"` | útil para una banda de encabezado con color |
-| `border` | bool | Si dibuja borde | `true` | |
+Y esto resuelve también la expansión de `REPEAT`/`RELATED`: si el componente externo que resuelve datos
+entrega el árbol YA expandido (las N copias de hijos ya clonadas, cada una con su `elementData` ya resuelto)
+ANTES de pasarlo al render, entonces `REPEAT`/`RELATED` dejan de ser una excepción de render -- al llegar al
+renderer ya son, en los hechos, un `Composite` más con sus hijos resueltos, igual que un `CONTAINER` en
+columna. La única excepción real que queda en todo `ElementSchema` es `CONTAINER` (su `direction`, que sí es
+una decisión de presentación, no de datos).
 
-(hereda de `StructuralNode`: `children`, `semanticTag`)
+Catálogo por `kind` (ahora sí, la forma real -- `ElementSchema` la valida y la UI/el renderer la consultan,
+no es solo orientativo):
 
-### `FieldNode` (extiende `Node`)
-| Atributo | Tipo | Descripción | Ejemplos | Notas |
-|---|---|---|---|---|
-| `fieldKey` | string | Clave del campo | `"priority"`, `"risk_level"` | |
-| `fieldType` | `FieldType` | Forma del valor | `TEXT`, `TABLE`, `RADIO` | |
-| `source` | `Source` (composición) | De dónde sale el valor | — | |
+| `kind` | Atributos (`ElementKindSchema.attributes`) | `allowsChildren` | `render` |
+|---|---|---|---|
+| `CONTAINER` | `direction` (`ContainerDirection`, requerido), `backgroundColor` (opcional), `border` (bool, por defecto `false`), `semanticTag` (opcional) | sí | excepción -- ver nota arriba |
+| `LINE` | `orientation` (`LineOrientation`, requerido), `thickness` (int, por defecto `1`), `color` (opcional) | no | `blockFactory: "divider"` |
+| `TABLE` | `columns` (`List<string>`, requerido), `elementData` (filas ya resueltas), `sourceData` (opcional -- hoy en el código real: `mode` `literal`/`field`/`listing`) | no | `blockFactory: "table"`, lee `elementData` |
+| `TEXT` | `elementData` (string) | no | `blockFactory: "text"` |
+| `IMAGE` | `elementData` (url/adjunto), `alt` (opcional) | no | `blockFactory: "image"` |
+| `LIST` / `CHECKLIST` | `elementData` (`List<string>` para `LIST`, `List<{text, done}>` para `CHECKLIST`) | no | `blockFactory: "bullet_list"` / `"checks"` |
+| `FIELD` | `fieldKey` (requerido), `fieldType` (`FieldType`, requerido), `elementData`, `sourceData` (siempre presente) | no | `blockFactory` según `fieldType` -- pendiente mapear cada `fieldType` a su `blockFactory` |
+| `REPEAT` | `tableFieldKey` (requerido), `sourceData` (qué expandir) | sí | tras la expansión externa, renderiza como `CONTAINER` columna (`blockFactory: "group"`) |
+| `RELATED` | `relatedEntityType` (pendiente), `sourceData` | sí | igual que `REPEAT` -- `blockFactory: "group"` tras la expansión externa |
 
-### `Source` (abstracta)
-| Subclase | Atributos propios | Ejemplos / Notas |
-|---|---|---|
-| `InputSource` | — | lo tipea la persona que llena el registro |
-| `FixedSource` | — | uno de los campos fijos conocidos de ese `entityType` — catálogo pendiente, sin `EntityType` no tiene dónde vivir todavía |
-| `CustomSource` | `associatedTemplateId` | campo propio declarado por otra `Template` de tipo `INPUT` |
-| `ComputedSource` | `computation`, `parameters: Map` | `computation`: `"successRate"`; `parameters`: `{"days": 14}` |
-| `RelatedSource` | `relatedEntityType: string`, `relatedFieldKey` | `relatedEntityType`: `"Historia de usuario"` |
-| `ManualSource` | `exampleValue` | valor de ejemplo, forma validada por `fieldType` |
+La resolución de `sourceData` (incluida la expansión de `REPEAT`/`RELATED`) queda explícitamente FUERA de
+`Element`/`ElementSchema`/`Source` -- es responsabilidad de quien use el `Element` (hoy `report_designer.py`,
+mañana lo que sea), no de este modelo de dominio.
+
+### `Source`
+Es el valor de `Element.attributes.sourceData` (nunca un campo propio de `Element`, ver `elementData`/
+`sourceData` arriba) -- la instrucción de dónde/cómo conseguir un dato, opaca para el render. Resolverla
+(incluida la expansión de `REPEAT`/`RELATED`) es trabajo de un componente externo a este modelo de dominio,
+no de `Element`/`ElementSchema`/`Source` mismos -- por eso queda explícitamente FUERA de alcance aquí, no
+solo "pendiente".
+
+Se descarta la jerarquía anterior de 6 subclases (`InputSource`/`FixedSource`/`CustomSource`/
+`ComputedSource`/`RelatedSource`/`ManualSource`) por la misma razón que ya aplicamos en `Element`: nunca se
+implementó, nunca costó nada tirarla, y repetía el patrón de una clase por variante que ya rechazamos. Si en
+el futuro se retoma, debería seguir la misma forma que `Element`: un discriminador (`type`) + sus propios
+parámetros, no una clase por tipo.
+
+Referencia real (confirmada contra el código de `report_designer.py`/`core.py`, para cuando se retome):
+`FIELD.source` hoy distingue `fixed`/`template`/`row`/`related`/`manual` (de dónde sale UN valor), y
+`TABLE.mode` distingue `literal`/`field`/`listing` -- donde `listing` no es "un valor", es una expansión
+(una fila por cada registro real del proyecto), de la misma familia que la expansión de `REPEAT`/`RELATED`,
+no una resolución de valor único.
 
 ### `Attribute` (extiende `Entity`)
 Un campo definido por el usuario — propio de una `Template` (`listAttributes`) o referenciado desde otra
-(`ExternalAttribute`). Separa la forma del dato (acá) de cómo se ve (`FieldNode`, que solo referencia un
-`Attribute` por `fieldKey`, nunca repite su tipo).
+(`ExternalAttribute`). Separa la forma del dato (acá) de cómo se ve (un `Element` de `kind: FIELD`, que solo
+referencia un `Attribute` por `fieldKey`, nunca repite su tipo).
 
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
 |---|---|---|---|---|
 | `fieldKey` | string | Clave estable del campo | `"business_value"` | única dentro de su `Template` |
-| `attributeType` | `AttributeType` | Tipo primitivo universal | `STRING`, `ARRAY` | nunca una elección de presentación (eso es de `FieldNode`) |
+| `attributeType` | `AttributeType` | Tipo primitivo universal | `STRING`, `ARRAY` | nunca una elección de presentación (eso es de `Element.attributes.fieldType`) |
 | `length` | int (opcional) | Largo máximo | `255` | solo aplica según `attributeType` (ej. `STRING`) |
 | `required` | bool | Si el valor es obligatorio | `true` | |
 | `allowedValues` | `List<string>` (opcional) | Conjunto cerrado de valores válidos | `["Alta","Media","Baja"]` | |
@@ -307,7 +315,24 @@ Un campo definido por el usuario — propio de una `Template` (`listAttributes`)
 |---|---|
 | `INPUT` | La persona llena los valores |
 | `OUTPUT` | Los valores se leen/calculan de datos reales |
-| `MIXED` | Conviven nodos `InputSource` y de otros orígenes en el mismo árbol |
+| `MIXED` | Conviven `Element` con contenido que la persona tipea y otros con contenido resuelto de datos reales, en el mismo árbol |
+
+### `ElementKind`
+El discriminador de `Element` — equivalente al `tagName` del DOM. Enumeración cerrada: no es una clase
+Python por valor, cada uno se valida/renderiza vía su entrada en `ElementSchema`.
+
+| Valor | Descripción |
+|---|---|
+| `CONTAINER` | Organiza hijos en fila o columna |
+| `LINE` | Separador visual |
+| `TABLE` | Tabla con datos escritos a mano |
+| `TEXT` | Texto fijo |
+| `IMAGE` | Imagen fija |
+| `LIST` | Viñetas simples |
+| `CHECKLIST` | Viñetas con casilla |
+| `FIELD` | Valor dinámico (dato real o, si no hay, un respaldo) |
+| `REPEAT` | Clona sus hijos una vez por fila de un campo-tabla |
+| `RELATED` | Trae contenido de un registro relacionado |
 
 ### `FieldType`
 | Valor | Descripción |
@@ -373,7 +398,7 @@ Conjunto fijo y universal — el mismo que ya ofrece cualquier lenguaje/base de 
 | `FOOTER` | Pie de página |
 
 ### `SemanticTag`
-Etiquetas de sección de HTML5 — qué elemento semántico toma un `StructuralNode` al exportar.
+Etiquetas de sección de HTML5 — qué elemento semántico toma un `Element` de `kind: CONTAINER` al exportar.
 
 | Valor | Descripción |
 |---|---|
@@ -390,8 +415,7 @@ Etiquetas de sección de HTML5 — qué elemento semántico toma un `StructuralN
 | Puerto | Firma (conceptual) |
 |---|---|
 | `CategoryRepository` | save / get / list / delete `Category` |
-| `RegionRepository` | save / get / delete `Region` -- `TemplateRepository` guarda/borra sus 3 Regions en cascada, nunca hace falta llamarlo aparte |
+| `RegionRepository` | save / get / delete `Region` (serializa su árbol de `Element` completo, anidado, como JSON) -- `TemplateRepository` guarda/borra sus 3 Regions en cascada, nunca hace falta llamarlo aparte |
 | `TemplateRepository` | save / get / list(`projectId`) / delete `Template` |
-| `FieldCalculator` | `compute(source: ComputedSource, record) -> Content` |
-| `FieldValueValidator` | `validate(value, fieldType) -> Content \| null` |
-| `ContentRenderer` | `render(value, fieldType) -> Blocks` |
+| `FieldCalculator` | `compute(sourceData, record) -> elementData` -- parte del componente externo que resuelve `Source`, fuera de este modelo de dominio |
+| `FieldValueValidator` | `validate(elementData, fieldType) -> elementData \| null` -- valida la forma de un valor YA resuelto antes de usarlo como `elementData`; distinto de `AttributeSpec` (que valida los atributos propios del `Element`, no datos externos resueltos) |
