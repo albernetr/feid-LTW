@@ -1566,10 +1566,11 @@ def _clean_layout_node(entry):
     if entry['kind'] == 'table':
         if entry.get('mode') == 'field':
             field_key = (entry.get('field_key') or '').strip()
-            if not field_key:
+            element_data = _clean_table_example(entry.get('element_data'))
+            if not field_key and element_data is None:
                 return None
             return {'id': node_id, 'kind': 'table', 'col_span': col_span, 'mode': 'field', 'field_key': field_key,
-                   'label': str(entry.get('label') or field_key)}
+                   'label': str(entry.get('label') or field_key or 'Tabla'), 'element_data': element_data}
         if entry.get('mode') == 'listing':
             # Listado: una fila por cada registro REAL del proyecto (Historia de usuario/Caso de prueba) --
             # a diferencia de 'field' (una tabla de UN registro), acá cada columna es un campo (fijo o propio
@@ -1591,7 +1592,8 @@ def _clean_layout_node(entry):
                 columns.append(cleaned)
             if not columns:
                 return None
-            return {'id': node_id, 'kind': 'table', 'col_span': col_span, 'mode': 'listing', 'columns': columns}
+            return {'id': node_id, 'kind': 'table', 'col_span': col_span, 'mode': 'listing', 'columns': columns,
+                   'element_data': _clean_table_example(entry.get('element_data'))}
         headers = [str(h) for h in (entry.get('headers') or []) if isinstance(h, (str, int, float))] or ['Columna 1', 'Columna 2']
         rows = [[str(c) for c in r] for r in (entry.get('rows') or []) if isinstance(r, list)]
         return {'id': node_id, 'kind': 'table', 'col_span': col_span, 'mode': 'literal', 'headers': headers, 'rows': rows}
@@ -1618,19 +1620,25 @@ def _clean_layout_node(entry):
     if entry['kind'] == 'repeat':
         # Bloque que vive DENTRO de un 'repeat': sus 'field' hijos con source='row' no se resuelven contra el
         # registro completo sino contra la fila actual (ver report_designer.layout_to_blocks/_node_to_block).
+        # `field_key` ya NO es obligatorio: `element_data` ("filas de ejemplo") permite adelantar el diseño
+        # sin una Plantilla de entrada asociada todavía -- se descarta solo si no queda nada útil (ni
+        # field_key, ni ejemplo, ni hijos).
         field_key = (entry.get('field_key') or '').strip()
-        if not field_key:
-            return None
+        element_data = _clean_table_example(entry.get('element_data'))
         children = [n for n in (_clean_layout_node(c) for c in (entry.get('children') or [])) if n]
-        return {'id': node_id, 'kind': 'repeat', 'col_span': col_span, 'field_key': field_key, 'children': children}
+        if not field_key and element_data is None and not children:
+            return None
+        return {'id': node_id, 'kind': 'repeat', 'col_span': col_span, 'field_key': field_key,
+               'element_data': element_data, 'children': children}
     if entry['kind'] == 'related':
         # Bloque que vive DENTRO de un 'related': sus 'field' hijos con source='related' no se resuelven
         # contra el registro (la Historia de usuario) sino contra el Caso de prueba que ese 'related' está
         # clonando en este momento (ver report_designer.layout_to_blocks/_node_to_block). A diferencia de
         # 'repeat', no necesita ningún field_key propio -- la relación (HU → sus Casos de prueba) es siempre
-        # la misma, no una elección del usuario.
+        # la misma, no una elección del usuario. `element_data` ("Casos de ejemplo") simula filas reales.
         children = [n for n in (_clean_layout_node(c) for c in (entry.get('children') or [])) if n]
-        return {'id': node_id, 'kind': 'related', 'col_span': col_span, 'children': children}
+        return {'id': node_id, 'kind': 'related', 'col_span': col_span,
+               'element_data': _clean_table_example(entry.get('element_data')), 'children': children}
     # 'field': dinámico -- 'source'='fixed' referencia core.KNOWN_FIELDS_BY_APPLIES_TO[layout.applies_to];
     # 'source'='template' referencia un campo propio (field_type declarado) de la Plantilla de entrada
     # asociada al diseño (`report_layouts.input_template_id`); 'source'='row' solo tiene sentido como hijo de
@@ -1641,38 +1649,58 @@ def _clean_layout_node(entry):
     # usuario lo soltó pero no eligió qué mostrar) -- se descarta, mismo criterio que un 'table' en modo
     # 'field' sin field_key.
     source = entry.get('source') if entry.get('source') in ('fixed', 'template', 'row', 'related', 'manual') else 'fixed'
+    # `field_type`/`element_data` ("valor de ejemplo") ya NO son exclusivos de `source == 'manual'` (Fase 8):
+    # cualquier 'field', sea cual sea su origen, puede tener uno -- útil para previsualizar sin conexión real
+    # todavía. Se limpian igual en todas las ramas de abajo, reusando `_clean_manual_example` (pese al
+    # nombre, ya no es solo para 'manual' -- valida CUALQUIER valor de ejemplo contra su field_type).
+    field_type = entry.get('field_type') if entry.get('field_type') in CUSTOM_FIELD_TYPES and entry.get('field_type') != 'list' else 'text'
+    element_data = _clean_manual_example(entry.get('element_data'), field_type)
     if source == 'row':
         column_index = entry.get('column_index')
         if not isinstance(column_index, int) or column_index < 0:
             return None
         return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': 'row', 'column_index': column_index,
+               'field_type': field_type, 'element_data': element_data,
                'label': str(entry.get('label') or f'Columna {column_index + 1}')}
     if source == 'manual':
         # Campo "manual" (Fase 6, incremento 2): field_key libre, tipeado a mano -- no referencia ningún
         # field_key real de ninguna Plantilla. Útil para adelantar el diseño de un reporte ANTES de que la
         # Plantilla de entrada exista/esté asociada. Si más adelante una Plantilla real declara este mismo
-        # field_key con un valor compatible, el dato real gana solo sobre `example` (ver report_designer.
-        # _node_to_block) -- acá solo se limpia la forma, sin saber nada de eso.
+        # field_key con un valor compatible, el dato real gana solo sobre `element_data` (ver
+        # domain_render._field_block) -- acá solo se limpia la forma, sin saber nada de eso.
         field_key = (entry.get('field_key') or '').strip()
         if not field_key:
             return None
-        field_type = entry.get('field_type') if entry.get('field_type') in CUSTOM_FIELD_TYPES and entry.get('field_type') != 'list' else 'text'
-        example = _clean_manual_example(entry.get('example'), field_type)
         return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': 'manual', 'field_key': field_key,
-               'field_type': field_type, 'label': str(entry.get('label') or field_key), 'example': example}
+               'field_type': field_type, 'label': str(entry.get('label') or field_key), 'element_data': element_data}
     field_key = (entry.get('field_key') or '').strip()
     if not field_key:
         return None
     return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': source, 'field_key': field_key,
-           'label': str(entry.get('label') or field_key)}
+           'field_type': field_type, 'element_data': element_data, 'label': str(entry.get('label') or field_key)}
 
 
 def _clean_manual_example(value, field_type):
-    """Ejemplo manual de un campo 'manual' (Diseñador, Fase 6 incremento 2) -- misma forma que un valor REAL
-    de ese field_type, validada con el mismo criterio que report_tree.validate_custom_value usa para datos
-    reales, para no mantener dos nociones paralelas de "forma válida" de un field_type."""
+    """Valor de ejemplo de un 'field' (cualquier origen desde Fase 8, no solo 'manual' -- el nombre quedó del
+    incremento anterior) -- misma forma que un valor REAL de ese field_type, validada con el mismo criterio
+    que report_tree.validate_custom_value usa para datos reales, para no mantener dos nociones paralelas de
+    "forma válida" de un field_type."""
     from . import report_tree  # import perezoso: report_tree importa core a nivel de módulo, evita el ciclo
     return report_tree.validate_custom_value(value, field_type)
+
+
+def _clean_table_example(value):
+    """`element_data` ("filas de ejemplo") de un REPEAT/RELATED/TABLE (modo field/listing) -- siempre
+    `{'headers': [str, ...], 'rows': [[str, ...], ...]}`, la misma forma que ya guarda `custom_table_editor`
+    (`app/pages/common.py`). `None` si no queda ni un encabezado (una tabla de ejemplo sin encabezados no
+    sirve de nada, aunque tenga filas)."""
+    if not isinstance(value, dict):
+        return None
+    headers = [str(h) for h in (value.get('headers') or []) if isinstance(h, (str, int, float))]
+    if not headers:
+        return None
+    rows = [[str(c) for c in r] for r in (value.get('rows') or []) if isinstance(r, list)]
+    return {'headers': headers, 'rows': rows}
 
 
 def _clean_layout_region(children):

@@ -109,6 +109,11 @@ ELEMENT_SCHEMA: Dict[ElementKind, ElementKindSchema] = {
             'field_key': AttributeSpec(type=str), # modo 'field'
             'label': AttributeSpec(type=str),     # modo 'field'
             'columns': AttributeSpec(type=list),  # modo 'listing'
+            # "Valor de ejemplo" ({headers, rows}) -- en modo 'field' es la tabla completa; en modo
+            # 'listing' (expansión, como REPEAT/RELATED) son filas de ejemplo usadas directo como filas de
+            # la tabla simulada. El tipo de dato no decide si hay elementData -- lo decide qué necesita el
+            # componente para validar su propio renderizado (ver domain_render.py).
+            'element_data': AttributeSpec(type=dict),
         },
         allows_children=False,
         render=None,  # excepción -- el block factory depende de `mode` (ver domain_render.py)
@@ -139,20 +144,31 @@ ELEMENT_SCHEMA: Dict[ElementKind, ElementKindSchema] = {
             'source': AttributeSpec(type=str, allowed_values=['fixed', 'template', 'row', 'related', 'manual']),
             'field_key': AttributeSpec(type=str),
             'label': AttributeSpec(type=str),
-            'column_index': AttributeSpec(type=int),          # solo si source == 'row'
-            'field_type': AttributeSpec(type=FieldType),       # solo si source == 'manual'
-            'example': AttributeSpec(type=Any),                # solo si source == 'manual'
+            'column_index': AttributeSpec(type=int),  # solo si source == 'row'
+            'field_type': AttributeSpec(type=FieldType, default=FieldType.TEXT),
+            # "Valor de ejemplo" -- ya NO exclusivo de source == 'manual' (cualquier origen puede tenerlo,
+            # para previsualizar sin resolutor de `Source`/sin conexión real todavía).
+            'element_data': AttributeSpec(type=Any),
         },
         allows_children=False,
         render=None,  # excepción -- sin resolutor de `Source` hoy, siempre cae al respaldo (ver domain_render.py)
     ),
     ElementKind.REPEAT: ElementKindSchema(
-        attributes={'field_key': AttributeSpec(type=str, required=True)},
+        attributes={
+            'field_key': AttributeSpec(type=str, required=True),
+            # "Valor de ejemplo" ({headers, rows}) -- cada fila simula una repetición, hilada como
+            # contexto `row` a los `FIELD` hijos con source == 'row' (ver domain_render.py::_repeat_block).
+            'element_data': AttributeSpec(type=dict),
+        },
         allows_children=True,
         render=None,  # resuelto como Composite en domain_render.py, no por RenderSpec (ver docstring)
     ),
     ElementKind.RELATED: ElementKindSchema(
-        attributes={},
+        attributes={
+            # "Valor de ejemplo" ({headers, rows}) -- cada fila simula un registro relacionado, hilada como
+            # contexto `related` a los `FIELD` hijos con source == 'related' (ver _related_block).
+            'element_data': AttributeSpec(type=dict),
+        },
         allows_children=True,
         render=None,  # idem REPEAT
     ),

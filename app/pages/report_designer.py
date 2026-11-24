@@ -50,18 +50,29 @@ _NODE_ICON = {'container': 'crop_din', 'line': 'horizontal_rule', 'table': 'tabl
 # dos sintéticos (nunca existen como campo de datos, se calculan de su última corrida real vía
 # core.story_coverage) -- catálogo de un 'field' hijo de un 'related' (ver _node_to_block/_resolve_related_value).
 RELATED_EXTRA_FIELD_LABELS = {'_last_run_status': 'Estado de la última corrida', '_last_run_at': 'Fecha de la última corrida'}
+# Etiqueta de paleta por `ElementKind` -- CONTAINER queda afuera a propósito: no es "un kind, un ítem", son
+# 2 PRESETS del mismo kind (fila/columna, ver _new_node) para arrastrar ya con esa `direction` puesta, no una
+# variante nueva del catálogo (coherente con que `direction` es solo un atributo, no un `kind` aparte).
+_KIND_PALETTE_LABEL = {
+    domain.ElementKind.LINE: 'Línea',
+    domain.ElementKind.TABLE: 'Tabla',
+    domain.ElementKind.TEXT: 'Texto',
+    domain.ElementKind.IMAGE: 'Imagen',
+    domain.ElementKind.LIST: 'Lista',
+    domain.ElementKind.CHECKLIST: 'Checklist',
+    domain.ElementKind.FIELD: 'Campo',
+    domain.ElementKind.REPEAT: 'Repetir filas (campo Tabla)',
+    domain.ElementKind.RELATED: 'Casos de prueba de la HU',
+}
+# Generada a partir de `domain.ElementKind` (el catálogo real), no una lista paralela a mano -- un `kind`
+# nuevo en el dominio que no tenga su entrada en `_KIND_PALETTE_LABEL` falla acá mismo (KeyError), en vez de
+# quedar silenciosamente ausente de la paleta.
 PALETTE_ITEMS = [
     ('container-row', 'Contenedor (fila)', 'view_column'),
     ('container-column', 'Contenedor (columna)', 'view_agenda'),
-    ('line', 'Línea', 'horizontal_rule'),
-    ('table', 'Tabla', 'table_chart'),
-    ('text', 'Texto', 'text_fields'),
-    ('image', 'Imagen', 'image'),
-    ('list', 'Lista', 'format_list_bulleted'),
-    ('checklist', 'Checklist', 'checklist'),
-    ('field', 'Campo', 'data_object'),
-    ('repeat', 'Repetir filas (campo Tabla)', 'repeat'),
-    ('related', 'Casos de prueba de la HU', 'fact_check'),
+] + [
+    (kind.value.lower(), _KIND_PALETTE_LABEL[kind], _NODE_ICON[kind.value.lower()])
+    for kind in domain.ElementKind if kind != domain.ElementKind.CONTAINER
 ]
 _REGIONS = (('header', 'Encabezado'), ('body', 'Cuerpo'), ('footer', 'Pie de página'))
 
@@ -262,29 +273,30 @@ def _file_url(file_ref):
     return f'/evidence/{file_ref["id"]}/{file_ref["id"]}-{file_ref["filename"]}'
 
 
-def _manual_example_editor(node, on_change):
-    """Valor de EJEMPLO de un 'field'/columna de listado con source='manual' (Fase 6, incremento 2) -- se usa
-    en la vista previa/exportación en vez de lorem ipsum cuando no hay dato real todavía. Reusa los mismos
-    editores que ya existen para datos reales (common.custom_table_editor/custom_list_editor), nunca un
-    editor en paralelo -- `node` sirve directo de `values` (ya tiene su propia clave 'example')."""
+def _manual_example_editor(node, on_change, key='example'):
+    """Valor de EJEMPLO/`elementData` -- se usa en la vista previa/exportación en vez de lorem ipsum (o en vez
+    del placeholder vacío) cuando no hay dato real todavía. Reusa los mismos editores que ya existen para
+    datos reales (common.custom_table_editor/custom_list_editor), nunca un editor en paralelo -- `node` sirve
+    directo de `values` (ya tiene su propia clave, `key`: `'example'` para una columna de listado,
+    `'element_data'` para un `field` -- ver `_field_inspector`/`_table_inspector`)."""
     field_type = node.get('field_type') or 'text'
     ui.label('Valor de ejemplo (se usa en la vista previa/exportación en vez de lorem ipsum cuando no hay '
              'dato real):').classes('text-xs text-gray-500 mt-2')
     if field_type in ('text', 'textarea'):
         widget = ui.textarea if field_type == 'textarea' else ui.input
-        widget(value=node.get('example') or '').props('outlined dense').classes('w-full') \
-            .on_value_change(lambda e, node=node: (node.__setitem__('example', e.value), on_change()))
+        widget(value=node.get(key) or '').props('outlined dense').classes('w-full') \
+            .on_value_change(lambda e, node=node: (node.__setitem__(key, e.value), on_change()))
     elif field_type == 'table':
-        if not isinstance(node.get('example'), dict):
-            node['example'] = {'headers': ['Columna 1', 'Columna 2'], 'rows': []}
-        custom_table_editor(node, 'example', on_change)
+        if not isinstance(node.get(key), dict):
+            node[key] = {'headers': ['Columna 1', 'Columna 2'], 'rows': []}
+        custom_table_editor(node, key, on_change)
     elif field_type in ('bullet_list', 'checklist', 'list'):
-        if not isinstance(node.get('example'), list):
-            node['example'] = []
-        custom_list_editor(node, 'example', on_change, with_done=(field_type != 'bullet_list'))
+        if not isinstance(node.get(key), list):
+            node[key] = []
+        custom_list_editor(node, key, on_change, with_done=(field_type != 'bullet_list'))
     elif field_type == 'radio':
-        ui.input(value=node.get('example') or '').props('outlined dense').classes('w-64') \
-            .on_value_change(lambda e, node=node: (node.__setitem__('example', e.value), on_change()))
+        ui.input(value=node.get(key) or '').props('outlined dense').classes('w-64') \
+            .on_value_change(lambda e, node=node: (node.__setitem__(key, e.value), on_change()))
     else:
         ui.label('Sin ejemplo configurable para Imagen/Adjunto -- se usa el placeholder de texto si no hay '
                  'dato real.').classes('text-xs text-gray-400')
@@ -652,12 +664,21 @@ def report_designer_edit(id: str = ''):
 
         @ui.refreshable
         def _preview_record_row():
-            # Deshabilitado a propósito: la vista previa/exportación ya pasa por domain_render.py (backend
-            # nuevo), y todavía no existe el resolutor de `Source` que resolvería un registro real (ver
-            # docs/design/plantillas-dominio.md) -- mostrar el selector como si funcionara sería engañoso,
-            # mejor decir claro que por ahora siempre se ven placeholders.
-            ui.label('Vista previa con dato real: no disponible todavía (pendiente el resolutor de datos) -- '
-                     'siempre se muestran placeholders.').classes('text-xs text-gray-400')
+            table = PREVIEW_TABLE_BY_APPLIES_TO.get(applies_to.value)
+            if not table:
+                ui.label('Vista previa con dato real: no disponible para "Aplica a: Reporte" en esta fase -- '
+                         'elegí Historia de usuario o Caso de prueba.').classes('text-xs text-gray-400')
+                return
+            records = core.list_project_items(table, pid)
+            options = {'': 'Ninguno (usar el valor de ejemplo / lorem ipsum)'}
+            options.update({r['id']: (r.get('title') or r['id'][:8]) for r in records})
+            current_id = state['preview_record_id'] if state['preview_record_id'] in options else ''
+
+            def on_change(e):
+                state['preview_record_id'] = e.value or None
+                _refresh(document=True)
+            ui.select(options, value=current_id, label='Vista previa con dato real (registro a previsualizar)') \
+                .props('outlined dense').classes('w-full').mark('layout-preview-record').on_value_change(on_change)
 
         _input_template_row()
         _preview_record_row()
@@ -868,6 +889,12 @@ def report_designer_edit(id: str = ''):
                             _refresh(tree=True, document=True)
                         ui.select(table_catalog, value=current_key, label='Campo (tipo Tabla)').props('outlined dense').classes('w-72 mt-2') \
                             .on_value_change(on_table_field_change)
+                    # "Valor de ejemplo" (`elementData`) -- misma idea que en 'field': útil para previsualizar
+                    # antes de que exista o se asocie la Plantilla real con ese campo tipo Tabla. Fijo en
+                    # 'table' (este modo siempre resuelve a una tabla, no hace falta elegir Tipo como en
+                    # 'field', que puede resolver a cualquiera de los 8).
+                    node['field_type'] = 'table'
+                    _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
                 elif node.get('mode') == 'listing':
                     if not PREVIEW_TABLE_BY_APPLIES_TO.get(applies_to.value):
                         ui.label('Listado: no disponible para "Aplica a: Reporte" en esta fase -- elegí Historia de usuario o Caso de prueba.') \
@@ -935,6 +962,11 @@ def report_designer_edit(id: str = ''):
                                 _listing_columns_rows.refresh()
                                 _refresh(tree=True, document=True)
                             ui.button('Agregar columna manual', icon='add', on_click=on_add_manual_column).props('outline dense')
+                        node['field_type'] = 'table'
+                        ui.label('Filas de ejemplo (se usan directo como filas de la tabla en la vista previa cuando '
+                                 'no hay registros reales todavía -- usá como encabezado el mismo texto de las '
+                                 'columnas de arriba):').classes('text-xs text-gray-500 mt-2')
+                        _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
                 else:
                     ui.label('Contenido de la tabla:').classes('text-xs text-gray-500 mt-2')
                     custom_table_editor({'data': node}, 'data', lambda: document_view.refresh())
@@ -1013,6 +1045,11 @@ def report_designer_edit(id: str = ''):
                         .on_value_change(on_repeat_field_change)
                 ui.label('Arrastrá elementos acá adentro: se clonan una vez por cada fila real de ese campo. '
                          'Un Campo hijo con origen "Columna de la fila" saca su valor de esa fila.').classes('text-xs text-gray-500 mt-2')
+                node['field_type'] = 'table'
+                ui.label('Filas de ejemplo (simulan las repeticiones en la vista previa cuando no hay dato real -- '
+                         'un Campo hijo con origen "Columna de la fila" lee su valor de la columna correspondiente):') \
+                    .classes('text-xs text-gray-500 mt-2')
+                _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
             elif node['kind'] == 'related':
                 if applies_to.value != 'user_story':
                     ui.label('Solo disponible con "Aplica a: Historia de usuario".').classes('text-xs text-amber-700 mt-2')
@@ -1021,6 +1058,12 @@ def report_designer_edit(id: str = ''):
                              'a la Historia de usuario del registro de previsualización. Un Campo hijo con origen '
                              '"Dato del Caso de prueba relacionado" saca Título/Pasos/etc. de ese Caso de prueba, o '
                              'el estado/fecha de su última corrida real.').classes('text-xs text-gray-500 mt-2')
+                    node['field_type'] = 'table'
+                    ui.label('Casos de ejemplo (simulan los Casos de prueba relacionados en la vista previa cuando no '
+                             'hay dato real -- usá como encabezado la MISMA "Clave del campo" que elegiste en los '
+                             'Campos hijos con origen "Dato del Caso de prueba relacionado"):') \
+                        .classes('text-xs text-gray-500 mt-2')
+                    _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
             elif node['kind'] == 'field':
                 input_template = core.get('spec_templates', state['input_template_id']) if state['input_template_id'] else None
                 catalog = _field_catalog(applies_to.value, input_template)
@@ -1076,25 +1119,22 @@ def report_designer_edit(id: str = ''):
                         .on_value_change(on_related_field_change)
                 else:
                     def on_manual_toggle(e, node=node):
+                        # field_type/element_data NO se tocan acá -- dejaron de ser exclusivos de 'manual'
+                        # (ver el editor de "Valor de ejemplo" más abajo, siempre visible), así que alternar
+                        # este checkbox ya no los borra ni los fuerza.
                         if e.value:
                             node['source'] = 'manual'
                             node['field_key'] = node.get('field_key') or ''
-                            node['field_type'] = node.get('field_type') or 'text'
-                            node.setdefault('example', None)
                         else:
                             node['source'] = 'fixed'
                             node['field_key'] = ''
                             node['label'] = ''
                         _refresh(tree=True, inspector=True, document=True)
-                    ui.checkbox('Campo manual (sin Plantilla / valor de ejemplo)', value=node.get('source') == 'manual') \
+                    ui.checkbox('Campo manual (sin Plantilla)', value=node.get('source') == 'manual') \
                         .classes('mt-2').on_value_change(on_manual_toggle)
                     if node.get('source') == 'manual':
                         ui.input('Clave del campo (field_key)', value=node.get('field_key', '')).props('outlined dense').classes('w-64 mt-2') \
                             .on_value_change(lambda e, node=node: (node.__setitem__('field_key', e.value), node.__setitem__('label', e.value), _refresh(tree=True, document=True)))
-                        ui.select(core.CUSTOM_FIELD_TYPE_LABELS, value=node.get('field_type') or 'text', label='Tipo') \
-                            .props('outlined dense').classes('w-48 mt-2') \
-                            .on_value_change(lambda e, node=node: (node.__setitem__('field_type', e.value), _refresh(inspector=True, document=True)))
-                        _manual_example_editor(node, lambda: _refresh(document=True))
                     elif not catalog:
                         ui.label('No hay campos para elegir todavía: "Aplica a" no tiene campos fijos conocidos y no hay '
                                  'Plantilla de entrada asociada (arriba) con campos propios.').classes('text-xs text-amber-700 mt-2')
@@ -1108,16 +1148,26 @@ def report_designer_edit(id: str = ''):
                             _refresh(tree=True, document=True)
                         ui.select(catalog, value=current_key, label='Campo').props('outlined dense').classes('w-72 mt-2') \
                             .on_value_change(on_field_change)
+                # "Valor de ejemplo" (`elementData`) -- ya NO exclusivo de 'manual': cualquier 'field', sea
+                # cual sea su origen, puede tener uno (útil para previsualizar una Plantilla de entrada/salida
+                # que todavía no tiene conexión real o está vacía). Mismo patrón prioridad que ya existía:
+                # dato real (a futuro, cuando exista el resolutor) -> elementData -> lorem ipsum.
+                ui.select(core.CUSTOM_FIELD_TYPE_LABELS, value=node.get('field_type') or 'text', label='Tipo (del valor de ejemplo)') \
+                    .props('outlined dense').classes('w-56 mt-3') \
+                    .on_value_change(lambda e, node=node: (node.__setitem__('field_type', e.value), _refresh(inspector=True, document=True)))
+                _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
 
         def _region_blocks(nodes):
             """Puente hacia el backend nuevo para la vista previa/exportación: convierte el árbol legacy que
             edita esta pantalla a `Element`/`ElementSlot` (mismo adaptador que usa la persistencia, ver
-            `_sync_layout_to_domain`) y lo renderiza con `domain_render.py` en vez de `layout_to_blocks`.
-            Sin resolutor de `Source` todavía (ver docs/design/plantillas-dominio.md), así que un 'field'/
-            'table' dinámico/'repeat'/'related' siempre muestran su respaldo (lorem ipsum / vacío / una sola
-            pasada) -- igual que esta pantalla ya hacía sin un registro de previsualización elegido."""
+            `_sync_layout_to_domain`) y lo renderiza con `domain_render.py` -- que ahora SÍ resuelve datos
+            reales (`domain_resolve.py`) del registro elegido en `_preview_record_row` antes de caer a
+            `element_data`/lorem ipsum, igual que `layout_to_blocks` hacía (ese camino viejo sigue sin
+            usarse, pero su lógica ya está portada)."""
             slots = [db_bootstrap._make_slot(i, db_bootstrap.element_from_legacy_node(n)) for i, n in enumerate(nodes or [])]
-            return domain_render._slots_to_blocks(slots)
+            ctx = domain_render.RenderContext(record=_get_preview_record(), project_id=pid, applies_to=applies_to.value,
+                                              field_types=_field_types_for(state['input_template_id']))
+            return domain_render._slots_to_blocks(slots, ctx)
 
         @ui.refreshable
         def document_view():
