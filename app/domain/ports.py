@@ -1,17 +1,22 @@
 """Ports (interfaces) the domain declares and an infrastructure adapter implements — no SQLite, no NiceGUI,
-no core.py import here. See docs/design/plantillas-dominio.md, section "Puertos"."""
+no core.py import here. See docs/design/plantillas-dominio.md, section "Puertos".
+
+`ContentRenderer` was removed: that job is already done by `ElementSchema.RenderSpec` (see
+`app/domain/element_schema.py` and `app/domain_render.py`) — keeping both would be two designs competing for
+the same role."""
 from __future__ import annotations
 
 from typing import Any, List, Optional, Protocol
 
 from .category import Category
-from .field_node import FieldType
+from .element_schema import FieldType
 from .region import Region
 from .template import Template
 
 
 class CategoryRepository(Protocol):
     def get(self, category_id: str) -> Optional[Category]: ...
+    def get_by_code(self, code: str) -> Optional[Category]: ...
     def list(self) -> List[Category]: ...
     def save(self, category: Category) -> Category: ...
     def delete(self, category_id: str) -> None: ...
@@ -31,11 +36,12 @@ class TemplateRepository(Protocol):
 
 
 class FieldValueValidator(Protocol):
-    def validate(self, value: Any, field_type: FieldType) -> Optional[Any]: ...
+    """Valida la forma de un valor YA resuelto antes de usarlo como `elementData` -- distinto de
+    `AttributeSpec` (que valida los atributos propios del `Element`, no datos externos resueltos)."""
+    def validate(self, element_data: Any, field_type: FieldType) -> Optional[Any]: ...
 
 
-class ContentRenderer(Protocol):
-    def render(self, value: Any, field_type: FieldType) -> List[Any]: ...
-
-# `FieldCalculator` (compute(source: ComputedSource, record) -> Content) sigue fuera -- depende de
-# `Source`, que queda excluida de esta ronda. Ver docs/design/plantillas-dominio.md.
+class FieldCalculator(Protocol):
+    """Parte del componente externo que resuelve `Source` (`attributes.sourceData`) -- fuera del modelo de
+    dominio en sí, ver la nota de `Source` en docs/design/plantillas-dominio.md."""
+    def compute(self, source_data: dict, record: Any) -> Any: ...

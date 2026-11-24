@@ -22,3 +22,7 @@ class Category(Entity):
     # None means this category belongs to the global library; any other value scopes it to that project.
     project_id: Optional[str] = None
     is_builtin: bool = False
+    # Stable business key for system categories (e.g. 'category_user_story') -- separate from `id` on purpose:
+    # `id` stays an opaque Identifier (never a name/slug someone has to remember), `code` is what code looks
+    # up a well-known category by. None for a category a user created (nothing looks those up by a fixed key).
+    code: Optional[str] = None

@@ -24,7 +24,8 @@ import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
-from .. import core, domain_bootstrap as db_bootstrap, report_doc as rd, report_render, report_tree
+from .. import core, domain, domain_bootstrap as db_bootstrap, domain_render, report_doc as rd, report_render, report_tree
+from ..infrastructure import SqliteTemplateRepository
 from .common import (frame, guard, confirm, empty_state, require_project, protected_page, custom_table_editor,
                      custom_list_editor, read_upload, remembered, doc_typography, live_doc_html, typography_button)
 from .spec_templates import KNOWN_FIELD_LABELS
@@ -120,6 +121,48 @@ def _node_label(node):
     if node.get('source') == 'related':
         return f"Campo (TC relacionado: {node.get('label') or 'sin elegir'})"
     return f"Campo ({node.get('label') or node.get('field_key') or 'sin elegir'})"
+
+
+# --- Puente con el backend nuevo (Template/Region/Element -- ver docs/design/plantillas-dominio.md) --------
+# El árbol que edita esta pantalla sigue siendo el mismo dict legacy de siempre (paleta/drag&drop/panel de
+# propiedades, sin cambios) -- lo que pasa a persistirse de verdad en el backend nuevo es el CONTENIDO, vía
+# los adaptadores de domain_bootstrap.py (compartidos con la migración de `sync_legacy_templates()`), sin
+# pérdida (`Element.attributes` es un dict plano, igual que el nodo legacy menos 'id'/'kind'/'children').
+# `report_layouts` (core.py) sigue siendo la tabla que leen reports.py y el resto de la app -- este sync es
+# adicional, no un reemplazo, hasta que se migre también ese consumidor.
+def _sync_layout_to_domain(layout_row, header, body, footer):
+    """Persiste el mismo contenido recién guardado en `report_layouts` también como Template/Region/Element
+    -- mismo esquema de id que ya usa domain_bootstrap (`report_layouts:<id>`), para que quede disponible para
+    quien consuma el backend nuevo (hoy: esta misma pantalla, al releer; no reemplaza `report_layouts`)."""
+    tid = f"report_layouts:{layout_row['id']}"
+    category_repo = db_bootstrap.ensure_builtin_categories()
+    category = category_repo.get_by_code(db_bootstrap.LEGACY_APPLIES_TO_TO_CATEGORY.get(layout_row['applies_to'], 'category_report'))
+    template_repo = SqliteTemplateRepository(category_repo)
+    existing = template_repo.get(tid)   # reusar los ids de Region que ya existían -- ver domain_bootstrap._reuse_id
+    template_repo.save(domain.Template(
+        id=tid, name=layout_row['name'], description=layout_row.get('description') or None, entity_type=tid,
+        type=domain.TemplateType.OUTPUT, category=category, status=domain.TemplateStatus.ACTIVE,
+        project_id=layout_row.get('project_id'), is_builtin=False, cloned_from=None,
+        header=db_bootstrap._optional_region(header, existing.header if existing else None, tid, domain.RegionName.HEADER),
+        body=db_bootstrap._body_region(body, existing.body if existing else None, tid),
+        footer=db_bootstrap._optional_region(footer, existing.footer if existing else None, tid, domain.RegionName.FOOTER),
+    ))
+
+
+def _load_layout_content(layout_row):
+    """Header/body/footer para editar -- del backend nuevo si ya está sincronizado (prueba real de que lo
+    maneja), si no (no debería pasar ya que `sync_legacy_templates()` migra TODO `report_layouts` en cada
+    carga del listado, pero por las dudas) de `report_layouts` directo, sincronizando de paso."""
+    tid = f"report_layouts:{layout_row['id']}"
+    template = SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories()).get(tid)
+    if template is not None:
+        return (db_bootstrap.legacy_nodes_from_region(template.header), db_bootstrap.legacy_nodes_from_region(template.body),
+               db_bootstrap.legacy_nodes_from_region(template.footer))
+    header = list(layout_row.get('header') or [])
+    body = list(layout_row.get('body') or [])
+    footer = list(layout_row.get('footer') or [])
+    _sync_layout_to_domain(layout_row, header, body, footer)
+    return header, body, footer
 
 
 def _field_catalog(applies_to, input_template):
@@ -429,7 +472,7 @@ def report_designer_list():
                  'visuales (Dreamweaver/Webflow) de este Diseñador.').classes('text-sm text-gray-500')
         ui.button('Nuevo diseño', icon='add', on_click=lambda: ui.navigate.to('/report-designer/edit')).props('color=primary')
 
-        templates, categories_by_id = db_bootstrap.list_merged_templates()
+        templates, categories_by_code = db_bootstrap.list_merged_templates()
         global_templates = sorted([t for t in templates if t.project_id is None], key=lambda t: t.name)
         local_templates = sorted([t for t in templates if t.project_id == pid], key=lambda t: t.name)
 
@@ -468,7 +511,7 @@ def report_designer_list():
 
         def do_set_default(t):
             _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
-            applies_to = _CATEGORY_TO_DEFAULT_APPLIES_TO[t.category.id]
+            applies_to = _CATEGORY_TO_DEFAULT_APPLIES_TO[t.category.code]
             core.set_default_template(pid, applies_to, legacy_id)
             ui.notify(f'«{t.name}» es ahora la plantilla por defecto', type='positive')
             ui.navigate.reload()
@@ -489,12 +532,12 @@ def report_designer_list():
             tab_key, set_tab_key = remembered(storage_key, default=db_bootstrap.CATEGORY_ORDER[0])
             with ui.tabs(value=tab_key, on_change=lambda e: set_tab_key(e.value)).props('dense no-caps').classes('w-full') as tabs:
                 for cat_id in db_bootstrap.CATEGORY_ORDER:
-                    label = categories_by_id[cat_id].name
-                    ui.tab(cat_id, label=f'{label} ({sum(1 for t in templates if t.category.id == cat_id)})')
+                    label = categories_by_code[cat_id].name
+                    ui.tab(cat_id, label=f'{label} ({sum(1 for t in templates if t.category.code == cat_id)})')
             with ui.tab_panels(tabs, value=tab_key).classes('w-full'):
                 for cat_id in db_bootstrap.CATEGORY_ORDER:
                     with ui.tab_panel(cat_id).classes('p-0'):
-                        rows = [t for t in templates if t.category.id == cat_id]
+                        rows = [t for t in templates if t.category.code == cat_id]
                         if not rows:
                             empty_state('Nada acá todavía.')
                         for t in rows:
@@ -514,8 +557,8 @@ def report_designer_list():
                 actions = []
                 if not inherited:   # promover solo tiene sentido para una plantilla de verdad propia
                     actions.append({'name': 'promote', 'icon': 'publish', 'tooltip': 'Promover a la biblioteca global', 'color': 'primary', 'on_click': do_promote})
-                if t.category.id in _CATEGORY_TO_DEFAULT_APPLIES_TO:
-                    applies_to = _CATEGORY_TO_DEFAULT_APPLIES_TO[t.category.id]
+                if t.category.code in _CATEGORY_TO_DEFAULT_APPLIES_TO:
+                    applies_to = _CATEGORY_TO_DEFAULT_APPLIES_TO[t.category.code]
                     if core.get_default_template_id(pid, applies_to) == legacy_id:
                         actions.append({'name': 'default', 'icon': 'star', 'tooltip': 'Es la plantilla por defecto', 'color': 'amber-8'})
                     else:
@@ -552,9 +595,11 @@ def report_designer_edit(id: str = ''):
                 ui.label('Este diseño ya no existe.').classes('text-amber-700')
             return
 
-        d = {'header': list((current or {}).get('header') or []),
-             'body': list((current or {}).get('body') or []),
-             'footer': list((current or {}).get('footer') or [])}
+        if current:
+            header, body, footer = _load_layout_content(current)
+        else:
+            header, body, footer = [], [], []
+        d = {'header': header, 'body': body, 'footer': footer}
         drag_state = {'kind': None, 'siblings': None, 'index': None, 'new_kind': None}
         selected = {'node': None}
         state = {'input_template_id': (current or {}).get('input_template_id'), 'preview_record_id': None}
@@ -607,21 +652,12 @@ def report_designer_edit(id: str = ''):
 
         @ui.refreshable
         def _preview_record_row():
-            table = PREVIEW_TABLE_BY_APPLIES_TO.get(applies_to.value)
-            if not table:
-                ui.label('Vista previa con dato real: no disponible para "Aplica a: Reporte" en esta fase -- siempre se muestran placeholders.') \
-                    .classes('text-xs text-gray-400')
-                return
-            records = core.list_project_items(table, pid)
-            options = {'': 'Ninguno (usar lorem ipsum / la etiqueta como placeholder)'}
-            options.update({r['id']: (r.get('title') or r['id'][:8]) for r in records})
-            current_id = state['preview_record_id'] if state['preview_record_id'] in options else ''
-
-            def on_change(e):
-                state['preview_record_id'] = e.value or None
-                document_view.refresh()
-            ui.select(options, value=current_id, label='Registro de previsualización (para ver el valor real de los Campo)') \
-                .props('outlined dense').classes('w-full').mark('layout-preview-record').on_value_change(on_change)
+            # Deshabilitado a propósito: la vista previa/exportación ya pasa por domain_render.py (backend
+            # nuevo), y todavía no existe el resolutor de `Source` que resolvería un registro real (ver
+            # docs/design/plantillas-dominio.md) -- mostrar el selector como si funcionara sería engañoso,
+            # mejor decir claro que por ahora siempre se ven placeholders.
+            ui.label('Vista previa con dato real: no disponible todavía (pendiente el resolutor de datos) -- '
+                     'siempre se muestran placeholders.').classes('text-xs text-gray-400')
 
         _input_template_row()
         _preview_record_row()
@@ -1073,13 +1109,21 @@ def report_designer_edit(id: str = ''):
                         ui.select(catalog, value=current_key, label='Campo').props('outlined dense').classes('w-72 mt-2') \
                             .on_value_change(on_field_change)
 
+        def _region_blocks(nodes):
+            """Puente hacia el backend nuevo para la vista previa/exportación: convierte el árbol legacy que
+            edita esta pantalla a `Element`/`ElementSlot` (mismo adaptador que usa la persistencia, ver
+            `_sync_layout_to_domain`) y lo renderiza con `domain_render.py` en vez de `layout_to_blocks`.
+            Sin resolutor de `Source` todavía (ver docs/design/plantillas-dominio.md), así que un 'field'/
+            'table' dinámico/'repeat'/'related' siempre muestran su respaldo (lorem ipsum / vacío / una sola
+            pasada) -- igual que esta pantalla ya hacía sin un registro de previsualización elegido."""
+            slots = [db_bootstrap._make_slot(i, db_bootstrap.element_from_legacy_node(n)) for i, n in enumerate(nodes or [])]
+            return domain_render._slots_to_blocks(slots)
+
         @ui.refreshable
         def document_view():
-            record = _get_preview_record()
-            field_types = _field_types_for(state['input_template_id'])
-            header_blocks = layout_to_blocks(d['header'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
-            body_blocks = layout_to_blocks(d['body'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
-            footer_blocks = layout_to_blocks(d['footer'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
+            header_blocks = _region_blocks(d['header'])
+            body_blocks = _region_blocks(d['body'])
+            footer_blocks = _region_blocks(d['footer'])
             if not (header_blocks or body_blocks or footer_blocks):
                 ui.label('Arrastrá elementos al árbol (riel de la derecha) para ver la vista previa acá.').classes('text-sm text-gray-400')
                 return
@@ -1094,11 +1138,9 @@ def report_designer_edit(id: str = ''):
             ui.html(live_doc_html(''.join(parts), doc_typography()[0]), sanitize=False).classes('w-full')
 
         async def _export(fmt):
-            record = _get_preview_record()
-            field_types = _field_types_for(state['input_template_id'])
-            header_blocks = layout_to_blocks(d['header'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
-            body_blocks = layout_to_blocks(d['body'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
-            footer_blocks = layout_to_blocks(d['footer'], record, applies_to=applies_to.value, project_id=pid, field_types=field_types)
+            header_blocks = _region_blocks(d['header'])
+            body_blocks = _region_blocks(d['body'])
+            footer_blocks = _region_blocks(d['footer'])
             title = name.value or 'Diseño'
             if fmt == 'pdf':
                 body_doc = rd.doc(title, body_blocks)
@@ -1119,11 +1161,13 @@ def report_designer_edit(id: str = ''):
             if current:
                 core.update_report_layout(current['id'], name.value, applies_to.value, d['header'], d['body'], d['footer'],
                                           description.value or '', input_template_id=state['input_template_id'])
+                _sync_layout_to_domain(core.get('report_layouts', current['id']), d['header'], d['body'], d['footer'])
                 ui.notify('Diseño actualizado', type='positive')
                 ui.navigate.to(f'/report-designer/edit?id={current["id"]}')
             else:
                 layout = core.create_report_layout(name.value, applies_to.value, pid, d['header'], d['body'], d['footer'],
                                                    description.value or '', input_template_id=state['input_template_id'])
+                _sync_layout_to_domain(layout, d['header'], d['body'], d['footer'])
                 ui.notify('Diseño creado', type='positive')
                 ui.navigate.to(f'/report-designer/edit?id={layout["id"]}')
 
@@ -1136,6 +1180,8 @@ def report_designer_edit(id: str = ''):
         if current:
             def remove():
                 core.delete_report_layout(current['id'])
+                # Template.delete() borra sus Regions en cascada (son de su propiedad exclusiva).
+                SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories()).delete(f"report_layouts:{current['id']}")
                 ui.notify('Diseño eliminado', type='positive')
                 ui.navigate.to('/report-designer')
             rail_actions.append(RailAction('delete', 'Eliminar diseño',

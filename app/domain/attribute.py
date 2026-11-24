@@ -1,7 +1,7 @@
 """Attribute: a user-defined field a Template declares (`Template.list_attributes`) or references from
 another Template (`ExternalAttributeRef`, in `Template.list_external_attributes`). `AttributeType` is the
 fixed, universal set of primitive shapes any language/database already has — never a presentation choice
-(TEXT/RADIO/TABLE widgets stay in FieldNode, pending Source). `Attribute.properties` lets a DICTIONARY (one
+(TEXT/RADIO/TABLE widgets stay in `Element.attributes` for `kind: FIELD`, pending Source). `Attribute.properties` lets a DICTIONARY (one
 occurrence) or an ARRAY of DICTIONARY (many occurrences, e.g. a table row) declare its own shape, recursively,
 with the same mechanism as any other field."""
 from __future__ import annotations

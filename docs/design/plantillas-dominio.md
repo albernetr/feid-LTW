@@ -48,6 +48,7 @@ classDiagram
       +status : CategoryStatus
       +projectId
       +isBuiltin : bool
+      +code
     }
     class Template {
       +type : TemplateType
@@ -75,6 +76,7 @@ classDiagram
     }
     class Region {
       +id
+      +templateId
       +name : RegionName
     }
     class Element {
@@ -84,15 +86,17 @@ classDiagram
     }
     class ElementSlot {
       +order : int
+      +isComposite : bool
+      +name
     }
     Entity <|-- Category
     Entity <|-- Template
     Entity <|-- Attribute
 
     Category "1" --> "0..*" Template : classifies
-    Template "1" *-- "1" Region : header
+    Template "1" *-- "0..1" Region : header
     Template "1" *-- "1" Region : body
-    Template "1" *-- "1" Region : footer
+    Template "1" *-- "0..1" Region : footer
     Template "1" *-- "0..*" Attribute : listAttributes
     Template "1" *-- "0..*" ExternalAttribute : listExternalAttributes
     Attribute "0..1" *-- "0..*" Attribute : properties (recursivo)
@@ -127,6 +131,7 @@ negocio nueva (para cualquier otro dominio, no solo LTW) es una fila nueva acá,
 | `status` | `CategoryStatus` | Estado de ciclo de vida | `DRAFT`, `ACTIVE`, `ARCHIVED` | misma semántica que `TemplateStatus`, enum propia para no acoplar ambas entidades |
 | `projectId` | Identifier (opcional) | Alcance | `null`, `"prj_01"` | solo puede ser `null` si la categoría está en la biblioteca global; si no, debe tener un proyecto asociado — misma invariante que `Template.projectId` |
 | `isBuiltin` | bool | Si es "Del sistema" | `true` | nunca editable — mismo patrón que `Template.isBuiltin` |
+| `code` | string (opcional) | Clave de negocio ESTABLE, para que el código busque una categoría del sistema sin depender de su `id` | `"category_user_story"` | `null` para una categoría creada por un usuario (nada la busca por una clave fija); `id` sigue siendo opaco (nunca un nombre/slug) -- separar las dos cosas es lo que evita que "identidad" y "cómo la referencio en código" terminen siendo el mismo campo |
 
 ### `Template` (extiende `Entity`)
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
@@ -137,9 +142,9 @@ negocio nueva (para cualquier otro dominio, no solo LTW) es una fila nueva acá,
 | `projectId` | Identifier (opcional) | Alcance | `null`, `"prj_01"` | solo puede ser `null` si la plantilla está en la biblioteca global; si no, debe tener un proyecto asociado |
 | `isBuiltin` | bool | Si es "Del sistema" | `true` | nunca editable |
 | `clonedFrom` | referencia opcional a `Template` | Linaje de adoptar/promover | | |
-| `header` | `Region` (composición) | Encabezado | — | tres campos fijos (no una lista): "dos bodys" es imposible por construcción |
-| `body` | `Region` (composición) | Cuerpo | — | |
-| `footer` | `Region` (composición) | Pie de página | — | |
+| `header` | `Region` (composición, opcional) | Encabezado | `null` si la Template genuinamente no tiene | tres campos fijos (no una lista): "dos bodys" es imposible por construcción |
+| `body` | `Region` (composición, obligatoria) | Cuerpo | — | toda Template necesita Cuerpo, nunca es `null` |
+| `footer` | `Region` (composición, opcional) | Pie de página | `null` si la Template genuinamente no tiene | |
 | `listAttributes` | `List<Attribute>` (composición) | Campos propios que ESTA Template declara | — | solo tiene sentido llenarla para `INPUT`/`MIXED`; reemplaza a `core.custom_field_catalog` |
 | `listExternalAttributes` | `List<ExternalAttribute>` (composición) | Attributes traídos de OTRAS Templates, agrupados por Template de origen | — | generaliza `linked_story_fields` (hoy solo Historia de usuario → Caso de prueba) a cualquier par de Templates |
 
@@ -147,13 +152,17 @@ negocio nueva (para cualquier otro dominio, no solo LTW) es una fila nueva acá,
 NO extiende `Element` (a propósito): una Región es siempre la raíz, nunca un hijo de otra cosa — no tiene
 padre, no compite por posición con nada, no tiene ancho. Es su propia clase, sin ancestro.
 
-`Template` la referencia con tres campos fijos (`header`/`body`/`footer`), nunca una lista — así "dos
-`body`" es imposible por construcción, en vez de algo que haya que validar.
+Pertenece a EXACTAMENTE una `Template` (`templateId`) -- es composición real, no una entidad con ciclo de
+vida propio (se evaluó lo contrario -- Region referenciada/reusable como `Category`, con `projectId` -- y se
+descartó: una Region sin saber de qué Template es hace casi imposible ubicarla mirando solo su fila). Por
+eso `Template` la guarda y la borra en cascada; `Template` la referencia con tres campos fijos
+(`header`/`body`/`footer`), nunca una lista — así "dos `body`" es imposible por construcción.
 
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
 |---|---|---|---|---|
-| `id` | Identifier | Identificador | | |
-| `name` | `RegionName` | Clave de la región | `HEADER`, `BODY`, `FOOTER` | una `Template` de tipo `INPUT` normalmente solo usa `BODY` |
+| `id` | Identifier | Identificador opaco | | nunca un compuesto tipo `"<templateId>:header"` -- eso mezclaba identidad con una referencia de negocio |
+| `templateId` | referencia a `Template` | De qué Template es esta Region | | nunca `null`; permite saber a quién pertenece mirando solo la fila de `regions`, sin tener que buscarla desde `templates` |
+| `name` | `RegionName` | Qué rol cumple dentro de esa Template | `HEADER`, `BODY`, `FOOTER` | una `Template` de tipo `INPUT` normalmente solo usa `BODY` |
 | `children` | `List<ElementSlot>` (composición) | Elementos raíz de esta región, cada uno con su posición | — | mismo nombre de campo que usa `Element` para los suyos (ver abajo) — un solo vocabulario en todo el árbol, como `Document.childNodes` en el DOM |
 
 ### `Element`
@@ -163,9 +172,11 @@ cómo el DOM define `Element` (un `<div>` y un `<input>` son la misma clase, dis
 atributos, no por subclases) y de cómo OOXML/Word representa su árbol (`<w:p>`, `<w:tbl>`, `<w:sdt>`,
 `<w:fldSimple>` son todos el mismo tipo de nodo XML, distinguidos por su nombre de etiqueta).
 
-No vive en su propia tabla — no tiene identidad fuera del árbol al que pertenece (nadie pide "el Element X"
-de forma aislada). Se serializa completo, anidado, como el valor del campo `children` de la `Region` que lo
-contiene (o de otro `Element` padre) — un documento JSON recursivo, no filas con llave foránea.
+A nivel de DOMINIO no tiene identidad fuera del árbol al que pertenece (nadie pide "el Element X" de forma
+aislada conceptualmente) — pero a nivel de PERSISTENCIA sí vive en su propia tabla, una fila por `Element`
+(ver "Persistencia" más abajo): se evaluó guardarlo como JSON anidado (así empezó este diseño) y se revirtió,
+porque impedía consultar/inspeccionar el árbol con SQL directo -- justo lo que se necesita para, por
+ejemplo, responder "¿qué elementos referencian el campo X?" (impacto/binding).
 
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
 |---|---|---|---|---|
@@ -185,6 +196,8 @@ posición), sin tocar `Element`.
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
 |---|---|---|---|---|
 | `order` | entero | Posición entre hermanos, simple (no con huecos) | `0`, `1`, `2` | se reescribe al reordenar; es la única fuente de verdad del orden -- la lista `children` no necesita guardarse ya ordenada, quien la recorra (UI/render) ordena por este campo |
+| `isComposite` | bool | Si el `Element` de este slot es `Leaf` o `Composite` (ver patrón GoF más abajo) | `true` para un `CONTAINER` | copiado de `ElementKindSchema.allowsChildren` al construir el slot -- denormalizado a propósito, para no tener que consultar el catálogo cada vez que hace falta saber si ese elemento puede tener hijos |
+| `name` | string (opcional) | Etiqueta descriptiva libre | `"fila principal"` | solo para reconocerlo fácil (UI, listados, inspección) -- no afecta validación ni render |
 | `element` | `Element` (composición) | El elemento en esa posición | — | |
 
 ### `ElementSchema` — el "content model" por `kind`
@@ -410,12 +423,69 @@ Etiquetas de sección de HTML5 — qué elemento semántico toma un `Element` de
 | `ARTICLE` | Bloque de contenido autocontenido |
 | `FOOTER` | Pie de una sección |
 
+## Persistencia (SQLite)
+
+`categories`/`templates`/`regions`/`elements` tienen su PROPIO esquema, con columnas SQL reales y tipadas --
+no el `(id, payload)` genérico que usa el resto de `core.py` (legacy: `user_stories`, `test_case_specs`,
+`spec_templates`, etc.). Se evaluó guardarlas igual que todo lo demás (más simple, consistente con la app) y
+se descartó: son entidades NUEVAS, diseñadas con tipos reales (`CategoryStatus`, `Identifier`, `bool`) --
+guardarlas sin tipar habría sido contradecir el propio diseño. Cada columna de `status`/`type`/`categoryId`/
+`headerId`/etc. es una columna SQL de verdad, con `REFERENCES` -- y acá sí son foreign keys reales (SQLite
+las reconoce y las lista con `PRAGMA foreign_key_list`, aunque no se fuerza su cumplimiento con `PRAGMA
+foreign_keys=ON`).
+
+### `elements` -- el árbol de `Element`/`ElementSlot`, una fila por elemento
+
+Primera versión de este diseño: el árbol completo vivía como JSON anidado dentro de `regions.children` (un
+solo documento recursivo). Se reconsideró y se revirtió a una tabla real, por una razón concreta y no solo
+de inspección: sin filas, cualquier pregunta de "impacto/binding" (¿qué elementos referencian tal campo? ¿qué
+reportes hay que revisar si cambia tal dato?) exige cargar y parsear en Python el árbol COMPLETO de cada
+Región de cada Template -- no escala, y habría que repetir esa lógica cada vez que surja una pregunta nueva
+de ese estilo. Con la tabla, es una sola consulta SQL (`WHERE kind='FIELD' AND json_extract(attributes,
+'$.fieldKey')=...`).
+
+`Element` y `ElementSlot` son, a nivel de persistencia, la MISMA fila (están en relación 1 a 1 real: ningún
+slot existe sin su elemento, ningún elemento sin su slot, nunca compartido entre dos slots) -- el dominio
+(clases Python) los mantiene separados igual que siempre; es el repositorio quien los funde al guardar y los
+separa al leer.
+
+| Columna | De quién es (dominio) | Notas |
+|---|---|---|
+| `id` | `Element.id` | |
+| `regionId` | ninguno de los dos -- plomería de persistencia | de qué `Region` es la raíz de este árbol, aunque esté anidado hondo -- permite borrar/consultar por Región sin recorrer todo |
+| `parentId` | ninguno de los dos -- plomería de persistencia | `null` = hijo directo de la Región; si no, el `id` de otro `Element` -- reemplaza el `children` que antes anidaba físicamente: sin nesting real, la relación padre-hijo deja de ser gratis y hay que guardarla explícita |
+| `orderIndex` | `ElementSlot.order` | |
+| `kind` | `Element.kind` | |
+| `isComposite` | `ElementSlot.isComposite` | |
+| `name` | `ElementSlot.name` | |
+| `attributes` | `Element.attributes` | JSON -- su forma varía según `kind`, ahí sí corresponde (ver más abajo) |
+
+`Region.children`/`Element.children` ya NO se guardan como columna -- se reconstruyen con una consulta
+(`WHERE regionId=? AND parentId IS NULL` para los hijos directos de una Región, `WHERE parentId=?` para los
+hijos de un `Element`), agrupando y ordenando por `orderIndex`.
+
+Guardar una `Region` reemplaza su árbol de `elements` entero (borra todas sus filas, reinserta el árbol
+completo) -- más simple que diferenciar a mano qué elemento cambió/se agregó/se quitó, aceptable porque son
+árboles chicos.
+
+Lo que SÍ sigue siendo JSON dentro de una columna -- genuinamente recursivo/variable, no filas relacionales:
+`elements.attributes` (la forma de `Element.attributes` varía según `kind`) y `templates.listAttributes`/
+`listExternalAttributes` (la recursión de `Attribute.properties`/`metadata`).
+
+Todo `id` es opaco (un UUID real, `core.uid()`) -- nunca un nombre ni un compuesto como `"<templateId>:
+header"`. Donde hace falta una referencia ESTABLE además de la identidad (las categorías del sistema), eso
+vive en un campo aparte (`Category.code`), nunca reusando `id` para las dos cosas.
+
+El backend Azure SQL (alternativa a SQLite que ya soporta el resto de la app) todavía NO implementa este
+esquema -- las repos de `categories`/`templates`/`regions`/`elements` levantan un error explícito si está
+activo, en vez de fallar en silencio.
+
 ## Puertos (interfaces)
 
 | Puerto | Firma (conceptual) |
 |---|---|
 | `CategoryRepository` | save / get / list / delete `Category` |
-| `RegionRepository` | save / get / delete `Region` (serializa su árbol de `Element` completo, anidado, como JSON) -- `TemplateRepository` guarda/borra sus 3 Regions en cascada, nunca hace falta llamarlo aparte |
+| `RegionRepository` | save / get / delete `Region` (persiste su árbol de `Element`/`ElementSlot` como filas en `elements`, no como JSON -- ver "Persistencia") -- `TemplateRepository` guarda/borra sus Regions (header/footer opcionales, body siempre) en cascada, forzando `templateId` a coincidir; nunca hace falta llamarlo aparte |
 | `TemplateRepository` | save / get / list(`projectId`) / delete `Template` |
 | `FieldCalculator` | `compute(sourceData, record) -> elementData` -- parte del componente externo que resuelve `Source`, fuera de este modelo de dominio |
 | `FieldValueValidator` | `validate(elementData, fieldType) -> elementData \| null` -- valida la forma de un valor YA resuelto antes de usarlo como `elementData`; distinto de `AttributeSpec` (que valida los atributos propios del `Element`, no datos externos resueltos) |

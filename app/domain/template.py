@@ -31,11 +31,12 @@ class Template(Entity):
     # Which business section this template targets (e.g. "Historia de usuario", "Suite") — NOT the same as
     # `entity_type` below, which stays a plain technical discriminator.
     category: Category
-    # Three fixed, named slots (not a list) — makes "two bodys" impossible by construction. `Region` never
-    # extends `Node`: it has no parent/order/width, it IS the root, never a child of anything.
-    header: Region
+    # Three fixed slots (not a list) — makes "two bodys" impossible by construction. `Region` never extends
+    # `Element`: it has no parent/order/width, it IS the root, never a child of anything. `header`/`footer`
+    # are optional (a Template can genuinely have none of either); `body` is always required.
     body: Region
-    footer: Region
+    header: Optional[Region] = None
+    footer: Optional[Region] = None
     entity_type: str = 'Template'
     status: TemplateStatus = TemplateStatus.DRAFT
     # None means this template belongs to the global library; any other value scopes it to that project.
