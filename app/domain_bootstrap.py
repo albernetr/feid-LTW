@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import List, Tuple
 
 from . import core
-from .domain import Category, CategoryStatus, Template, TemplateStatus, TemplateType
+from .domain import Category, CategoryStatus, Region, RegionName, Template, TemplateStatus, TemplateType
 from .infrastructure import SqliteCategoryRepository, SqliteTemplateRepository
 
 # Categorías del sistema (globales, builtin) -- id determinístico, en el orden en que deben verse como
@@ -51,6 +51,16 @@ def ensure_builtin_categories() -> SqliteCategoryRepository:
     return repo
 
 
+def _empty_regions(template_id: str) -> dict:
+    # El contenido real (spec_templates.body / report_layouts.header-body-footer) sigue sin migrar -- estas
+    # Regions quedan vacías a propósito, ver la nota de `entity_type` arriba.
+    return {
+        'header': Region(id=f'{template_id}:header', name=RegionName.HEADER),
+        'body': Region(id=f'{template_id}:body', name=RegionName.BODY),
+        'footer': Region(id=f'{template_id}:footer', name=RegionName.FOOTER),
+    }
+
+
 def sync_legacy_templates() -> None:
     """Reconstruye por completo las filas DERIVADAS de `templates` a partir de `spec_templates`/
     `report_layouts` -- se puede llamar tantas veces como se quiera (p. ej. en cada carga de la pantalla de
@@ -66,7 +76,7 @@ def sync_legacy_templates() -> None:
             id=tid, name=row['name'], description=row.get('description') or None, entity_type=tid,
             type=TemplateType.INPUT if row.get('kind') == 'input' else TemplateType.OUTPUT, category=category,
             status=TemplateStatus.ACTIVE, project_id=row.get('project_id'), is_builtin=bool(row.get('is_builtin')),
-            cloned_from=row.get('cloned_from'),
+            cloned_from=row.get('cloned_from'), **_empty_regions(tid),
         )
     for row in core.list_items('report_layouts'):
         tid = f"report_layouts:{row['id']}"
@@ -74,7 +84,7 @@ def sync_legacy_templates() -> None:
         desired[tid] = Template(
             id=tid, name=row['name'], description=row.get('description') or None, entity_type=tid,
             type=TemplateType.OUTPUT, category=category, status=TemplateStatus.ACTIVE,
-            project_id=row.get('project_id'), is_builtin=False, cloned_from=None,
+            project_id=row.get('project_id'), is_builtin=False, cloned_from=None, **_empty_regions(tid),
         )
     for template in desired.values():
         template_repo.save(template)

@@ -6,6 +6,7 @@ from typing import Any, List, Optional, Protocol
 
 from .category import Category
 from .field_node import FieldType
+from .region import Region
 from .template import Template
 
 
@@ -14,6 +15,12 @@ class CategoryRepository(Protocol):
     def list(self) -> List[Category]: ...
     def save(self, category: Category) -> Category: ...
     def delete(self, category_id: str) -> None: ...
+
+
+class RegionRepository(Protocol):
+    def get(self, region_id: str) -> Optional[Region]: ...
+    def save(self, region: Region) -> Region: ...
+    def delete(self, region_id: str) -> None: ...
 
 
 class TemplateRepository(Protocol):

@@ -13,14 +13,19 @@
 | `Region` | ⏳ Pendiente de revisión |
 | `Node` | ⏳ Pendiente de revisión |
 | `StructuralNode` (+ `Group`/`Container`/`Line`/`Repeat`/`Related`) | ⏳ Pendiente de revisión |
-| `FieldNode` | ⏳ Pendiente de revisión |
+| `FieldNode` | ⏳ Pendiente de revisión -- `source` es un placeholder sin tipar hasta que `Source` se revise |
 | `Source` (+ sus 6 subclases) | ⏳ Pendiente de revisión |
 | `FieldType` | ⏳ Pendiente de revisión |
 | `ContainerDirection` | ⏳ Pendiente de revisión |
 | `LineOrientation` | ⏳ Pendiente de revisión |
 | `RegionName` | ⏳ Pendiente de revisión |
 | `SemanticTag` | ⏳ Pendiente de revisión |
+| `Attribute` | ✅ Aprobado |
+| `AttributeType` | ✅ Aprobado |
+| `Metadata` | ⏳ Pendiente de revisión |
+| `ExternalAttribute` | ⏳ Pendiente de revisión |
 | `CategoryRepository` (puerto) | ✅ Aprobado |
+| `RegionRepository` (puerto) | ⏳ Pendiente de revisión |
 | `TemplateRepository` (puerto) | ✅ Aprobado |
 | `FieldCalculator`/`FieldValueValidator`/`ContentRenderer` (puertos) | ⏳ Pendiente de revisión |
 
@@ -49,6 +54,23 @@ classDiagram
       +projectId
       +isBuiltin : bool
       +clonedFrom
+    }
+    class Attribute {
+      +fieldKey
+      +attributeType : AttributeType
+      +length
+      +required : bool
+      +allowedValues
+      +itemType : AttributeType
+    }
+    class Metadata {
+      +name
+      +attributeType : AttributeType
+      +value
+    }
+    class ExternalAttribute {
+      +templateId
+      +attributes : List~Attribute~
     }
     class Region {
       +id
@@ -108,9 +130,18 @@ classDiagram
 
     Entity <|-- Category
     Entity <|-- Template
+    Entity <|-- Attribute
 
     Category "1" --> "0..*" Template : classifies
-    Template "1" *-- "1..*" Region : composes
+    Template "1" *-- "1" Region : header
+    Template "1" *-- "1" Region : body
+    Template "1" *-- "1" Region : footer
+    Template "1" *-- "0..*" Attribute : listAttributes
+    Template "1" *-- "0..*" ExternalAttribute : listExternalAttributes
+    Attribute "0..1" *-- "0..*" Attribute : properties (recursivo)
+    Attribute "1" *-- "0..*" Metadata : metadata
+    ExternalAttribute ..> Template : references (templateId)
+    ExternalAttribute "1" *-- "0..*" Attribute : attributes
     Region "1" *-- "0..*" Node : composes (roots)
     StructuralNode "1" *-- "0..*" Node : composes (children)
     FieldNode "1" *-- "1" Source : composes
@@ -166,9 +197,20 @@ negocio nueva (para cualquier otro dominio, no solo LTW) es una fila nueva acá,
 | `projectId` | Identifier (opcional) | Alcance | `null`, `"prj_01"` | solo puede ser `null` si la plantilla está en la biblioteca global; si no, debe tener un proyecto asociado |
 | `isBuiltin` | bool | Si es "Del sistema" | `true` | nunca editable |
 | `clonedFrom` | referencia opcional a `Template` | Linaje de adoptar/promover | | |
-| `regions` | `List<Region>` (composición) | Regiones del documento | — | |
+| `header` | `Region` (composición) | Encabezado | — | tres campos fijos (no una lista): "dos bodys" es imposible por construcción |
+| `body` | `Region` (composición) | Cuerpo | — | |
+| `footer` | `Region` (composición) | Pie de página | — | |
+| `listAttributes` | `List<Attribute>` (composición) | Campos propios que ESTA Template declara | — | solo tiene sentido llenarla para `INPUT`/`MIXED`; reemplaza a `core.custom_field_catalog` |
+| `listExternalAttributes` | `List<ExternalAttribute>` (composición) | Attributes traídos de OTRAS Templates, agrupados por Template de origen | — | generaliza `linked_story_fields` (hoy solo Historia de usuario → Caso de prueba) a cualquier par de Templates |
 
 ### `Region`
+NO extiende `Node` (a propósito): una Región es siempre la raíz, nunca un hijo de otra cosa — no tiene
+padre, no compite por posición con nada, no tiene ancho. Heredar de `Node` le pegaría tres propiedades
+(`parentId`/`order`/`width`) que no significan nada acá. Es su propia clase, sin ancestro.
+
+`Template` la referencia con tres campos fijos (`header`/`body`/`footer`), nunca una lista — así "dos
+`body`" es imposible por construcción, en vez de algo que haya que validar.
+
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
 |---|---|---|---|---|
 | `id` | Identifier | Identificador | | |
@@ -190,13 +232,27 @@ negocio nueva (para cualquier otro dominio, no solo LTW) es una fila nueva acá,
 | `children` | `List<Node>` (composición, recursiva) | Nodos hijos | — | |
 | `semanticTag` | `SemanticTag` (opcional) | Qué etiqueta HTML5 toma al exportar | `NAV`, `ASIDE`, `MAIN` | "subregiones" (barra de menú, panel lateral, panel central) salen gratis anidando `StructuralNode` con `semanticTag`, sin necesitar una clase `Subregion` aparte |
 
+Otras subclases de `StructuralNode` (compactas, todavía sin sección propia — `Container` ya tiene la suya, más abajo):
+
 | Subclase | Atributos propios | Ejemplos |
 |---|---|---|
 | `Group` | `asTab: bool` | `true` = aparece como pestaña propia en el visor |
-| `Container` | `direction: ContainerDirection`, `backgroundColor`, `border` | `direction`: `ROW`, `COLUMN` |
 | `Line` | `orientation: LineOrientation`, `thickness`, `color` | `orientation`: `HORIZONTAL`, `VERTICAL` |
 | `Repeat` | `tableFieldKey` | `"risk_matrix"` |
 | `Related` | `relatedEntityType: string` | `"Caso de prueba"` (desde una Historia de usuario) — pendiente: a qué apunta exactamente sin `EntityType`, ver abajo |
+
+### `Container` (extiende `StructuralNode`)
+El contenedor en fila/columna (estilo CSS flex) — el bloque más usado del árbol visual, para organizar
+contenido DENTRO de una `Region` (no la `Region` misma — se evaluó y se descartó, ver la nota en `Region`
+arriba: una `Region` no tiene padre/orden/ancho, no debe heredar de `Node`/`StructuralNode`/`Container`).
+
+| Atributo | Tipo | Descripción | Ejemplos | Notas |
+|---|---|---|---|---|
+| `direction` | `ContainerDirection` | Hijos en fila o columna | `ROW`, `COLUMN` | |
+| `backgroundColor` | string (opcional) | Color de fondo | `"#f3f4f6"` | útil para una banda de encabezado con color |
+| `border` | bool | Si dibuja borde | `true` | |
+
+(hereda de `StructuralNode`: `children`, `semanticTag`)
 
 ### `FieldNode` (extiende `Node`)
 | Atributo | Tipo | Descripción | Ejemplos | Notas |
@@ -214,6 +270,35 @@ negocio nueva (para cualquier otro dominio, no solo LTW) es una fila nueva acá,
 | `ComputedSource` | `computation`, `parameters: Map` | `computation`: `"successRate"`; `parameters`: `{"days": 14}` |
 | `RelatedSource` | `relatedEntityType: string`, `relatedFieldKey` | `relatedEntityType`: `"Historia de usuario"` |
 | `ManualSource` | `exampleValue` | valor de ejemplo, forma validada por `fieldType` |
+
+### `Attribute` (extiende `Entity`)
+Un campo definido por el usuario — propio de una `Template` (`listAttributes`) o referenciado desde otra
+(`ExternalAttribute`). Separa la forma del dato (acá) de cómo se ve (`FieldNode`, que solo referencia un
+`Attribute` por `fieldKey`, nunca repite su tipo).
+
+| Atributo | Tipo | Descripción | Ejemplos | Notas |
+|---|---|---|---|---|
+| `fieldKey` | string | Clave estable del campo | `"business_value"` | única dentro de su `Template` |
+| `attributeType` | `AttributeType` | Tipo primitivo universal | `STRING`, `ARRAY` | nunca una elección de presentación (eso es de `FieldNode`) |
+| `length` | int (opcional) | Largo máximo | `255` | solo aplica según `attributeType` (ej. `STRING`) |
+| `required` | bool | Si el valor es obligatorio | `true` | |
+| `allowedValues` | `List<string>` (opcional) | Conjunto cerrado de valores válidos | `["Alta","Media","Baja"]` | |
+| `itemType` | `AttributeType` (opcional) | De qué tipo es cada elemento | `DICTIONARY` | solo aplica si `attributeType == ARRAY` |
+| `properties` | `List<Attribute>` (opcional, recursivo) | Claves propias | — | solo aplica si `attributeType == DICTIONARY` (o `ARRAY` de `DICTIONARY`) — ej. una dirección (`DICTIONARY`) o una tabla (`ARRAY` de `DICTIONARY`) |
+| `metadata` | `List<Metadata>` (composición) | Info descriptiva libre | — | |
+
+### `Metadata`
+| Atributo | Tipo | Descripción | Ejemplos | Notas |
+|---|---|---|---|---|
+| `name` | string | Clave de la metadata | `"unit"` | |
+| `attributeType` | `AttributeType` | Tipo de su valor | `STRING` | |
+| `value` | según `attributeType` | Valor | `"kg"` | |
+
+### `ExternalAttribute`
+| Atributo | Tipo | Descripción | Ejemplos | Notas |
+|---|---|---|---|---|
+| `templateId` | referencia a `Template` | De qué Template vienen estos campos | | |
+| `attributes` | `List<Attribute>` | Los `Attribute`s traídos de esa Template | | generaliza `linked_story_fields` (hoy solo Historia de usuario → Caso de prueba) a cualquier par de Templates |
 
 ## Enumeraciones
 
@@ -249,6 +334,24 @@ negocio nueva (para cualquier otro dominio, no solo LTW) es una fila nueva acá,
 | `DRAFT` | En edición, no se ofrece todavía para uso nuevo |
 | `ACTIVE` | Uso normal |
 | `ARCHIVED` | Retirada para uso nuevo, pero sigue válida para lo que ya la usa |
+
+### `AttributeType`
+Conjunto fijo y universal — el mismo que ya ofrece cualquier lenguaje/base de datos, sin nada de presentación.
+
+| Valor | Descripción |
+|---|---|
+| `STRING` | Texto |
+| `INTEGER` | Entero |
+| `DECIMAL` | Número con decimales |
+| `BOOLEAN` | Verdadero/falso |
+| `DATE` | Fecha (sin hora) |
+| `TIME` | Hora (sin fecha) |
+| `DATETIME` | Fecha y hora |
+| `ARRAY` | Colección homogénea con `itemType` declarado (ej. una tabla: `ARRAY` de `DICTIONARY`) |
+| `LIST` | Lista simple de valores sueltos, sin `itemType` (ej. viñetas) |
+| `DICTIONARY` | Una ocurrencia con forma fija (`properties`), ej. una dirección |
+| `FILE` | Adjunto/imagen |
+| `JSON` | Catch-all sin estructura declarada |
 
 ### `ContainerDirection`
 | Valor | Descripción |
@@ -287,6 +390,7 @@ Etiquetas de sección de HTML5 — qué elemento semántico toma un `StructuralN
 | Puerto | Firma (conceptual) |
 |---|---|
 | `CategoryRepository` | save / get / list / delete `Category` |
+| `RegionRepository` | save / get / delete `Region` -- `TemplateRepository` guarda/borra sus 3 Regions en cascada, nunca hace falta llamarlo aparte |
 | `TemplateRepository` | save / get / list(`projectId`) / delete `Template` |
 | `FieldCalculator` | `compute(source: ComputedSource, record) -> Content` |
 | `FieldValueValidator` | `validate(value, fieldType) -> Content \| null` |

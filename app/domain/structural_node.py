@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 from enum import Enum
-from typing import List, Optional
+from typing import ClassVar, List, Optional
 
 from .node import Node
 
@@ -43,11 +43,13 @@ class StructuralNode(Node):
 
 @dataclasses.dataclass(kw_only=True)
 class Group(StructuralNode):
+    kind: ClassVar[str] = 'group'
     as_tab: bool = False
 
 
 @dataclasses.dataclass(kw_only=True)
 class Container(StructuralNode):
+    kind: ClassVar[str] = 'container'
     direction: ContainerDirection = ContainerDirection.COLUMN
     background_color: Optional[str] = None
     border: bool = False
@@ -55,6 +57,7 @@ class Container(StructuralNode):
 
 @dataclasses.dataclass(kw_only=True)
 class Line(StructuralNode):
+    kind: ClassVar[str] = 'line'
     orientation: LineOrientation = LineOrientation.HORIZONTAL
     thickness: int = 1
     color: Optional[str] = None
@@ -62,11 +65,13 @@ class Line(StructuralNode):
 
 @dataclasses.dataclass(kw_only=True)
 class Repeat(StructuralNode):
+    kind: ClassVar[str] = 'repeat'
     table_field_key: str = ''
 
 
 @dataclasses.dataclass(kw_only=True)
 class Related(StructuralNode):
+    kind: ClassVar[str] = 'related'
     # Pendiente (mismo problema que RelatedSource, ver docs/design/plantillas-dominio.md): probablemente
     # pase a `related_category: Category` -- se deja tal cual está documentado hasta que se revise.
     related_entity_type: str = ''

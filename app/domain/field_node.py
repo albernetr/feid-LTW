@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, ClassVar, Optional
 
 from .node import Node
 
@@ -23,6 +23,7 @@ class FieldType(str, Enum):
 
 @dataclasses.dataclass(kw_only=True)
 class FieldNode(Node):
+    kind: ClassVar[str] = 'field'
     field_key: str = ''
     field_type: FieldType = FieldType.TEXT
     source: Optional[Any] = None   # pendiente -- ver Source en docs/design/plantillas-dominio.md

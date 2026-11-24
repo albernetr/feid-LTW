@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import dataclasses
 from enum import Enum
-from typing import Optional
+from typing import List, Optional
 
+from .attribute import Attribute, ExternalAttribute
 from .category import Category
 from .entity import Entity
+from .region import Region
 
 
 class TemplateType(str, Enum):
@@ -29,9 +31,20 @@ class Template(Entity):
     # Which business section this template targets (e.g. "Historia de usuario", "Suite") — NOT the same as
     # `entity_type` below, which stays a plain technical discriminator.
     category: Category
+    # Three fixed, named slots (not a list) — makes "two bodys" impossible by construction. `Region` never
+    # extends `Node`: it has no parent/order/width, it IS the root, never a child of anything.
+    header: Region
+    body: Region
+    footer: Region
     entity_type: str = 'Template'
     status: TemplateStatus = TemplateStatus.DRAFT
     # None means this template belongs to the global library; any other value scopes it to that project.
     project_id: Optional[str] = None
     is_builtin: bool = False
     cloned_from: Optional[str] = None
+    # Campos propios que ESTA Template declara (solo tiene sentido llenarla para INPUT/MIXED) -- generaliza
+    # core.custom_field_catalog, que hoy recorre el árbol visual entero para lo mismo.
+    list_attributes: List[Attribute] = dataclasses.field(default_factory=list)
+    # Attributes traídos de OTRAS Templates, agrupados por Template de origen -- generaliza linked_story_fields
+    # (hoy solo Historia de usuario -> Caso de prueba, acá vale entre cualquier par de Templates).
+    list_external_attributes: List[ExternalAttribute] = dataclasses.field(default_factory=list)
