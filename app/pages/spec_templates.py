@@ -2,7 +2,7 @@ import re
 from nicegui import ui
 from .. import core, spec_report
 from .common import frame, guard, confirm, empty_state, require_project, open_evidence_in_new_tab, protected_page, remembered, doc_typography, live_doc_html, typography_button
-from ..layouts import Panel, workspace_layout
+from ..layouts import Panel, RailAction, workspace_layout
 
 KIND_LABELS = {'input': 'Entrada', 'output': 'Salida'}
 APPLIES_LABELS = {'user_story': 'Historia de usuario', 'test_case': 'Caso de prueba', 'report': 'Reporte'}
@@ -573,64 +573,65 @@ def spec_template_detail(id: str = ''):
                 linked_story_panel = _panel
                 _panel()
 
-            def side_extra():
-                if is_global:
-                    def adopt():
-                        core.adopt_template(current['id'], pid)
-                        ui.notify('Plantilla adoptada a este proyecto', type='positive')
-                        ui.navigate.to('/spec-templates')
-                    ui.button('Adoptar a este proyecto', icon='get_app', on_click=guard(adopt)).props('color=primary').mark('template-adopt')
-                else:
-                    def save():
-                        if current:
-                            prev_log_len = len((current or {}).get('field_impact_log') or [])
-                            updated = core.update_spec_template(current['id'], name.value, description.value or '', d['body'],
-                                                                linked_story_fields=d['linked_story_fields'])
-                            new_entries = (updated.get('field_impact_log') or [])[prev_log_len:]
-                            removed_n = sum(len(e.get('removed') or []) for e in new_entries)
-                            retyped_n = sum(len(e.get('retyped') or []) for e in new_entries)
-                            if removed_n or retyped_n:
-                                parts = []
-                                if removed_n:
-                                    parts.append(f'{removed_n} campo(s) eliminado(s)')
-                                if retyped_n:
-                                    parts.append(f'{retyped_n} campo(s) reescrito(s)')
-                                ui.notify(f'Plantilla actualizada — {" y ".join(parts)} afectan registros ya guardados '
-                                         '(ver pestaña «Impacto»). Esos registros no se tocaron.', type='warning', multi_line=True)
-                            else:
-                                ui.notify('Plantilla actualizada', type='positive')
-                            ui.navigate.to(f'/spec-templates/edit?id={current["id"]}')
+            rail_actions = []
+            if is_global:
+                def adopt():
+                    core.adopt_template(current['id'], pid)
+                    ui.notify('Plantilla adoptada a este proyecto', type='positive')
+                    ui.navigate.to('/spec-templates')
+                rail_actions.append(RailAction('get_app', 'Adoptar a este proyecto', guard(adopt), mark='template-adopt'))
+            else:
+                def save():
+                    if current:
+                        prev_log_len = len((current or {}).get('field_impact_log') or [])
+                        updated = core.update_spec_template(current['id'], name.value, description.value or '', d['body'],
+                                                            linked_story_fields=d['linked_story_fields'])
+                        new_entries = (updated.get('field_impact_log') or [])[prev_log_len:]
+                        removed_n = sum(len(e.get('removed') or []) for e in new_entries)
+                        retyped_n = sum(len(e.get('retyped') or []) for e in new_entries)
+                        if removed_n or retyped_n:
+                            parts = []
+                            if removed_n:
+                                parts.append(f'{removed_n} campo(s) eliminado(s)')
+                            if retyped_n:
+                                parts.append(f'{retyped_n} campo(s) reescrito(s)')
+                            ui.notify(f'Plantilla actualizada — {" y ".join(parts)} afectan registros ya guardados '
+                                     '(ver pestaña «Impacto»). Esos registros no se tocaron.', type='warning', multi_line=True)
                         else:
-                            template = core.create_spec_template(name.value, kind.value, applies_to.value, d['body'], pid, description.value or '',
-                                                                 linked_story_fields=d['linked_story_fields'])
-                            ui.notify('Plantilla creada', type='positive')
-                            ui.navigate.to(f'/spec-templates/edit?id={template["id"]}')
-                    ui.button('Guardar cambios' if current else 'Crear plantilla', icon='save', on_click=guard(save)).props('color=primary').mark('template-save')
+                            ui.notify('Plantilla actualizada', type='positive')
+                        ui.navigate.to(f'/spec-templates/edit?id={current["id"]}')
+                    else:
+                        template = core.create_spec_template(name.value, kind.value, applies_to.value, d['body'], pid, description.value or '',
+                                                             linked_story_fields=d['linked_story_fields'])
+                        ui.notify('Plantilla creada', type='positive')
+                        ui.navigate.to(f'/spec-templates/edit?id={template["id"]}')
+                rail_actions.append(RailAction('save', 'Guardar cambios' if current else 'Crear plantilla', guard(save), mark='template-save'))
 
-                    if current and is_mine:
-                        is_inherited = bool(current.get('cloned_from'))
-                        if not is_inherited:   # promover solo tiene sentido para una plantilla de verdad propia
-                            def promote():
-                                core.promote_template(current['id'])
-                                ui.notify('Copia publicada en la biblioteca global', type='positive')
-                                ui.navigate.to('/spec-templates')
-                            ui.button('Promover a la biblioteca global', icon='publish', on_click=guard(promote)).props('outline dense color=primary').mark('template-promote')
-
-                        def remove(t=current):
-                            core.delete_spec_template(t['id'])
-                            ui.notify('Plantilla desvinculada de este proyecto' if is_inherited else 'Plantilla eliminada', type='positive')
+                if current and is_mine:
+                    is_inherited = bool(current.get('cloned_from'))
+                    if not is_inherited:   # promover solo tiene sentido para una plantilla de verdad propia
+                        def promote():
+                            core.promote_template(current['id'])
+                            ui.notify('Copia publicada en la biblioteca global', type='positive')
                             ui.navigate.to('/spec-templates')
-                        usage = core.count_template_usage(current['id'])
-                        remove_label = 'Desvincular de este proyecto' if is_inherited else 'Eliminar plantilla'
-                        if usage:
-                            ui.button(remove_label, icon='link_off' if is_inherited else 'delete').props('flat dense color=negative disable').mark('template-delete') \
-                                .tooltip(f'No se puede {"desvincular" if is_inherited else "eliminar"}: {usage} Historia(s)/Caso(s) de prueba la tienen asignada.')
-                        else:
-                            message = (f'¿Desvincular «{current["name"]}» de este proyecto? No se borra ningún contenido — sigue disponible '
-                                      f'en la Biblioteca global.' if is_inherited else f'¿Eliminar la plantilla «{current["name"]}»? No se puede deshacer.')
-                            ui.button(remove_label, icon='link_off' if is_inherited else 'delete',
-                                     on_click=lambda: confirm(message, remove, confirm_label='Desvincular' if is_inherited else 'Eliminar')) \
-                                .props('flat dense color=negative').mark('template-delete')
+                        rail_actions.append(RailAction('publish', 'Promover a la biblioteca global', guard(promote), mark='template-promote'))
+
+                    def remove(t=current):
+                        core.delete_spec_template(t['id'])
+                        ui.notify('Plantilla desvinculada de este proyecto' if is_inherited else 'Plantilla eliminada', type='positive')
+                        ui.navigate.to('/spec-templates')
+                    usage = core.count_template_usage(current['id'])
+                    remove_label = 'Desvincular de este proyecto' if is_inherited else 'Eliminar plantilla'
+                    remove_icon = 'link_off' if is_inherited else 'delete'
+                    if usage:
+                        rail_actions.append(RailAction(remove_icon,
+                            f'{remove_label}: no se puede -- {usage} Historia(s)/Caso(s) de prueba la tienen asignada.',
+                            lambda: None, color='negative', disabled=True, mark='template-delete'))
+                    else:
+                        message = (f'¿Desvincular «{current["name"]}» de este proyecto? No se borra ningún contenido — sigue disponible '
+                                  f'en la Biblioteca global.' if is_inherited else f'¿Eliminar la plantilla «{current["name"]}»? No se puede deshacer.')
+                        rail_actions.append(RailAction(remove_icon, remove_label,
+                            lambda: confirm(message, remove, confirm_label='Desvincular' if is_inherited else 'Eliminar'), color='negative', mark='template-delete'))
 
             def _impact_affected_list(affected):
                 route_by_table = {'user_stories': '/stories/edit', 'test_case_specs': '/test-specs/edit'}
@@ -690,7 +691,7 @@ def spec_template_detail(id: str = ''):
                     ],
                     center_anchors=[Panel('document', '', '', render_document)],
                     prefix='template', get_pref=get_pref, set_pref=set_pref,
-                    side_title='Configuración', side_icon='tune', side_extra=side_extra,
+                    side_title='Configuración', side_icon='tune', rail_actions=rail_actions,
                     split_limits=(40, 96), fill_height=compact,
                 )
             name.on_value_change(lambda e: document_view.refresh())

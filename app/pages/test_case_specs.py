@@ -1,12 +1,13 @@
 import copy
 import json
+import re
 from nicegui import ui, run
 from .. import assistant_memory, automation, core, llm, spec_report
 from ..assistant import AssistantIntent, AssistantProfile, assistant_header, assistant_memory_menu_items, assistant_panel
 from .common import frame, guard, confirm, empty_state, kv_editor, require_project, protected_page, render_template_tree, doc_typography, live_doc_html, \
-    typography_button, remembered, show_run
+    typography_button, remembered, show_run, open_evidence_in_new_tab, render_spec_download
 from .widgets import assertion_rows
-from ..layouts import Panel, workspace_layout
+from ..layouts import Panel, RailAction, workspace_layout
 
 STATUS_LABELS = {'draft': 'Borrador', 'ready': 'Listo', 'automated': 'Automatizado'}
 TYPE_LABELS = {'functional': 'Funcional', 'regression': 'Regresión', 'smoke': 'Smoke', 'exploratory': 'Exploratorio'}
@@ -14,6 +15,30 @@ STEP_TYPE_LABELS = {'manual': 'Manual', 'api': 'API', 'ui': 'UI (navegador)'}
 _STEP_LOCATOR_LABELS = {'label': 'Etiqueta (label)', 'text': 'Texto', 'role': 'Rol ARIA', 'testid': 'data-testid', 'placeholder': 'Placeholder'}
 _STEP_ROLES = ['button', 'link', 'heading', 'textbox', 'checkbox', 'combobox', 'listitem', 'row', 'cell', 'tab', 'dialog', 'img']
 _STEP_FIELD_LABELS = {'url': 'URL o ruta', 'value': 'Valor', 'expected': 'Esperado'}
+
+
+def _output_templates(pid):
+    return core.visible_templates('output', 'report', pid)
+
+
+def _stem(text):
+    return re.sub(r'[\\/:*?"<>|]+', '_', text).replace(' ', '_')
+
+
+async def _preview_spec_report(spec, template):
+    """Mismo espíritu que user_stories._preview_story_report, para UN Caso de prueba suelto -- reusa
+    spec_report.build_test_case_report_data (ya existía, usado hoy por el visor interactivo, nunca cableado
+    antes a un botón de descarga/vista previa en este editor)."""
+    html_text = spec_report.render_spec_html(spec_report.build_test_case_report_data(spec, template))
+    filename = f'{spec["id"]}-spec-preview.html'
+    (core.ARTIFACTS / filename).write_text(html_text, encoding='utf-8')
+    open_evidence_in_new_tab(spec['id'], filename)
+
+
+async def _download_spec_report(spec, template, kind):
+    content = await render_spec_download(spec_report.build_test_case_report_data(spec, template), kind)
+    ui.download(content, f'{_stem(spec["title"])}.{kind}')
+    ui.notify('Reporte generado', type='positive')
 
 
 @protected_page('/test-specs')
@@ -643,13 +668,26 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                 ui.notify('Caso de prueba eliminado', type='positive')
                 ui.navigate.to('/test-specs')
 
-            def side_extra():
-                # Botones sin estado propio (a diferencia del selector de plantilla) — se puede reconstruir
-                # tranquilo cada vez que workspace_area se refresca, sin perder nada.
-                ui.button('Guardar cambios' if current else 'Crear caso de prueba', icon='save', on_click=guard(save)).props('color=primary').mark('spec-save')
-                if current:
-                    ui.button('Eliminar caso de prueba', icon='delete', on_click=lambda: confirm(f'¿Eliminar el caso de prueba «{current["title"]}»?', remove)) \
-                        .props('flat dense color=negative').mark('spec-delete')
+            rail_actions = [RailAction('save', 'Guardar cambios' if current else 'Crear caso de prueba', guard(save), mark='spec-save')]
+            if current:
+                rail_actions.append(RailAction('delete', 'Eliminar caso de prueba',
+                                               lambda: confirm(f'¿Eliminar el caso de prueba «{current["title"]}»?', remove), color='negative', mark='spec-delete'))
+
+            def render_export():
+                output_templates = _output_templates(pid)
+                if not output_templates:
+                    ui.label('No hay plantillas de salida disponibles.').classes('text-sm text-gray-400')
+                    return
+                default_tpl = output_templates[0]['id']
+                export_template = ui.select({t['id']: t['name'] for t in output_templates}, value=default_tpl,
+                                            label='Plantilla de salida').props('outlined dense').classes('w-full').mark('spec-export-template')
+                tpl = lambda: core.get('spec_templates', export_template.value)   # noqa: E731
+                ui.button('Vista previa', icon='open_in_new', on_click=guard(lambda: _preview_spec_report(current, tpl()))).props('flat dense no-caps').classes('w-full').mark('spec-export-preview')
+                with ui.row().classes('gap-1 w-full').style('flex-wrap:wrap'):
+                    ui.button('HTML', icon='download', on_click=guard(lambda: _download_spec_report(current, tpl(), 'html'))).props('flat dense no-caps')
+                    ui.button('PDF', icon='picture_as_pdf', on_click=guard(lambda: _download_spec_report(current, tpl(), 'pdf'))).props('flat dense no-caps')
+                    ui.button('Word', icon='description', on_click=guard(lambda: _download_spec_report(current, tpl(), 'docx'))).props('flat dense no-caps').mark('spec-export-docx')
+                    ui.button('Markdown', icon='code', on_click=guard(lambda: _download_spec_report(current, tpl(), 'md'))).props('flat dense no-caps')
 
             def build_side_panels():
                 tpl = core.get('spec_templates', input_template.value) if input_template and input_template.value else None
@@ -664,6 +702,12 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                 # "Criterios" no depende de la plantilla (su contenido lo da la Historia ligada, que puede
                 # cambiar en caliente) — panel propio, siempre presente, igual que "Documento"/"Asistente".
                 panels.append(Panel('criteria', 'Criterios', 'checklist', criteria_panel))
+                if current:
+                    # Exportar (HTML/PDF/Word/Markdown de ESTE Caso de prueba) solo tiene sentido ya guardado
+                    # -- primera vez que esto existe acá (antes no había exportador individual de Caso de
+                    # prueba, solo el de Historia de usuario), reusa spec_report.build_test_case_report_data
+                    # (ya existía, usado por el visor interactivo) -- nunca un resolvedor nuevo en paralelo.
+                    panels.append(Panel('export', 'Exportar', 'download', render_export))
                 return panels
 
             # "document" y "assistant" siempre son ancla de centro (nunca aparecen en el riel) — igual que en
@@ -681,7 +725,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                     workspace_handle['value'] = workspace_layout(
                         side_panels=build_side_panels(), center_anchors=center_anchors,
                         prefix='spec', get_pref=get_pref, set_pref=set_pref,
-                        side_title='Campos', side_icon='edit_note', side_extra=side_extra,
+                        side_title='Campos', side_icon='edit_note', rail_actions=rail_actions,
                         side_footer=assistant_right_mount,
                         center_footer=assistant_bottom_mount if compact else None,
                         fill_height=compact,

@@ -6,8 +6,8 @@ Nivel 1 (`workspace_layout`): splitter documento/centro vs. panel lateral con ri
 centro, alternar pestañas/dividido — se monta DENTRO de `app_shell`.
 
 Ver `app/pages/layouts_demo.py` para un ejemplo de uso completo."""
-from ._types import Panel
+from ._types import Panel, RailAction
 from .shell import app_shell
 from .workspace import WorkspaceHandle, workspace_layout
 
-__all__ = ['Panel', 'app_shell', 'workspace_layout', 'WorkspaceHandle']
+__all__ = ['Panel', 'RailAction', 'app_shell', 'workspace_layout', 'WorkspaceHandle']

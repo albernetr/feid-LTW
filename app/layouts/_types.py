@@ -22,3 +22,18 @@ class Panel:
     render: Callable[[], None]
     draggable: bool = True
     on_remove: Optional[Callable[[], None]] = None
+
+
+@dataclass(frozen=True)
+class RailAction:
+    """Un ícono de ACCIÓN (no un panel de contenido) al final de la columna del riel de `workspace_layout` —
+    para algo como Guardar/Eliminar/Promover, que no es contenido para navegar sino un comando que se dispara
+    una vez y listo. A diferencia de un `Panel`, nunca aparece en el centro ni es arrastrable, y sigue visible
+    aunque el panel lateral esté colapsado (vive en la misma columna que el riel de pestañas, nunca se oculta
+    con ellas)."""
+    icon: str
+    tooltip: str
+    on_click: Callable[[], None]
+    color: str = 'primary'
+    disabled: bool = False
+    mark: Optional[str] = None

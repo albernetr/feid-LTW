@@ -10,7 +10,7 @@ from typing import Callable, List, Optional
 
 from nicegui import app, ui
 
-from ._types import Panel
+from ._types import Panel, RailAction
 
 
 @dataclasses.dataclass
@@ -57,14 +57,22 @@ def workspace_layout(
     side_extra: Optional[Callable[[], None]] = None,
     side_footer: Optional[Callable[[], None]] = None,
     center_footer: Optional[Callable[[], None]] = None,
+    rail_actions: Optional[List[RailAction]] = None,
     fill_height: bool = True,
 ) -> WorkspaceHandle:
     """Dibuja el layout completo (llamarlo directamente adentro de la página, no como context manager — todo
     el contenido sale de `Panel.render` de cada panel que se le pase).
 
+    - `rail_actions`: íconos de ACCIÓN (Guardar/Eliminar/Promover, etc. — nunca contenido para navegar) al pie
+      de la MISMA columna que el riel de pestañas, no en `side_extra` — a diferencia de `side_extra` (que se
+      oculta junto con el panel lateral al colapsarlo), estos íconos viven en la columna que NUNCA se oculta,
+      así que siguen accesibles aunque el panel esté colapsado, y ocupan mucho menos espacio que un botón de
+      texto a lo ancho. La página sigue siendo dueña de la lógica (qué hace Guardar, el diálogo de confirmar
+      de Eliminar, etc.) — acá solo se dibuja el ícono y se dispara `on_click`.
     - `side_extra`: contenido fijo, SIEMPRE visible (no gobernado por ninguna pestaña), entre el título del
       panel lateral y el riel — para un control que tiene que verse pase lo que pase se seleccione en el riel
-      (p. ej. un selector de qué conjunto de paneles usar).
+      (p. ej. un selector de qué conjunto de paneles usar). Ya NO es el lugar para botones de acción como
+      Guardar/Eliminar — eso es `rail_actions` ahora.
     - `side_footer`: contenido aparte, debajo de la tarjeta del panel lateral (su propia tarjeta/elemento, no
       dentro de la misma) — para algo que convive con "Campos" pero no es un campo más (p. ej. un panel que
       también puede vivir en el centro o abajo, y que acá es solo una de sus ubicaciones posibles).
@@ -225,17 +233,28 @@ def workspace_layout(
                 for panel in side_panels:
                     with ui.tab_panel(panel.key).classes('gap-3 p-0'):
                         panel.render()
-            # Dual-wired a propósito: `ondragstart` (prop cruda) porque algunos navegadores exigen un
-            # dataTransfer.setData() síncrono para iniciar el arrastre; `.on('dragstart', ...)` porque esa
-            # prop no puede llamar de vuelta a Python — solo deja constancia en `drag_state`.
-            with ui.tabs().props('vertical dense no-caps').classes('shrink-0').style(f'width:{rail_width}px;border-left:1px solid #e5e7eb') as field_rail:
-                for panel in side_panels:
-                    tip = f'{panel.label} (arrastrable al centro)' if panel.draggable else panel.label
-                    tab = ui.tab(panel.key, label='', icon=panel.icon).tooltip(tip).mark(f'{prefix}-rail-{panel.key}')
-                    if panel.draggable:
-                        tab.props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{panel.key}\')"') \
-                           .on('dragstart', lambda gid=panel.key: drag_state.__setitem__('key', gid))
-                    tab.on('click', lambda gid=panel.key: handle_rail_click(gid))
+            # La columna entera (pestañas + rail_actions) es SIBLING de `field_panels`, nunca se oculta al
+            # colapsar (solo `field_panels.set_visibility` se toca en handle_rail_click) -- por eso un ícono
+            # de acción (Guardar/Eliminar) puesto acá sigue accesible con el panel colapsado.
+            with ui.column().classes('shrink-0 gap-0').style(f'width:{rail_width}px;border-left:1px solid #e5e7eb'):
+                # Dual-wired a propósito: `ondragstart` (prop cruda) porque algunos navegadores exigen un
+                # dataTransfer.setData() síncrono para iniciar el arrastre; `.on('dragstart', ...)` porque esa
+                # prop no puede llamar de vuelta a Python — solo deja constancia en `drag_state`.
+                with ui.tabs().props('vertical dense no-caps').classes('w-full') as field_rail:
+                    for panel in side_panels:
+                        tip = f'{panel.label} (arrastrable al centro)' if panel.draggable else panel.label
+                        tab = ui.tab(panel.key, label='', icon=panel.icon).tooltip(tip).mark(f'{prefix}-rail-{panel.key}')
+                        if panel.draggable:
+                            tab.props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{panel.key}\')"') \
+                               .on('dragstart', lambda gid=panel.key: drag_state.__setitem__('key', gid))
+                        tab.on('click', lambda gid=panel.key: handle_rail_click(gid))
+                if rail_actions:
+                    ui.separator()
+                    with ui.column().classes('w-full items-center gap-1 py-2'):
+                        for action in rail_actions:
+                            ui.button(icon=action.icon, on_click=action.on_click) \
+                                .props(f'flat round dense color={action.color}' + (' disable' if action.disabled else '')) \
+                                .tooltip(action.tooltip).mark(action.mark or f'{prefix}-rail-action-{action.icon}')
             field_panels.bind_value_from(field_rail, 'value')
             field_rail.set_value(S['active_tab'])
 

@@ -28,7 +28,7 @@ from .. import core, report_doc as rd, report_render, report_tree
 from .common import (frame, guard, confirm, empty_state, require_project, protected_page, custom_table_editor,
                      custom_list_editor, read_upload, remembered, doc_typography, live_doc_html, typography_button)
 from .spec_templates import KNOWN_FIELD_LABELS
-from ..layouts import Panel, workspace_layout
+from ..layouts import Panel, RailAction, workspace_layout
 
 APPLIES_LABELS = {'user_story': 'Historia de usuario', 'test_case': 'Caso de prueba', 'report': 'Reporte (Suite/Caso/Evidencia/Matriz)'}
 WIDTH_OPTIONS = {12: 'Completo (12/12)', 6: 'Mitad (6/12)', 4: 'Tercio (4/12)', 3: 'Cuarto (3/12)'}
@@ -1034,21 +1034,19 @@ def report_designer_edit(id: str = ''):
                 ui.notify('Diseño creado', type='positive')
                 ui.navigate.to(f'/report-designer/edit?id={layout["id"]}')
 
-        def side_extra():
-            # Sin estado propio -- a diferencia del árbol/inspector, se puede reconstruir tranquilo cada vez
-            # que el panel lateral se refresca, sin perder nada (mismo criterio que user_stories.py).
-            ui.button('Guardar cambios' if current else 'Crear diseño', icon='save', on_click=guard(save)).props('color=primary').classes('w-full').mark('layout-save')
-            with ui.row().classes('gap-2 w-full'):
-                ui.button('HTML', icon='download', on_click=guard(lambda: _export('html'))).props('outline dense color=primary')
-                ui.button('PDF', icon='picture_as_pdf', on_click=guard(lambda: _export('pdf'))).props('outline dense color=primary')
-                ui.button('Word', icon='description', on_click=guard(lambda: _export('docx'))).props('outline dense color=primary')
-            if current:
-                def remove():
-                    core.delete_report_layout(current['id'])
-                    ui.notify('Diseño eliminado', type='positive')
-                    ui.navigate.to('/report-designer')
-                ui.button('Eliminar diseño', icon='delete', on_click=lambda: confirm(f'¿Eliminar el diseño «{current["name"]}»? No se puede deshacer.', remove)) \
-                    .props('flat dense color=negative').classes('w-full')
+        def render_export():
+            ui.button('HTML', icon='download', on_click=guard(lambda: _export('html'))).props('outline dense color=primary').classes('w-full')
+            ui.button('PDF', icon='picture_as_pdf', on_click=guard(lambda: _export('pdf'))).props('outline dense color=primary').classes('w-full')
+            ui.button('Word', icon='description', on_click=guard(lambda: _export('docx'))).props('outline dense color=primary').classes('w-full')
+
+        rail_actions = [RailAction('save', 'Guardar cambios' if current else 'Crear diseño', guard(save), mark='layout-save')]
+        if current:
+            def remove():
+                core.delete_report_layout(current['id'])
+                ui.notify('Diseño eliminado', type='positive')
+                ui.navigate.to('/report-designer')
+            rail_actions.append(RailAction('delete', 'Eliminar diseño',
+                                           lambda: confirm(f'¿Eliminar el diseño «{current["name"]}»? No se puede deshacer.', remove), color='negative', mark='layout-delete'))
 
         # Mismo bloque Nivel 1 (`workspace_layout`) que ya usan Historias de usuario/Casos de prueba -- acá con
         # DOS anclas de centro (Lienzo y Documento, los 2 paneles MAYORES del área de diseño): por defecto se
@@ -1060,10 +1058,11 @@ def report_designer_edit(id: str = ''):
         # verlo -- una pestaña aparte, con su propio scroll interno, no tiene ese problema.
         with ui.element('div').classes('w-full').style('height: calc(100vh - 230px)'):
             workspace_handle['value'] = workspace_layout(
-                side_panels=[Panel('palette', 'Elementos', 'add_box', _palette), Panel('inspector', 'Propiedades', 'tune', _inspector_panel)],
+                side_panels=[Panel('palette', 'Elementos', 'add_box', _palette), Panel('inspector', 'Propiedades', 'tune', _inspector_panel),
+                            Panel('export', 'Exportar', 'download', render_export)],
                 center_anchors=[Panel('tree', 'Lienzo', 'account_tree', _tree), Panel('document', 'Documento', 'description', document_view)],
                 prefix='report_designer', get_pref=get_pref, set_pref=set_pref,
-                side_title='Elementos', side_icon='add_box', side_extra=side_extra,
+                side_title='Elementos', side_icon='add_box', rail_actions=rail_actions,
                 fill_height=True,
             )
         workspace_handle['value'].add_to_center('document')

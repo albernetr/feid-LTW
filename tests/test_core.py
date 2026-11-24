@@ -1390,7 +1390,7 @@ def test_spec_template_crud_validates_kind_and_applies_to():
         {'kind': 'group', 'label': 'Contexto adicional', 'as_tab': True, 'children': [
             {'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'text'}]}])
     assert rich['body'][0] == {'id': rich['body'][0]['id'], 'kind': 'field', 'label': 'Como (rol)', 'field_key': 'as_a',
-                              'field_type': None, 'width': 'full', 'col_span': None}
+                              'field_type': None, 'width': 'full', 'col_span': None, 'options': None}
     group = rich['body'][1]
     assert group['kind'] == 'group' and group['as_tab'] is True and group['children'][0]['field_type'] == 'text'
 

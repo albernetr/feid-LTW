@@ -1,32 +1,17 @@
 import base64
 import copy
 import re
-import tempfile
 from pathlib import Path
 from nicegui import ui, run
 from .. import assistant_memory, core, llm, spec_report
 from ..assistant import AssistantIntent, AssistantProfile, assistant_header, assistant_memory_menu_items, assistant_panel
-from .common import frame, guard, confirm, empty_state, require_project, fmt_time, status_badge, read_upload, open_evidence_in_new_tab, protected_page, remembered, render_template_tree, doc_typography, live_doc_html, typography_button
-from ..layouts import Panel, workspace_layout
+from .common import frame, guard, confirm, empty_state, require_project, fmt_time, status_badge, read_upload, open_evidence_in_new_tab, protected_page, remembered, render_template_tree, doc_typography, live_doc_html, typography_button, render_spec_download
+from ..layouts import Panel, RailAction, workspace_layout
 from .test_case_specs import STATUS_LABELS as SPEC_STATUS_LABELS, TYPE_LABELS as SPEC_TYPE_LABELS
 
 STATUS_LABELS = {'draft': 'Borrador', 'ready': 'Lista', 'done': 'Terminada'}
 STORY_STATUSES = ('draft', 'ready', 'done')
 IMPORT_TEXT_EXTENSIONS = ('.md', '.txt', '.csv', '.json')
-
-
-async def _render_spec_download(data, kind):
-    """Mismo espíritu que render_evidence de common.py, para los reportes de la Especificación."""
-    if kind == 'pdf':
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / 'r.pdf'
-            await run.io_bound(spec_report.render_spec_pdf, spec_report.render_spec_html(data), target)
-            return target.read_bytes()
-    if kind == 'docx':
-        return await run.io_bound(spec_report.render_spec_docx, data)
-    if kind == 'md':
-        return spec_report.render_spec_markdown(data).encode('utf-8')
-    return spec_report.render_spec_html(data).encode('utf-8')
 
 
 def _stem(text):
@@ -41,7 +26,7 @@ async def _preview_story_report(story, template):
 
 
 async def _download_story_report(story, template, kind):
-    content = await _render_spec_download(spec_report.build_story_report_data(story, template), kind)
+    content = await render_spec_download(spec_report.build_story_report_data(story, template), kind)
     ui.download(content, f'{_stem(story["title"])}.{kind}')
     ui.notify('Reporte generado', type='positive')
 
@@ -61,7 +46,7 @@ def _open_export_matrix_dialog(pid):
 
         async def do_export():
             data = spec_report.build_test_matrix_report_data(pid, core.get('spec_templates', template_select.value) if template_select.value else None)
-            content = await _render_spec_download(data, kind_select.value)
+            content = await render_spec_download(data, kind_select.value)
             ui.download(content, f'matriz_trazabilidad.{kind_select.value}')
             dialog.close()
         with ui.row().classes('w-full justify-end gap-2 mt-2'):
@@ -467,27 +452,6 @@ def story_detail(id: str = ''):
             with ui.card().classes('w-full').mark('story-assistant-card-bottom').style('overflow:visible' if compact else ''):
                 render_assistant_card()
 
-        def export_menu_button():
-            """Botón compacto al lado del título — antes era una tarjeta aparte a todo lo ancho; con una HU
-            llena (muchos criterios, DoR/DoD, contexto de negocio) esa tarjeta quedaba lejos, al final de todo."""
-            output_templates = _output_templates(pid)
-            with ui.button(icon='ios_share').props('flat round dense').mark('story-export-menu').tooltip('Exportar'):
-                with ui.menu().props('anchor="bottom right" self="top right"'):
-                    with ui.column().classes('p-3 gap-2').style('min-width:280px'):
-                        if not output_templates:
-                            ui.label('No hay plantillas de salida disponibles.').classes('text-sm text-gray-400')
-                        else:
-                            default_tpl = next((t['id'] for t in output_templates if 'detallada' in t['name'].lower()), output_templates[0]['id'])
-                            export_template = ui.select({t['id']: t['name'] for t in output_templates}, value=default_tpl,
-                                                        label='Plantilla de salida').props('outlined dense').classes('w-full').mark('story-export-template')
-                            tpl = lambda: core.get('spec_templates', export_template.value)   # noqa: E731
-                            with ui.row().classes('gap-1').style('flex-wrap:wrap'):
-                                ui.button('Vista previa', icon='open_in_new', on_click=guard(lambda: _preview_story_report(current, tpl()))).props('flat dense no-caps').mark('story-export-preview')
-                                ui.button('HTML', icon='download', on_click=guard(lambda: _download_story_report(current, tpl(), 'html'))).props('flat dense no-caps')
-                                ui.button('PDF', icon='picture_as_pdf', on_click=guard(lambda: _download_story_report(current, tpl(), 'pdf'))).props('flat dense no-caps')
-                                ui.button('Word', icon='description', on_click=guard(lambda: _download_story_report(current, tpl(), 'docx'))).props('flat dense no-caps').mark('story-export-docx')
-                                ui.button('Markdown', icon='code', on_click=guard(lambda: _download_story_report(current, tpl(), 'md'))).props('flat dense no-caps')
-
         def toggle_compact():
             set_compact(not compact)
             ui.navigate.reload()
@@ -539,7 +503,6 @@ def story_detail(id: str = ''):
                     if current:
                         ui.button(icon='tab', on_click=lambda: ui.navigate.to(f'/stories/view?id={current["id"]}', new_tab=True)) \
                             .props('flat round dense').mark('story-open-viewer').tooltip('Abrir el visor interactivo del reporte')
-                        export_menu_button()
                 with ui.row().classes('gap-1 shrink-0'):
                     ui.button(icon='fullscreen_exit' if compact else 'fullscreen', on_click=toggle_compact) \
                         .props('flat round dense').mark('story-toggle-compact') \
@@ -832,13 +795,26 @@ def story_detail(id: str = ''):
                 ui.notify('Historia eliminada', type='positive')
                 ui.navigate.to('/stories')
 
-            def side_extra():
-                # Botones sin estado propio — a diferencia del selector de plantilla, se pueden reconstruir
-                # tranquilos cada vez que workspace_area se refresca, sin perder nada.
-                ui.button('Guardar cambios' if current else 'Crear historia', icon='save', on_click=guard(save)).props('color=primary').mark('story-save')
-                if current:
-                    ui.button('Eliminar historia', icon='delete', on_click=lambda: confirm(f'¿Eliminar la historia «{current["title"]}»?', remove)) \
-                        .props('flat dense color=negative').mark('story-delete')
+            rail_actions = [RailAction('save', 'Guardar cambios' if current else 'Crear historia', guard(save), mark='story-save')]
+            if current:
+                rail_actions.append(RailAction('delete', 'Eliminar historia',
+                                               lambda: confirm(f'¿Eliminar la historia «{current["title"]}»?', remove), color='negative', mark='story-delete'))
+
+            def render_export():
+                output_templates = _output_templates(pid)
+                if not output_templates:
+                    ui.label('No hay plantillas de salida disponibles.').classes('text-sm text-gray-400')
+                    return
+                default_tpl = next((t['id'] for t in output_templates if 'detallada' in t['name'].lower()), output_templates[0]['id'])
+                export_template = ui.select({t['id']: t['name'] for t in output_templates}, value=default_tpl,
+                                            label='Plantilla de salida').props('outlined dense').classes('w-full').mark('story-export-template')
+                tpl = lambda: core.get('spec_templates', export_template.value)   # noqa: E731
+                ui.button('Vista previa', icon='open_in_new', on_click=guard(lambda: _preview_story_report(current, tpl()))).props('flat dense no-caps').classes('w-full').mark('story-export-preview')
+                with ui.row().classes('gap-1 w-full').style('flex-wrap:wrap'):
+                    ui.button('HTML', icon='download', on_click=guard(lambda: _download_story_report(current, tpl(), 'html'))).props('flat dense no-caps')
+                    ui.button('PDF', icon='picture_as_pdf', on_click=guard(lambda: _download_story_report(current, tpl(), 'pdf'))).props('flat dense no-caps')
+                    ui.button('Word', icon='description', on_click=guard(lambda: _download_story_report(current, tpl(), 'docx'))).props('flat dense no-caps').mark('story-export-docx')
+                    ui.button('Markdown', icon='code', on_click=guard(lambda: _download_story_report(current, tpl(), 'md'))).props('flat dense no-caps')
 
             def build_side_panels():
                 tpl = core.get('spec_templates', input_template.value) if input_template and input_template.value else None
@@ -848,9 +824,14 @@ def story_detail(id: str = ''):
                         {'kind': 'field', 'field_key': 'as_a', 'field_type': None, 'label': 'Como (rol)'},
                         {'kind': 'field', 'field_key': 'i_want', 'field_type': None, 'label': 'Quiero (acción o funcionalidad)'},
                         {'kind': 'field', 'field_key': 'so_that', 'field_type': None, 'label': 'Para (beneficio o razón)'}]}]
-                return [Panel(g['id'], g['label'], g['icon'] or 'folder',
-                              (lambda grp=g: render_template_tree(grp['children'], d['custom'], known_renderers, on_change=lambda: document_view.refresh())))
-                        for g in groups]
+                panels = [Panel(g['id'], g['label'], g['icon'] or 'folder',
+                                (lambda grp=g: render_template_tree(grp['children'], d['custom'], known_renderers, on_change=lambda: document_view.refresh())))
+                          for g in groups]
+                if current:
+                    # Exportar solo tiene sentido para una Historia YA guardada (necesita un id real para el
+                    # nombre del archivo/vista previa) -- mismo criterio que antes tenía export_menu_button.
+                    panels.append(Panel('export', 'Exportar', 'download', render_export))
+                return panels
 
             # "document" y "assistant" siempre son ancla de centro (nunca aparecen en el riel) — igual que antes
             # en CENTER_PANELS; cuáles grupos dinámicos del riel entran al centro lo decide workspace_layout
@@ -867,7 +848,7 @@ def story_detail(id: str = ''):
                     workspace_handle['value'] = workspace_layout(
                         side_panels=build_side_panels(), center_anchors=center_anchors,
                         prefix='story', get_pref=get_pref, set_pref=set_pref,
-                        side_title='Campos', side_icon='edit_note', side_extra=side_extra,
+                        side_title='Campos', side_icon='edit_note', rail_actions=rail_actions,
                         side_footer=assistant_right_mount,
                         center_footer=assistant_bottom_mount if compact else None,
                         fill_height=compact,
