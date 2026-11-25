@@ -256,8 +256,11 @@ def test_portability_end_to_end(world, tmp_path):
     preview = core.preview_import(path, 'merge')
     assert preview['summary']['suites']['new'] == 1 and core.list_items('suites') == []
     counts = core.import_workspace(path, 'merge')
+    # 'categories'/'templates'/'regions' no son parte de core.TABLES -- son derivadas (ver
+    # domain_bootstrap.sync_legacy_templates), nunca una segunda fuente de verdad, así que no se exportan/
+    # importan.
     assert counts == {'projects': 1, 'module_groups': 0, 'modules': 0, 'environments': 1, 'cases': 1, 'features': 0, 'suites': 1, 'schedules': 1, 'datasets': 0, 'suite_groups': 0, 'integrations': 0,
-                      'user_stories': 0, 'test_case_specs': 0, 'spec_templates': 7, 'report_layouts': 0, 'categories': 0, 'templates': 0, 'regions': 0}
+                      'user_stories': 0, 'test_case_specs': 0, 'spec_templates': 7, 'report_layouts': 0}
     assert core.list_items('schedules')[0]['enabled'] is False
     imported_suite = core.list_items('suites')[0]
     assert core.get('cases', imported_suite['case_ids'][0])

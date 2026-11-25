@@ -47,7 +47,8 @@ def test_create_report_layout_keeps_a_repeat_node_and_cleans_its_children(projec
     assert node['kind'] == 'repeat' and node['field_key'] == 'pasos'
     assert len(node['children']) == 1
     assert node['children'][0] == {'id': node['children'][0]['id'], 'kind': 'field', 'col_span': 12,
-                                   'source': 'row', 'column_index': 1, 'label': 'Columna 2'}
+                                   'source': 'row', 'column_index': 1, 'label': 'Columna 2',
+                                   'field_type': 'text', 'element_data': None}
 
 
 def test_create_report_layout_discards_a_row_field_with_a_negative_column_index(project):
@@ -205,7 +206,8 @@ def test_create_report_layout_cleans_a_field_node_and_discards_one_without_field
     ])
     assert len(layout['body']) == 1
     node = layout['body'][0]
-    assert node == {'id': node['id'], 'kind': 'field', 'col_span': 12, 'source': 'fixed', 'field_key': 'as_a', 'label': 'Como (rol)'}
+    assert node == {'id': node['id'], 'kind': 'field', 'col_span': 12, 'source': 'fixed', 'field_key': 'as_a', 'label': 'Como (rol)',
+                   'field_type': 'text', 'element_data': None}
 
 
 def test_create_report_layout_cleans_a_table_in_field_mode_and_discards_one_without_field_key(project):
@@ -215,7 +217,7 @@ def test_create_report_layout_cleans_a_table_in_field_mode_and_discards_one_with
     ])
     assert len(layout['body']) == 1
     assert layout['body'][0] == {'id': layout['body'][0]['id'], 'kind': 'table', 'col_span': 12, 'mode': 'field',
-                                'field_key': 'matriz_riesgos', 'label': 'Matriz de riesgos'}
+                                'field_key': 'matriz_riesgos', 'label': 'Matriz de riesgos', 'element_data': None}
 
 
 def test_create_report_layout_keeps_a_literal_table_mode(project):
@@ -383,7 +385,8 @@ def test_create_report_layout_cleans_a_related_node_and_a_field_with_source_rela
     assert node['kind'] == 'related'
     assert len(node['children']) == 1
     assert node['children'][0] == {'id': node['children'][0]['id'], 'kind': 'field', 'col_span': 12,
-                                   'source': 'related', 'field_key': 'steps', 'label': 'steps'}
+                                   'source': 'related', 'field_key': 'steps', 'label': 'steps',
+                                   'field_type': 'text', 'element_data': None}
 
 
 @pytest.fixture
