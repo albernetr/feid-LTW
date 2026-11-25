@@ -31,7 +31,12 @@ from .common import (frame, guard, confirm, empty_state, require_project, protec
 from .spec_templates import KNOWN_FIELD_LABELS
 from ..layouts import Panel, RailAction, workspace_layout
 
-APPLIES_LABELS = {'user_story': 'Historia de usuario', 'test_case': 'Caso de prueba', 'report': 'Reporte (Suite/Caso/Evidencia/Matriz)'}
+# "Aplica a" sale de las 7 Category reales (ver render_general) -- este dict ya NO decide sus opciones, pero
+# sigue siendo la referencia legible de qué significa cada valor legacy, usado en comentarios/docstrings de
+# este archivo.
+# Tipo (Entrada/Salida/Mixta) -- PROPIO del Diseñador (ver core.REPORT_LAYOUT_KINDS), nunca el
+# `spec_templates.KIND_LABELS` de 2 opciones que usa Plantillas (que no se toca).
+TEMPLATE_KIND_LABELS = {'input': 'Entrada', 'output': 'Salida', 'mixed': 'Mixta'}
 # Edit route por origen legacy (ver domain_bootstrap.split_legacy_ref) -- el detalle de cada uno sigue
 # siendo su editor de siempre, sin cambios; acá solo se decide A CUÁL de los dos redirigir.
 _LEGACY_EDIT_ROUTE = {'spec_templates': '/spec-templates/edit', 'report_layouts': '/report-designer/edit'}
@@ -475,7 +480,7 @@ def _stem(text_value):
 
 @protected_page('/report-designer')
 def report_designer_list():
-    with frame('Diseños de reporte', '/report-designer', doc_style=True):
+    with frame('Diseños de plantilla', '/report-designer', doc_style=True):
         if not require_project():
             return
         pid = core.get_active_project_id()
@@ -595,7 +600,7 @@ def report_designer_list():
 
 @protected_page('/report-designer/edit')
 def report_designer_edit(id: str = ''):
-    title_text = 'Diseño de reporte' if id else 'Nuevo diseño de reporte'
+    title_text = 'Diseño de plantilla' if id else 'Nuevo diseño de plantilla'
     with frame(title_text, '/report-designer', full_width=True, doc_style=True):
         if not require_project():
             return
@@ -603,7 +608,7 @@ def report_designer_edit(id: str = ''):
         current = core.get('report_layouts', id) if id else None
         if id and current is None:
             with ui.column().classes('w-full p-4 gap-2'):
-                ui.link('← Volver a Diseños de reporte', '/report-designer').classes('text-sm')
+                ui.link('← Volver a Diseños de plantilla', '/report-designer').classes('text-sm')
                 ui.label('Este diseño ya no existe.').classes('text-amber-700')
             return
 
@@ -614,7 +619,18 @@ def report_designer_edit(id: str = ''):
         d = {'header': header, 'body': body, 'footer': footer}
         drag_state = {'kind': None, 'siblings': None, 'index': None, 'new_kind': None}
         selected = {'node': None}
-        state = {'input_template_id': (current or {}).get('input_template_id'), 'preview_record_id': None}
+        # Encabezado/Pie son OPCIONALES de verdad (Template.header/footer: Optional[Region], igual que ya
+        # decidimos en el modelo de dominio) -- 'has_header'/'has_footer' hacen esa decisión explícita en vez
+        # de inferirla de "¿tiene contenido?" (un diseño nuevo arranca sin ninguno de los dos; uno existente
+        # arranca en el estado que ya tenía). Ver render_general (Configuración) y _tree (Lienzo).
+        state = {'input_template_id': (current or {}).get('input_template_id'), 'preview_record_id': None,
+                'has_header': bool(header), 'has_footer': bool(footer)}
+        # `version` (Entity.version, ver app/domain/entity.py): hoy es solo lectura -- nada todavía lo
+        # incrementa en cada guardado (ver docs/design/plantillas-dominio.md); se muestra tal cual existe en
+        # el Template ya sincronizado, nunca se calcula acá.
+        synced_template = (SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories()).get(f"report_layouts:{current['id']}")
+                           if current else None)
+        version = synced_template.version if synced_template else 1
 
         def get_pref(key, default):
             # Primera vez que se abre el diseñador (nada guardado todavía): arranca en 'split' -- Lienzo y
@@ -641,19 +657,33 @@ def report_designer_edit(id: str = ''):
                 .props('flat round dense').mark('layout-toggle-center-mode') \
                 .tooltip('Ver el Lienzo y el Documento lado a lado' if mode == 'tabs' else 'Ver el Lienzo y el Documento en pestañas, uno a la vez')
 
-        with ui.row().classes('items-center gap-2 w-full no-wrap'):
-            name = ui.input('Nombre', value=(current or {}).get('name', '')).props('outlined dense').classes('grow').mark('layout-name')
-            applies_to = ui.select(APPLIES_LABELS, value=(current or {}).get('applies_to', 'report'), label='Aplica a') \
-                .props('outlined dense').classes('w-64').mark('layout-applies-to')
+        with ui.row().classes('items-center justify-end gap-2 w-full no-wrap'):
             center_mode_button()
             typography_button(lambda: document_view.refresh())
-        description = ui.input('Descripción', value=(current or {}).get('description', '')).props('outlined dense').classes('w-full').mark('layout-description')
+
+        name = kind = applies_to = description = None
 
         @ui.refreshable
         def _input_template_row():
-            templates = core.visible_templates('input', applies_to.value, pid)
+            # Sale de la tabla `templates` real (no de spec_templates directo) -- tipo INPUT/MIXED, misma
+            # Category que "Aplica a" (ver LEGACY_APPLIES_TO_TO_CATEGORY) y misma lógica de visibilidad
+            # (propia del proyecto, o global sin adoptar -- ver core.visible_templates, reproducida acá sobre
+            # Template en vez de sobre el dict legacy). Filtra a `entity_type` que empiece con
+            # 'spec_templates:' -- un report_layouts con Tipo Entrada/Mixta todavía no tiene un árbol de
+            # captura real (su Region/Element es el mismo de siempre, sin noción de "campo propio"), así que
+            # no sirve todavía como Plantilla de entrada asociada, aunque ya aparezca con ese Tipo.
+            db_bootstrap.sync_legacy_templates()
+            category_code = db_bootstrap.LEGACY_APPLIES_TO_TO_CATEGORY.get(applies_to.value, 'category_report')
+            template_repo = SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories())
+            candidates = [t for t in template_repo.list()
+                         if t.type in (domain.TemplateType.INPUT, domain.TemplateType.MIXED)
+                         and t.category.code == category_code and t.entity_type.startswith('spec_templates:')]
+            adopted_from = {t.cloned_from for t in candidates if t.project_id == pid and t.cloned_from}
+            visible = [t for t in candidates if t.project_id == pid or (t.project_id is None and t.id not in adopted_from)]
             options = {'': 'Ninguna (solo campos fijos)'}
-            options.update({t['id']: t['name'] for t in templates})
+            for t in visible:
+                _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+                options[legacy_id] = t.name
             current_id = state['input_template_id'] if state['input_template_id'] in options else ''
 
             def on_change(e):
@@ -680,15 +710,62 @@ def report_designer_edit(id: str = ''):
             ui.select(options, value=current_id, label='Vista previa con dato real (registro a previsualizar)') \
                 .props('outlined dense').classes('w-full').mark('layout-preview-record').on_value_change(on_change)
 
-        _input_template_row()
-        _preview_record_row()
-
         def _on_applies_to_change(e):
             state['preview_record_id'] = None
+            state['input_template_id'] = None
             _input_template_row.refresh()
             _preview_record_row.refresh()
             _refresh(tree=True, inspector=True, document=True)
-        applies_to.on_value_change(_on_applies_to_change)
+
+        def render_general():
+            # Mismo panel "Configuración" en el riel que ya usan Plantillas/Historias de usuario/Casos de
+            # prueba (ver spec_templates.py::render_general) -- homologado acá: Nombre/Tipo/Aplica a/
+            # Descripción eran los únicos campos que quedaban sueltos arriba del lienzo, sin seguir ese
+            # patrón compartido. `kind` ('input'/'output'/'mixed') es nuevo -- hoy solo una etiqueta (nada en
+            # ElementKind distingue todavía un árbol de captura de uno de reporte), pero necesaria para que
+            # domain_bootstrap.sync_legacy_templates() derive el Template.type real en vez de asumir OUTPUT
+            # siempre (ver docs/design/plantillas-dominio.md, fusión Plantillas/Diseñador). A diferencia de
+            # spec_templates.py (que NO se toca: sigue validando/ofreciendo solo 'input'/'output'), acá se usa
+            # el eje PROPIO `core.REPORT_LAYOUT_KINDS`/`REPORT_LAYOUT_APPLIES_TO` -- nunca el compartido
+            # `TEMPLATE_KINDS`/`TEMPLATE_APPLIES_TO` que Plantillas también valida.
+            nonlocal name, kind, applies_to, description
+            name = ui.input('Nombre', value=(current or {}).get('name', '')).props('outlined dense').classes('w-full').mark('layout-name')
+            ui.label(f'Versión: {version}').classes('text-xs text-gray-400')
+            description = ui.textarea('Descripción (opcional)', value=(current or {}).get('description', '')) \
+                .props('outlined dense autogrow').classes('w-full').mark('layout-description')
+            with ui.row().classes('w-full gap-3'):
+                kind = ui.select(TEMPLATE_KIND_LABELS, value=(current or {}).get('kind', 'output'), label='Tipo') \
+                    .props('outlined dense').classes('grow').mark('layout-kind')
+                # "Aplica a" sale de las 7 Category REALES del sistema (ver domain_bootstrap.CATEGORY_SEEDS),
+                # no de un dict suelto -- cada una guarda su propio valor legacy vía CATEGORY_CODE_TO_APPLIES_TO
+                # (la inversa de LEGACY_APPLIES_TO_TO_CATEGORY, que ya usa sync_legacy_templates()).
+                categories = db_bootstrap.ensure_builtin_categories().list()
+                applies_to_options = {db_bootstrap.CATEGORY_CODE_TO_APPLIES_TO[c.code]: c.name
+                                      for c in categories if c.code in db_bootstrap.CATEGORY_CODE_TO_APPLIES_TO}
+                applies_to = ui.select(applies_to_options, value=(current or {}).get('applies_to', 'user_story'), label='Aplica a') \
+                    .props('outlined dense').classes('grow').mark('layout-applies-to')
+            with ui.row().classes('w-full gap-3'):
+                def on_has_header_change(e):
+                    state['has_header'] = e.value
+                    if not e.value:
+                        d['header'] = []
+                    _refresh(tree=True, document=True)
+
+                def on_has_footer_change(e):
+                    state['has_footer'] = e.value
+                    if not e.value:
+                        d['footer'] = []
+                    _refresh(tree=True, document=True)
+                ui.checkbox('Incluye Encabezado', value=state['has_header']).mark('layout-has-header').on_value_change(on_has_header_change)
+                ui.checkbox('Incluye Pie de página', value=state['has_footer']).mark('layout-has-footer').on_value_change(on_has_footer_change)
+            _input_template_row()
+            _preview_record_row()
+            # Nombre/Descripción NO refrescan `document_view` -- a diferencia de spec_templates.py, acá
+            # ninguno de los dos aparece en la vista previa (el título del documento exportado lee
+            # `name.value` recién al exportar, ver _export) -- refrescar en cada tecla no cambiaría nada y
+            # arriesgaría el mismo problema de foco que perder un refreshable en pleno tecleo (ver memoria
+            # de sesión).
+            applies_to.on_value_change(_on_applies_to_change)
 
         def _get_preview_record():
             table = PREVIEW_TABLE_BY_APPLIES_TO.get(applies_to.value)
@@ -826,6 +903,13 @@ def report_designer_edit(id: str = ''):
         def _tree():
             with ui.column().classes('w-full gap-2'):
                 for region_key, region_label in _REGIONS:
+                    # Encabezado/Pie solo se muestran si el toggle de "Configuración" los activó -- de verdad
+                    # opcionales (ver state['has_header']/['has_footer']), no solo "vacíos si no se usan".
+                    # Cuerpo siempre se muestra (Template.body es obligatorio).
+                    if region_key == 'header' and not state['has_header']:
+                        continue
+                    if region_key == 'footer' and not state['has_footer']:
+                        continue
                     with ui.card().classes('w-full p-3'):
                         ui.label(region_label).classes('text-sm font-semibold text-gray-600')
                         _render_children(d[region_key])
@@ -1210,13 +1294,13 @@ def report_designer_edit(id: str = ''):
         def save():
             if current:
                 core.update_report_layout(current['id'], name.value, applies_to.value, d['header'], d['body'], d['footer'],
-                                          description.value or '', input_template_id=state['input_template_id'])
+                                          description.value or '', input_template_id=state['input_template_id'], kind=kind.value)
                 _sync_layout_to_domain(core.get('report_layouts', current['id']), d['header'], d['body'], d['footer'])
                 ui.notify('Diseño actualizado', type='positive')
                 ui.navigate.to(f'/report-designer/edit?id={current["id"]}')
             else:
                 layout = core.create_report_layout(name.value, applies_to.value, pid, d['header'], d['body'], d['footer'],
-                                                   description.value or '', input_template_id=state['input_template_id'])
+                                                   description.value or '', input_template_id=state['input_template_id'], kind=kind.value)
                 _sync_layout_to_domain(layout, d['header'], d['body'], d['footer'])
                 ui.notify('Diseño creado', type='positive')
                 ui.navigate.to(f'/report-designer/edit?id={layout["id"]}')
@@ -1240,18 +1324,23 @@ def report_designer_edit(id: str = ''):
         # Mismo bloque Nivel 1 (`workspace_layout`) que ya usan Historias de usuario/Casos de prueba -- acá con
         # DOS anclas de centro (Lienzo y Documento, los 2 paneles MAYORES del área de diseño): por defecto se
         # ven lado a lado (center_mode='split', ver get_pref de arriba), con un botón para alternar a pestañas
-        # (verlos de a uno). El Lienzo solo tiene Encabezado/Cuerpo/Pie -- "Elementos" (la paleta para
-        # arrastrar) y "Propiedades" (el detalle del nodo seleccionado) son las 2 pestañas del riel lateral.
+        # (verlos de a uno). El Lienzo solo tiene Encabezado/Cuerpo/Pie -- "Configuración" (homologado con
+        # spec_templates.py), "Elementos" (la paleta para arrastrar) y "Propiedades" (el detalle del nodo
+        # seleccionado) son las pestañas del riel lateral. `workspace_layout` renderiza TODOS los side_panels
+        # en la misma pasada (Quasar oculta los inactivos con CSS, no es lazy) -- 'general' va primero para
+        # que `name`/`kind`/`applies_to`/`description` (nonlocal, asignados recién quando render_general()
+        # corre) ya existan para cuando el resto de los paneles y el Lienzo/Documento los lean.
         # center_footer (Propiedades fijo abajo del centro) se probó y se descartó: ese contenedor usa
         # overflow:hidden, así que una tabla con muchas filas lo recorta sin dejar forma de hacer scroll hasta
         # verlo -- una pestaña aparte, con su propio scroll interno, no tiene ese problema.
         with ui.element('div').classes('w-full').style('height: calc(100vh - 230px)'):
             workspace_handle['value'] = workspace_layout(
-                side_panels=[Panel('palette', 'Elementos', 'add_box', _palette), Panel('inspector', 'Propiedades', 'tune', _inspector_panel),
+                side_panels=[Panel('general', 'Configuración', 'tune', render_general),
+                            Panel('palette', 'Elementos', 'add_box', _palette), Panel('inspector', 'Propiedades', 'edit', _inspector_panel),
                             Panel('export', 'Exportar', 'download', render_export)],
                 center_anchors=[Panel('tree', 'Lienzo', 'account_tree', _tree), Panel('document', 'Documento', 'description', document_view)],
                 prefix='report_designer', get_pref=get_pref, set_pref=set_pref,
-                side_title='Elementos', side_icon='add_box', rail_actions=rail_actions,
+                side_title='Configuración', side_icon='tune', rail_actions=rail_actions,
                 fill_height=True,
             )
         workspace_handle['value'].add_to_center('document')

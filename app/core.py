@@ -1012,6 +1012,14 @@ def materialize_spec_steps_as_flow(tc):
 
 TEMPLATE_KINDS = ('input', 'output')
 TEMPLATE_APPLIES_TO = ('user_story', 'test_case', 'report')
+# Eje PROPIO de `report_layouts` -- spec_templates.py (Plantillas) NO SE TOCA, así que no amplía
+# TEMPLATE_APPLIES_TO/TEMPLATE_KINDS (create_spec_template/update_spec_template los validan contra esos dos,
+# y Plantillas comparte este módulo -- ensancharlos le cambiaría la validación sin tocar su archivo). Los 7
+# son el mismo eje que las 7 Category del sistema (ver domain_bootstrap.CATEGORY_SEEDS/
+# LEGACY_APPLIES_TO_TO_CATEGORY); 'report' se mantiene por compatibilidad con datos ya guardados (antes de
+# que Suite/Caso ejecutable/Evidencia/Matriz de trazabilidad tuvieran su propio valor).
+REPORT_LAYOUT_APPLIES_TO = ('user_story', 'test_case', 'report', 'suite', 'executable_case', 'evidence', 'traceability_matrix')
+REPORT_LAYOUT_KINDS = ('input', 'output', 'mixed')
 
 CUSTOM_FIELD_TYPES = ('text', 'textarea', 'list', 'bullet_list', 'checklist', 'table', 'image', 'attachment', 'radio')
 # 'list' se mantiene en CUSTOM_FIELD_TYPES (compatibilidad: valida/renderiza igual que siempre para datos YA
@@ -1721,30 +1729,38 @@ def _clean_layout_input_template_id(input_template_id, applies_to, project_id):
     return input_template_id
 
 
-def create_report_layout(name, applies_to, project_id, header=None, body=None, footer=None, description='', input_template_id=None):
+def create_report_layout(name, applies_to, project_id, header=None, body=None, footer=None, description='', input_template_id=None, kind='output'):
     name = (name or '').strip()
     if not name:
         raise ValueError('El nombre del diseño es obligatorio')
-    if applies_to not in TEMPLATE_APPLIES_TO:
+    if applies_to not in REPORT_LAYOUT_APPLIES_TO:
         raise ValueError('«Aplica a» inválido')
     if project_id is None:
         raise ValueError('Un diseño visual es siempre propio de un proyecto')
+    # `kind` ('input'/'output'/'mixed', mismo eje que spec_templates.TEMPLATE_KINDS -- ver docs/design/
+    # plantillas-dominio.md, fusión Plantillas/Diseñador): hoy es solo una etiqueta, nada en ElementKind
+    # distingue todavía un árbol de captura de uno de reporte -- se guarda desde ya para que
+    # domain_bootstrap.sync_legacy_templates() derive el Template.type real en vez de asumir OUTPUT siempre.
+    if kind not in REPORT_LAYOUT_KINDS:
+        raise ValueError('Tipo de diseño inválido')
     item = {'name': name, 'description': (description or '').strip(), 'applies_to': applies_to, 'project_id': project_id,
-           'input_template_id': _clean_layout_input_template_id(input_template_id, applies_to, project_id),
+           'kind': kind, 'input_template_id': _clean_layout_input_template_id(input_template_id, applies_to, project_id),
            'header': _clean_layout_region(header), 'body': _clean_layout_region(body), 'footer': _clean_layout_region(footer)}
     return save('report_layouts', item)
 
 
-def update_report_layout(layout_id, name, applies_to, header=None, body=None, footer=None, description='', input_template_id=None):
+def update_report_layout(layout_id, name, applies_to, header=None, body=None, footer=None, description='', input_template_id=None, kind='output'):
     layout = get('report_layouts', layout_id)
     if layout is None:
         raise ValueError('Diseño inexistente')
     name = (name or '').strip()
     if not name:
         raise ValueError('El nombre del diseño es obligatorio')
-    if applies_to not in TEMPLATE_APPLIES_TO:
+    if applies_to not in REPORT_LAYOUT_APPLIES_TO:
         raise ValueError('«Aplica a» inválido')
-    layout.update({'name': name, 'description': (description or '').strip(), 'applies_to': applies_to,
+    if kind not in REPORT_LAYOUT_KINDS:
+        raise ValueError('Tipo de diseño inválido')
+    layout.update({'name': name, 'description': (description or '').strip(), 'applies_to': applies_to, 'kind': kind,
                    'input_template_id': _clean_layout_input_template_id(input_template_id, applies_to, layout['project_id']),
                    'header': _clean_layout_region(header), 'body': _clean_layout_region(body), 'footer': _clean_layout_region(footer)})
     return save('report_layouts', layout)

@@ -24,18 +24,18 @@ NAV = [
     ('Reporte: Historias de usuario', '/reports/user-story', 'auto_stories'), ('Reporte: Casos de prueba', '/reports/test-case', 'checklist'),
     ('Reporte: Casos ejecutables', '/reports/case', 'science'), ('Reporte: Suites', '/reports/suite-group', 'folder_special'),
     ('Reporte: Evidencias', '/reports/evidence', 'history'), ('Reporte: Matriz de trazabilidad', '/reports/matrix', 'alt_route'),
-    ('Diseñador de reportes', '/report-designer', 'design_services'),
+    ('Diseñador de plantillas', '/report-designer', 'design_services'),
     ('Base de datos', '/storage', 'storage'),
 ]
 # Agrupa el menú (ya son ~20 opciones) en secciones desplegables/replegables — NAV sigue siendo la lista plana
 # y autoritativa (test_manual.py la recorre tal cual); esto solo decide cómo se presenta en el drawer.
 NAV_GROUPS = [
     ('Proyecto', 'folder_open', ('/projects', '/module-groups', '/modules', '/environments')),
-    ('Especificación', 'auto_stories', ('/stories', '/test-specs', '/spec-templates')),
+    ('Especificación', 'auto_stories', ('/stories', '/test-specs', '/spec-templates', '/report-designer')),
     ('Pruebas', 'science', ('/cases', '/ui-cases', '/features', '/suites', '/suite-groups', '/chat')),
     ('Automatización', 'smart_toy', ('/observer', '/schedules', '/sequences', '/datasets', '/integrations')),
     ('Resultados', 'history', ('/runs', '/portable')),
-    ('Reportes', 'summarize', ('/reports/user-story', '/reports/test-case', '/reports/case', '/reports/suite-group', '/reports/evidence', '/reports/matrix', '/report-designer')),
+    ('Reportes', 'summarize', ('/reports/user-story', '/reports/test-case', '/reports/case', '/reports/suite-group', '/reports/evidence', '/reports/matrix')),
     ('Configuraciones', 'settings', ('/models', '/storage')),
 ]
 STATUS_COLOR = {'passed': 'positive', 'failed': 'negative', 'error': 'warning', 'cancelled': 'grey', 'skipped': 'grey'}

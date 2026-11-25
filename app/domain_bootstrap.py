@@ -27,9 +27,10 @@ from .domain import (ELEMENT_SCHEMA, Category, CategoryStatus, Element, ElementK
 from .infrastructure import SqliteCategoryRepository, SqliteTemplateRepository
 
 # Categorías del sistema (globales, builtin) -- id determinístico, en el orden en que deben verse como
-# pestañas. 'category_report' sigue siendo donde caen TODAS las plantillas/diseños de salida existentes
-# (spec_templates kind='output', report_layouts) porque su `applies_to` de hoy no distingue Suite/Caso
-# ejecutable/Evidencia/Matriz -- esas categorías nuevas empiezan vacías hasta que algo las use de verdad.
+# pestañas. `core.TEMPLATE_APPLIES_TO` ya tiene un valor propio para cada una de las 7 (ver
+# LEGACY_APPLIES_TO_TO_CATEGORY abajo) -- 'report' queda como el legacy de compatibilidad para diseños
+# guardados ANTES de que Suite/Caso ejecutable/Evidencia/Matriz tuvieran su propio valor, no se reusa para
+# ninguno de esos 4 en código nuevo.
 CATEGORY_SEEDS = (
     ('category_user_story', 'Historia de usuario'),
     ('category_test_case', 'Caso de prueba'),
@@ -40,8 +41,17 @@ CATEGORY_SEEDS = (
     ('category_traceability_matrix', 'Matriz de trazabilidad'),
 )
 CATEGORY_ORDER = tuple(code for code, _ in CATEGORY_SEEDS)
-# Valores: el `code` (no el `id`, que es opaco) de la categoría del sistema correspondiente.
-LEGACY_APPLIES_TO_TO_CATEGORY = {'user_story': 'category_user_story', 'test_case': 'category_test_case', 'report': 'category_report'}
+# Valores: el `code` (no el `id`, que es opaco) de la categoría del sistema correspondiente. Los 7 (ver
+# core.TEMPLATE_APPLIES_TO) -- 'suite'/'executable_case'/'evidence'/'traceability_matrix' son NUEVOS (antes
+# todos caían en 'report'); un `applies_to='report'` ya guardado sigue cayendo en 'category_report' por
+# compatibilidad, nunca se reescribe solo.
+LEGACY_APPLIES_TO_TO_CATEGORY = {'user_story': 'category_user_story', 'test_case': 'category_test_case', 'report': 'category_report',
+                                 'suite': 'category_suite', 'executable_case': 'category_executable_case',
+                                 'evidence': 'category_evidence', 'traceability_matrix': 'category_traceability_matrix'}
+# La inversa -- para un selector que ofrece Category reales (p. ej. report_designer.py's "Aplica a") y
+# necesita, al elegir una, saber qué string legacy guardar en `report_layouts.applies_to`/
+# `spec_templates.applies_to`.
+CATEGORY_CODE_TO_APPLIES_TO = {code: applies_to for applies_to, code in LEGACY_APPLIES_TO_TO_CATEGORY.items()}
 
 
 def split_legacy_ref(entity_type: str) -> Tuple[str, str]:
@@ -94,6 +104,10 @@ def legacy_nodes_from_region(region: Optional[Region]) -> list:
     return [legacy_node_from_element(s.element) for s in sorted(region.children, key=lambda s: s.order)]
 
 
+def _template_type_from_kind(kind: Optional[str]) -> TemplateType:
+    return {'input': TemplateType.INPUT, 'mixed': TemplateType.MIXED}.get(kind, TemplateType.OUTPUT)
+
+
 def _reuse_id(existing_region: Optional[Region]) -> str:
     # sync_legacy_templates() vuelve a armar el Template entero en cada corrida (upsert, no delete+create) --
     # hay que REUSAR el id de Region que ya existía, nunca generar uno nuevo cada vez, o cada carga del
@@ -131,7 +145,7 @@ def sync_legacy_templates() -> None:
         category = category_repo.get_by_code(LEGACY_APPLIES_TO_TO_CATEGORY.get(row['applies_to'], 'category_report'))
         desired[tid] = Template(
             id=tid, name=row['name'], description=row.get('description') or None, entity_type=tid,
-            type=TemplateType.INPUT if row.get('kind') == 'input' else TemplateType.OUTPUT, category=category,
+            type=_template_type_from_kind(row.get('kind')), category=category,
             status=TemplateStatus.ACTIVE, project_id=row.get('project_id'), is_builtin=bool(row.get('is_builtin')),
             cloned_from=row.get('cloned_from'),
             # spec_templates (Plantillas) no se toca -- su contenido real sigue sin migrar a propósito: sin
@@ -144,7 +158,7 @@ def sync_legacy_templates() -> None:
         category = category_repo.get_by_code(LEGACY_APPLIES_TO_TO_CATEGORY.get(row['applies_to'], 'category_report'))
         desired[tid] = Template(
             id=tid, name=row['name'], description=row.get('description') or None, entity_type=tid,
-            type=TemplateType.OUTPUT, category=category, status=TemplateStatus.ACTIVE,
+            type=_template_type_from_kind(row.get('kind')), category=category, status=TemplateStatus.ACTIVE,
             project_id=row.get('project_id'), is_builtin=False, cloned_from=None,
             header=_optional_region(row.get('header'), existing.header if existing else None, tid, RegionName.HEADER),
             body=_body_region(row.get('body'), existing.body if existing else None, tid),
