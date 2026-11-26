@@ -1,0 +1,292 @@
+# Modelo de datos lógico — catálogo v1
+
+| | |
+|---|---|
+| **Propósito** | Campos de las 65 entidades del catálogo v1 ([domain-model.md](domain-model.md) §3). |
+| **Estado** | §1–§3 **aprobados** (2026-11-26, primer corte) · §4 **aprobado sujeto a segunda revisión** (listo para trabajar) |
+| **Relacionado** | [migration-strategy.md](migration-strategy.md) · [technology-stack.md](technology-stack.md) (SQLAlchemy Core + Alembic, SQLite y Azure SQL) |
+
+## 1. Convenciones
+
+| Tema | Regla |
+|---|---|
+| Identificadores | `id` UUID en texto (36). Los migrados conservan su id de la v1. |
+| Fechas | UTC, ISO 8601. |
+| Enumeraciones | Texto en mayúsculas con restricción `CHECK`; el catálogo vive en el código. |
+| Obligatorio | **R** requerido · **D** requerido con valor por defecto · vacío = opcional. Lo único que el usuario debe escribir es el `title` (P10). |
+| `version` | Versión de **contenido**: sube cuando cambia lo que el artefacto dice y genera un `ArtifactVersion`. |
+| `revision` | Contador de **escritura** para concurrencia optimista: sube con cualquier cambio, incluido el de estado. |
+| Borrado | Lógico, con `lifecycle_status = ARCHIVED`. Lo ejecutado y lo auditado nunca se borra. |
+
+**Columnas JSON: cuatro usos, y solo esos cuatro.** Ninguna guarda relaciones ni estados, que siempre van en columnas tipadas.
+
+| Uso | Columna | Quién define su forma |
+|---|---|---|
+| Campos definidos por una plantilla | `attributes` | El `FieldSchema` del usuario, validado con `jsonschema` |
+| Configuración técnica | `definition`, `configuration`, `settings` | El código: el esquema del motor o del tipo |
+| Copias inmutables | `snapshot`, `effective_configuration`, `request`, `response` | Se escriben una vez y no cambian |
+| Listas pequeñas de valores | `tags`, `external_refs`, `variables`, `assertions`… | Un objeto de valor del dominio |
+
+## 2. Base común de artefacto
+
+La heredan `requirements`, `test_specifications`, `test_implementations` y `defects`.
+
+| Campo | Tipo | Oblig. | Nota |
+|---|---|---|---|
+| `id` | UUID | R | Inmutable |
+| `project_id` | UUID → `projects` | R | |
+| `code` | texto(32) | R | Asignado por el servidor; único con `project_id`; inmutable |
+| `title` | texto(250) | R | |
+| `description` | texto largo | | |
+| `lifecycle_status` | `LifecycleStatus` | D `DRAFT` | En `defects` se reemplaza por `status` |
+| `version` | entero | D 1 | |
+| `revision` | entero | D 1 | |
+| `schema_id` | UUID → `field_schemas` | | Formato con el que se capturó |
+| `schema_version` | entero | | Versión del esquema usada |
+| `attributes` | JSON | D `{}` | Campos de la plantilla; incluye `legacy` en lo migrado |
+| `tags` | JSON (lista de texto) | D `[]` | |
+| `external_refs` | JSON | D `[]` | `[{system, external_id, url}]` (Jira, Azure DevOps, documento) |
+| `created_by` / `updated_by` | UUID → `actors` | R | |
+| `created_at` / `updated_at` | fecha-hora | R | |
+
+## 3. Tablas
+
+### projects
+`id` R · `name` R único · `description` · `lifecycle_status` D `ACTIVE` · `settings` JSON D `{}` (esquema por defecto de cada tipo de artefacto, preferencias) · `created_at`/`updated_at` R.
+
+### artifact_code_counters *(infraestructura)*
+`project_id` R · `artifact_type` R · `prefix` R (HU, TC, CA, TI, DEF…) · `next_value` R. Clave: `project_id + artifact_type`. Asigna los códigos sin colisiones.
+
+### test_items
+`id` R · `project_id` R · `parent_id` → `test_items` · `kind` R `TestItemKind` (SYSTEM, COMPONENT, API_OPERATION, SCREEN, BOT, AGENT, MCP_SERVER, OTHER) · `name` R · `description` · `definition` JSON (según el tipo: método y ruta, URL, contrato de conversación) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
+
+### api_contracts
+`id` R · `test_item_id` R · `format` R (OPENAPI_3, SWAGGER_2) · `source_url` · `content` texto largo R · `digest` R · `imported_at` R.
+
+### requirements  *(base común +)*
+`requirement_type` D `FUNCTIONAL` (`RequirementType`: BUSINESS, FUNCTIONAL, NON_FUNCTIONAL, TECHNICAL, REGULATORY, CONSTRAINT) · `priority` D `MEDIUM` · `parent_id` → `requirements` · `level` (catálogo configurable: épica, funcionalidad, historia…) · `feature_id` → `features`.
+
+Ejemplo de `attributes` con el esquema «Historia INVEST»: `{"as_a": "usuario registrado", "i_want": "iniciar sesión", "so_that": "acceder a mi cuenta"}`.
+
+### acceptance_criteria
+`id` R · `requirement_id` R → `requirements` · `code` R (único con el proyecto) · `position` R · `text` R · `format` D `FREE_TEXT` (`AcceptanceCriterionFormat`: FREE_TEXT, GHERKIN, CHECKLIST, FORMAL_EXPRESSION, OTHER) · `attributes` JSON D (p. ej. `given`/`when`/`then`) · `created_*`/`updated_*` R. Se versiona con su requisito, no por separado.
+
+### test_specifications  *(base común +)*
+`objective` · `preconditions` · `expected_result` · `priority` D `MEDIUM` · `test_type` D `FUNCTIONAL` · `test_level` D `SYSTEM` · `test_item_id` → `test_items` (objeto principal).
+
+### test_steps
+`id` R · `test_specification_id` R · `position` R · `action` R · `expected_result` · `attributes` JSON D (datos del paso) · `created_*`/`updated_*` R. Se versiona con su especificación.
+
+### test_implementations  *(base común +)*
+`test_specification_id` → `test_specifications` (opcional: una prueba promovida desde exploración puede no tener especificación aún) · `specification_version` · `kind` R (MANUAL, HTTP, UI, CONVERSATION, AGENT, MCP) · `execution_mode` D (derivado del tipo: MANUAL, AUTOMATED, HYBRID) · `test_item_id` → `test_items` · `configuration` JSON D (según el motor: timeout, video, capturas…).
+
+### implementation_steps
+`id` R · `implementation_id` R · `test_step_id` → `test_steps` · `position` R · `step_kind` R (REQUEST, UI_ACTION, TURN, MANUAL) · `definition` JSON R (según el motor: método/ruta/headers/query/body · acción/selector/valor · mensaje) · `assertions` JSON D `[]` (`Assertion`: `{type, path, expected, …}`, validado contra `AssertionType`) · `extractions` JSON D `[]` (`ExtractionRule`: `{name, source, path}`).
+
+`AssertionType` es un catálogo en el código (los 26 tipos de la v1), no una tabla.
+
+### environments
+`id` R · `project_id` R · `name` R (único con el proyecto) · `base_url` · `ui_base_url` · `variables` JSON D `[]` (`Variable`: `{name, value}`) · `auth` JSON (`AuthProfile`: `{type, secret_ref, header, refresh}`; solo **nombres** de secreto) · `trusted_hosts` JSON D `[]` · `agent_execution_allowed` D `false` (política de ejecución de agentes) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
+
+### test_runs
+`id` R · `project_id` R · `trigger` R (MANUAL, SCHEDULED, API, AGENT, RETEST) · `requested_by` R → `actors` · `target_type` R (IMPLEMENTATION, WORKFLOW, SUITE, PLAN, SELECTION) · `target_id` · `environment_id` → `environments` · `execution_status` D `PENDING` · `outcome` (agregado) · `summary` JSON (conteos) · `correlation_id` R · `started_at` · `finished_at` · `duration_ms`.
+
+### test_executions
+`id` R · `test_run_id` R · `implementation_id` R · `implementation_version` R · `specification_id` · `specification_version` (copiados para conservar el historial) · `environment_id` · `executed_by` R → `actors` · `execution_status` R · `outcome` · `effective_configuration` JSON R (copia exacta de lo ejecutado, con secretos ocultos) · `error_message` · `metrics` JSON · `started_at` · `finished_at` · `duration_ms`. Inmutable una vez terminada.
+
+### step_executions
+`id` R · `test_execution_id` R · `implementation_step_id` · `position` R · `execution_status` R · `outcome` · `request` JSON (con secretos ocultos) · `response` JSON (recortado) · `extracted` JSON · `started_at` · `duration_ms`.
+
+### evaluations
+`id` R · `test_execution_id` R · `step_execution_id` · `kind` R (DETERMINISTIC, SEMANTIC) · `rule` JSON R (la aserción tal como se evaluó) · `passed` R · `actual` JSON · `message` · `evaluator` (perfil de modelo, si es semántica).
+
+### evidence
+`id` R · `test_execution_id` R · `step_execution_id` · `kind` R (SCREENSHOT, TRACE, VIDEO, HTTP_EXCHANGE, LOG, FILE) · `media_type` R · `storage_path` R (relativa al directorio de evidencia) · `size_bytes` · `sha256` · `created_at` R.
+
+### defects  *(base común, con `status` en lugar de `lifecycle_status`)*
+`status` D `DETECTED` (DETECTED, CONFIRMED, DISPATCHED, RESOLVED, CLOSED, REJECTED, DUPLICATE) · `severity` D `MEDIUM` (CRITICAL, HIGH, MEDIUM, LOW) · `priority` D `MEDIUM` · `detected_in_execution_id` → `test_executions` · `failure_brief` JSON (`FailureBrief`, forma `ltw.failure/1`) · `duplicate_of_id` → `defects`.
+
+### trace_links
+`id` R · `project_id` R · `link_type` R (VERIFIES, IMPLEMENTS, EXECUTES, DETECTED_IN, DERIVED_FROM, DEPENDS_ON) · `source_type` R · `source_id` R · `source_version` · `target_type` R · `target_id` R · `target_version` · `origin` D `EXPLICIT` (EXPLICIT, DERIVED, MIGRATED) · `created_by` R · `created_at` R. Único: origen + destino + tipo.
+
+### artifact_versions
+`id` R · `artifact_type` R · `artifact_id` R · `version` R · `snapshot` JSON R (el agregado completo) · `change_summary` · `origin` R (USER, AGENT, MIGRATION) · `created_by` R · `created_at` R. Único: tipo + id + versión.
+
+### field_schemas
+`id` R · `project_id` (vacío = biblioteca global) · `artifact_type` R · `key` R (p. ej. `user_story_invest`) · `name` R · `version` R · `status` D `DRAFT` (DRAFT, ACTIVE, DEPRECATED) · `is_builtin` D · `definition` JSON R (campos: `field_id` estable, `key`, `label`, tipo `AttributeType`, `required`, `allowed_values`, `properties` recursivas, vínculo semántico con el núcleo) · `capture_layout` JSON (secciones/pestañas; Q-013: parte del esquema en la v1) · `created_*`/`updated_*` R. Único: proyecto + `key` + versión. Una versión `ACTIVE` no se modifica: se crea la siguiente.
+
+`ArtifactType` es una enumeración del código (REQUIREMENT, ACCEPTANCE_CRITERION, TEST_SPECIFICATION, TEST_STEP, TEST_IMPLEMENTATION, DEFECT, TEST_PLAN…), no una tabla.
+
+### actors
+`id` R · `kind` R (HUMAN, AGENT, SERVICE, AUTOMATION) · `display_name` R · `email` · `auth_method` (PASSWORD, WINDOWS, TOKEN, NONE) · `password_hash` · `windows_username` · `status` D `ACTIVE` · `created_at` R.
+
+### agent_runs
+`id` R · `project_id` · `agent_actor_id` R → `actors` · `initiated_by` → `actors` · `context_type` / `context_id` (artefacto sobre el que se trabaja) · `model_connector_id` → `connectors` · `status` R · `messages` JSON (sin secretos) · `tokens_in` · `tokens_out` · `cost` · `correlation_id` R · `started_at` R · `finished_at`.
+
+### audit_events
+`id` R · `occurred_at` R · `actor_id` R · `capability_id` R (p. ej. `requirements.create`) · `artifact_type` · `artifact_id` · `artifact_version` · `outcome` R (SUCCESS, DENIED, ERROR) · `correlation_id` R · `details` JSON (sin secretos). Solo inserción.
+
+### connectors
+`id` R · `kind` R (STORAGE, MODEL, ISSUE_TRACKER, MCP_SERVER, BROWSER) · `provider` R (p. ej. `azure_foundry`, `ollama`, `azure_sql`, `azure_devops`) · `name` R · `endpoint` · `auth` JSON (`secret_ref`) · `settings` JSON (modelo, timeout…) · `is_local` R · `status` D · `created_*`/`updated_*` R.
+
+### connectivity_policies
+`id` R · `scope` R (INSTALLATION, PROJECT) · `project_id` (si el alcance es proyecto) · `connector_id` R · `allowed` R · `data_policy` JSON (qué puede salir hacia el conector) · `updated_by` R · `updated_at` R. Regla: una política de proyecto solo puede restringir la de la instalación.
+
+## 4. Resto del catálogo v1
+
+Mismas convenciones del §1. Estas tablas no entran en el primer corte, pero quedan definidas para que agregarlas no cambie nada de lo ya construido.
+
+### Proyecto y objeto de prueba
+
+**features** — `id` R · `project_id` R · `code` R · `title` R · `description` · `external_refs` JSON D `[]` · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
+
+**sequences** — `id` R · `project_id` R · `name` R (único con el proyecto) · `current_value` D 0 · `step` D 1 · `format` (p. ej. `{prefix}-{n:04}`) · `updated_at` R.
+
+**ConversationContract** *(VO, sin tabla)* — vive en `test_items.definition` cuando `kind = BOT`: `{method, path, message_path, reply_path, options_path, thread_request_path, thread_response_path}`.
+
+### Diseño de pruebas
+
+**test_suites** *(base común +)* — `environment_id` → `environments` (por defecto) · `on_failure` D `CONTINUE` (STOP, CONTINUE) · `retries` D 0 · `retry_delay_s` D 0.
+
+**test_suite_items** — `id` R · `suite_id` R · `position` R · `member_type` R (IMPLEMENTATION, WORKFLOW) · `member_id` R · `enabled` D `true`.
+
+**test_plans** *(base común +)* — `objective` · `environment_id` → `environments` · `starts_on` · `ends_on`.
+
+**test_plan_suites** *(relación)* — `plan_id` R · `suite_id` R · `position` R.
+
+### Materialización
+
+**test_workflows** *(base común +)* — `environment_id` (por defecto) · `on_failure` D `STOP` · `retries` D 0 · `retry_delay_s` D 0 · `variables` JSON D `[]` · `draws` JSON D `[]` (`DatasetDraw`: `{alias, dataset_id, mode}`, modo RANDOM o SEQUENTIAL; en la v1 se referenciaba por **nombre**, aquí por id).
+
+**workflow_steps** — `id` R · `workflow_id` R · `position` R · `alias` R (único en el flujo) · `implementation_id` R → `test_implementations` · `environment_id` (si cambia de ambiente en este paso) · `enrichment` JSON D `[]` (`EnrichmentRule`: `{action, target, path, source: {type, value}}`; acciones SET, REMOVE, MERGE; destinos BODY, HEADERS, QUERY, PATH; orígenes LITERAL, STEP, VAR, TEMPLATE).
+
+### Ejecución
+
+**datasets** — `id` R · `project_id` R · `name` R (único con el proyecto) · `description` · `columns` JSON R (`[{name, type}]`) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
+
+**dataset_rows** — `id` R · `dataset_id` R · `position` R · `values` JSON R. Fila con identidad propia: la ejecución registra qué fila usó.
+
+**schedules** — `id` R · `project_id` R · `target_type` R (SUITE, WORKFLOW, PLAN) · `target_id` R · `environment_id` · `frequency` R (ONCE, INTERVAL, DAILY, WEEKLY) · `run_at` · `time_of_day` · `weekday` · `interval_minutes` · `timezone` R · `missed_policy` D `SKIP` (SKIP, RUN_ONCE) · `enabled` D `true` · `next_run_at` · `last_triggered_at` · `last_run_id` → `test_runs` · `created_*`/`updated_*` R.
+
+### Defectos
+
+**defect_dispatches** — `id` R · `defect_id` R · `connector_id` R → `connectors` · `status` D `PENDING` (PENDING, SENT, FAILED, SYNCED) · `external_id` · `external_url` · `external_status` (estado reflejado del sistema externo) · `error` · `dispatched_by` R · `dispatched_at` · `last_synced_at`.
+
+### Exploración
+
+**exploration_sessions** — `id` R · `scope` D `USER` (USER, PROJECT) · `owner_id` R → `actors` · `project_id` (opcional si `scope = USER`; requerido si `scope = PROJECT`) · `kind` R (HTTP, CONVERSATION) · `title` · `environment_id` · `test_item_id` · `status` D `OPEN` (OPEN, CLOSED) · `started_at` R · `last_activity_at`. Alcance doble (2026-11-26): **USER** por defecto, visible solo para su dueño, como en la v1; **PROJECT**, visible para el proyecto e incluido en su exportación. Una sesión personal se puede compartir al proyecto. Promover a un artefacto formal exige un proyecto, porque el artefacto vive en él.
+
+**exploration_records** — `id` R · `session_id` R · `position` R · `occurred_at` R · `request` JSON R (con secretos ocultos) · `response` JSON (recortado) · `summary` JSON (código, duración) · `starred` D `false` · `note`. Lo promovido se enlaza con `TraceLink` `DERIVED_FROM`.
+
+**conversation_explorations** — `id` R · `project_id` R · `test_item_id` R (el bot) · `name` R · `instructions` · `data_goals` JSON D `[]` · `created_*`/`updated_*` R.
+
+**conversation_nodes** — `id` R · `exploration_id` R · `parent_id` → `conversation_nodes` · `position` R · `message` · `chosen_option` · `bot_reply` · `options_offered` JSON D `[]` · `last_seen_at`. Las ramas pendientes se calculan (opciones ofrecidas sin hijo).
+
+**contract_explorations** — `id` R · `project_id` R · `test_item_id` R · `api_contract_id` R → `api_contracts` · `include_writes` D `false` · `status` R · `test_run_id` → `test_runs` · `summary` JSON · `started_at` · `finished_at`.
+
+**exploration_findings** — `id` R · `source_type` R (CONTRACT_EXPLORATION, SESSION, OBSERVER) · `source_id` R · `kind` R (FAILURE, CONTRACT_MISMATCH, DRIFT, NOTE) · `title` R · `detail` JSON · `severity` · `status` D `OPEN` (OPEN, PROMOTED, DISMISSED) · `created_at` R.
+
+**taps** — `id` R · `project_id` R · `test_item_id` R · `name` R · `listen_port` R · `target_url` R · `owner` · `enabled` D `true` · `created_*`/`updated_*` R.
+
+**observed_interfaces** — `id` R (determinista: proyecto + objeto + método + ruta) · `project_id` R · `test_item_id` R (en la v1, el módulo por **nombre**) · `method` R · `path_template` R · `origin` R (TAP, RUN) · `request_shape` JSON · `response_shapes` JSON · `samples` JSON (enmascarados, acotados) · `counters` JSON · `baseline` JSON (`InterfaceBaseline`: `{snapshot, frozen_at, frozen_by}`) · `first_seen_at` R · `last_seen_at` R.
+
+**drift_events** — `id` R · `interface_id` R · `detected_at` R · `kind` R (NEW_FIELD, TYPE_CHANGE, MISSING_REQUIRED, NEW_STATUS) · `path` · `detail` JSON · `acknowledged` D `false`.
+
+### Representación
+
+**CaptureLayout** *(sin tabla en la v1)* — `field_schemas.capture_layout` (Q-013).
+
+**document_templates** — `id` R · `project_id` (vacío = global) · `name` R · `target` R (tipo de artefacto o tipo de reporte) · `version` R · `status` D `DRAFT` · `is_builtin` D · `cloned_from` · `schema_refs` JSON D `[]` (esquemas cuyos campos usa) · `created_*`/`updated_*` R.
+
+**template_regions** — `id` R · `template_id` R · `name` R (HEADER, BODY, FOOTER). Único: plantilla + nombre.
+
+**template_elements** — `id` R · `region_id` R · `parent_id` → `template_elements` · `position` R · `kind` R (CONTAINER, LINE, TABLE, TEXT, IMAGE, LIST, CHECKLIST, FIELD, REPEAT, RELATED) · `is_composite` R · `name` · `attributes` JSON R (validado por `ELEMENT_SCHEMA`). Es el diseño de la v1, que se conserva.
+
+**ReportType** *(catálogo en el código)* — el de `report_catalog`.
+
+**reports** — `id` R · `project_id` R · `report_type` R · `template_id` → `document_templates` · `template_version` · `title` R · `format` R (HTML, PDF, DOCX, MD) · `scope` JSON (filtros y artefactos incluidos) · `storage_path` R · `sha256` R · `size_bytes` · `generated_by` R · `generated_at` R. Documento conservado como evidencia.
+
+### Gobierno
+
+**access_tokens** — `id` R · `actor_id` R · `name` R · `token_hash` R (nunca el token) · `scopes` JSON D `[]` (capacidades permitidas) · `created_at` R · `expires_at` · `last_used_at` · `revoked_at`.
+
+**agents** — `id` R · `actor_id` R → `actors` (un agente es un actor) · `name` R · `description` · `model_connector_id` → `connectors` · `instructions_ref` (versión del prompt o skill) · `allowed_capabilities` JSON D `[]` · `autonomy_level` D `PROPOSE` (READ_ONLY, PROPOSE, ACT_REVERSIBLE, ACT_WITH_APPROVAL) · `status` D · `version` D 1 · `created_*`/`updated_*` R.
+
+**change_proposals** — `id` R · `project_id` R · `proposed_by` R → `actors` · `agent_run_id` → `agent_runs` · `capability_id` R · `target_type` R · `target_id` · `target_version` · `proposed_change` JSON R · `rationale` · `status` D `PENDING` (PENDING, APPROVED, REJECTED, APPLIED, EXPIRED) · `created_at` R · `decided_at`.
+
+**approvals** — `id` R · `proposal_id` R · `decided_by` R → `actors` · `decision` R (APPROVE, REJECT) · `comment` · `decided_at` R.
+
+## 5. Cobertura de las 65 entidades
+
+| Entidad | Dónde queda |
+|---|---|
+| `Project` | projects |
+| `Feature` | features |
+| `Sequence` | sequences |
+| `TestItem` | test_items |
+| `ApiContract` | api_contracts |
+| `ConversationContract` | test_items.definition |
+| `Requirement` | requirements |
+| `AcceptanceCriterion` | acceptance_criteria |
+| `TestSpecification` | test_specifications |
+| `TestStep` | test_steps |
+| `TestSuite` | test_suites |
+| `TestSuiteItem` | test_suite_items |
+| `TestPlan` | test_plans (+ test_plan_suites) |
+| `TestImplementation` | test_implementations |
+| `ImplementationStep` | implementation_steps |
+| `Assertion` | implementation_steps.assertions |
+| `AssertionType` | catálogo en código |
+| `ExtractionRule` | implementation_steps.extractions |
+| `TestWorkflow` | test_workflows |
+| `WorkflowStep` | workflow_steps |
+| `EnrichmentRule` | workflow_steps.enrichment |
+| `DatasetDraw` | test_workflows.draws |
+| `Environment` | environments |
+| `AuthProfile` | environments.auth |
+| `Variable` | environments.variables / test_workflows.variables |
+| `SecretRef` | environments.auth.secret_ref, connectors.auth |
+| `Dataset` | datasets (+ dataset_rows) |
+| `TestRun` | test_runs |
+| `TestExecution` | test_executions |
+| `EffectiveConfiguration` | test_executions.effective_configuration |
+| `StepExecution` | step_executions |
+| `TestResult` | execution_status + outcome |
+| `Evaluation` | evaluations |
+| `Evidence` | evidence |
+| `Schedule` | schedules |
+| `Defect` | defects |
+| `FailureBrief` | defects.failure_brief |
+| `DefectDispatch` | defect_dispatches |
+| `TraceLink` | trace_links |
+| `ArtifactVersion` | artifact_versions |
+| `ExplorationSession` | exploration_sessions |
+| `ExplorationRecord` | exploration_records |
+| `ConversationExploration` | conversation_explorations |
+| `ConversationNode` | conversation_nodes |
+| `ContractExploration` | contract_explorations |
+| `ExplorationFinding` | exploration_findings |
+| `Tap` | taps |
+| `ObservedInterface` | observed_interfaces |
+| `InterfaceBaseline` | observed_interfaces.baseline |
+| `DriftEvent` | drift_events |
+| `ArtifactType` | enumeración en código |
+| `FieldSchema` | field_schemas |
+| `CaptureLayout` | field_schemas.capture_layout |
+| `DocumentTemplate` | document_templates (+ template_regions, template_elements) |
+| `ReportType` | catálogo en código |
+| `Report` | reports |
+| `Actor` | actors |
+| `AccessToken` | access_tokens |
+| `Agent` | agents |
+| `AgentRun` | agent_runs |
+| `ChangeProposal` | change_proposals |
+| `Approval` | approvals |
+| `AuditEvent` | audit_events |
+| `Connector` | connectors |
+| `ConnectivityPolicy` | connectivity_policies |
+
+## 6. Preguntas abiertas
+
+- Si `test_items.definition` necesita columnas tipadas para buscar por método y ruta (operaciones de API) cuando el catálogo crezca.
+- Retención de `step_executions.request/response` y de la evidencia (tamaño en disco).

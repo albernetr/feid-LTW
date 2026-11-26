@@ -1,0 +1,1046 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "feid-quality"
+version = "2.0.0.dev0"
+description = "Agentic quality engineering platform (LTW 2.0)"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+# Runtime dependencies are added by stage as each piece moves to src/feid_quality
+# (docs/architecture/roadmap.md). The v1 keeps using requirements.txt until it is retired.
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<10",
+    "import-linter>=2.17,<3",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# >>> generated import-linter contracts (tools/architecture/generate_import_contracts.py)
+[tool.importlinter]
+root_packages = [
+    "feid_quality",
+    "app",
+    "sample_app",
+    "scripts",
+]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "M1 - new code never imports the v1"
+type = "forbidden"
+source_modules = [
+    "feid_quality",
+]
+forbidden_modules = [
+    "app",
+    "sample_app",
+    "scripts",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1/R3 - layers inside every module"
+type = "layers"
+containers = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+]
+layers = [
+    "api",
+    "infrastructure",
+    "application",
+    "domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of defects is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.defects.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - defects only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.defects",
+]
+forbidden_modules = [
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of execution is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.execution.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - execution only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.execution",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of exploration is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.exploration.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - exploration only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.exploration",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of governance is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.governance.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - governance only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.governance",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of materialization is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.materialization.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - materialization only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.materialization",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of projects is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.projects.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - projects only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.projects",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of representation is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.representation.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - representation only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.representation",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of requirements is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.requirements.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - requirements only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.requirements",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of test_design is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.test_design.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_items",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - test_design only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.test_design",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of test_items is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.test_items.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.traceability",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - test_items only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.test_items",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R1 - domain of traceability is pure"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.traceability.domain",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+    "feid_quality.bootstrap",
+    "nicegui",
+    "fastapi",
+    "starlette",
+    "uvicorn",
+    "sqlalchemy",
+    "alembic",
+    "httpx",
+    "playwright",
+    "keyring",
+    "pydantic",
+    "pytds",
+    "docx",
+    "yaml",
+]
+
+[[tool.importlinter.contracts]]
+name = "R2 - traceability only uses other modules through their api"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.traceability",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+]
+
+[[tool.importlinter.contracts]]
+name = "R4 - entry points only call capabilities"
+type = "forbidden"
+source_modules = [
+    "feid_quality.entrypoints",
+]
+forbidden_modules = [
+    "feid_quality.modules",
+    "feid_quality.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
+name = "R4 - capabilities only use module facades"
+type = "forbidden"
+source_modules = [
+    "feid_quality.capabilities",
+]
+forbidden_modules = [
+    "feid_quality.modules.defects.domain",
+    "feid_quality.modules.defects.application",
+    "feid_quality.modules.defects.infrastructure",
+    "feid_quality.modules.execution.domain",
+    "feid_quality.modules.execution.application",
+    "feid_quality.modules.execution.infrastructure",
+    "feid_quality.modules.exploration.domain",
+    "feid_quality.modules.exploration.application",
+    "feid_quality.modules.exploration.infrastructure",
+    "feid_quality.modules.governance.domain",
+    "feid_quality.modules.governance.application",
+    "feid_quality.modules.governance.infrastructure",
+    "feid_quality.modules.materialization.domain",
+    "feid_quality.modules.materialization.application",
+    "feid_quality.modules.materialization.infrastructure",
+    "feid_quality.modules.projects.domain",
+    "feid_quality.modules.projects.application",
+    "feid_quality.modules.projects.infrastructure",
+    "feid_quality.modules.representation.domain",
+    "feid_quality.modules.representation.application",
+    "feid_quality.modules.representation.infrastructure",
+    "feid_quality.modules.requirements.domain",
+    "feid_quality.modules.requirements.application",
+    "feid_quality.modules.requirements.infrastructure",
+    "feid_quality.modules.test_design.domain",
+    "feid_quality.modules.test_design.application",
+    "feid_quality.modules.test_design.infrastructure",
+    "feid_quality.modules.test_items.domain",
+    "feid_quality.modules.test_items.application",
+    "feid_quality.modules.test_items.infrastructure",
+    "feid_quality.modules.traceability.domain",
+    "feid_quality.modules.traceability.application",
+    "feid_quality.modules.traceability.infrastructure",
+    "feid_quality.entrypoints",
+    "feid_quality.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
+name = "R6 - no module depends on traceability"
+type = "forbidden"
+source_modules = [
+    "feid_quality.modules.defects",
+    "feid_quality.modules.execution",
+    "feid_quality.modules.exploration",
+    "feid_quality.modules.governance",
+    "feid_quality.modules.materialization",
+    "feid_quality.modules.projects",
+    "feid_quality.modules.representation",
+    "feid_quality.modules.requirements",
+    "feid_quality.modules.test_design",
+    "feid_quality.modules.test_items",
+]
+forbidden_modules = [
+    "feid_quality.modules.traceability",
+]
+
+[[tool.importlinter.contracts]]
+name = "R7 - platform knows no module"
+type = "forbidden"
+source_modules = [
+    "feid_quality.platform",
+]
+forbidden_modules = [
+    "feid_quality.modules",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
+name = "R8 - only bootstrap knows everything"
+type = "forbidden"
+source_modules = [
+    "feid_quality.shared_kernel",
+    "feid_quality.modules",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+]
+forbidden_modules = [
+    "feid_quality.bootstrap",
+]
+
+[[tool.importlinter.contracts]]
+name = "Shared kernel depends on nothing else"
+type = "forbidden"
+source_modules = [
+    "feid_quality.shared_kernel",
+]
+forbidden_modules = [
+    "feid_quality.modules",
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints",
+    "feid_quality.platform",
+]
+
+[[tool.importlinter.contracts]]
+name = "W2 - design system has no business knowledge"
+type = "forbidden"
+source_modules = [
+    "feid_quality.entrypoints.web.design_system",
+]
+forbidden_modules = [
+    "feid_quality.capabilities",
+    "feid_quality.entrypoints.web.defects",
+    "feid_quality.entrypoints.web.execution",
+    "feid_quality.entrypoints.web.exploration",
+    "feid_quality.entrypoints.web.governance",
+    "feid_quality.entrypoints.web.materialization",
+    "feid_quality.entrypoints.web.projects",
+    "feid_quality.entrypoints.web.representation",
+    "feid_quality.entrypoints.web.requirements",
+    "feid_quality.entrypoints.web.test_design",
+    "feid_quality.entrypoints.web.test_items",
+    "feid_quality.entrypoints.web.traceability",
+]
+
+[[tool.importlinter.contracts]]
+name = "W3 - screens never import other screens"
+type = "independence"
+modules = [
+    "feid_quality.entrypoints.web.defects",
+    "feid_quality.entrypoints.web.execution",
+    "feid_quality.entrypoints.web.exploration",
+    "feid_quality.entrypoints.web.governance",
+    "feid_quality.entrypoints.web.materialization",
+    "feid_quality.entrypoints.web.projects",
+    "feid_quality.entrypoints.web.representation",
+    "feid_quality.entrypoints.web.requirements",
+    "feid_quality.entrypoints.web.test_design",
+    "feid_quality.entrypoints.web.test_items",
+    "feid_quality.entrypoints.web.traceability",
+]
+# <<< generated import-linter contracts

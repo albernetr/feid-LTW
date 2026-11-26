@@ -1,0 +1,34 @@
+# Hoja de ruta — LTW 2.0
+
+| | |
+|---|---|
+| **Propósito** | Orden del diseño y estrategia para implementar rápido sobre bases sólidas, reutilizando la v1. |
+| **Estado** | §1 **aprobado** (2026-11-26) · §2 **aprobado** ([ADR-0004](decisions/ADR-0004-move-to-target.md)) |
+
+## 1. Orden del diseño (aprobado)
+
+1. Identidad y versionamiento común a todos los artefactos.
+2. Formato como esquema (Q-013, Q-014).
+3. Agregados de la columna vertebral: `Requirement` → `TestSpecification` → `TestImplementation` → `TestExecution` → `Defect` (identidad, invariantes, ciclo de vida, contenido y, al final, campos).
+4. Trazabilidad.
+5. Catálogo de capacidades.
+6. Persistencia.
+
+En paralelo, las decisiones de la capa web ya están cerradas ([source-structure.md](source-structure.md) §3.1). Ambas líneas confluyen en el primer corte vertical: `Requirement` de punta a punta.
+
+## 2. Estrategia de implementación (aprobada)
+
+Objetivo del propietario: **no crecer la v1 ni rehacerla, sino reestructurarla sobre bases sólidas reutilizando lo que ya funciona de forma ordenada**, moviendo cada pieza a su lugar definitivo bajo el deber ser, de modo que al final baste con **borrar las carpetas de la v1** sin que se rompa nada (ADR-0004, reglas M1–M5).
+
+| Etapa | Qué se hace | Qué se reutiliza de la v1 (moviéndolo) | Resultado verificable |
+|---|---|---|---|
+| E0 — Cimientos ✓ (2026-11-26) | `pyproject.toml`, `src/feid_quality/` con sus capas, `import-linter` (R1–R8 y M1), prueba de retiro (M5) | — | La estructura existe y se protege sola |
+| E1 — Plataforma | Secretos, configuración y rutas de datos, logs, cliente HTTP con `truststore`, perfiles y proveedores de IA, conectores (P12) | `keyring`/secretos de `core.py`, `logs.py`, `storage_config.py`, `llm.py` | La v1 usa la plataforma nueva (M3) |
+| E2 — Marco y sistema de diseño | `shell`, tokens, cinco layouts, componentes unificados | `app/layouts/`, `app/assistant/`, componentes genéricos de `common.py` | La v1 usa el `design_system` nuevo; desaparecen los duplicados |
+| E3 — Puerta única | `capabilities/`: registro, contratos, cadena autorizar → política → validar → ejecutar → auditar | — (nace nueva) | Lista para el primer contexto |
+| E4 — Primer contexto | `requirements` completo: dominio, tabla, migración de `user_stories`, capacidades, pantallas | Lógica de historias y criterios de `core.py`; pantalla de historias | Primer contexto 100 % en la arquitectura objetivo |
+| E5… | `test_design`, `materialization`, `execution` (motores HTTP, Playwright, observador, explorador como adaptadores), `defects`, `traceability`, IA | Motores y lógica correspondiente | La v1 se vacía por partes; al final, borrar `app/` |
+
+Reutilización (M6): KEEP se mueve tal cual; ENCAPSULATE/REFACTOR se mueve y se ajusta; REDESIGN conserva su lógica útil y rehace solo lo que el modelo cambia.
+
+Reglas: en cada etapa la v1 sigue funcionando, sus pruebas y las nuevas quedan en verde, y la prueba de retiro pasa para todo lo ya movido.

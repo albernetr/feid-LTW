@@ -1,0 +1,154 @@
+# Catálogo de capacidades — primer corte
+
+| | |
+|---|---|
+| **Propósito** | Las operaciones de negocio, su contrato y la cadena por la que pasan. Es la puerta única para pantallas, API, CLI, MCP y agentes (P5, P7). |
+| **Alcance** | Las capacidades del primer corte de punta a punta, con IA. |
+| **Estado** | **Aprobado** (2026-11-26) |
+| **Relacionado** | [source-structure.md](source-structure.md) (`capabilities/`) · [data-model.md](data-model.md) · [domain-model.md](domain-model.md) |
+
+## 1. Qué define una capacidad
+
+| Elemento | Contenido |
+|---|---|
+| `id` | `<contexto>.<verbo>` en inglés, estable: `requirements.create`, `test_runs.start` |
+| Propósito | Una frase |
+| Entrada / salida | Contratos Pydantic con JSON Schema generado (lo leen la API, MCP y los agentes) |
+| Clase de efecto | Una de las seis de §3 |
+| Precondiciones / postcondiciones | Reglas que se verifican antes y que se garantizan después |
+| Eventos | Eventos de dominio que publica |
+| Idempotencia | Las escrituras aceptan `idempotency_key`; es obligatoria para agentes y automatizaciones |
+| Errores | Códigos de §4 |
+
+## 2. La cadena de una capacidad
+
+![Cadena de una capacidad](diagrams/capability-pipeline-v0.svg)
+
+1. **Identificar al actor** (humano, agente, servicio o automatización) y el proyecto.
+2. **Autorizar**: ¿este actor puede usar esta capacidad en este proyecto?
+3. **Aplicar la política de autonomía** (P6) según la clase de efecto: permitir, convertir en `ChangeProposal` pendiente de aprobación, o denegar.
+4. **Validar el contrato** de entrada y las precondiciones.
+5. **Ejecutar** el caso de uso dentro de una unidad de trabajo (una transacción).
+6. **Versionar y auditar**: `ArtifactVersion` si cambió el contenido; `AuditEvent` siempre, también al denegar o fallar.
+7. **Publicar eventos**. La trazabilidad los escucha y mantiene sus vínculos derivados (R6).
+
+Ningún punto de entrada se salta un paso. Una pantalla y un agente que ejecutan `requirements.create` pasan exactamente por la misma cadena.
+
+## 3. Clases de efecto y política por defecto
+
+| Clase | Qué hace | Humano | Agente (por defecto) |
+|---|---|---|---|
+| **READ** | Lee, no cambia nada | Permitido | Permitido |
+| **SUGGEST** | Genera una propuesta con IA y **no guarda nada** | Permitido | Permitido |
+| **WRITE** | Crea o modifica de forma reversible (queda versionado) | Permitido | Crear en `DRAFT`: permitido. Modificar algo `APPROVED`/`ACTIVE`: se convierte en `ChangeProposal` |
+| **EXECUTE** | Ejecuta contra un sistema bajo prueba | Permitido | Solo en ambientes que lo permitan (`environments.agent_execution_allowed`) |
+| **APPROVE** | Cambia el ciclo de vida a aprobado o decide una propuesta | Permitido | Denegado |
+| **DESTRUCTIVE** | Archiva o descarta | Permitido, con confirmación | Denegado |
+
+Regla central: **la IA propone; una capacidad de escritura dispone.** Las capacidades con IA (`*.generate`, `*.refine`, `*.analyze`, `*.explain`) son `SUGGEST`: devuelven borradores y nunca escriben. Lo que se acepta se guarda con la capacidad de escritura correspondiente, sujeta a su política. Así una persona y un agente usan la IA igual, y todo cambio queda auditado con su autor real.
+
+El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer esta tabla, nunca relajar `APPROVE` ni `DESTRUCTIVE`.
+
+## 4. Errores
+
+| Código | Cuándo |
+|---|---|
+| `VALIDATION_ERROR` | La entrada no cumple el contrato; cada error trae su ruta (`$.criteria[0].text`), como hoy `ltw.spec/1` |
+| `NOT_FOUND` | El artefacto no existe en el proyecto |
+| `CONFLICT` | La `revision` enviada ya no es la vigente (concurrencia optimista) |
+| `PRECONDITION_FAILED` | Una regla de negocio lo impide (p. ej. materializar una especificación sin pasos) |
+| `FORBIDDEN` | El actor no tiene permiso |
+| `APPROVAL_REQUIRED` | La política la convirtió en propuesta; devuelve el id del `ChangeProposal` |
+| `CONNECTOR_UNAVAILABLE` | El servicio externo no está autorizado o no responde (P12); la capacidad explica la alternativa local |
+| `INTERNAL` | Error inesperado; siempre auditado |
+
+## 5. Capacidades del primer corte
+
+### Proyecto, objeto de prueba y esquemas
+
+| Capacidad | Clase | Qué hace |
+|---|---|---|
+| `projects.list` · `projects.get` | READ | Proyectos visibles para el actor |
+| `projects.create` | WRITE | Crea un proyecto con sus prefijos de código |
+| `test_items.create` · `test_items.update` | WRITE | Registra el objeto de prueba (API, operación) |
+| `test_items.list` · `test_items.get` | READ | |
+| `field_schemas.list` · `field_schemas.get` | READ | Esquemas disponibles por tipo de artefacto; la pantalla genera su formulario a partir de aquí |
+
+### Requisitos
+
+| Capacidad | Clase | Qué hace |
+|---|---|---|
+| `requirements.create` | WRITE | Crea un requisito con su esquema (solo `title` obligatorio) |
+| `requirements.update` | WRITE | Cambia contenido, criterios incluidos (agregar, editar, quitar, reordenar); sube `version` |
+| `requirements.get` · `requirements.list` | READ | Con criterios y vínculos de trazabilidad |
+| `requirements.approve` | APPROVE | `DRAFT`/`IN_REVIEW` → `APPROVED` |
+| `requirements.archive` | DESTRUCTIVE | → `ARCHIVED` |
+| `requirements.refine` | SUGGEST (IA) | Propone una versión mejorada del texto y de los atributos |
+| `requirements.analyze` | SUGGEST (IA) | Detecta ambigüedades, contradicciones y criterios no verificables |
+| `acceptance_criteria.generate` | SUGGEST (IA) | Propone criterios para un requisito |
+
+### Diseño de pruebas y materialización
+
+| Capacidad | Clase | Qué hace |
+|---|---|---|
+| `test_specifications.create` · `test_specifications.update` | WRITE | Con sus pasos (ids estables) y los criterios que verifica (crea `TraceLink` `VERIFIES`) |
+| `test_specifications.get` · `test_specifications.list` | READ | |
+| `test_specifications.approve` | APPROVE | |
+| `test_specifications.archive` | DESTRUCTIVE | |
+| `test_specifications.generate` | SUGGEST (IA) | Propone especificaciones a partir de los criterios de un requisito |
+| `test_specifications.materialize` | WRITE | Crea o actualiza una `TestImplementation` HTTP a partir de la especificación y su versión, ligando cada paso por id (`TraceLink` `IMPLEMENTS`). Reemplaza la materialización que hoy hace la pantalla al guardar |
+| `test_implementations.suggest_http` | SUGGEST (IA) | Propone peticiones y aserciones para los pasos, usando el contrato del `TestItem` si existe |
+| `test_implementations.update` | WRITE | Ajuste manual de pasos, aserciones y extracciones |
+| `test_implementations.get` · `test_implementations.list` | READ | |
+
+### Ejecución
+
+| Capacidad | Clase | Qué hace |
+|---|---|---|
+| `environments.create` · `environments.update` | WRITE | Con autenticación por **nombre** de secreto |
+| `environments.list` · `environments.get` | READ | |
+| `test_runs.start` | EXECUTE | Ejecuta una o varias implementaciones en un ambiente; devuelve el `TestRun` de inmediato (asíncrono) |
+| `test_runs.get` | READ | Estado, resultados por ejecución y por paso, evaluaciones, evidencia |
+| `test_runs.cancel` | EXECUTE | Cancelación cooperativa |
+| `test_executions.explain` | SUGGEST (IA) | Explica un fallo a partir del `FailureBrief` y propone la causa probable |
+
+### Defectos y trazabilidad
+
+| Capacidad | Clase | Qué hace |
+|---|---|---|
+| `defects.report_from_execution` | WRITE | Crea un `Defect` desde una ejecución fallida, con su `FailureBrief` y evidencia (`TraceLink` `DETECTED_IN`) |
+| `defects.update` | WRITE | Título, severidad, atributos |
+| `defects.confirm` · `defects.reject` · `defects.mark_duplicate` | APPROVE | Transiciones del ciclo del defecto |
+| `defects.export` | READ | Archivo (`ltw.failure/1`, Markdown); la entrega a sistemas externos llega después |
+| `defects.get` · `defects.list` | READ | |
+| `traceability.links` | READ | Vínculos de un artefacto, en ambos sentidos |
+| `traceability.coverage` | READ | Cobertura de requisitos y criterios por pruebas y resultados |
+
+Total del corte: 48 capacidades (contando por separado las agrupadas con «·»).
+
+## 6. El flujo de punta a punta con IA
+
+1. `requirements.create` → `acceptance_criteria.generate` (IA propone) → `requirements.update` (se aceptan los criterios).
+2. `test_specifications.generate` (IA propone) → `test_specifications.create`.
+3. `test_specifications.materialize` → `test_implementations.suggest_http` (IA propone peticiones y aserciones) → `test_implementations.update`.
+4. `test_runs.start` → `test_runs.get`.
+5. Si falla: `test_executions.explain` (IA) → `defects.report_from_execution` → `defects.export`.
+6. En cualquier momento: `traceability.coverage`.
+
+El asistente de IA del `shell` recorre este flujo llamando a estas mismas capacidades; cada vez que actúa queda un `AgentRun` y los `AuditEvent` con el agente como autor.
+
+## 7. Exposición
+
+- **Pantallas**: llamada en proceso al registro.
+- **API HTTP**: `POST /api/v1/capabilities/{id}` y `GET /api/v1/capabilities` (catálogo con sus JSON Schema).
+- **MCP**: cada capacidad es una herramienta con el mismo `id` y el mismo esquema.
+- **CLI**: `python -m feid_quality <id> --input archivo.json`.
+- **Compatibilidad**: los endpoints actuales `/agent/v1/*` (`ltw.spec/1`, `ltw.report/1`, `ltw.failure/1`, `ltw.spec_bundle/1`) se mantienen como fachada que compone capacidades.
+
+## 8. Ajuste al modelo de datos
+
+Se agrega `environments.agent_execution_allowed` (booleano, por defecto `false`) para la política de la clase `EXECUTE`.
+
+## 9. Preguntas abiertas
+
+- Modelo de permisos por proyecto (roles) para el paso 2 de la cadena; en el corte, todo actor humano autenticado tiene todas las capacidades de sus proyectos.
