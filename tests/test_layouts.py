@@ -1,4 +1,4 @@
-"""app/layouts/: Nivel 0 (app_shell) y Nivel 1 (workspace_layout) — primitivas reutilizables y portables
+"""src/feid_quality/entrypoints/web/design_system/layouts/: Nivel 0 (app_shell) y Nivel 1 (workspace_layout) — primitivas reutilizables y portables
 (sin ningún import de app.core ni de app.pages), verificadas de forma aislada vía las rutas de demo en
 app/pages/layouts_demo.py. Migrar una página real para que las use queda para una ronda futura."""
 from nicegui.testing import User

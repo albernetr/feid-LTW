@@ -1,8 +1,8 @@
-"""Demo de app/layouts/ (Nivel 0 + Nivel 1) — sin nada de app.core, solo para ejercitarlo y verlo en vivo, y
+"""Demo de src/feid_quality/entrypoints/web/design_system/layouts/ (Nivel 0 + Nivel 1) — sin nada de app.core, solo para ejercitarlo y verlo en vivo, y
 para que tests/test_layouts.py tenga rutas fijas y reales contra las que probar. No están en NAV/NAV_GROUPS a
 propósito: son documentación viva, no pantallas reales de LTW."""
 from nicegui import ui
-from ..layouts import Panel, app_shell, workspace_layout
+from feid_quality.entrypoints.web.design_system.layouts import Panel, app_shell, workspace_layout
 
 
 def _header_right():

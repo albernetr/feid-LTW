@@ -3,11 +3,11 @@ import json
 import re
 from nicegui import ui, run
 from .. import assistant_memory, automation, core, llm, spec_report
-from ..assistant import AssistantIntent, AssistantProfile, assistant_header, assistant_memory_menu_items, assistant_panel
+from feid_quality.entrypoints.web.design_system.components.assistant import AssistantIntent, AssistantProfile, assistant_header, assistant_memory_menu_items, assistant_panel
 from .common import frame, guard, confirm, empty_state, kv_editor, require_project, protected_page, render_template_tree, doc_typography, live_doc_html, \
     typography_button, remembered, show_run, open_evidence_in_new_tab, render_spec_download
 from .widgets import assertion_rows
-from ..layouts import Panel, RailAction, workspace_layout
+from feid_quality.entrypoints.web.design_system.layouts import Panel, RailAction, workspace_layout
 
 STATUS_LABELS = {'draft': 'Borrador', 'ready': 'Listo', 'automated': 'Automatizado'}
 TYPE_LABELS = {'functional': 'Funcional', 'regression': 'Regresión', 'smoke': 'Smoke', 'exploratory': 'Exploratorio'}

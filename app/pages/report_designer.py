@@ -31,7 +31,7 @@ from .common import (frame, guard, confirm, empty_state, require_project, protec
                      KNOWN_FIELD_LABELS, CUSTOM_SENTINEL, ICON_SEP as _ICON_SEP, GROUP_ICON_OPTIONS,
                      slugify_node_label as _slug, radio_options_editor as _radio_options_editor,
                      new_field_node as _new_field_node, new_group_node as _new_group_node)
-from ..layouts import Panel, RailAction, workspace_layout
+from feid_quality.entrypoints.web.design_system.layouts import Panel, RailAction, workspace_layout
 
 # "Aplica a" sale de las 7 Category reales (ver render_general) -- este dict ya NO decide sus opciones, pero
 # sigue siendo la referencia legible de qué significa cada valor legacy, usado en comentarios/docstrings de

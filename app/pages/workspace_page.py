@@ -7,7 +7,7 @@ from .. import core, workspace as ws, agent, llm
 from .common import frame, guard, confirm, fmt_time, protected_page, show_run, capture_screenshot, start_screen_recording, stop_screen_recording
 from .suites import run_suite
 from .widgets import kv_rows, assertion_rows, method_badge, status_chip
-from ..layouts import Panel, workspace_layout
+from feid_quality.entrypoints.web.design_system.layouts import Panel, workspace_layout
 
 HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 MODES = {'panel': 'Las pruebas del panel «Pruebas»', 'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)', 'status': 'Solo código HTTP'}
@@ -511,7 +511,7 @@ def build(preset_case_id=None, prefill=None):
                 W['response_view'] = response_view
                 response_view()
 
-    # ------------------------------------------------------------ right pane (riel de Nivel 1 — ver app/layouts/
+    # ------------------------------------------------------------ right pane (riel de Nivel 1 — ver design_system/layouts/
     # workspace.py; acá ninguna pestaña es arrastrable ni colapsable, es el caso más simple de la primitiva)
     def build_side_panels():
         def render_params():
@@ -965,21 +965,21 @@ def build(preset_case_id=None, prefill=None):
     def workspace_split():
         with ui.splitter(value=left_w, limits=(12, 35), on_change=lambda e: layout.__setitem__('ws_left', e.value)).classes('w-full').style('height:100%') as outer:
             with outer.before:
-                with ui.element('div').classes('ltw-pane'):
+                with ui.element('div').classes('layout-pane'):
                     left()
             with outer.after:
                 if S['panel_hidden']:
                     # Sin panel de detalle (Params/Headers/Body/Pruebas/Variables/Lote/Guardar/Agente): la
                     # petición y la respuesta ocupan todo el ancho — útil cuando solo queres leer la respuesta.
-                    with ui.element('div').classes('ltw-pane ltw-capture-pane relative').style('display:flex;flex-direction:column'):
+                    with ui.element('div').classes('layout-pane ltw-capture-pane relative').style('display:flex;flex-direction:column'):
                         center()
                         ui.button(icon='chevron_left', on_click=toggle_panel).props('round dense flat color=primary') \
                             .classes('absolute top-2 right-2 z-10 bg-white shadow-2').tooltip('Mostrar el panel de detalle (Params, Body, Pruebas, Agente…)')
                 else:
                     # right() ahora arma su propio splitter completo (centro + riel de Nivel 1, ver
-                    # app/layouts/workspace.py) — ya no hace falta el splitter "inner" propio de acá, ni pasarle
+                    # design_system/layouts/workspace.py) — ya no hace falta el splitter "inner" propio de acá, ni pasarle
                     # center() por separado: el botón para ocultar este panel vive en el side_extra de right().
-                    with ui.element('div').classes('ltw-pane').style('height:100%'):
+                    with ui.element('div').classes('layout-pane').style('height:100%'):
                         right()
     with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
         workspace_split()

@@ -2,7 +2,7 @@
 los 2 reales en app/assistant_memory.py) — así un cambio de contrato se nota en los tres juntos."""
 import pytest
 from app import assistant_memory, assistant_memory_config, core
-from app.assistant import InMemoryAdapter
+from feid_quality.entrypoints.web.design_system.components.assistant import InMemoryAdapter
 
 ADAPTERS = [InMemoryAdapter, assistant_memory.JsonFileMemoryAdapter, assistant_memory.SqliteMemoryAdapter]
 

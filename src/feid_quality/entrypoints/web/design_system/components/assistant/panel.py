@@ -1,7 +1,5 @@
-"""Chrome de UI del Asistente — historial + input + (opcional) contenido extra, y el menú de memoria para
-insertar en un `ui.menu()` ya abierto por la página anfitriona. Sin ningún import de `app.core` ni de
-`app.pages`: la página decide memoria, perfil y dónde montar esto (típicamente como el `render` de un
-`Panel` más dentro de `workspace_layout`)."""
+"""Assistant UI: history + input + optional extra content, and the memory menu items to insert into a
+`ui.menu()` the host page already opened."""
 from nicegui import ui
 
 from ._types import MemoryAdapter, AssistantProfile
@@ -17,12 +15,10 @@ def assistant_header(title: str, tooltip: str = '') -> None:
 
 def assistant_panel(profile: AssistantProfile, *, thread: list, memory: MemoryAdapter, thread_key: str,
                      candidates=None) -> None:
-    """Llamable más de una vez en la misma página (una por mount físico — lateral/centro/abajo), siempre que
-    `thread`/`memory`/`thread_key` sean los mismos objetos en cada mount, para que no diverjan.
+    """Callable more than once on the same page (one per physical mount: side/center/bottom) as long as
+    `thread`/`memory`/`thread_key` are the same objects on every mount, so they never diverge.
 
-    - `candidates`: callable opcional que renderiza contenido propio de la página entre el historial y el
-      input (p. ej. una tarjeta de "elegí cuál de estos crear") — `assistant_panel` no sabe qué es, solo lo
-      llama en el lugar correcto."""
+    - `candidates`: optional callable rendering page content between the history and the input."""
 
     @ui.refreshable
     def history_view():
@@ -68,17 +64,15 @@ def assistant_panel(profile: AssistantProfile, *, thread: list, memory: MemoryAd
 
 
 def assistant_memory_menu_items(memory: MemoryAdapter, thread_key: str, on_change, *, default_enabled: bool = True) -> None:
-    """Para insertar DENTRO de un `with ui.menu():` ya abierto por la página — un switch ("Recordar esta
-    conversación") más "Compactar"/"Limpiar", todo sobre ESTE hilo puntual. `on_change` es responsabilidad de
-    la página anfitriona: debe resincronizar su `thread` local (p. ej. `thread[:] = memory.load(thread_key)`)
-    y refrescar lo que haga falta — este helper no conoce esas vistas."""
+    """To insert INSIDE a `with ui.menu():` the page already opened: a "remember" switch plus Compact/Clear,
+    all on THIS thread. `on_change` belongs to the host page: it must resync its local `thread` (e.g.
+    `thread[:] = memory.load(thread_key)`) and refresh whatever it needs."""
     with ui.row().classes('items-center gap-2 w-full no-wrap px-4 py-2'):
         ui.label('Recordar esta conversación').classes('text-sm grow')
 
         def on_toggle(e):
-            # No llama a on_change(): habilitar/deshabilitar no cambia el contenido del hilo, así que no hay
-            # nada que resincronizar ni refrescar — y refrescar acá innecesariamente deja elementos del
-            # input/botón obsoletos si el usuario ya estaba escribiendo (visto en tests/test_assistant_panel.py).
+            # No on_change(): toggling does not change the thread content, and an unneeded refresh here leaves
+            # stale input/button elements if the user was already typing.
             memory.set_enabled(thread_key, e.value)
         ui.switch(value=memory.is_enabled(thread_key, default_enabled), on_change=on_toggle).props('dense color=primary').mark('assistant-memory-toggle')
 

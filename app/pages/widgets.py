@@ -3,56 +3,24 @@ import json
 from nicegui import ui
 from .. import core, workspace as ws
 from .common import parse_value, show_value
+from feid_quality.entrypoints.web.design_system.components import badge, key_value_rows
 
 STRING_ONLY = ('contains', 'not_contains', 'regex', 'json_regex', 'header_equals', 'header_contains', 'body_equals')
-METHOD_COLOR = {'GET': 'positive', 'POST': 'primary', 'PUT': 'orange', 'PATCH': 'purple', 'DELETE': 'negative'}
+METHOD_TONE = {'GET': 'positive', 'POST': 'primary', 'PUT': 'attention', 'PATCH': 'accent', 'DELETE': 'negative'}
 
 
 def method_badge(method):
-    return ui.badge(method, color=METHOD_COLOR.get(method, 'grey')).classes('w-14 justify-center text-xs')
+    return badge(method, METHOD_TONE.get(method, 'neutral'), classes='w-14 justify-center text-xs')
 
 
 def status_chip(http_status, error=False):
     if error or not http_status:
-        return ui.badge('error' if error else '—', color='negative' if error else 'grey').classes('text-xs')
-    color = 'positive' if http_status < 300 else 'warning' if http_status < 400 else 'negative'
-    return ui.badge(str(http_status), color=color).classes('text-xs')
+        return badge('error' if error else '—', 'negative' if error else 'neutral', classes='text-xs')
+    tone = 'positive' if http_status < 300 else 'warning' if http_status < 400 else 'negative'
+    return badge(str(http_status), tone, classes='text-xs')
 
 
-def kv_rows(get_rows, key_label='Nombre', value_label='Valor', on_change=None, suggestions=()):
-    """Rows with an on/off checkbox (disabled rows are kept but not sent) and a bulk-text mode for fast editing."""
-    state = {'bulk': False}
-
-    @ui.refreshable
-    def view():
-        rows = get_rows()
-        if state['bulk']:
-            area = ui.textarea(value=ws.format_bulk(rows), placeholder=f'{key_label}: {value_label}  (una por línea; # al inicio la desactiva)') \
-                .props('outlined dense autogrow input-class=font-mono').classes('w-full')
-
-            def apply(e=None):
-                rows[:] = ws.parse_bulk(area.value)
-                if on_change:
-                    on_change()
-            area.on('blur', apply)
-        else:
-            for item in list(rows):
-                with ui.row().classes('w-full items-center gap-1 no-wrap'):
-                    ui.checkbox(value=item.get('on', True)).props('dense').on_value_change(lambda e, r=item: (r.__setitem__('on', e.value), on_change and on_change()))
-                    ui.input(placeholder=key_label, value=item['key']).props('outlined dense').classes('w-2/5') \
-                        .on_value_change(lambda e, r=item: (r.__setitem__('key', e.value), on_change and on_change()))
-                    ui.input(placeholder=value_label, value=item['value']).props('outlined dense').classes('grow') \
-                        .on_value_change(lambda e, r=item: (r.__setitem__('value', e.value), on_change and on_change()))
-                    ui.button(icon='close', on_click=lambda _, r=item: (rows.remove(r), view.refresh(), on_change and on_change())).props('flat round dense size=sm color=grey')
-        with ui.row().classes('items-center gap-2'):
-            if not state['bulk']:
-                ui.button('Agregar', icon='add', on_click=lambda: (rows.append(ws.row()), view.refresh())).props('flat dense color=primary size=sm')
-            for label, key, value in suggestions:
-                ui.button(label, on_click=lambda _, k=key, v=value: (rows.append(ws.row(k, v)), view.refresh(), on_change and on_change())).props('flat dense size=sm color=grey no-caps')
-            ui.space()
-            ui.switch('Texto', value=state['bulk'], on_change=lambda e: (state.__setitem__('bulk', e.value), view.refresh())).props('dense').tooltip('Edición masiva: una línea por elemento')
-    view()
-    return view
+kv_rows = key_value_rows
 
 
 DYNAMIC_VAR_HINTS = (('now_date', 'fecha de hoy'), ('now_time', 'hora actual'), ('now_iso', 'fecha y hora, ISO 8601'),

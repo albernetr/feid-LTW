@@ -1,8 +1,8 @@
-"""Demo de app/assistant/ — sin nada de app.core (usa InMemoryAdapter, no un adaptador real), solo para
+"""Demo de src/feid_quality/entrypoints/web/design_system/components/assistant/ — sin nada de app.core (usa InMemoryAdapter, no un adaptador real), solo para
 ejercitarlo y verlo en vivo, y para que tests/test_assistant_panel.py tenga una ruta fija y real contra la
 que probar. No está en NAV/NAV_GROUPS a propósito: es documentación viva, no una pantalla real de LTW."""
 from nicegui import ui
-from ..assistant import AssistantIntent, AssistantProfile, InMemoryAdapter, assistant_header, assistant_memory_menu_items, assistant_panel
+from feid_quality.entrypoints.web.design_system.components.assistant import AssistantIntent, AssistantProfile, InMemoryAdapter, assistant_header, assistant_memory_menu_items, assistant_panel
 
 # Un solo adaptador para todo el proceso de demo — mismo espíritu que el ASSISTANT_THREADS de hoy en
 # user_stories.py/test_case_specs.py (se pierde al reiniciar el servidor; los adaptadores reales persisten

@@ -10,7 +10,8 @@ from pathlib import Path
 from fastapi.responses import RedirectResponse
 from nicegui import app, ui, run
 from .. import core, automation, evidence_report, integrations, llm, reporting, spec_report
-from ..layouts import app_shell
+from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
+from feid_quality.entrypoints.web.design_system.layouts import app_shell
 
 NAV = [
     ('Inicio', '/', 'home'), ('Resumen', '/resumen', 'monitor_heart'), ('Espacio de trabajo', '/workspace', 'space_dashboard'), ('Proyectos', '/projects', 'folder_open'),
@@ -38,7 +39,7 @@ NAV_GROUPS = [
     ('Reportes', 'summarize', ('/reports/user-story', '/reports/test-case', '/reports/case', '/reports/suite-group', '/reports/evidence', '/reports/matrix')),
     ('Configuraciones', 'settings', ('/models', '/storage')),
 ]
-STATUS_COLOR = {'passed': 'positive', 'failed': 'negative', 'error': 'warning', 'cancelled': 'grey', 'skipped': 'grey'}
+STATUS_TONE = {'passed': 'positive', 'failed': 'negative', 'error': 'warning', 'cancelled': 'neutral', 'skipped': 'neutral'}
 STATUS_LABEL = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
 
 
@@ -52,14 +53,6 @@ new MutationObserver(fix).observe(document.documentElement,{childList:true,subtr
 </script>""" % json.dumps(ICON_LABELS)
 
 
-MINI_CSS = '''<style>
-.q-drawer--mini .q-btn__content .block{font-size:0 !important;width:0 !important;height:0 !important;overflow:hidden !important} /* Tailwind's !important .block wins over display:none */
-.q-drawer--mini .q-btn__content{justify-content:center !important}
-.q-drawer--mini .q-btn__content .q-icon{margin:0 !important}
-.ltw-pane{width:100%;height:100%;overflow:auto} .q-splitter__separator{background:#e5e7eb}
-.ltw-pane .q-tab-panel{min-width:0} .ltw-pane pre{white-space:pre-wrap !important;word-break:break-word}
-.ltw-pane .nicegui-code{max-width:100%}
-</style>'''
 
 # Aire de "documento" (fondo suave + tarjetas tipo papel) — solo para frame(doc_style=True), hoy únicamente
 # Historias de usuario / Casos de prueba / Plantillas, porque conceptualmente SON documentos de especificación.
@@ -293,11 +286,9 @@ def frame(title, current, wide=False, doc_style=False, full_width=False):
     full_width=True da el mismo ancho-completo-sin-título-automático que ya da wide=True, pero sin el drawer
     mini-icono de las pantallas tipo Chat/Workspace — para pantallas que solo necesitan el ancho, no ese menú.
 
-    Wrapper delgado sobre app_shell (Nivel 0, app/layouts/shell.py) — lo específico de LTW (selector de
-    proyecto, menú de usuario, NAV/NAV_GROUPS) entra como los callbacks que app_shell espera; MINI_CSS acá
-    sigue siendo el de LTW (define .ltw-pane, usado de verdad por workspace_page.py/chat_page.py/ui_cases.py)
-    y se inyecta aparte, sin depender del MINI_CSS genérico propio de app_shell."""
-    extra_head = [ARIA_SCRIPT, HTML2CANVAS_SCRIPT] + ([MINI_CSS] if wide else [])
+    Thin wrapper over the design system's app_shell: the LTW specifics (project selector, user menu,
+    NAV/NAV_GROUPS) go in as the callbacks app_shell expects."""
+    extra_head = [ARIA_SCRIPT, HTML2CANVAS_SCRIPT]
     with app_shell(title, app_name='Local Test Workspace', wide=wide, doc_style=doc_style, full_width=full_width,
                    header_right=_frame_header_right, drawer_content=lambda: _frame_drawer_content(current),
                    extra_head_html=extra_head, doc_css=DOC_CSS, doc_class='ltw-doc'):
@@ -318,50 +309,8 @@ def require_project(message='Primero crea y selecciona un proyecto.'):
     return False
 
 
-def guard(func):
-    """Wraps a click handler so exceptions become a toast instead of a silent failure."""
-    async def wrapper(*args, **kwargs):
-        try:
-            result = func(*args, **kwargs)
-            if hasattr(result, '__await__'):
-                result = await result
-            return result
-        except Exception as exc:
-            ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
-    return wrapper
-
-
-def confirm(message, on_yes, confirm_label='Eliminar'):
-    with ui.dialog() as dialog, ui.card():
-        ui.label(message)
-        with ui.row().classes('justify-end w-full'):
-            ui.button('Cancelar', on_click=dialog.close).props('flat')
-
-            async def accept():
-                dialog.close()
-                await guard(on_yes)()
-            ui.button(confirm_label, on_click=accept, color='negative').mark('confirm-dialog-accept')
-    dialog.open()
-
-
 def confirm_with_phrase(message, phrase, on_yes, confirm_label='Confirmar'):
-    """Como confirm(), pero para una acción de más impacto: hay que escribir `phrase` exactamente para
-    habilitar el botón — mismo patrón ya usado por «Reiniciar workspace» (app/pages/portable.py)."""
-    with ui.dialog() as dialog, ui.card():
-        ui.label(message).classes('font-semibold text-red-700')
-        ui.label(f'Escribe {phrase} para confirmar.').classes('text-sm text-gray-600')
-        typed = ui.input(label='Confirmación').props('outlined dense').mark('confirm-phrase-input')
-        with ui.row().classes('justify-end w-full gap-2'):
-            ui.button('Cancelar', on_click=dialog.close).props('flat')
-
-            async def accept():
-                if typed.value != phrase:
-                    ui.notify(f'Escribe exactamente {phrase} para confirmar.', type='warning')
-                    return
-                dialog.close()
-                await guard(on_yes)()
-            ui.button(confirm_label, on_click=accept, color='negative').mark('confirm-phrase-accept')
-    dialog.open()
+    confirm(message, on_yes, confirm_label, phrase=phrase)
 
 
 def team_config_card():
@@ -425,7 +374,7 @@ def team_config_card():
 
 
 def status_badge(status):
-    return ui.badge(STATUS_LABEL.get(status, status), color=STATUS_COLOR.get(status, 'grey'))
+    return badge(STATUS_LABEL.get(status, status), STATUS_TONE.get(status, 'neutral'))
 
 
 def fmt_time(iso):
@@ -435,14 +384,6 @@ def fmt_time(iso):
         return dt.datetime.fromisoformat(iso).astimezone().strftime('%Y-%m-%d %H:%M:%S')
     except ValueError:
         return iso
-
-
-def empty_state(message, button=None):
-    with ui.card().classes('w-full items-center py-8 bg-gray-50'):
-        ui.icon('inbox', size='lg').classes('text-gray-400')
-        ui.label(message).classes('text-gray-600')
-        if button:
-            button()
 
 
 def parse_value(text):
@@ -464,26 +405,7 @@ async def read_upload(event):
 
 # --------------------------------------------------------------------------- key/value editor
 
-def kv_editor(state, key_label='Nombre', value_label='Valor'):
-    """Visual editor for a dict[str, str]; `state` is mutated in place."""
-    @ui.refreshable
-    def rows():
-        for key in list(state):
-            with ui.row().classes('w-full items-center gap-2 no-wrap'):
-                name = ui.input(key_label, value=key).props('outlined dense').classes('w-48')
-                value = ui.input(value_label, value=str(state[key])).props('outlined dense').classes('grow')
-
-                def rename(_, old=key, widget=name):
-                    new = (widget.value or '').strip()
-                    if new and new != old and new not in state:
-                        state[new] = state.pop(old)
-
-                name.on('blur', rename)
-                value.on_value_change(lambda e, w=name: state.__setitem__((w.value or '').strip(), e.value) if (w.value or '').strip() else None)
-                ui.button(icon='delete', on_click=lambda _, k=key: (state.pop(k, None), rows.refresh())).props('flat round dense color=negative').tooltip('Quitar')
-        ui.button('Agregar', icon='add', on_click=lambda: (state.setdefault(f'nuevo_{len(state) + 1}', ''), rows.refresh())).props('flat dense color=primary')
-    rows()
-    return rows
+kv_editor = dict_editor
 
 
 # --------------------------------------------------------------------------- Rediseño de Plantillas: motor

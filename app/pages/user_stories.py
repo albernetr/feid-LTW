@@ -4,9 +4,9 @@ import re
 from pathlib import Path
 from nicegui import ui, run
 from .. import assistant_memory, core, llm, spec_report
-from ..assistant import AssistantIntent, AssistantProfile, assistant_header, assistant_memory_menu_items, assistant_panel
+from feid_quality.entrypoints.web.design_system.components.assistant import AssistantIntent, AssistantProfile, assistant_header, assistant_memory_menu_items, assistant_panel
 from .common import frame, guard, confirm, empty_state, require_project, fmt_time, status_badge, read_upload, open_evidence_in_new_tab, protected_page, remembered, render_template_tree, doc_typography, live_doc_html, typography_button, render_spec_download
-from ..layouts import Panel, RailAction, workspace_layout
+from feid_quality.entrypoints.web.design_system.layouts import Panel, RailAction, workspace_layout
 from .test_case_specs import STATUS_LABELS as SPEC_STATUS_LABELS, TYPE_LABELS as SPEC_TYPE_LABELS
 
 STATUS_LABELS = {'draft': 'Borrador', 'ready': 'Lista', 'done': 'Terminada'}

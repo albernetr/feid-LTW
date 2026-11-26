@@ -1,19 +1,19 @@
-"""Nivel 0: el shell genérico de una app (header + drawer colapsable + columna de contenido) — generalización
-portable de `app/pages/common.py::frame()`. Sin ningún import de `app.core` ni de `app.pages`: lo específico de
-cada proyecto (selector de proyecto activo, menú de usuario, el menú de navegación) entra como callbacks
-inyectados (`header_right`/`drawer_content`), no como código hardcodeado acá."""
+"""Level 0: generic application frame (header + collapsible drawer + content column). Everything product
+specific (active project selector, user menu, navigation menu) comes in as injected callbacks."""
 from contextlib import contextmanager
 from typing import Callable, Optional, Sequence
 
 from nicegui import ui
 
-# Mismo recipe que MINI_CSS en app/pages/common.py (drawer mini-icono con texto oculto) — copiado, no
-# importado, para que este módulo no dependa de app.pages.common.
+from ..tokens import BORDER, apply_theme
+
+# Mini drawer: icon only, label hidden (Tailwind's !important .block wins over display:none). `.layout-pane`
+# is the scrollable pane of a wide screen.
 MINI_CSS = '''<style>
 .q-drawer--mini .q-btn__content .block{font-size:0 !important;width:0 !important;height:0 !important;overflow:hidden !important}
 .q-drawer--mini .q-btn__content{justify-content:center !important}
 .q-drawer--mini .q-btn__content .q-icon{margin:0 !important}
-.layout-pane{height:100%;overflow:auto} .q-splitter__separator{background:#e5e7eb}
+.layout-pane{width:100%;height:100%;overflow:auto} .q-splitter__separator{background:''' + BORDER + '''}
 .layout-pane .q-tab-panel{min-width:0} .layout-pane pre{white-space:pre-wrap !important;word-break:break-word}
 .layout-pane .nicegui-code{max-width:100%}
 </style>'''
@@ -33,19 +33,13 @@ def app_shell(
     doc_css: str = '',
     doc_class: str = 'layout-doc',
 ):
-    """Generalización de `frame()`: mismo contrato de `wide`/`doc_style`/`full_width` (ver docstring de
-    `frame()` en `app/pages/common.py`), pero sin nada específico de ningún proyecto.
-
-    - `header_right`: se llama DENTRO de `ui.header()`, después del título — reemplaza lo que en LTW es el
-      selector de proyecto activo + menú de usuario.
-    - `drawer_content`: se llama DENTRO del `ui.left_drawer()` — reemplaza el menú `NAV`/`NAV_GROUPS` de LTW.
-    - `extra_head_html`: strings de `<script>`/`<style>` a inyectar (equivalente a `ARIA_SCRIPT`/
-      `HTML2CANVAS_SCRIPT` en LTW) — este módulo no los conoce ni los asume, el caller decide cuáles hacen
-      falta para su propio proyecto.
-    - `doc_css`/`doc_class`: si `doc_style=True`, se inyecta `doc_css` (si no viene vacío) y el contenido se
-      envuelve en la clase `doc_class` (por defecto `layout-doc`, NO el `ltw-doc` de LTW — un CSS de "aire de
-      documento" que apunte a `.ltw-doc` no se aplicaría acá sin ajustarlo a este nombre de clase)."""
-    ui.colors(primary='#2563eb')
+    """- `wide`: mini drawer (icons, expands on hover) and full-width content without a page title.
+    - `full_width`: full-width content without a page title, normal drawer.
+    - `doc_style`: injects `doc_css` (if not empty) and wraps the content in `doc_class` ("document air").
+    - `header_right`: called INSIDE `ui.header()`, after the title.
+    - `drawer_content`: called INSIDE `ui.left_drawer()`.
+    - `extra_head_html`: `<script>`/`<style>` strings the caller needs on this page."""
+    apply_theme()
     for html in extra_head_html:
         ui.add_head_html(html)
     if doc_style and doc_css:

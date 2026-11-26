@@ -1,31 +1,26 @@
-"""Nivel 1: el layout de "workspace" (splitter documento/centro vs. panel lateral con riel vertical de
-íconos, arrastrar cualquier pestaña del riel al centro, alternar centro en pestañas o dividido) —
-generalización portable del bloque que hoy existe copiado a mano en `app/pages/user_stories.py` y
-`app/pages/test_case_specs.py` (y, en una variante más simple, en `app/pages/workspace_page.py`).
-
-Sin ningún import de `app.core` ni de `app.pages`. Monta sobre lo que `app_shell` (Nivel 0) ya haya armado —
-se llama DENTRO de su `with`, no lo reemplaza."""
+"""Level 1: the "workspace" layout (document/center splitter vs. side panel with a vertical icon rail; any rail
+tab can be dragged to the center; the center shows tabs or a split view). It is called INSIDE `app_shell`,
+it does not replace it."""
 import dataclasses
 from typing import Callable, List, Optional
 
 from nicegui import app, ui
 
+from ..tokens import BORDER
 from ._types import Panel, RailAction
 
 
 @dataclasses.dataclass
 class WorkspaceHandle:
-    """Lo que `workspace_layout()` devuelve — para que la página anfitriona pueda, además de lo que ya hace el
-    usuario con el mouse (clic en el riel, arrastrar al centro), disparar las mismas acciones por código (p.
-    ej. un botón de menú "mover tal panel al centro")."""
+    """What `workspace_layout()` returns, so the host page can trigger by code the same actions the user does
+    with the mouse (e.g. a menu button "move this panel to the center")."""
     add_to_center: Callable[[str], bool]
     remove_from_center: Callable[[str], None]
     toggle_center_mode: Callable[[], None]
 
 
 def _default_get_pref(key, default):
-    """Fallback de persistencia si el caller no inyecta `get_pref`/`set_pref` — copia defensiva de
-    `remembered()` (`app/pages/common.py`), no importada de ahí para no acoplar este paquete a `app.pages`."""
+    """Persistence fallback when the caller injects no `get_pref`/`set_pref`."""
     try:
         storage = app.storage.user
     except Exception:
@@ -60,44 +55,25 @@ def workspace_layout(
     rail_actions: Optional[List[RailAction]] = None,
     fill_height: bool = True,
 ) -> WorkspaceHandle:
-    """Dibuja el layout completo (llamarlo directamente adentro de la página, no como context manager — todo
-    el contenido sale de `Panel.render` de cada panel que se le pase).
+    """Draws the whole layout (call it directly inside the page, not as a context manager: all content comes
+    from each panel's `Panel.render`).
 
-    - `rail_actions`: íconos de ACCIÓN (Guardar/Eliminar/Promover, etc. — nunca contenido para navegar) al pie
-      de la MISMA columna que el riel de pestañas, no en `side_extra` — a diferencia de `side_extra` (que se
-      oculta junto con el panel lateral al colapsarlo), estos íconos viven en la columna que NUNCA se oculta,
-      así que siguen accesibles aunque el panel esté colapsado, y ocupan mucho menos espacio que un botón de
-      texto a lo ancho. La página sigue siendo dueña de la lógica (qué hace Guardar, el diálogo de confirmar
-      de Eliminar, etc.) — acá solo se dibuja el ícono y se dispara `on_click`.
-    - `side_extra`: contenido fijo, SIEMPRE visible (no gobernado por ninguna pestaña), entre el título del
-      panel lateral y el riel — para un control que tiene que verse pase lo que pase se seleccione en el riel
-      (p. ej. un selector de qué conjunto de paneles usar). Ya NO es el lugar para botones de acción como
-      Guardar/Eliminar — eso es `rail_actions` ahora.
-    - `side_footer`: contenido aparte, debajo de la tarjeta del panel lateral (su propia tarjeta/elemento, no
-      dentro de la misma) — para algo que convive con "Campos" pero no es un campo más (p. ej. un panel que
-      también puede vivir en el centro o abajo, y que acá es solo una de sus ubicaciones posibles).
-    - `center_footer`: contenido fijo al final de la columna del centro, después de los paneles abiertos —
-      para algo que se reparte el alto con el centro en vez de ocupar un lugar fijo de la página (requiere
-      `fill_height=True`: con `fill_height=False` no hay ningún alto que repartir).
-
-    - `side_panels`: aparecen en el riel vertical de la derecha Y como pestaña del panel lateral; arrastrables
-      al centro (una copia en vivo, no un movimiento — ver `Panel.render`) si `draggable=True`.
-    - `center_anchors`: siempre disponibles como entrada del centro, NUNCA aparecen en el riel (p. ej. un panel
-      "Documento" que siempre está ahí). El primero (o `fallback_key`, si se da) es el que nunca se puede
-      cerrar y al que el centro cae si se cierra todo lo demás.
-    - `prefix`: OBLIGATORIO — namespace de las claves de persistencia (`{prefix}_split_value`/
-      `{prefix}_center_mode`); si se llama `workspace_layout()` dos veces en la misma página, cada llamada
-      necesita su propio `prefix` o sus preferencias se van a pisar.
-    - `get_pref`/`set_pref`: ambos o ninguno — persistencia inyectada (firma `(key, default) -> value` /
-      `(key, value) -> None`); sin ninguno de los dos, usa un fallback propio basado en
-      `nicegui.app.storage.user`, sin depender de `app.pages.common.remembered`.
-    - Solo se persiste la posición del separador y el modo de centro (pestañas/dividido) — cuáles paneles
-      están abiertos en el centro y cuál pestaña del riel está activa NO se persisten, a propósito (hoy
-      tampoco se persisten en `user_stories.py`).
-    - `fill_height`: True (default) asume que lo que te rodea te da una altura definida (p. ej. un `div` con
-      `style('height:...')`) y hace que el splitter/los paneles la llenen, cada uno con su propio scroll
-      interno. False es para cuando NO hay una altura definida alrededor (la página entera scrollea en vez de
-      cada panel por separado) — forzar height:100% ahí colapsa todo a 0px, visualmente en blanco."""
+    - `side_panels`: shown in the right rail AND as a side panel tab; draggable to the center (a live copy,
+      not a move) when `draggable=True`.
+    - `center_anchors`: always available in the center, NEVER in the rail. The first one (or `fallback_key`)
+      can never be closed, and the center falls back to it when everything else is closed.
+    - `prefix`: REQUIRED namespace of the persisted keys (`{prefix}_split_value`, `{prefix}_center_mode`).
+    - `get_pref`/`set_pref`: both or neither; signatures `(key, default) -> value` / `(key, value) -> None`.
+      Without them, `nicegui.app.storage.user` is used. Only the splitter position and the center mode are
+      persisted, on purpose: open center panels and the active rail tab are not.
+    - `rail_actions`: ACTION icons at the bottom of the rail column, which never hides, so they stay usable
+      with the side panel collapsed. The page owns their logic.
+    - `side_extra`: fixed content, ALWAYS visible, between the side panel title and the rail tabs.
+    - `side_footer`: separate content below the side panel card.
+    - `center_footer`: fixed content at the end of the center column (needs `fill_height=True`).
+    - `fill_height`: True assumes the surroundings give a definite height and makes splitter and panels fill
+      it, each with its own scroll. Use False when there is no definite height (the whole page scrolls);
+      forcing height:100% there collapses everything to 0px."""
     if (get_pref is None) != (set_pref is None):
         raise ValueError('get_pref y set_pref deben darse juntos, o ninguno de los dos')
     if get_pref is None:
@@ -121,15 +97,9 @@ def workspace_layout(
     main_split = None
 
     def handle_rail_click(key):
-        """Clic en el ícono YA activo del riel colapsa/expande el panel lateral (estilo VS Code); clic en OTRO
-        ícono cambia de pestaña y lo deja expandido. Al colapsar, el separador se corre solo para devolverle
-        ese ancho al panel central.
-
-        BUG arreglado acá: antes, el ancho del separador se reajustaba en CUALQUIER clic del riel que dejara
-        `collapsed=False` -- incluyendo un simple cambio de pestaña (sin haber estado colapsado), que pisaba
-        en silencio cualquier ancho que el usuario hubiera arrastrado a mano con el último valor "recordado"
-        (potencialmente viejo). Ahora solo se toca el separador cuando el estado colapsado/expandido REALMENTE
-        cambia de uno a otro."""
+        """Clicking the ALREADY active rail icon collapses/expands the side panel (VS Code style); clicking
+        another icon switches tab and leaves it expanded. The splitter only moves when the collapsed state
+        really changes, so a plain tab switch never overrides a width the user dragged by hand."""
         was_collapsed = S['collapsed']
         if not collapsible:
             S['active_tab'] = key
@@ -143,9 +113,7 @@ def workspace_layout(
         if S['collapsed'] == was_collapsed:
             return
         if S['collapsed']:
-            # `or split_value`: resguardo contra un primer clic antes de que el cliente haya sincronizado
-            # `main_split.value` (podría leerse None/0 recién creado el splitter) -- sin esto, un colapso en
-            # ese momento guardaría ese valor falsy y el siguiente "mostrar" restauraría a un ancho inválido.
+            # `or split_value`: a first click before the client synced `main_split.value` could read None/0.
             S['split_before_collapse'] = main_split.value or split_value
             main_split.set_value(95)
         else:
@@ -233,13 +201,12 @@ def workspace_layout(
                 for panel in side_panels:
                     with ui.tab_panel(panel.key).classes('gap-3 p-0'):
                         panel.render()
-            # La columna entera (pestañas + rail_actions) es SIBLING de `field_panels`, nunca se oculta al
-            # colapsar (solo `field_panels.set_visibility` se toca en handle_rail_click) -- por eso un ícono
-            # de acción (Guardar/Eliminar) puesto acá sigue accesible con el panel colapsado.
-            with ui.column().classes('shrink-0 gap-0').style(f'width:{rail_width}px;border-left:1px solid #e5e7eb'):
-                # Dual-wired a propósito: `ondragstart` (prop cruda) porque algunos navegadores exigen un
-                # dataTransfer.setData() síncrono para iniciar el arrastre; `.on('dragstart', ...)` porque esa
-                # prop no puede llamar de vuelta a Python — solo deja constancia en `drag_state`.
+            # The whole column (tabs + rail_actions) is a SIBLING of `field_panels` and never hides on collapse,
+            # which is why an action icon placed here stays reachable with the panel collapsed.
+            with ui.column().classes('shrink-0 gap-0').style(f'width:{rail_width}px;border-left:1px solid {BORDER}'):
+                # Dual-wired on purpose: raw `ondragstart` because some browsers need a synchronous
+                # dataTransfer.setData() to start dragging; `.on('dragstart', ...)` because that raw prop cannot
+                # call back into Python, it only records the key in `drag_state`.
                 with ui.tabs().props('vertical dense no-caps').classes('w-full') as field_rail:
                     for panel in side_panels:
                         tip = f'{panel.label} (arrastrable al centro)' if panel.draggable else panel.label
@@ -259,10 +226,8 @@ def workspace_layout(
             field_rail.set_value(S['active_tab'])
 
     def on_split_change(e):
-        # Nunca persistir el 95 forzado por el colapso (ni nada mientras está colapsado) -- si esto se
-        # guardara como preferencia real, la próxima vez que se abra la página el panel arrancaría
-        # permanentemente angosto (get_pref devolvería ese 95 en vez del default), aunque el usuario nunca
-        # haya elegido ese ancho a propósito.
+        # Never persist the 95 forced by collapsing (nor anything while collapsed): otherwise the next visit
+        # would open the side panel permanently narrow.
         if not S['collapsed']:
             set_pref(f'{prefix}_split_value', e.value)
 

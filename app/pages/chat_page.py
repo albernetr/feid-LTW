@@ -9,11 +9,11 @@ import json
 from pathlib import Path
 from nicegui import ui, run, context
 from .. import assistant_memory, core, workspace as ws, evidence_report, llm
-from ..assistant import assistant_memory_menu_items
+from feid_quality.entrypoints.web.design_system.components.assistant import assistant_memory_menu_items
 from .common import (frame, guard, protected_page, show_run, render_evidence, read_upload, open_evidence_in_new_tab,
                      capture_screenshot, start_screen_recording, stop_screen_recording, notify_via_client, STATUS_LABEL, remembered)
 from .widgets import kv_rows, dynamic_variable_chips
-from ..layouts import Panel, workspace_layout
+from feid_quality.entrypoints.web.design_system.layouts import Panel, workspace_layout
 
 CONTEXT_FILE_EXTENSIONS = ('.md', '.txt', '.csv')
 
@@ -653,7 +653,7 @@ def build(preset_case_id=None):
         turno acaba de refrescar `chat_view` (unas líneas antes, en este mismo handler), ese slot ya no existe
         y NiceGUI tira RuntimeError. No vale la pena que una falla al hacer scroll tire abajo el turno entero."""
         try:
-            ui.run_javascript('const el = document.querySelector(".ltw-pane"); if (el) el.scrollTo({top: el.scrollHeight, behavior: "smooth"})')
+            ui.run_javascript('const el = document.querySelector(".layout-pane"); if (el) el.scrollTo({top: el.scrollHeight, behavior: "smooth"})')
         except RuntimeError:
             pass
 
@@ -1713,8 +1713,8 @@ def build(preset_case_id=None):
     with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
         with ui.splitter(value=18, limits=(12, 35)).classes('w-full').style('height:100%') as outer:
             with outer.before:
-                with ui.element('div').classes('ltw-pane'):
+                with ui.element('div').classes('layout-pane'):
                     left_panel()
             with outer.after:
-                with ui.element('div').classes('ltw-pane').style('height:100%'):
+                with ui.element('div').classes('layout-pane').style('height:100%'):
                     right_panel()

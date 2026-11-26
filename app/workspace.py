@@ -2,9 +2,9 @@
 import copy
 import getpass
 import json
-import re
 from urllib.parse import parse_qsl, urlsplit
 from . import core
+from feid_quality.entrypoints.web.design_system.components.key_value import format_bulk, parse_bulk, row  # noqa: F401  (v1 callers use ws.row & co.)
 
 HISTORY = 'lab_history'
 MAX_HISTORY = 300          # per author, starred entries are kept
@@ -20,10 +20,6 @@ def author():
 
 # --------------------------------------------------------------------------- draft
 
-def row(key='', value='', on=True):
-    return {'on': on, 'key': key, 'value': value}
-
-
 def new_draft():
     return {'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '', 'timeout': 20,
             'headers': [], 'query': [], 'variables': [], 'assertions': [], 'extract': [], 'source': None, 'chat': None}
@@ -35,24 +31,6 @@ def rows_to_dict(rows):
 
 def dict_to_rows(data):
     return [row(str(k), v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)) for k, v in (data or {}).items()]
-
-
-def parse_bulk(text):
-    """'Key: value' / 'key=value' lines -> rows; a leading '#' keeps the row but disables it."""
-    rows = []
-    for line in (text or '').splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        on = not line.startswith('#')
-        line = line.lstrip('#').strip()
-        match = re.match(r'^([^:=]+?)\s*[:=]\s*(.*)$', line)
-        rows.append(row(match.group(1).strip(), match.group(2).strip(), on) if match else row(line, '', on))
-    return rows
-
-
-def format_bulk(rows):
-    return '\n'.join(('' if r.get('on', True) else '# ') + f'{r["key"]}: {r["value"]}' for r in rows if (r.get('key') or '').strip())
 
 
 def current_url(draft):

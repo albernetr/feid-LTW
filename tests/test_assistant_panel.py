@@ -1,4 +1,4 @@
-"""app/assistant/: componente de Asistente reutilizable y portable (sin ningún import de app.core ni de
+"""src/feid_quality/entrypoints/web/design_system/components/assistant/: componente de Asistente reutilizable y portable (sin ningún import de app.core ni de
 app.pages), verificado de forma aislada vía la ruta de demo en app/pages/assistant_demo.py — con
 InMemoryAdapter, no un adaptador real. Migrar las páginas reales para que lo usen queda para los próximos
 pasos (ver el plan)."""
@@ -58,7 +58,7 @@ async def test_disabling_memory_stops_new_turns_from_being_saved(user: User):
 
 
 async def test_compact_keeps_only_recent_turns():
-    from app.assistant import InMemoryAdapter
+    from feid_quality.entrypoints.web.design_system.components.assistant import InMemoryAdapter
     memory = InMemoryAdapter()
     for i in range(30):
         memory.append('t', {'who': 'user', 'text': str(i)})

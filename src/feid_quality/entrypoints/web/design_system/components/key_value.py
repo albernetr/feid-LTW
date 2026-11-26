@@ -1,0 +1,93 @@
+"""Key/value editing. Two contracts on purpose, because the data differs:
+
+- `key_value_rows`: a list of rows `{'on', 'key', 'value'}`; a row can be switched off and kept (headers,
+  query, variables of a request), with a bulk-text mode.
+- `dict_editor`: a plain `dict[str, str]` edited in place, no on/off.
+
+Both take their data by reference so they keep working when the host replaces its draft."""
+import re
+from typing import Callable, Iterable, Optional
+
+from nicegui import ui
+
+
+def row(key: str = '', value: str = '', on: bool = True) -> dict:
+    return {'on': on, 'key': key, 'value': value}
+
+
+def parse_bulk(text: str) -> list:
+    """'Key: value' / 'key=value' lines -> rows; a leading '#' keeps the row but switches it off."""
+    rows = []
+    for line in (text or '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        on = not line.startswith('#')
+        line = line.lstrip('#').strip()
+        match = re.match(r'^([^:=]+?)\s*[:=]\s*(.*)$', line)
+        rows.append(row(match.group(1).strip(), match.group(2).strip(), on) if match else row(line, '', on))
+    return rows
+
+
+def format_bulk(rows: list) -> str:
+    return '\n'.join(('' if r.get('on', True) else '# ') + f'{r["key"]}: {r["value"]}' for r in rows if (r.get('key') or '').strip())
+
+
+def key_value_rows(get_rows: Callable[[], list], key_label: str = 'Nombre', value_label: str = 'Valor',
+                   on_change: Optional[Callable[[], None]] = None, suggestions: Iterable[tuple] = ()):
+    """Rows with an on/off checkbox (switched-off rows are kept but not sent) and a bulk-text mode. Takes a
+    GETTER so it keeps working when the draft is replaced. `suggestions`: (label, key, value) quick-add buttons."""
+    state = {'bulk': False}
+
+    @ui.refreshable
+    def view():
+        rows = get_rows()
+        if state['bulk']:
+            area = ui.textarea(value=format_bulk(rows), placeholder=f'{key_label}: {value_label}  (una por línea; # al inicio la desactiva)') \
+                .props('outlined dense autogrow input-class=font-mono').classes('w-full')
+
+            def apply(e=None):
+                rows[:] = parse_bulk(area.value)
+                if on_change:
+                    on_change()
+            area.on('blur', apply)
+        else:
+            for item in list(rows):
+                with ui.row().classes('w-full items-center gap-1 no-wrap'):
+                    ui.checkbox(value=item.get('on', True)).props('dense').on_value_change(lambda e, r=item: (r.__setitem__('on', e.value), on_change and on_change()))
+                    ui.input(placeholder=key_label, value=item['key']).props('outlined dense').classes('w-2/5') \
+                        .on_value_change(lambda e, r=item: (r.__setitem__('key', e.value), on_change and on_change()))
+                    ui.input(placeholder=value_label, value=item['value']).props('outlined dense').classes('grow') \
+                        .on_value_change(lambda e, r=item: (r.__setitem__('value', e.value), on_change and on_change()))
+                    ui.button(icon='close', on_click=lambda _, r=item: (rows.remove(r), view.refresh(), on_change and on_change())).props('flat round dense size=sm color=grey')
+        with ui.row().classes('items-center gap-2'):
+            if not state['bulk']:
+                ui.button('Agregar', icon='add', on_click=lambda: (rows.append(row()), view.refresh())).props('flat dense color=primary size=sm')
+            for label, key, value in suggestions:
+                ui.button(label, on_click=lambda _, k=key, v=value: (rows.append(row(k, v)), view.refresh(), on_change and on_change())).props('flat dense size=sm color=grey no-caps')
+            ui.space()
+            ui.switch('Texto', value=state['bulk'], on_change=lambda e: (state.__setitem__('bulk', e.value), view.refresh())).props('dense').tooltip('Edición masiva: una línea por elemento')
+    view()
+    return view
+
+
+def dict_editor(state: dict, key_label: str = 'Nombre', value_label: str = 'Valor'):
+    """Visual editor for a dict[str, str]; `state` is mutated in place."""
+    @ui.refreshable
+    def rows():
+        for key in list(state):
+            with ui.row().classes('w-full items-center gap-2 no-wrap'):
+                name = ui.input(key_label, value=key).props('outlined dense').classes('w-48')
+                value = ui.input(value_label, value=str(state[key])).props('outlined dense').classes('grow')
+
+                def rename(_, old=key, widget=name):
+                    new = (widget.value or '').strip()
+                    if new and new != old and new not in state:
+                        state[new] = state.pop(old)
+
+                name.on('blur', rename)
+                value.on_value_change(lambda e, w=name: state.__setitem__((w.value or '').strip(), e.value) if (w.value or '').strip() else None)
+                ui.button(icon='delete', on_click=lambda _, k=key: (state.pop(k, None), rows.refresh())).props('flat round dense color=negative').tooltip('Quitar')
+        ui.button('Agregar', icon='add', on_click=lambda: (state.setdefault(f'nuevo_{len(state) + 1}', ''), rows.refresh())).props('flat dense color=primary')
+    rows()
+    return rows

@@ -7,7 +7,7 @@ from nicegui import ui, run
 from .. import core, automation, recorder
 from .common import frame, guard, confirm, empty_state, require_project, show_run, fmt_time, status_badge, protected_page, current_user_id, remembered
 from .widgets import method_badge
-from ..layouts import Panel, workspace_layout
+from feid_quality.entrypoints.web.design_system.layouts import Panel, workspace_layout
 
 LOCATOR_LABELS = {'label': 'Etiqueta (label)', 'text': 'Texto', 'role': 'Rol ARIA', 'testid': 'data-testid', 'placeholder': 'Placeholder'}
 ROLES = ['button', 'link', 'heading', 'textbox', 'checkbox', 'combobox', 'listitem', 'row', 'cell', 'tab', 'dialog', 'img']
@@ -262,7 +262,7 @@ def ui_cases_page(id: str = '', name: str = '', url: str = ''):
                         ui.button('Agregar paso', icon='add', on_click=lambda: (d['steps'].append(blank_step()), step_rows.refresh())).props('outline color=primary')
 
         # ------------------------------------------------------------ right rail: grabador (pegar script) / guardar,
-        # con el centro (navegar/grabar + pasos) como único panel central fijo — ver app/layouts/workspace.py.
+        # con el centro (navegar/grabar + pasos) como único panel central fijo — ver design_system/layouts/workspace.py.
         def right():
             def render_recorder():
                 ui.label('Pega un script de Playwright Codegen para analizarlo e importar sus pasos, sin abrir un navegador.').classes('text-xs text-gray-500')
@@ -371,8 +371,8 @@ def ui_cases_page(id: str = '', name: str = '', url: str = ''):
         with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
             with ui.splitter(value=19, limits=(12, 35)).classes('w-full').style('height:100%') as outer:
                 with outer.before:
-                    with ui.element('div').classes('ltw-pane'):
+                    with ui.element('div').classes('layout-pane'):
                         left()
                 with outer.after:
-                    with ui.element('div').classes('ltw-pane').style('height:100%'):
+                    with ui.element('div').classes('layout-pane').style('height:100%'):
                         right()

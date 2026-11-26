@@ -11,7 +11,7 @@ import sqlite3
 import threading
 
 from . import core
-from .assistant import MemoryAdapter
+from feid_quality.entrypoints.web.design_system.components.assistant import MemoryAdapter
 from .assistant_memory_config import active_backend
 
 _SANITIZE_RE = re.compile(r'[^A-Za-z0-9_.-]+')
