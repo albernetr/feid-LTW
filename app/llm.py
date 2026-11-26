@@ -5,40 +5,20 @@ Azure AI Foundry...) and Anthropic Messages. Plain httpx, no SDKs. The API key l
 Whatever the model returns is advice: generated specs go through the same validator as any agent spec and nothing is saved without a person accepting it."""
 import json
 import re
-from urllib.parse import urlsplit
-import httpx
+from feid_quality.platform.llm import transport as _transport
 from . import core, agent
 
 SETTING = 'llm_config'
 KEY_SECRET = 'LTW_LLM_API_KEY'
-PROTOCOLS = {'openai': 'Compatible con OpenAI (/chat/completions)', 'anthropic': 'Anthropic (/v1/messages)'}
-AUTH_STYLES = {'none': 'Sin clave', 'bearer': 'Authorization: Bearer', 'api-key': 'Cabecera api-key (Azure)', 'x-api-key': 'Cabecera x-api-key (Anthropic)'}
-LOCAL_HOSTS = {'localhost', '127.0.0.1', '::1', 'host.docker.internal', 'host.containers.internal'}
+# Moved to feid_quality.platform.llm.transport (ADR-0004, M3): protocols, presets and the wire round trip.
+PROTOCOLS, AUTH_STYLES, LOCAL_HOSTS, PRESETS = _transport.PROTOCOLS, _transport.AUTH_STYLES, _transport.LOCAL_HOSTS, _transport.PRESETS
 MAX_PROMPT_CHARS = 14000
-MAX_OUTPUT_TOKENS = 4096
-
-PRESETS = {
-    'ollama': {'label': 'Ollama (local)', 'protocol': 'openai', 'base_url': 'http://127.0.0.1:11434/v1', 'model': 'llama3.1', 'auth': 'none'},
-    'docker': {'label': 'Docker Model Runner (local)', 'protocol': 'openai', 'base_url': 'http://127.0.0.1:12434/engines/v1', 'model': 'ai/llama3.2', 'auth': 'none'},
-    'lmstudio': {'label': 'LM Studio (local)', 'protocol': 'openai', 'base_url': 'http://127.0.0.1:1234/v1', 'model': '', 'auth': 'none'},
-    'local': {'label': 'Otro servidor local (Podman, vLLM, llama.cpp…)', 'protocol': 'openai', 'base_url': 'http://127.0.0.1:8000/v1', 'model': '', 'auth': 'none'},
-    'foundry': {'label': 'Azure AI Foundry / Azure OpenAI', 'protocol': 'openai', 'base_url': 'https://<recurso>.openai.azure.com/openai/v1', 'model': '<nombre del despliegue>', 'auth': 'api-key'},
-    'openai': {'label': 'OpenAI (clave de API)', 'protocol': 'openai', 'base_url': 'https://api.openai.com/v1', 'model': '', 'auth': 'bearer'},
-    'anthropic': {'label': 'Anthropic (clave de API)', 'protocol': 'anthropic', 'base_url': 'https://api.anthropic.com', 'model': 'claude-sonnet-5-5', 'auth': 'x-api-key'},
-    'custom': {'label': 'Personalizado', 'protocol': 'openai', 'base_url': '', 'model': '', 'auth': 'bearer'},
-}
-
-
-class LLMError(RuntimeError):
-    """Anything that stops the assistant: not configured, cloud not allowed, unreachable, rejected credentials, unusable answer."""
+MAX_OUTPUT_TOKENS = _transport.MAX_OUTPUT_TOKENS
+LLMError = _transport.ModelError
+is_local = _transport.is_local
 
 
 # --------------------------------------------------------------------------- configuration
-
-def is_local(base_url):
-    host = (urlsplit(base_url or '').hostname or '').lower()
-    return host in LOCAL_HOSTS or host.endswith('.localhost')
-
 
 def get_config():
     config = core.get_setting(SETTING) or {}
@@ -159,74 +139,6 @@ def status(config=None):
 
 # --------------------------------------------------------------------------- transport
 
-def _endpoint(config):
-    base = config['base_url'].rstrip('/')
-    if config['protocol'] == 'anthropic':
-        return base + ('/messages' if base.endswith('/v1') else '/v1/messages')
-    return base + '/chat/completions'
-
-
-def _headers(config, key):
-    headers = {'Content-Type': 'application/json'}
-    if config['protocol'] == 'anthropic':
-        headers['anthropic-version'] = '2023-06-01'
-    if config['auth'] != 'none' and key:
-        if config['auth'] == 'bearer':
-            headers['Authorization'] = f'Bearer {key}'
-        else:
-            headers['x-api-key' if config['auth'] == 'x-api-key' else 'api-key'] = key
-    return headers
-
-
-def _payload(config, system, user, max_tokens, image_b64=None, image_media_type='image/png'):
-    """Con `image_b64`, el mensaje del usuario pasa de texto plano a un array de bloques (texto + imagen) — ambos
-    protocolos ya soportan esta forma en su API de chat, solo cambia el nombre del bloque de imagen."""
-    user_content = user
-    if image_b64:
-        if config['protocol'] == 'anthropic':
-            user_content = [{'type': 'text', 'text': user},
-                            {'type': 'image', 'source': {'type': 'base64', 'media_type': image_media_type, 'data': image_b64}}]
-        else:
-            user_content = [{'type': 'text', 'text': user},
-                            {'type': 'image_url', 'image_url': {'url': f'data:{image_media_type};base64,{image_b64}'}}]
-    if config['protocol'] == 'anthropic':
-        return {'model': config['model'], 'max_tokens': max_tokens, 'system': system, 'messages': [{'role': 'user', 'content': user_content}]}
-    return {'model': config['model'], 'max_tokens': max_tokens, 'temperature': 0.2, 'stream': False,
-            'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user_content}]}
-
-
-def _text_of(config, data):
-    if config['protocol'] == 'anthropic':
-        text = ''.join(block.get('text', '') for block in data.get('content', []) if isinstance(block, dict))
-    else:
-        choices = data.get('choices') or []
-        text = ((choices[0].get('message') or {}).get('content') or '') if choices else ''
-        if isinstance(text, list):                                                   # some servers return content parts
-            text = ''.join(part.get('text', '') for part in text if isinstance(part, dict))
-    text = re.sub(r'<think>.*?</think>', '', text or '', flags=re.S).strip()        # reasoning models that inline their thoughts
-    if not text:
-        raise LLMError('El modelo respondió sin texto. Prueba con otro modelo o revisa su configuración.')
-    return text
-
-
-def _explain_http_error(response, config):
-    code = response.status_code
-    try:
-        detail = response.json()
-        detail = (detail.get('error') or detail) if isinstance(detail, dict) else detail
-        detail = detail.get('message') if isinstance(detail, dict) else str(detail)
-    except ValueError:
-        detail = response.text
-    detail = (detail or '')[:300]
-    if code in (401, 403):
-        return f'El servicio rechazó las credenciales (HTTP {code}). Revisa la clave y el tipo de autenticación. {detail}'
-    if code == 404:
-        return f'No se encontró la ruta o el modelo (HTTP 404). Revisa la URL y el nombre del modelo «{config["model"]}». {detail}'
-    if code == 429:
-        return f'El servicio limitó las peticiones (HTTP 429). Espera un momento. {detail}'
-    return f'El servicio respondió HTTP {code}. {detail}'
-
-
 def ask(system, user, config=None, max_tokens=MAX_OUTPUT_TOKENS, check=True, key_override=None, image_b64=None, image_media_type='image/png'):
     """One round trip to the configured model. check=False skips the cloud gate (only for the harmless connection test).
     key_override: use this key instead of the one stored for the active connection — for testing a registered model's
@@ -239,45 +151,8 @@ def ask(system, user, config=None, max_tokens=MAX_OUTPUT_TOKENS, check=True, key
     if not check and state['problem'] and 'clave' in state['problem'] and key_override is None:
         raise LLMError(state['problem'])
     key = key_override if key_override is not None else (core.secret_get(KEY_SECRET) if config['auth'] != 'none' else None)
-    headers = _headers(config, key)
-    payload = _payload(config, system, user, max_tokens, image_b64, image_media_type)
-    try:
-        response = httpx.post(_endpoint(config), headers=headers, json=payload, timeout=config['timeout'])
-        for _ in range(3):  # newer OpenAI-family (reasoning) models reject params older ones accept, and can spend the
-            if config['protocol'] != 'openai':                                        # whole token budget "thinking" invisibly, leaving no visible text
-                break
-            if response.status_code == 400:
-                text = response.text
-                if 'max_tokens' in payload and 'max_completion_tokens' in text:
-                    payload['max_completion_tokens'] = payload.pop('max_tokens')
-                elif 'temperature' in payload and "'temperature'" in text:
-                    payload.pop('temperature')
-                else:
-                    break
-            elif response.status_code < 400:
-                try:
-                    choices = (response.json() or {}).get('choices') or []
-                except ValueError:
-                    break
-                cut_off_while_reasoning = choices and choices[0].get('finish_reason') == 'length' and not (choices[0].get('message') or {}).get('content')
-                token_field = 'max_completion_tokens' if 'max_completion_tokens' in payload else 'max_tokens'
-                if cut_off_while_reasoning and payload.get(token_field, 0) < MAX_OUTPUT_TOKENS:
-                    payload[token_field] = MAX_OUTPUT_TOKENS
-                else:
-                    break
-            else:
-                break
-            response = httpx.post(_endpoint(config), headers=headers, json=payload, timeout=config['timeout'])
-    except httpx.TimeoutException:
-        raise LLMError(f'El modelo no respondió en {int(config["timeout"])} s. Los modelos locales grandes pueden tardar: sube el tiempo de espera.')
-    except httpx.TransportError as exc:
-        raise LLMError(f'No se pudo conectar con {config["base_url"]}: ¿está el servidor o el modelo levantado? ({type(exc).__name__})')
-    if response.status_code >= 400:
-        raise LLMError(_explain_http_error(response, config))
-    try:
-        return _text_of(config, response.json())
-    except ValueError:
-        raise LLMError('La respuesta del servicio no es JSON: ¿la URL apunta al endpoint correcto (termina en /v1)?')
+    return _transport.complete(_transport.ModelEndpoint.from_config(config), key, system, user, max_tokens=max_tokens,
+                               image_b64=image_b64, image_media_type=image_media_type)
 
 
 def test_connection(config=None, key_override=None):

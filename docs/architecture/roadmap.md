@@ -23,7 +23,7 @@ Objetivo del propietario: **no crecer la v1 ni rehacerla, sino reestructurarla s
 | Etapa | Qué se hace | Qué se reutiliza de la v1 (moviéndolo) | Resultado verificable |
 |---|---|---|---|
 | E0 — Cimientos ✓ (2026-11-26) | `pyproject.toml`, `src/feid_quality/` con sus capas, `import-linter` (R1–R8 y M1), prueba de retiro (M5) | — | La estructura existe y se protege sola |
-| E1 — Plataforma | Secretos, configuración y rutas de datos, logs, cliente HTTP con `truststore`, perfiles y proveedores de IA, conectores (P12) | `keyring`/secretos de `core.py`, `logs.py`, `storage_config.py`, `llm.py` | La v1 usa la plataforma nueva (M3) |
+| E1 — Plataforma ✓ (2026-11-26) | Logs, secretos, carpeta de datos, cliente HTTP con `truststore`, transporte de IA; dominio de conectores y política de conectividad (P12) | `logs.py`, secretos y cliente HTTP de `core.py`, transporte de `llm.py` | La v1 usa la plataforma nueva (M3). Pendiente con justificación: `storage_config.py` se mueve con `platform/persistence` (E3/E4); perfiles y prompts de `llm.py` se mueven con `governance` y con cada contexto |
 | E2 — Marco y sistema de diseño | `shell`, tokens, cinco layouts, componentes unificados | `app/layouts/`, `app/assistant/`, componentes genéricos de `common.py` | La v1 usa el `design_system` nuevo; desaparecen los duplicados |
 | E3 — Puerta única | `capabilities/`: registro, contratos, cadena autorizar → política → validar → ejecutar → auditar | — (nace nueva) | Lista para el primer contexto |
 | E4 — Primer contexto | `requirements` completo: dominio, tabla, migración de `user_stories`, capacidades, pantallas | Lógica de historias y criterios de `core.py`; pantalla de historias | Primer contexto 100 % en la arquitectura objetivo |

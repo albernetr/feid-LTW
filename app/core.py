@@ -23,7 +23,9 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urlparse, urljoin
 import httpx
-import truststore
+from feid_quality.platform.config.data_dir import resolve_data_dir
+from feid_quality.platform.http.client import http_client as _platform_http_client
+from feid_quality.platform.secrets.store import SecretStore
 import yaml
 from . import azure_sql_backend
 
@@ -32,8 +34,8 @@ LEGACY_ROOT = Path.home() / '.local_test_workspace'
 
 
 def _httpx_client(**kwargs):
-    kwargs.setdefault('verify', truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
-    return httpx.Client(**kwargs)
+    """Moved to feid_quality.platform.http (ADR-0004, M3). Kept under this name: callers and tests patch it."""
+    return _platform_http_client(**kwargs)
 
 
 def app_dir():
@@ -44,12 +46,9 @@ def app_dir():
 
 
 def default_root():
-    """Portable mode: data lives in <package>/data. TEST_WORKSPACE_HOME overrides; a read-only package falls back to the user profile."""
-    override = os.environ.get('TEST_WORKSPACE_HOME')
-    if override:
-        return Path(override)
-    package = app_dir()
-    return package / 'data' if os.access(package, os.W_OK) else LEGACY_ROOT
+    """Portable mode: data lives in <package>/data. TEST_WORKSPACE_HOME overrides; a read-only package falls back to the user profile.
+    Same resolution rule as LTW 2.0 (feid_quality.platform.config.data_dir), with the v1's own values."""
+    return resolve_data_dir(override_env='TEST_WORKSPACE_HOME', portable_dir=app_dir() / 'data', fallback=LEGACY_ROOT)
 
 
 ROOT = default_root()
@@ -57,6 +56,7 @@ DB = ROOT / 'workspace.sqlite3'
 ARTIFACTS = ROOT / 'evidence'
 
 SECRET_SERVICE = 'local-test-workspace'
+_SECRETS = SecretStore(SECRET_SERVICE)  # moved to feid_quality.platform.secrets (ADR-0004, M3)
 SENSITIVE_HEADERS = ('authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization')
 SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|cookie', re.I)
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
@@ -2928,39 +2928,23 @@ def operation_response_schema(operation, status='200'):
 
 # --------------------------------------------------------------------------- secrets
 
-def _keyring():
-    import keyring
-    return keyring
-
-
 def secret_names():
     return sorted(get_setting('secret_names', []) or [])
 
 
 def secret_set(name, value):
-    if not re.fullmatch(r'[\w.-]{1,64}', name or ''):
-        raise ValueError('Nombre de secreto inválido (letras, números, . _ -)')
-    if not value:
-        raise ValueError('El valor del secreto no puede estar vacío')
-    _keyring().set_password(SECRET_SERVICE, name, value)
+    _SECRETS.set(name, value)  # validates name and value (feid_quality.platform.secrets)
     names = set(secret_names()); names.add(name)
     set_setting('secret_names', sorted(names))
 
 
 def secret_get(name):
     """OS credential store first; environment variable with the same name as fallback."""
-    try:
-        value = _keyring().get_password(SECRET_SERVICE, name)
-    except Exception:
-        value = None
-    return value or os.environ.get(name) or None
+    return _SECRETS.get(name)
 
 
 def secret_delete(name):
-    try:
-        _keyring().delete_password(SECRET_SERVICE, name)
-    except Exception:
-        pass
+    _SECRETS.delete(name)
     set_setting('secret_names', [n for n in secret_names() if n != name])
 
 

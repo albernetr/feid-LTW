@@ -1,57 +1,23 @@
 """Structured JSON-lines logging and a diagnostic bundle that never contains secrets."""
 import json
-import logging
-import logging.handlers
 import platform
-import re
 import sys
 import zipfile
 from pathlib import Path
+from feid_quality.platform.observability.json_log import JsonLinesLog, clean_log_line as _clean_line, redact as _clean
 from . import core
 
-_SENSITIVE_KEY = re.compile(r'token|password|passwd|secret|authorization|cookie|api[_-]?key', re.I)
-_BEARER = re.compile(r'(Bearer\s+)[A-Za-z0-9._~+/=-]+', re.I)
-_handlers = {}
+# Moved to feid_quality.platform.observability (ADR-0004, M3); the v1 keeps its own logger name and file.
+_log = JsonLinesLog(lambda: core.ROOT / 'logs', logger_name='local_test_workspace', file_name='workspace.log')
 
 
 def log_dir():
-    path = core.ROOT / 'logs'
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def _clean(value):
-    if isinstance(value, dict):
-        return {k: ('[REDACTED]' if _SENSITIVE_KEY.search(str(k)) else _clean(v)) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_clean(v) for v in value]
-    if isinstance(value, str):
-        return _BEARER.sub(r'\1[REDACTED]', value)[:2000]
-    return value
-
-
-def _logger():
-    directory = log_dir()
-    logger = logging.getLogger('local_test_workspace')
-    logger.setLevel(logging.INFO)
-    logger.propagate = False
-    if _handlers.get('dir') != str(directory):
-        for handler in list(logger.handlers):
-            handler.close(); logger.removeHandler(handler)
-        handler = logging.handlers.RotatingFileHandler(directory / 'workspace.log', maxBytes=1_000_000, backupCount=3, encoding='utf-8')
-        handler.setFormatter(logging.Formatter('%(message)s'))
-        logger.addHandler(handler)
-        _handlers['dir'] = str(directory)
-    return logger
+    return _log.directory()
 
 
 def event(name, **fields):
     """Writes one JSON line; sensitive keys and bearer tokens are redacted."""
-    try:
-        record = {'ts': core.now(), 'event': name, **_clean(fields)}
-        _logger().info(json.dumps(record, ensure_ascii=False, default=str))
-    except Exception:
-        pass  # logging must never break a test run
+    _log.event(name, **fields)
 
 
 def diagnostic_package(destination):
@@ -78,9 +44,3 @@ def diagnostic_package(destination):
             z.writestr(f'logs/{log_file.name}', '\n'.join(json.dumps(_clean_line(line), ensure_ascii=False) for line in lines))
     return destination
 
-
-def _clean_line(line):
-    try:
-        return _clean(json.loads(line))
-    except ValueError:
-        return {'raw': _BEARER.sub(r'\1[REDACTED]', line)[:500]}
