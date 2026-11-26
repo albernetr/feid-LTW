@@ -24,11 +24,13 @@ import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
-from .. import core, domain, domain_bootstrap as db_bootstrap, domain_render, report_doc as rd, report_render, report_tree
+from .. import core, domain, domain_bootstrap as db_bootstrap, domain_render, report_doc as rd, report_render, report_tree, spec_report
 from ..infrastructure import SqliteTemplateRepository
 from .common import (frame, guard, confirm, empty_state, require_project, protected_page, custom_table_editor,
-                     custom_list_editor, read_upload, remembered, doc_typography, live_doc_html, typography_button)
-from .spec_templates import KNOWN_FIELD_LABELS
+                     custom_list_editor, read_upload, remembered, doc_typography, live_doc_html, typography_button,
+                     KNOWN_FIELD_LABELS, CUSTOM_SENTINEL, ICON_SEP as _ICON_SEP, GROUP_ICON_OPTIONS,
+                     slugify_node_label as _slug, radio_options_editor as _radio_options_editor,
+                     new_field_node as _new_field_node, new_group_node as _new_group_node)
 from ..layouts import Panel, RailAction, workspace_layout
 
 # "Aplica a" sale de las 7 Category reales (ver render_general) -- este dict ya NO decide sus opciones, pero
@@ -181,42 +183,51 @@ def _load_layout_content(layout_row):
     return header, body, footer
 
 
-def _field_catalog(applies_to, input_template):
+def _field_catalog(applies_to, input_templates):
     """Campos elegibles para un 'field' (o para el selector de una Tabla en modo 'campo', ver
     _table_field_catalog): el fijo de KNOWN_FIELD_LABELS[applies_to] + los campos propios (field_type
-    declarado) de la Plantilla de entrada asociada al diseño, si hay una."""
+    declarado) de las Plantillas de entrada asociadas al diseño, si hay alguna -- `input_templates` es una
+    lista (ver _input_template_row, ahora de selección múltiple); si dos plantillas declaran el mismo
+    field_key, gana la PRIMERA de la lista (el orden en que se asociaron) -- la colisión en sí no es un
+    problema (cada plantilla sigue teniendo su propio Template.list_attributes en el dominio nuevo, ver
+    render_linked_story), pero esta vista aplanada para el selector de 'field' sí necesita elegir una sola."""
     options = dict(KNOWN_FIELD_LABELS.get(applies_to, {}))
-    if input_template:
+    for input_template in (input_templates or []):
         for node in core.iter_template_fields(input_template.get('body')):
             if node.get('field_type'):
-                options[node['field_key']] = node.get('label') or node['field_key']
+                options.setdefault(node['field_key'], node.get('label') or node['field_key'])
     return options
 
 
-def _field_types_for(input_template_id):
-    """field_key -> field_type de la Plantilla de entrada asociada al diseño (o {} sin una elegida) -- para
-    que un 'field' con source='template' sepa si resolver como texto plano o con report_tree.content_to_blocks
-    (ver _node_to_block)."""
-    if not input_template_id:
-        return {}
-    template = core.get('spec_templates', input_template_id)
-    return core.custom_field_type_catalog(template.get('body')) if template else {}
+def _field_types_for(input_template_ids):
+    """field_key -> field_type de las Plantillas de entrada asociadas al diseño (o {} sin ninguna elegida) --
+    para que un 'field' con source='template' sepa si resolver como texto plano o con
+    report_tree.content_to_blocks (ver _node_to_block). Mismo criterio "la primera de la lista gana" que
+    _field_catalog ante un field_key repetido."""
+    field_types = {}
+    for input_template_id in (input_template_ids or []):
+        template = core.get('spec_templates', input_template_id)
+        if template:
+            for key, field_type in core.custom_field_type_catalog(template.get('body')).items():
+                field_types.setdefault(key, field_type)
+    return field_types
 
 
-def _template_only_field_keys(input_template):
-    if not input_template:
-        return set()
-    return {n['field_key'] for n in core.iter_template_fields(input_template.get('body')) if n.get('field_type')}
+def _template_only_field_keys(input_templates):
+    return {n['field_key'] for input_template in (input_templates or [])
+           for n in core.iter_template_fields(input_template.get('body')) if n.get('field_type')}
 
 
-def _table_field_catalog(input_template):
-    """Campos propios TIPO TABLA de la Plantilla de entrada asociada -- sin plantilla asociada, o sin
+def _table_field_catalog(input_templates):
+    """Campos propios TIPO TABLA de las Plantillas de entrada asociadas -- sin ninguna asociada, o sin
     ninguno de ese tipo, no hay nada para elegir (una Tabla en modo 'campo' sin field_key se descarta al
-    guardar, ver core._clean_layout_node)."""
-    if not input_template:
-        return {}
-    return {n['field_key']: n.get('label') or n['field_key'] for n in core.iter_template_fields(input_template.get('body'))
-           if n.get('field_type') == 'table'}
+    guardar, ver core._clean_layout_node). Mismo criterio "la primera de la lista gana" que _field_catalog."""
+    table_fields = {}
+    for input_template in (input_templates or []):
+        for n in core.iter_template_fields(input_template.get('body')):
+            if n.get('field_type') == 'table':
+                table_fields.setdefault(n['field_key'], n.get('label') or n['field_key'])
+    return table_fields
 
 
 def _resolve_field_value(field_key, source, record, row=None, column_index=None):
@@ -623,14 +634,43 @@ def report_designer_edit(id: str = ''):
         # decidimos en el modelo de dominio) -- 'has_header'/'has_footer' hacen esa decisión explícita en vez
         # de inferirla de "¿tiene contenido?" (un diseño nuevo arranca sin ninguno de los dos; uno existente
         # arranca en el estado que ya tenía). Ver render_general (Configuración) y _tree (Lienzo).
-        state = {'input_template_id': (current or {}).get('input_template_id'), 'preview_record_id': None,
-                'has_header': bool(header), 'has_footer': bool(footer)}
+        # `input_template_ids`: lista (antes un solo id) -- un diseño puede combinar campos propios de varias
+        # Plantillas de entrada. Compatibilidad hacia atrás: un diseño guardado ANTES de este cambio solo
+        # tiene la clave vieja `input_template_id` (un solo id, o None); se adopta como lista de 0 o 1.
+        state = {'input_template_ids': list((current or {}).get('input_template_ids')
+                                            or ([current['input_template_id']] if (current or {}).get('input_template_id') else [])),
+                'preview_record_id': None, 'has_header': bool(header), 'has_footer': bool(footer)}
+        template_repo = SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories())
+        tid = f"report_layouts:{current['id']}" if current else None
         # `version` (Entity.version, ver app/domain/entity.py): hoy es solo lectura -- nada todavía lo
         # incrementa en cada guardado (ver docs/design/plantillas-dominio.md); se muestra tal cual existe en
         # el Template ya sincronizado, nunca se calcula acá.
-        synced_template = (SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories()).get(f"report_layouts:{current['id']}")
-                           if current else None)
+        synced_template = template_repo.get(tid) if tid else None
         version = synced_template.version if synced_template else 1
+        # "Secciones y campos"/"Historias relacionadas" (ver render_sections/render_linked_story más abajo):
+        # MISMO árbol/comportamiento que spec_templates.py hoy (nodo legacy 'field'/'group' con label/
+        # field_key/field_type/width/as_tab/icon), editado acá igual que `d['body']` de ese archivo -- lo
+        # único que cambia es dónde aterriza al guardar: Template.list_attributes/list_external_attributes
+        # (dominio nuevo, DATOS) en vez de spec_templates.body (legacy) -- nunca Template.body/header/footer
+        # (eso es presentación, de un diseño de SALIDA, un concepto distinto). `d['attrs']` usa
+        # db_bootstrap.legacy_nodes_from_attributes (adaptador sin pérdida, mismo patrón que
+        # legacy_nodes_from_region) para poder reusar el editor de spec_templates.py sin cambiarle una línea.
+        d['attrs'] = db_bootstrap.legacy_nodes_from_attributes(synced_template.list_attributes if synced_template else [])
+        # linked_story_fields: {parent_spec_template_id: [field_key, ...]} -- mismo formato en memoria que
+        # spec_templates.py, reconstruido de Template.list_external_attributes (cada ExternalAttribute ya
+        # guarda sus Attribute reales, field_key incluido).
+        d['linked_story_fields'] = {ext.template_id: [a.field_key for a in ext.attributes]
+                                    for ext in (synced_template.list_external_attributes if synced_template else [])}
+
+        def _visible_templates_by_category(category_code, types=(domain.TemplateType.INPUT, domain.TemplateType.MIXED)):
+            """Templates (dominio nuevo) visibles para este proyecto de una Category/Tipo dados -- mismo
+            criterio de visibilidad (propia del proyecto, o global sin adoptar) que ya usaba _input_template_row
+            sobre `spec_templates:*`, generalizado acá para servir también a render_linked_story (que mira
+            CUALQUIER Template con list_attributes propios, venga de spec_templates o de este Diseñador)."""
+            db_bootstrap.sync_legacy_templates()
+            candidates = [t for t in template_repo.list() if t.type in types and t.category.code == category_code]
+            adopted_from = {t.cloned_from for t in candidates if t.project_id == pid and t.cloned_from}
+            return [t for t in candidates if t.project_id == pid or (t.project_id is None and t.id not in adopted_from)]
 
         def get_pref(key, default):
             # Primera vez que se abre el diseñador (nada guardado todavía): arranca en 'split' -- Lienzo y
@@ -657,40 +697,85 @@ def report_designer_edit(id: str = ''):
                 .props('flat round dense').mark('layout-toggle-center-mode') \
                 .tooltip('Ver el Lienzo y el Documento lado a lado' if mode == 'tabs' else 'Ver el Lienzo y el Documento en pestañas, uno a la vez')
 
+        attrs_preview_state = {'open': False}
+
+        def toggle_attrs_preview():
+            # "Vista previa (campos)" (ver attrs_document_view) -- un ANCLA DE CENTRO más, NUNCA aparece sola
+            # en el riel (ver workspace_layout) -- este botón es la única forma de abrirla/cerrarla, para
+            # poder cambiar entre la vista previa legacy (Secciones y campos, recién migrada) y la nativa del
+            # Diseñador (Lienzo/Documento) mientras ambas conviven, sin dejarla abierta siempre por defecto.
+            if attrs_preview_state['open']:
+                workspace_handle['value'].remove_from_center('attrs_document')
+            else:
+                workspace_handle['value'].add_to_center('attrs_document')
+            attrs_preview_state['open'] = not attrs_preview_state['open']
+            attrs_preview_button.refresh()
+
+        def _on_attrs_preview_removed():
+            # El panel también se puede cerrar con su propia "x" (ver Panel.on_remove) -- sin esto, el botón
+            # de arriba quedaría pensando que sigue abierto y el próximo clic intentaría "cerrarlo" de nuevo
+            # (ya cerrado, sin efecto) en vez de reabrirlo.
+            attrs_preview_state['open'] = False
+            attrs_preview_button.refresh()
+
+        @ui.refreshable
+        def attrs_preview_button():
+            ui.button(icon='visibility' if not attrs_preview_state['open'] else 'visibility_off', on_click=toggle_attrs_preview) \
+                .props('flat round dense').mark('layout-toggle-attrs-preview') \
+                .tooltip('Cerrar la vista previa de «Secciones y campos»' if attrs_preview_state['open']
+                        else 'Ver la vista previa de «Secciones y campos» (mismo motor que Plantillas)')
+
         with ui.row().classes('items-center justify-end gap-2 w-full no-wrap'):
+            attrs_preview_button()
             center_mode_button()
             typography_button(lambda: document_view.refresh())
 
         name = kind = applies_to = description = None
+        # "Secciones y campos" (render_sections, más abajo): mismos nonlocal que spec_templates.py usa para
+        # sus dos vistas (lista/lienzo) + "Historias relacionadas" -- 'list' por defecto, igual que ahí.
+        attrs_body_rows = attrs_canvas_rows = attrs_linked_story_panel = attrs_sections_panel = None
+        attrs_view_mode = {'value': 'list'}
+
+        def _attrs_refresh():
+            if attrs_body_rows:
+                attrs_body_rows.refresh()
+            if attrs_canvas_rows:
+                attrs_canvas_rows.refresh()
+            attrs_document_view.refresh()
+
+        def _attrs_panels_refresh():
+            # Gatillado cuando cambian Tipo/Aplica a (ver _on_applies_to_change y kind.on_value_change más
+            # abajo): a diferencia de _attrs_refresh (solo el contenido de un panel ya abierto), esto
+            # recalcula si el panel entero debe mostrarse o no (su condición "solo aplica a...").
+            if attrs_sections_panel:
+                attrs_sections_panel.refresh()
+            if attrs_linked_story_panel:
+                attrs_linked_story_panel.refresh()
+            attrs_document_view.refresh()
 
         @ui.refreshable
         def _input_template_row():
             # Sale de la tabla `templates` real (no de spec_templates directo) -- tipo INPUT/MIXED, misma
-            # Category que "Aplica a" (ver LEGACY_APPLIES_TO_TO_CATEGORY) y misma lógica de visibilidad
-            # (propia del proyecto, o global sin adoptar -- ver core.visible_templates, reproducida acá sobre
-            # Template en vez de sobre el dict legacy). Filtra a `entity_type` que empiece con
-            # 'spec_templates:' -- un report_layouts con Tipo Entrada/Mixta todavía no tiene un árbol de
+            # Category que "Aplica a" (ver LEGACY_APPLIES_TO_TO_CATEGORY). Filtra a `entity_type` que empiece
+            # con 'spec_templates:' -- un report_layouts con Tipo Entrada/Mixta todavía no tiene un árbol de
             # captura real (su Region/Element es el mismo de siempre, sin noción de "campo propio"), así que
-            # no sirve todavía como Plantilla de entrada asociada, aunque ya aparezca con ese Tipo.
-            db_bootstrap.sync_legacy_templates()
+            # no sirve todavía como Plantilla de entrada asociada, aunque ya aparezca con ese Tipo. Selección
+            # MÚLTIPLE: un diseño puede combinar campos propios de varias Plantillas de entrada a la vez (ver
+            # _field_catalog/_field_types_for/_table_field_catalog, que ya agregan sobre una lista).
             category_code = db_bootstrap.LEGACY_APPLIES_TO_TO_CATEGORY.get(applies_to.value, 'category_report')
-            template_repo = SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories())
-            candidates = [t for t in template_repo.list()
-                         if t.type in (domain.TemplateType.INPUT, domain.TemplateType.MIXED)
-                         and t.category.code == category_code and t.entity_type.startswith('spec_templates:')]
-            adopted_from = {t.cloned_from for t in candidates if t.project_id == pid and t.cloned_from}
-            visible = [t for t in candidates if t.project_id == pid or (t.project_id is None and t.id not in adopted_from)]
-            options = {'': 'Ninguna (solo campos fijos)'}
+            visible = [t for t in _visible_templates_by_category(category_code) if t.entity_type.startswith('spec_templates:')]
+            options = {}
             for t in visible:
                 _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
                 options[legacy_id] = t.name
-            current_id = state['input_template_id'] if state['input_template_id'] in options else ''
+            current_ids = [i for i in state['input_template_ids'] if i in options]
 
             def on_change(e):
-                state['input_template_id'] = e.value or None
+                state['input_template_ids'] = list(e.value or [])
                 _refresh(tree=True, inspector=True, document=True)
-            ui.select(options, value=current_id, label='Plantilla de entrada asociada (amplía el catálogo de Campo con sus campos propios)') \
-                .props('outlined dense').classes('w-full').mark('layout-input-template').on_value_change(on_change)
+            ui.select(options, multiple=True, clearable=True, value=current_ids,
+                     label='Plantillas de entrada asociadas (amplían el catálogo de Campo con sus campos propios)') \
+                .props('outlined dense use-chips').classes('w-full').mark('layout-input-template').on_value_change(on_change)
 
         @ui.refreshable
         def _preview_record_row():
@@ -712,10 +797,11 @@ def report_designer_edit(id: str = ''):
 
         def _on_applies_to_change(e):
             state['preview_record_id'] = None
-            state['input_template_id'] = None
+            state['input_template_ids'] = []
             _input_template_row.refresh()
             _preview_record_row.refresh()
             _refresh(tree=True, inspector=True, document=True)
+            _attrs_panels_refresh()
 
         def render_general():
             # Mismo panel "Configuración" en el riel que ya usan Plantillas/Historias de usuario/Casos de
@@ -735,7 +821,8 @@ def report_designer_edit(id: str = ''):
                 .props('outlined dense autogrow').classes('w-full').mark('layout-description')
             with ui.row().classes('w-full gap-3'):
                 kind = ui.select(TEMPLATE_KIND_LABELS, value=(current or {}).get('kind', 'output'), label='Tipo') \
-                    .props('outlined dense').classes('grow').mark('layout-kind')
+                    .props('outlined dense').classes('grow').mark('layout-kind') \
+                    .on_value_change(lambda e: _attrs_panels_refresh())
                 # "Aplica a" sale de las 7 Category REALES del sistema (ver domain_bootstrap.CATEGORY_SEEDS),
                 # no de un dict suelto -- cada una guarda su propio valor legacy vía CATEGORY_CODE_TO_APPLIES_TO
                 # (la inversa de LEGACY_APPLIES_TO_TO_CATEGORY, que ya usa sync_legacy_templates()).
@@ -766,6 +853,305 @@ def report_designer_edit(id: str = ''):
             # arriesgaría el mismo problema de foco que perder un refreshable en pleno tecleo (ver memoria
             # de sesión).
             applies_to.on_value_change(_on_applies_to_change)
+
+        # --- "Secciones y campos" / "Historias relacionadas" -- PUERTO FIEL de spec_templates.py::
+        # render_sections/render_linked_story (mismo árbol legacy 'field'/'group', mismas vistas lista/
+        # lienzo, mismo catálogo CUSTOM_FIELD_TYPES, mismo radio-options-editor): se edita exactamente igual
+        # (`d['attrs']` en vez de `d['body']`), para GARANTIZAR el mismo comportamiento -- la única diferencia
+        # es dónde aterriza al GUARDAR (botón «Guardar» del riel, ver save() más abajo): Template.list_attributes/
+        # list_external_attributes (dominio nuevo, DATOS) en vez de spec_templates.body (legacy). Nunca
+        # Template.body/header/footer -- eso es presentación (un diseño de SALIDA), un concepto distinto.
+        def render_sections():
+            nonlocal attrs_sections_panel
+
+            @ui.refreshable
+            def _sections_panel():
+                _render_sections_body()
+            attrs_sections_panel = _sections_panel
+            _sections_panel()
+
+        def _render_sections_body():
+            if kind.value not in ('input', 'mixed'):
+                ui.label('Esto solo aplica a una plantilla de ENTRADA o MIXTA.').classes('text-sm text-gray-400')
+                return
+            nonlocal attrs_body_rows, attrs_canvas_rows
+            with ui.row().classes('items-center justify-between w-full'):
+                ui.label('Secciones y campos').classes('font-semibold')
+                ui.icon('info', size='xs', color='grey').classes('cursor-help').tooltip(
+                    'Campos propios de ESTA plantilla (se guardan en Template.list_attributes, no en '
+                    'spec_templates.body) -- mismo editor que Plantillas, lista o lienzo arrastrable.')
+            ui.toggle({'list': 'Vista de lista', 'canvas': 'Vista de lienzo'}, value=attrs_view_mode['value']) \
+                .props('dense no-caps').mark('layout-attrs-view-mode') \
+                .on_value_change(lambda e: (attrs_view_mode.__setitem__('value', e.value), _attrs_refresh()))
+
+            def _field_catalog():
+                known = core.KNOWN_FIELDS_BY_APPLIES_TO.get(applies_to.value, ())
+                labels = KNOWN_FIELD_LABELS.get(applies_to.value, {})
+                return known, labels
+
+            @ui.refreshable
+            def _body_rows():
+                if attrs_view_mode['value'] != 'list':
+                    return
+                known, labels = _field_catalog()
+
+                def render_node(node, siblings, index, depth):
+                    def move(delta, siblings=siblings, index=index):
+                        j = index + delta
+                        if 0 <= j < len(siblings):
+                            siblings[index], siblings[j] = siblings[j], siblings[index]
+                            _attrs_refresh()
+
+                    with ui.column().classes('w-full gap-1').style(f'margin-left:{depth * 28}px'):
+                        with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                            ui.icon((node.get('icon') or 'folder') if node['kind'] == 'group' else 'description', size='sm', color='grey')
+                            ui.input('Etiqueta', value=node.get('label', '')).props('outlined dense').classes('grow') \
+                                .mark('layout-attr-label').on_value_change(lambda e, node=node: node.__setitem__('label', e.value))
+                            if node['kind'] == 'group':
+                                icon_options = {k: f'{k}{_ICON_SEP}{v}' for k, v in GROUP_ICON_OPTIONS.items()}
+                                icon_select = ui.select(icon_options, value=node.get('icon') or 'folder', label='Ícono') \
+                                    .props('outlined dense').classes('w-44').mark('layout-attr-icon') \
+                                    .on_value_change(lambda e, node=node: (node.__setitem__('icon', e.value), _attrs_refresh()))
+                                icon_select.add_slot('option', '''
+                                    <q-item v-bind="props.itemProps">
+                                        <q-item-section avatar><q-icon :name="props.opt.label.split('@@')[0]" /></q-item-section>
+                                        <q-item-section><q-item-label>{{ props.opt.label.split('@@')[1] }}</q-item-label></q-item-section>
+                                    </q-item>
+                                ''')
+                                icon_select.add_slot('selected-item', '''
+                                    <div class="row items-center no-wrap">
+                                        <q-icon :name="props.opt.label.split('@@')[0]" class="q-mr-xs" />
+                                        <div>{{ props.opt.label.split('@@')[1] }}</div>
+                                    </div>
+                                ''')
+                            if node['kind'] == 'field':
+                                options = {k: labels.get(k, k) for k in known}
+                                options[CUSTOM_SENTINEL] = 'Campo nuevo (definido por esta plantilla)'
+                                choice = node['field_key'] if node['field_key'] in known else CUSTOM_SENTINEL
+
+                                def on_choice(e, node=node):
+                                    if e.value == CUSTOM_SENTINEL:
+                                        if node['field_key'] in known:
+                                            node['field_key'] = _slug(node.get('label'))
+                                        node['field_type'] = node.get('field_type') or 'text'
+                                    else:
+                                        node['field_key'] = e.value
+                                        node['field_type'] = None
+                                    _attrs_refresh()
+                                ui.select(options, value=choice, label='Campo').props('outlined dense').classes('w-64') \
+                                    .mark('layout-attr-field').on_value_change(on_choice)
+                                if choice == CUSTOM_SENTINEL:
+                                    ui.select(core.CUSTOM_FIELD_TYPE_LABELS, value=node.get('field_type') or 'text', label='Tipo') \
+                                        .props('outlined dense').classes('w-40').mark('layout-attr-type') \
+                                        .on_value_change(lambda e, node=node: (node.__setitem__('field_type', e.value), _attrs_refresh()))
+                                    if node.get('field_type') == 'radio':
+                                        _radio_options_editor(node)
+                            ui.select({'full': 'Completo', 'half': 'Mitad'}, value=node.get('width', 'full'), label='Ancho') \
+                                .props('outlined dense').classes('w-32').mark('layout-attr-width') \
+                                .on_value_change(lambda e, node=node: (node.__setitem__('width', e.value), _attrs_refresh()))
+                            if node['kind'] == 'group':
+                                ui.checkbox('Pestaña en el visor', value=bool(node.get('as_tab'))).mark('layout-attr-as-tab') \
+                                    .on_value_change(lambda e, node=node: node.__setitem__('as_tab', e.value))
+                            ui.button(icon='arrow_upward', on_click=lambda: move(-1)).props('flat round dense').mark('layout-attr-up')
+                            ui.button(icon='arrow_downward', on_click=lambda: move(1)).props('flat round dense').mark('layout-attr-down')
+                            ui.button(icon='delete', on_click=lambda node=node: (siblings.remove(node), _attrs_refresh())) \
+                                .mark('layout-attr-delete').props('flat round dense color=negative')
+                        if node['kind'] == 'group':
+                            children = node.setdefault('children', [])
+                            for child_index, child in enumerate(children):
+                                render_node(child, children, child_index, depth + 1)
+                            with ui.row().classes('gap-2').style(f'margin-left:{(depth + 1) * 28}px'):
+                                ui.button('Agregar campo', icon='add', on_click=lambda children=children: (children.append(_new_field_node()), _attrs_refresh())) \
+                                    .props('flat dense color=primary').mark('layout-attr-add-child-field')
+                                ui.button('Agregar grupo', icon='add', on_click=lambda children=children: (children.append(_new_group_node()), _attrs_refresh())) \
+                                    .props('flat dense color=primary').mark('layout-attr-add-child-group')
+
+                if not d['attrs']:
+                    ui.label('Ninguno todavía.').classes('text-sm text-gray-400')
+                for i, node in enumerate(d['attrs']):
+                    render_node(node, d['attrs'], i, 0)
+            attrs_body_rows = _body_rows
+            attrs_body_rows()
+
+            # ---------------------------------------------------------------- Vista de lienzo (mismo patrón
+            # de arrastre que spec_templates.py -- grilla de 12 columnas, drag&drop, panel de propiedades).
+            attrs_drag_state = {'kind': None, 'siblings': None, 'index': None, 'field_key': None}
+            attrs_selected = {'node': None}
+
+            def _attrs_drop(target_siblings, target_index):
+                if attrs_drag_state['kind'] == 'move' and attrs_drag_state['siblings'] is not None:
+                    origin_siblings, origin_index = attrs_drag_state['siblings'], attrs_drag_state['index']
+                    node = origin_siblings.pop(origin_index)
+                    insert_at = target_index - 1 if origin_siblings is target_siblings and origin_index < target_index else target_index
+                    target_siblings.insert(max(0, insert_at), node)
+                    attrs_selected['node'] = node
+                elif attrs_drag_state['kind'] == 'new':
+                    _, labels = _field_catalog()
+                    node = _new_field_node()
+                    if attrs_drag_state['field_key'] != CUSTOM_SENTINEL:
+                        node['field_key'], node['field_type'] = attrs_drag_state['field_key'], None
+                        node['label'] = labels.get(attrs_drag_state['field_key'], attrs_drag_state['field_key'])
+                    target_siblings.insert(target_index, node)
+                    attrs_selected['node'] = node
+                attrs_drag_state['kind'] = None
+                _attrs_refresh()
+
+            def _attrs_inspector():
+                node = attrs_selected['node']
+                if not node:
+                    ui.label('Hacé clic en una tarjeta para editarla.').classes('text-sm text-gray-400')
+                    return
+                with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                    ui.input('Etiqueta', value=node.get('label', '')).props('outlined dense').classes('grow') \
+                        .on_value_change(lambda e, node=node: (node.__setitem__('label', e.value), _attrs_refresh()))
+                    ui.select(WIDTH_OPTIONS, value=core.node_col_span(node), label='Ancho').props('outlined dense').classes('w-36') \
+                        .on_value_change(lambda e, node=node: (node.__setitem__('col_span', e.value), _attrs_refresh()))
+
+                    def remove_selected(node=node):
+                        for siblings in _attrs_sibling_lists():
+                            if node in siblings:
+                                siblings.remove(node)
+                                break
+                        attrs_selected['node'] = None
+                        _attrs_refresh()
+                    ui.button(icon='delete', on_click=remove_selected).props('flat round dense color=negative')
+                if node['kind'] == 'field':
+                    known, labels = _field_catalog()
+                    bound = labels.get(node.get('field_key'), node.get('field_key')) if node.get('field_type') is None \
+                        else f'Campo propio ({core.CUSTOM_FIELD_TYPE_LABELS.get(node.get("field_type"), node.get("field_type"))})'
+                    ui.label(f'Campo: {bound} — para cambiarlo, usá la Vista de lista').classes('text-xs text-gray-400')
+
+            def _attrs_sibling_lists():
+                def _siblings_in(nodes):
+                    yield nodes
+                    for n in nodes:
+                        if n.get('kind') == 'group':
+                            yield from _siblings_in(n.get('children') or [])
+                yield from _siblings_in(d['attrs'])
+
+            def _attrs_card(node, siblings, index):
+                span = core.node_col_span(node)
+                with ui.element('div').style(f'grid-column:span {span};min-width:0') \
+                        .on('dragover.prevent', lambda: None).on('drop', lambda s=siblings, i=index: _attrs_drop(s, i)):
+                    with ui.card().classes('w-full p-2 gap-0').style('cursor:pointer') \
+                            .on('click', lambda node=node: (attrs_selected.__setitem__('node', node), attrs_canvas_rows.refresh())):
+                        with ui.row().classes('items-center gap-1 no-wrap w-full'):
+                            handle = ui.icon('drag_indicator', size='xs', color='grey').classes('cursor-grab')
+                            handle.props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{node["id"]}\')"') \
+                                .on('dragstart', lambda s=siblings, i=index: attrs_drag_state.update(kind='move', siblings=s, index=i, field_key=None))
+                            ui.icon('folder' if node['kind'] == 'group' else 'description', size='xs', color='grey')
+                            ui.label(node.get('label') or '(sin etiqueta)').classes('text-sm font-medium ellipsis')
+                        ui.label(f'{span}/12').classes('text-xs text-gray-400')
+                    if node['kind'] == 'group':
+                        with ui.column().classes('w-full').style('margin-left:12px;border-left:2px solid #e5e7eb;padding-left:10px'):
+                            _attrs_grid(node.setdefault('children', []))
+
+            def _attrs_grid(nodes):
+                with ui.element('div').style('display:grid;grid-template-columns:repeat(12,1fr);gap:8px;width:100%'):
+                    for index, node in enumerate(nodes):
+                        _attrs_card(node, nodes, index)
+                    with ui.element('div').style('grid-column:span 12;min-height:30px;border:1px dashed #d1d5db;border-radius:6px;display:flex;align-items:center;justify-content:center') \
+                            .on('dragover.prevent', lambda: None).on('drop', lambda s=nodes: _attrs_drop(s, len(s))):
+                        ui.label('Soltar acá para agregar al final').classes('text-xs text-gray-400')
+
+            def _attrs_palette():
+                known, labels = _field_catalog()
+                with ui.column().classes('gap-1').style('width:220px;flex-shrink:0'):
+                    ui.label('Campos (arrastrá al lienzo)').classes('text-xs text-gray-500 font-semibold')
+                    for key in known:
+                        chip = ui.chip(labels.get(key, key), icon='drag_indicator').props('outline dense square')
+                        chip.props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{key}\')"') \
+                            .on('dragstart', lambda key=key: attrs_drag_state.update(kind='new', field_key=key, siblings=None))
+                    chip = ui.chip('Campo nuevo (propio)', icon='add').props('outline dense square color=primary')
+                    chip.props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{CUSTOM_SENTINEL}\')"') \
+                        .on('dragstart', lambda: attrs_drag_state.update(kind='new', field_key=CUSTOM_SENTINEL, siblings=None))
+
+            @ui.refreshable
+            def _canvas_rows():
+                if attrs_view_mode['value'] != 'canvas':
+                    return
+                with ui.row().classes('w-full gap-4 items-start no-wrap'):
+                    with ui.column().classes('grow gap-2').style('min-width:0'):
+                        if not d['attrs']:
+                            ui.label('Ninguno todavía — arrastrá un campo de la derecha.').classes('text-sm text-gray-400')
+                        _attrs_grid(d['attrs'])
+                    _attrs_palette()
+                ui.separator()
+                _attrs_inspector()
+            attrs_canvas_rows = _canvas_rows
+            attrs_canvas_rows()
+
+            ui.button('Agregar campo', icon='add', on_click=lambda: (d['attrs'].append(_new_field_node()), _attrs_refresh())) \
+                .props('outline dense color=primary mt-2').mark('layout-attr-add-field')
+            ui.button('Agregar sección', icon='add', on_click=lambda: (d['attrs'].append(_new_group_node()), _attrs_refresh())) \
+                .props('outline dense color=primary mt-2').mark('layout-attr-add-group')
+
+        def render_linked_story():
+            nonlocal attrs_linked_story_panel
+
+            @ui.refreshable
+            def _panel():
+                if not (applies_to.value == 'test_case' and kind.value in ('input', 'mixed')):
+                    ui.label('Esto solo aplica a una plantilla de ENTRADA/MIXTA de Caso de prueba.').classes('text-sm text-gray-400')
+                    return
+                ui.label('Por cada plantilla de Historia de usuario del proyecto, elegí qué campos suyos se '
+                         'muestran en el previsualizador del Caso de prueba cuando está ligado a una Historia que la usa — '
+                         'sin elegir ninguno, no se muestra nada de la Historia más allá de su título.').classes('text-sm text-gray-500')
+                parents = core.visible_templates('input', 'user_story', pid)
+                if not parents:
+                    empty_state('Este proyecto no tiene plantillas de Historia de usuario todavía.')
+                    return
+                for parent in parents:
+                    fields = list(core.iter_template_fields(parent.get('body')))
+                    if not fields:
+                        continue
+                    options = {f['field_key']: f.get('label') or f['field_key'] for f in fields}
+                    current_keys = [k for k in d['linked_story_fields'].get(parent['id'], []) if k in options]
+                    ui.select(options, multiple=True, clearable=True, value=current_keys, label=parent['name']) \
+                        .props('outlined dense use-chips').classes('w-full').mark(f'layout-linked-story-{parent["id"]}') \
+                        .on_value_change(lambda e, parent=parent: d['linked_story_fields'].__setitem__(parent['id'], e.value))
+            attrs_linked_story_panel = _panel
+            _panel()
+
+        # Vista previa de "Secciones y campos" (ver _attrs_refresh/render_sections arriba) -- un ANCLA DE
+        # CENTRO extra ("Vista previa (campos)"), separada de "Documento" (que sigue resolviendo
+        # Encabezado/Cuerpo/Pie del Lienzo, el diseño de SALIDA). `d['attrs']` todavía no se renderiza con
+        # datos reales (eso -- conectar HU/TC al dominio nuevo -- es el siguiente incremento grande, ver
+        # memoria de sesión); mientras tanto, reusa el MISMO previsualizador que ya usa spec_templates.py
+        # (spec_report.build_template_preview/render_spec_html, con lorem ipsum/placeholders) para poder
+        # comparar ambos (el legacy recién traído y el nativo) hasta que todo se homologue. Es un documento
+        # HTML completo (HTML_CSS propio, no la tipografía del Diseñador) -- se embebe en un <iframe srcdoc>
+        # en vez de con live_doc_html (que espera un FRAGMENTO, no un documento completo).
+        @ui.refreshable
+        def attrs_document_view():
+            # build_template_preview solo sabe previsualizar 'user_story'/'test_case' como plantilla de
+            # ENTRADA (cualquier otro "Aplica a" cae a build_story_report_data, pensado para un diseño de
+            # SALIDA 'report' de spec_templates.py, no para esto) -- coherente con que "Secciones y campos"
+            # solo tiene sentido declarando campos propios de una Historia o un Caso de prueba.
+            if applies_to.value not in ('user_story', 'test_case'):
+                ui.label('Vista previa de «Secciones y campos» disponible solo para "Aplica a: Historia de '
+                         'usuario" o "Caso de prueba".').classes('text-sm text-gray-400 p-4')
+                return
+            if current is None:
+                ui.label('Guardá el diseño primero (botón «Guardar» del riel) para ver esta vista previa.') \
+                    .classes('text-sm text-gray-400 p-4')
+                return
+            # Un documento HTML COMPLETO (HTML_CSS propio, no la tipografía del Diseñador) no cabe como
+            # `ui.html(..., sanitize=False)` (eso espera un FRAGMENTO, ver live_doc_html) -- se escribe a disco
+            # y se embebe por <iframe src=...>, mismo mecanismo que ya sirve evidencias (core.evidence_path
+            # exige que el nombre empiece con el id real, nunca 'draft'). `?v=` fuerza al iframe a recargar en
+            # cada refresh (si no, el navegador cachearía la primera versión server-side al no cambiar la URL).
+            attrs_preview_state['version'] = attrs_preview_state.get('version', 0) + 1
+            draft = {'name': name.value or 'Vista previa', 'applies_to': applies_to.value, 'body': d['attrs']}
+            html_text = spec_report.render_spec_html(spec_report.build_template_preview(draft))
+            filename = f'{current["id"]}-attrs-preview.html'
+            (core.ARTIFACTS / filename).write_text(html_text, encoding='utf-8')
+            ui.html(f'<iframe style="width:100%;height:100%;min-height:70vh;border:none" '
+                   f'src="/evidence/{current["id"]}/{filename}?v={attrs_preview_state["version"]}"></iframe>',
+                   sanitize=False).classes('w-full h-full')
+
+        def _loaded_input_templates():
+            return [t for t in (core.get('spec_templates', i) for i in state['input_template_ids']) if t]
 
         def _get_preview_record():
             table = PREVIEW_TABLE_BY_APPLIES_TO.get(applies_to.value)
@@ -953,16 +1339,16 @@ def report_designer_edit(id: str = ''):
                     ui.input('Color', value=node.get('color') or '#d1d5db').props('outlined dense').classes('w-32') \
                         .on_value_change(lambda e, node=node: (node.__setitem__('color', (e.value or '').strip() or '#d1d5db'), _refresh(document=True)))
             elif node['kind'] == 'table':
-                input_template = core.get('spec_templates', state['input_template_id']) if state['input_template_id'] else None
+                input_templates = _loaded_input_templates()
                 with ui.row().classes('items-center gap-2 w-full no-wrap mt-2'):
                     ui.select({'literal': 'Contenido literal (lo escribo yo)', 'field': 'Campo de la plantilla asociada (tipo Tabla)',
                               'listing': 'Listado de registros del proyecto (una fila por cada uno)'},
                              value=node.get('mode', 'literal'), label='Origen de los datos').props('outlined dense').classes('w-80') \
                         .on_value_change(lambda e, node=node: (node.__setitem__('mode', e.value), _refresh(tree=True, inspector=True, document=True)))
                 if node.get('mode') == 'field':
-                    table_catalog = _table_field_catalog(input_template)
+                    table_catalog = _table_field_catalog(input_templates)
                     if not table_catalog:
-                        ui.label('La Plantilla de entrada asociada (arriba) no define ningún campo propio tipo Tabla todavía.') \
+                        ui.label('Las Plantillas de entrada asociadas (arriba) no definen ningún campo propio tipo Tabla todavía.') \
                             .classes('text-xs text-amber-700 mt-2')
                     else:
                         current_key = node.get('field_key') if node.get('field_key') in table_catalog else None
@@ -984,8 +1370,8 @@ def report_designer_edit(id: str = ''):
                         ui.label('Listado: no disponible para "Aplica a: Reporte" en esta fase -- elegí Historia de usuario o Caso de prueba.') \
                             .classes('text-xs text-amber-700 mt-2')
                     else:
-                        catalog = _field_catalog(applies_to.value, input_template)
-                        template_only = _template_only_field_keys(input_template)
+                        catalog = _field_catalog(applies_to.value, input_templates)
+                        template_only = _template_only_field_keys(input_templates)
                         ui.label('Columnas (en orden, una fila real por cada registro del proyecto):').classes('text-xs text-gray-500 mt-2')
 
                         def open_example_dialog(col, node=node):
@@ -1114,10 +1500,10 @@ def report_designer_edit(id: str = ''):
                          on_click=lambda node=node: (node.setdefault('items', []).append({'label': 'Opción', 'checked': False}), _checklist_rows.refresh(), _refresh(tree=True, document=True))) \
                     .props('outline dense color=primary')
             elif node['kind'] == 'repeat':
-                input_template = core.get('spec_templates', state['input_template_id']) if state['input_template_id'] else None
-                table_catalog = _table_field_catalog(input_template)
+                input_templates = _loaded_input_templates()
+                table_catalog = _table_field_catalog(input_templates)
                 if not table_catalog:
-                    ui.label('La Plantilla de entrada asociada (arriba) no define ningún campo propio tipo Tabla todavía.') \
+                    ui.label('Las Plantillas de entrada asociadas (arriba) no definen ningún campo propio tipo Tabla todavía.') \
                         .classes('text-xs text-amber-700 mt-2')
                 else:
                     current_key = node.get('field_key') if node.get('field_key') in table_catalog else None
@@ -1149,9 +1535,9 @@ def report_designer_edit(id: str = ''):
                         .classes('text-xs text-gray-500 mt-2')
                     _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
             elif node['kind'] == 'field':
-                input_template = core.get('spec_templates', state['input_template_id']) if state['input_template_id'] else None
-                catalog = _field_catalog(applies_to.value, input_template)
-                template_only = _template_only_field_keys(input_template)
+                input_templates = _loaded_input_templates()
+                catalog = _field_catalog(applies_to.value, input_templates)
+                template_only = _template_only_field_keys(input_templates)
                 ancestor = _find_ancestor_repeatable(node['id'])
                 ancestor_kind = ancestor['kind'] if ancestor else None
                 if ancestor_kind:
@@ -1221,7 +1607,7 @@ def report_designer_edit(id: str = ''):
                             .on_value_change(lambda e, node=node: (node.__setitem__('field_key', e.value), node.__setitem__('label', e.value), _refresh(tree=True, document=True)))
                     elif not catalog:
                         ui.label('No hay campos para elegir todavía: "Aplica a" no tiene campos fijos conocidos y no hay '
-                                 'Plantilla de entrada asociada (arriba) con campos propios.').classes('text-xs text-amber-700 mt-2')
+                                 'Plantillas de entrada asociadas (arriba) con campos propios.').classes('text-xs text-amber-700 mt-2')
                     else:
                         current_key = node.get('field_key') if node.get('field_key') in catalog else None
 
@@ -1250,7 +1636,7 @@ def report_designer_edit(id: str = ''):
             usarse, pero su lógica ya está portada)."""
             slots = [db_bootstrap._make_slot(i, db_bootstrap.element_from_legacy_node(n)) for i, n in enumerate(nodes or [])]
             ctx = domain_render.RenderContext(record=_get_preview_record(), project_id=pid, applies_to=applies_to.value,
-                                              field_types=_field_types_for(state['input_template_id']))
+                                              field_types=_field_types_for(state['input_template_ids']))
             return domain_render._slots_to_blocks(slots, ctx)
 
         @ui.refreshable
@@ -1291,17 +1677,43 @@ def report_designer_edit(id: str = ''):
                 ui.download(report_render.render_html(full_doc).encode('utf-8'), f'{_stem(title)}.html')
             ui.notify('Exportado', type='positive')
 
+        def _save_attrs(layout_id):
+            """Persiste `d['attrs']`/`d['linked_story_fields']` (editados exactamente como en spec_templates.py)
+            en Template.list_attributes/list_external_attributes -- se llama DESPUÉS de _sync_layout_to_domain
+            (que ya creó/actualizó el Template para este layout_id), nunca antes. `core.normalize_template_body`
+            es la MISMA función que limpia `spec_templates.body` al guardar (auto-completa field_key desde la
+            etiqueta, valida field_type, descarta nodos vacíos) -- reusada acá tal cual, nunca reimplementada,
+            para garantizar la misma limpieza/comportamiento."""
+            template = template_repo.get(f"report_layouts:{layout_id}")
+            clean_attrs = core.normalize_template_body(d['attrs'], applies_to.value)
+            template.list_attributes = db_bootstrap.attributes_from_legacy_nodes(clean_attrs)
+            external = []
+            for parent_id, field_keys in d['linked_story_fields'].items():
+                if not field_keys:
+                    continue
+                parent = core.get('spec_templates', parent_id)
+                if not parent:
+                    continue
+                nodes_by_key = {n['field_key']: n for n in core.iter_template_fields(parent.get('body'))}
+                attrs = [db_bootstrap.attribute_from_legacy_node(nodes_by_key[k]) for k in field_keys if k in nodes_by_key]
+                if attrs:
+                    external.append(domain.ExternalAttribute(template_id=parent_id, attributes=attrs))
+            template.list_external_attributes = external
+            template_repo.save(template)
+
         def save():
             if current:
                 core.update_report_layout(current['id'], name.value, applies_to.value, d['header'], d['body'], d['footer'],
-                                          description.value or '', input_template_id=state['input_template_id'], kind=kind.value)
+                                          description.value or '', input_template_ids=state['input_template_ids'], kind=kind.value)
                 _sync_layout_to_domain(core.get('report_layouts', current['id']), d['header'], d['body'], d['footer'])
+                _save_attrs(current['id'])
                 ui.notify('Diseño actualizado', type='positive')
                 ui.navigate.to(f'/report-designer/edit?id={current["id"]}')
             else:
                 layout = core.create_report_layout(name.value, applies_to.value, pid, d['header'], d['body'], d['footer'],
-                                                   description.value or '', input_template_id=state['input_template_id'], kind=kind.value)
+                                                   description.value or '', input_template_ids=state['input_template_ids'], kind=kind.value)
                 _sync_layout_to_domain(layout, d['header'], d['body'], d['footer'])
+                _save_attrs(layout['id'])
                 ui.notify('Diseño creado', type='positive')
                 ui.navigate.to(f'/report-designer/edit?id={layout["id"]}')
 
@@ -1336,9 +1748,13 @@ def report_designer_edit(id: str = ''):
         with ui.element('div').classes('w-full').style('height: calc(100vh - 230px)'):
             workspace_handle['value'] = workspace_layout(
                 side_panels=[Panel('general', 'Configuración', 'tune', render_general),
+                            Panel('sections', 'Secciones y campos', 'account_tree', render_sections),
+                            Panel('linked_story', 'Historias relacionadas', 'link', render_linked_story),
                             Panel('palette', 'Elementos', 'add_box', _palette), Panel('inspector', 'Propiedades', 'edit', _inspector_panel),
                             Panel('export', 'Exportar', 'download', render_export)],
-                center_anchors=[Panel('tree', 'Lienzo', 'account_tree', _tree), Panel('document', 'Documento', 'description', document_view)],
+                center_anchors=[Panel('tree', 'Lienzo', 'account_tree', _tree), Panel('document', 'Documento', 'description', document_view),
+                               Panel('attrs_document', 'Vista previa (campos)', 'visibility', attrs_document_view,
+                                    draggable=False, on_remove=_on_attrs_preview_removed)],
                 prefix='report_designer', get_pref=get_pref, set_pref=set_pref,
                 side_title='Configuración', side_icon='tune', rail_actions=rail_actions,
                 fill_height=True,

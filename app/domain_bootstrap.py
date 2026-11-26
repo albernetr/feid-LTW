@@ -22,8 +22,9 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from . import core
-from .domain import (ELEMENT_SCHEMA, Category, CategoryStatus, Element, ElementKind, ElementSlot, Region, RegionName,
-                     Template, TemplateStatus, TemplateType)
+from .domain import (ELEMENT_SCHEMA, Attribute, AttributeType, Category, CategoryStatus, Element, ElementKind,
+                     ElementSlot, ExternalAttribute, Metadata, Region, RegionName, Template, TemplateStatus,
+                     TemplateType)
 from .infrastructure import SqliteCategoryRepository, SqliteTemplateRepository
 
 # Categorías del sistema (globales, builtin) -- id determinístico, en el orden en que deben verse como
@@ -104,6 +105,44 @@ def legacy_nodes_from_region(region: Optional[Region]) -> list:
     return [legacy_node_from_element(s.element) for s in sorted(region.children, key=lambda s: s.order)]
 
 
+# --- Adaptador legacy <-> Attribute (compartido con app/pages/report_designer.py, Secciones y campos/
+# Historias relacionadas) -- mismo criterio sin pérdida que element_from_legacy_node/legacy_node_from_element
+# de arriba: un nodo legacy de spec_templates.py ('field'/'group', con 'label'/'field_key'/'field_type'/
+# 'width'/'as_tab'/'icon'/'options'/'children') no encaja en los campos fijos de `Attribute` (que es un
+# catálogo de TIPOS DE DATO, no un árbol de presentación) -- en vez de forzar esa forma, el resto del nodo
+# (todo menos 'id'/'label'/'field_key'/'children') se guarda tal cual en UNA entrada de `Attribute.metadata`
+# ('legacy_node'), y los hijos de un 'group' se guardan en `Attribute.properties` (ya pensado para anidar).
+# Esto es intencional: `Attribute.attribute_type` NO se usa para decidir nada acá (siempre STRING, un
+# placeholder) -- la fuente de verdad sigue siendo 'legacy_node', exactamente para GARANTIZAR el mismo
+# comportamiento que spec_templates.py hoy, no una reinterpretación "más limpia" del dato.
+def attribute_from_legacy_node(node: dict) -> Attribute:
+    extra = {k: v for k, v in node.items() if k not in ('id', 'label', 'field_key', 'children')}
+    children = node.get('children') or []
+    return Attribute(id=node['id'], name=node.get('label') or '', field_key=node.get('field_key') or '',
+                     attribute_type=AttributeType.STRING,
+                     properties=[attribute_from_legacy_node(c) for c in children] if node.get('kind') == 'group' else None,
+                     metadata=[Metadata(name='legacy_node', attribute_type=AttributeType.JSON, value=extra)])
+
+
+def legacy_node_from_attribute(attr: Attribute) -> dict:
+    extra = next((m.value for m in attr.metadata if m.name == 'legacy_node'), None) or {}
+    node = dict(extra)
+    node['id'] = attr.id
+    node['label'] = attr.name
+    node['field_key'] = attr.field_key
+    if node.get('kind') == 'group':
+        node['children'] = [legacy_node_from_attribute(c) for c in (attr.properties or [])]
+    return node
+
+
+def attributes_from_legacy_nodes(nodes) -> list:
+    return [attribute_from_legacy_node(n) for n in (nodes or [])]
+
+
+def legacy_nodes_from_attributes(attrs) -> list:
+    return [legacy_node_from_attribute(a) for a in (attrs or [])]
+
+
 def _template_type_from_kind(kind: Optional[str]) -> TemplateType:
     return {'input': TemplateType.INPUT, 'mixed': TemplateType.MIXED}.get(kind, TemplateType.OUTPUT)
 
@@ -134,7 +173,12 @@ def sync_legacy_templates() -> None:
     desaparecer una fila cuando su original se borró. El contenido real de `report_layouts` se vuelve a
     migrar completo cada vez (barato: son diseños chicos) -- así nunca queda desactualizado, sin depender de
     que alguien abra cada diseño en el editor. Reusa los ids de Region que ya existían (ver `_reuse_id`) para
-    no acumular filas huérfanas en cada corrida."""
+    no acumular filas huérfanas en cada corrida. `list_attributes`/`list_external_attributes` SÍ se preservan
+    tal cual (ver abajo): a diferencia de header/body/footer (migrados desde la fuente legacy en cada
+    corrida), esos dos campos del dominio nuevo no tienen fuente legacy -- los edita directo
+    report_designer.py (tabs «Secciones y campos»/«Historias relacionadas») sobre el Template ya
+    sincronizado, así que reconstruirlos acá los pisaría a `[]` en la próxima carga de cualquier pantalla que
+    llame a esta función."""
     category_repo = ensure_builtin_categories()
     template_repo = SqliteTemplateRepository(category_repo)
     existing_by_id = {t.id: t for t in template_repo.list()}
@@ -151,6 +195,8 @@ def sync_legacy_templates() -> None:
             # spec_templates (Plantillas) no se toca -- su contenido real sigue sin migrar a propósito: sin
             # header/footer (None), Cuerpo vacío.
             body=_body_region([], existing.body if existing else None, tid),
+            list_attributes=existing.list_attributes if existing else [],
+            list_external_attributes=existing.list_external_attributes if existing else [],
         )
     for row in core.list_items('report_layouts'):
         tid = f"report_layouts:{row['id']}"
@@ -163,6 +209,8 @@ def sync_legacy_templates() -> None:
             header=_optional_region(row.get('header'), existing.header if existing else None, tid, RegionName.HEADER),
             body=_body_region(row.get('body'), existing.body if existing else None, tid),
             footer=_optional_region(row.get('footer'), existing.footer if existing else None, tid, RegionName.FOOTER),
+            list_attributes=existing.list_attributes if existing else [],
+            list_external_attributes=existing.list_external_attributes if existing else [],
         )
     for template in desired.values():
         template_repo.save(template)

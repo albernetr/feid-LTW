@@ -8,7 +8,7 @@ from app.pages.common import NAV, NAV_GROUPS
 
 ROUTES = ['/', '/resumen', '/projects', '/projects/edit', '/workspace', '/lab', '/observer', '/observer/interface', '/modules', '/modules/edit', '/environments', '/environments/edit', '/cases', '/cases/edit', '/ui-cases',
           '/suites', '/schedules', '/runs', '/portable', '/stories', '/stories/edit', '/stories/view', '/test-specs', '/test-specs/edit', '/test-specs/view',
-          '/spec-templates', '/spec-templates/edit', '/integrations', '/integrations/edit',
+          '/integrations', '/integrations/edit',
           '/reports/user-story', '/reports/test-case', '/reports/case', '/reports/suite-group', '/reports/evidence', '/reports/matrix']
 
 
@@ -1757,149 +1757,11 @@ async def test_custom_fields_marked_width_half_still_render_and_save_side_by_sid
     assert story['custom_fields'] == {'canal': 'WhatsApp', 'region': 'LatAm'}
 
 
-async def test_spec_templates_come_preseeded_and_support_adopt_and_promote(user: User):
-    project = core.create_project('Plantillas UI')
-    core.set_active_project(project['id'])
-
-    await user.open('/spec-templates')
-    await user.should_see('Historia de usuario (INVEST)')              # global, por defecto
-    await user.should_see('Especificación detallada')
-    local_before = len([t for t in core.list_items('spec_templates') if t.get('project_id') == project['id']])
-
-    invest = next(t for t in core.list_items('spec_templates') if t['name'] == 'Historia de usuario (INVEST)' and t.get('project_id') is None)
-    user.find(marker=f'template-row-adopt-{invest["id"]}').click()
-    await user.should_see('adoptada a este proyecto')
-    local_after = len([t for t in core.list_items('spec_templates') if t.get('project_id') == project['id']])
-    assert local_after == local_before + 1
-
-    await user.open('/spec-templates/edit')
-    user.find(marker='template-name').type('Mi plantilla propia')
-    user.find(marker='template-save').click()
-    await user.should_see('Plantilla creada')
-    mine = next(t for t in core.list_items('spec_templates') if t['name'] == 'Mi plantilla propia')
-    assert mine['project_id'] == project['id']
-
-    await user.open(f'/spec-templates/edit?id={mine["id"]}')
-    user.find(marker='template-promote').click()
-    await user.should_see('Copia publicada')
-    promoted = next(t for t in core.list_items('spec_templates') if t.get('promoted_from') == mine['id'])
-    assert promoted['project_id'] is None
-
-
-async def test_spec_template_editor_links_fields_from_a_parent_story_template(user: User):
-    project = core.create_project('Plantillas ligadas')
-    core.set_active_project(project['id'])
-    parent = core.create_spec_template('HU propia', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Como', 'field_key': 'as_a'}, {'kind': 'field', 'label': 'Quiero', 'field_key': 'i_want'}])
-
-    await user.open('/spec-templates/edit')
-    user.find(marker='template-name').type('TC con contexto de Historia')
-    _by_id(user.find(marker='template-applies-to'))[0].set_value('test_case')
-    await user.should_see(marker=f'template-linked-story-{parent["id"]}')
-    _by_id(user.find(marker=f'template-linked-story-{parent["id"]}'))[0].set_value(['as_a'])
-    user.find(marker='template-save').click()
-    await user.should_see('Plantilla creada')
-
-    tpl = next(t for t in core.list_items('spec_templates') if t['name'] == 'TC con contexto de Historia')
-    assert tpl['linked_story_fields'] == {parent['id']: ['as_a']}
-
-
-async def test_spec_template_editor_hides_the_linked_story_section_for_non_test_case_templates(user: User):
-    project = core.create_project('Plantillas no ligadas')
-    core.set_active_project(project['id'])
-    await user.open('/spec-templates/edit')   # nueva plantilla: por defecto applies_to='user_story'
-    await user.should_see('Esto solo aplica a una plantilla de ENTRADA de Caso de prueba.')
-
-
-async def test_builtin_templates_cannot_be_edited_or_deleted_from_the_ui(user: User):
-    project = core.create_project('Plantilla protegida')
-    core.set_active_project(project['id'])
-    builtin = next(t for t in core.list_items('spec_templates') if t.get('project_id') is None)
-
-    await user.open(f'/spec-templates/edit?id={builtin["id"]}')
-    await user.should_see('solo lectura')
-    with pytest.raises(AssertionError):
-        user.find(marker='template-save')
-    with pytest.raises(AssertionError):
-        user.find(marker='template-delete')
-
-
-async def test_spec_template_editor_opens_a_template_still_in_the_old_flat_body_shape_without_crashing(user: User):
-    """Bug real reportado en vivo: una plantilla (sobre todo una global, sembrada antes de este esquema y nunca
-    vuelta a guardar) con `body` todavía plano (`{field, label}`, sin 'kind') reventaba el editor con
-    `KeyError: 'kind'` al abrirla — normalize_template_body la sube de versión al cargarla, sin tocar nada en
-    la base hasta que de verdad se guarde."""
-    project = core.create_project('Abrir plantilla vieja')
-    core.set_active_project(project['id'])
-    local = core.create_spec_template('Vieja', 'input', 'user_story', project_id=project['id'], body=[{'field': 'as_a', 'label': 'Como'}])
-    stored = core.get('spec_templates', local['id'])
-    stored['body'] = [{'field': 'as_a', 'label': 'Como'}, {'field': 'i_want', 'label': 'Quiero'}]   # formato plano viejo, a mano
-    core.save('spec_templates', stored)
-
-    await user.open(f'/spec-templates/edit?id={local["id"]}')
-    await user.should_see('Vieja')
-    await user.should_see(marker='template-node-label')   # el árbol ya se ve, no una página 500
-    user.find(marker='template-save').click()
-    await user.should_see('Plantilla actualizada')
-    saved = core.get('spec_templates', local['id'])
-    assert [n['field_key'] for n in saved['body']] == ['as_a', 'i_want'] and all(n['kind'] == 'field' for n in saved['body'])
-
-
 def _by_id(interaction):
     """`UserInteraction.elements` es un `set` (orden no garantizado) — ordenar por `.id` (creciente con el
     orden de creación, mismo criterio que usa `.click()` para elegir determinísticamente) da un orden estable
     para apuntarle a un nodo específico entre varios con el mismo marker."""
     return sorted(interaction.elements, key=lambda e: e.id)
-
-
-async def test_spec_template_editor_builds_a_tree_with_a_custom_field_group_and_as_tab(user: User):
-    """Rediseño de Plantillas: una plantilla de SALIDA puede agrupar campos bajo una sección marcada como
-    pestaña (`as_tab`), y definir un campo NUEVO (no fijo) con su propio tipo — el árbol completo debe
-    persistir tal cual al guardar."""
-    project = core.create_project('Plantilla árbol')
-    core.set_active_project(project['id'])
-
-    await user.open('/spec-templates/edit')
-    user.find(marker='template-name').type('Reporte con campos custom')
-    _by_id(user.find(marker='template-kind'))[0].set_value('output')
-    _by_id(user.find(marker='template-applies-to'))[0].set_value('report')
-
-    user.find(marker='template-add-group').click()
-    await user.should_see(marker='template-node-as-tab')
-    _by_id(user.find(marker='template-node-label'))[0].set_value('Contexto adicional')
-    user.find(marker='template-node-as-tab').click()
-
-    user.find(marker='template-add-child-field').click()
-    await user.should_see(marker='template-node-type')
-    _by_id(user.find(marker='template-node-label'))[-1].set_value('Presupuesto')
-    _by_id(user.find(marker='template-node-type'))[-1].set_value('table')
-
-    user.find(marker='template-save').click()
-    await user.should_see('Plantilla creada')
-
-    tpl = next(t for t in core.list_items('spec_templates') if t['name'] == 'Reporte con campos custom')
-    assert tpl['kind'] == 'output' and tpl['applies_to'] == 'report'
-    [group] = tpl['body']
-    assert group['kind'] == 'group' and group['label'] == 'Contexto adicional' and group['as_tab'] is True
-    [field] = group['children']
-    assert field['kind'] == 'field' and field['label'] == 'Presupuesto' and field['field_type'] == 'table'
-
-
-async def test_spec_template_editor_reorders_siblings_with_the_up_arrow(user: User):
-    project = core.create_project('Plantilla reordenar')
-    core.set_active_project(project['id'])
-    tpl = core.create_spec_template('Para reordenar', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Como', 'field_key': 'as_a'}, {'kind': 'field', 'label': 'Quiero', 'field_key': 'i_want'}])
-
-    await user.open(f'/spec-templates/edit?id={tpl["id"]}')
-    await user.should_see('Quiero')
-    # .click() de UserInteraction ya elige determinísticamente el de id más chico entre los que matchean el
-    # marker — el botón "Bajar" del primer nodo creado ('Como'), sin ambigüedad.
-    user.find(marker='template-node-down').click()
-    user.find(marker='template-save').click()
-    await user.should_see('Plantilla actualizada')
-    saved = core.get('spec_templates', tpl['id'])
-    assert [n['field_key'] for n in saved['body']] == ['i_want', 'as_a']
 
 
 # --------------------------------------------------------------------------- Asistente de IA en Especificación (Fase 2)
@@ -2208,16 +2070,3 @@ async def test_integrations_assign_dialog_requires_at_least_one_of_assignment_or
     user.find(marker='integ-assign-save').click()
     await user.should_see('Indica a quién asignarlo')
     assert calls == []
-
-
-async def test_spec_template_preview_renders_sample_data_without_saving_anything(user: User):
-    project = core.create_project('Previsualizar plantilla')
-    core.set_active_project(project['id'])
-    await user.open('/spec-templates/edit')
-    user.find(marker='template-name').type('Plantilla en borrador')
-    user.find(marker='template-preview').click()
-    await eventually(lambda: any(core.ARTIFACTS.glob('draft-template-preview.html')))
-    report = next(core.ARTIFACTS.glob('draft-template-preview.html'))
-    assert 'datos de ejemplo' in report.read_text(encoding='utf-8')
-    assert core.list_items('spec_templates') == core.list_items('spec_templates')   # nada nuevo quedó guardado (sigue siendo un borrador)
-    assert not any(t['name'] == 'Plantilla en borrador' for t in core.list_items('spec_templates'))

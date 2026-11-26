@@ -227,29 +227,41 @@ def test_create_report_layout_keeps_a_literal_table_mode(project):
     assert layout['body'][0]['mode'] == 'literal' and layout['body'][0]['headers'] == ['A', 'B']
 
 
-def test_input_template_id_is_cleaned_when_invalid_or_mismatched(project, input_template):
+def test_input_template_ids_are_cleaned_when_invalid_or_mismatched(project, input_template):
     other_project = core.create_project('Otro proyecto')
     # applies_to no coincide con el de la plantilla (user_story) -- se descarta
-    layout = core.create_report_layout('x', 'test_case', project['id'], input_template_id=input_template['id'])
-    assert layout['input_template_id'] is None
+    layout = core.create_report_layout('x', 'test_case', project['id'], input_template_ids=[input_template['id']])
+    assert layout['input_template_ids'] == []
     # la plantilla no es de este proyecto -- se descarta
-    layout2 = core.create_report_layout('y', 'user_story', other_project['id'], input_template_id=input_template['id'])
-    assert layout2['input_template_id'] is None
+    layout2 = core.create_report_layout('y', 'user_story', other_project['id'], input_template_ids=[input_template['id']])
+    assert layout2['input_template_ids'] == []
     # coincide applies_to y proyecto -- se conserva
-    layout3 = core.create_report_layout('z', 'user_story', project['id'], input_template_id=input_template['id'])
-    assert layout3['input_template_id'] == input_template['id']
+    layout3 = core.create_report_layout('z', 'user_story', project['id'], input_template_ids=[input_template['id']])
+    assert layout3['input_template_ids'] == [input_template['id']]
+    # ids repetidos o inexistentes se deduplican/descartan, preservando el orden de los válidos
+    layout4 = core.create_report_layout('w', 'user_story', project['id'],
+                                        input_template_ids=[input_template['id'], 'no-existe', input_template['id']])
+    assert layout4['input_template_ids'] == [input_template['id']]
 
 
-def test_field_catalog_adds_the_associated_template_custom_fields(input_template):
-    catalog = design._field_catalog('user_story', input_template)
+def test_field_catalog_adds_the_associated_templates_custom_fields(input_template):
+    catalog = design._field_catalog('user_story', [input_template])
     assert 'as_a' in catalog and catalog['presupuesto'] == 'Presupuesto'
     # sin plantilla asociada, solo quedan los fijos
-    assert 'presupuesto' not in design._field_catalog('user_story', None)
+    assert 'presupuesto' not in design._field_catalog('user_story', [])
+
+
+def test_field_catalog_first_associated_template_wins_a_field_key_collision(project, input_template):
+    other_template = core.create_spec_template('HU presupuesto distinto', 'input', 'user_story', project_id=project['id'], body=[
+        {'kind': 'field', 'label': 'Presupuesto (otro)', 'field_key': 'presupuesto', 'field_type': 'text'},
+    ])
+    assert design._field_catalog('user_story', [input_template, other_template])['presupuesto'] == 'Presupuesto'
+    assert design._field_catalog('user_story', [other_template, input_template])['presupuesto'] == 'Presupuesto (otro)'
 
 
 def test_table_field_catalog_only_lists_table_type_custom_fields(input_template):
-    assert design._table_field_catalog(input_template) == {'matriz_riesgos': 'Matriz de riesgos'}
-    assert design._table_field_catalog(None) == {}
+    assert design._table_field_catalog([input_template]) == {'matriz_riesgos': 'Matriz de riesgos'}
+    assert design._table_field_catalog([]) == {}
 
 
 def testlayout_to_blocks_field_uses_lorem_ipsum_without_a_preview_record():

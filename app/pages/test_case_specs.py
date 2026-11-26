@@ -343,7 +343,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
             # los dos, no metida dentro de la tarjeta "Campos" de un solo lado — y se crea UNA sola vez, fuera
             # del ciclo de refresh de workspace_area, para no perder la selección en curso del usuario cada vez
             # que ese mismo cambio dispara su propio refresh (ver el comentario sobre esto en user_stories.py).
-            input_templates = core.visible_templates('input', 'test_case', pid)
+            input_templates = core.visible_input_templates('test_case', pid)
             saved_tpl_id = (current or {}).get('input_template_id')
             project_default_id = core.get_default_template_id(pid, 'test_case')
             default_tpl_id = (saved_tpl_id if any(t['id'] == saved_tpl_id for t in input_templates) else None) or \
@@ -616,7 +616,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                 ui.label(d['meta']['title'] or 'Nuevo caso de prueba').classes('text-2xl font-bold')
                 # Solo lo que la plantilla de entrada elegida define, en su orden — incluidos
                 # los metadatos de registro (priority/type: campos conocidos más, no fijos).
-                tpl = core.get('spec_templates', input_template.value) if input_template and input_template.value else None
+                tpl = core.get_input_template(input_template.value) if input_template and input_template.value else None
                 fields = list(core.iter_template_fields(tpl.get('body'))) if tpl else \
                     [{'kind': 'field', 'field_key': k, 'field_type': None} for k in ('preconditions', 'steps')]
                 linked_story = core.get('user_stories', d['meta']['story_id']) if d['meta']['story_id'] else None
@@ -629,7 +629,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                     linked_story_title = linked_story['title']
                     echoed_keys = (tpl.get('linked_story_fields') or {}).get(linked_story.get('input_template_id'), []) if tpl else []
                     if echoed_keys:
-                        parent_tpl = core.get('spec_templates', linked_story['input_template_id'])
+                        parent_tpl = core.get_input_template(linked_story['input_template_id'])
                         echoed_fields = [f for f in core.iter_template_fields(parent_tpl.get('body')) if f.get('field_key') in echoed_keys]
                         linked_story_fragment = spec_report.render_story_view_html(linked_story, echoed_fields, linked_story.get('custom_fields'))
                     linked_criteria = [c for c in (linked_story.get('criteria') or []) if c['id'] in d['meta']['criteria_ids']]
@@ -690,7 +690,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                     ui.button('Markdown', icon='code', on_click=guard(lambda: _download_spec_report(current, tpl(), 'md'))).props('flat dense no-caps')
 
             def build_side_panels():
-                tpl = core.get('spec_templates', input_template.value) if input_template and input_template.value else None
+                tpl = core.get_input_template(input_template.value) if input_template and input_template.value else None
                 groups = core.template_top_level_groups(tpl.get('body')) if tpl else [
                     {'id': 'general', 'label': 'General', 'icon': 'edit_note', 'children': [
                         {'kind': 'field', 'field_key': 'title', 'field_type': None, 'label': 'Título'},

@@ -538,7 +538,7 @@ def story_detail(id: str = ''):
             # a los dos lados (riel Y documento), por eso vive arriba de los dos — y se crea UNA sola vez, fuera
             # del ciclo de refresh de workspace_area, para no perder la selección en curso del usuario cada vez
             # que ese mismo cambio dispara su propio refresh.
-            input_templates = core.visible_templates('input', 'user_story', pid)
+            input_templates = core.visible_input_templates('user_story', pid)
             # Qué plantilla elegir al (re)abrir la historia: la que se guardó la última vez que se guardó la
             # historia (`input_template_id`), si todavía existe entre las visibles del proyecto — si no (historia
             # NUEVA, o una vieja de antes de que esto se guardara), la que el proyecto fijó como "por defecto"
@@ -755,7 +755,7 @@ def story_detail(id: str = ''):
                 # (core.iter_template_fields) — incluidos sus campos personalizados y los metadatos de
                 # registro (priority/story_points/depends_on: campos conocidos más — si la plantilla no los
                 # incluye, no aparecen).
-                tpl = core.get('spec_templates', input_template.value) if input_template and input_template.value else None
+                tpl = core.get_input_template(input_template.value) if input_template and input_template.value else None
                 fields = list(core.iter_template_fields(tpl.get('body'))) if tpl else \
                     [{'kind': 'field', 'field_key': k, 'field_type': None} for k in ('as_a', 'i_want', 'so_that')]
                 fragment = spec_report.render_story_view_html({
@@ -817,7 +817,7 @@ def story_detail(id: str = ''):
                     ui.button('Markdown', icon='code', on_click=guard(lambda: _download_story_report(current, tpl(), 'md'))).props('flat dense no-caps')
 
             def build_side_panels():
-                tpl = core.get('spec_templates', input_template.value) if input_template and input_template.value else None
+                tpl = core.get_input_template(input_template.value) if input_template and input_template.value else None
                 groups = core.template_top_level_groups(tpl.get('body')) if tpl else [
                     {'id': 'general', 'label': 'General', 'icon': 'edit_note', 'children': [
                         {'kind': 'field', 'field_key': 'title', 'field_type': None, 'label': 'Título'},

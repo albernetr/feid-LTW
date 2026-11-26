@@ -1199,10 +1199,10 @@ def set_default_template(project_id, applies_to, template_id):
     project = get('projects', project_id)
     if project is None:
         raise ValueError('Proyecto inexistente')
-    template = get('spec_templates', template_id)
+    template = get_input_template(template_id)
     if template is None or template.get('kind') != 'input' or template.get('applies_to') != applies_to:
         raise ValueError('Plantilla inválida para este tipo')
-    if not any(t['id'] == template_id for t in visible_templates('input', applies_to, project_id)):
+    if not any(t['id'] == template_id for t in visible_input_templates(applies_to, project_id)):
         raise ValueError('Esa plantilla no está disponible para este proyecto')
     defaults = dict(project.get('default_templates') or {})
     defaults[applies_to] = template_id
@@ -1451,6 +1451,67 @@ def visible_templates(kind, applies_to, project_id):
     return [t for t in all_templates if t.get('project_id') == project_id or (t.get('project_id') is None and t['id'] not in adopted_from)]
 
 
+def _domain_input_templates(applies_to, project_id):
+    """Plantillas de ENTRADA autoradas en el Diseñador (Secciones y campos, ver app/pages/report_designer.py)
+    -- `Template.list_attributes` del dominio nuevo, sobre una fila `report_layouts`. Se devuelven con el
+    MISMO shape legacy que una fila `spec_templates` ({'id','name','kind','applies_to','body',
+    'linked_story_fields',...}), vía domain_bootstrap.legacy_nodes_from_attributes (adaptador sin pérdida) --
+    así template_field_keys/iter_template_fields/template_top_level_groups/render_template_tree no necesitan
+    saber de dónde vino cada plantilla."""
+    from . import domain_bootstrap as db_bootstrap
+    from .domain import TemplateType
+    from .infrastructure import SqliteTemplateRepository
+    category_code = db_bootstrap.LEGACY_APPLIES_TO_TO_CATEGORY.get(applies_to)
+    if not category_code:
+        return []
+    db_bootstrap.sync_legacy_templates()
+    category_repo = db_bootstrap.ensure_builtin_categories()
+    template_repo = SqliteTemplateRepository(category_repo)
+    candidates = [t for t in template_repo.list()
+                 if t.type in (TemplateType.INPUT, TemplateType.MIXED) and t.category.code == category_code
+                 and t.entity_type.startswith('report_layouts:') and t.list_attributes]
+    adopted_from = {t.cloned_from for t in candidates if t.project_id == project_id and t.cloned_from}
+    visible = [t for t in candidates if t.project_id == project_id or (t.project_id is None and t.id not in adopted_from)]
+    result = []
+    for t in visible:
+        _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
+        linked_story_fields = {ext.template_id: [a.field_key for a in ext.attributes] for ext in t.list_external_attributes}
+        result.append({'id': legacy_id, 'name': t.name, 'kind': 'input', 'applies_to': applies_to,
+                       'body': db_bootstrap.legacy_nodes_from_attributes(t.list_attributes),
+                       'linked_story_fields': linked_story_fields,
+                       'project_id': t.project_id, 'is_builtin': t.is_builtin, 'cloned_from': t.cloned_from})
+    return result
+
+
+def visible_input_templates(applies_to, project_id):
+    """Plantillas de ENTRADA visibles para Historias/Casos de prueba: unión de las clásicas (spec_templates,
+    kind='input' -- su editor dedicado ya no existe, quedan como dato de solo lectura) y las nuevas
+    (Diseñador, ver _domain_input_templates). Mismo shape legacy en ambas, así el resto de user_stories.py/
+    test_case_specs.py/common.render_template_tree no distingue el origen."""
+    return visible_templates('input', applies_to, project_id) + _domain_input_templates(applies_to, project_id)
+
+
+def get_input_template(template_id):
+    """Una Plantilla de ENTRADA por id, sea cual sea su origen -- usar donde antes se hacía
+    `get('spec_templates', id)` para resolver la Plantilla de entrada de una Historia/Caso de prueba ya
+    guardado (`input_template_id`, que puede apuntar a cualquiera de los dos orígenes)."""
+    if not template_id:
+        return None
+    classic = get('spec_templates', template_id)
+    if classic is not None:
+        return classic
+    from . import domain_bootstrap as db_bootstrap
+    from .infrastructure import SqliteTemplateRepository
+    template_repo = SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories())
+    t = template_repo.get(f"report_layouts:{template_id}")
+    if t is None:
+        return None
+    applies_to = db_bootstrap.CATEGORY_CODE_TO_APPLIES_TO.get(t.category.code)
+    linked_story_fields = {ext.template_id: [a.field_key for a in ext.attributes] for ext in t.list_external_attributes}
+    return {'id': template_id, 'name': t.name, 'kind': 'input', 'applies_to': applies_to,
+           'body': db_bootstrap.legacy_nodes_from_attributes(t.list_attributes), 'linked_story_fields': linked_story_fields}
+
+
 def template_top_level_groups(body):
     """Normaliza el PRIMER NIVEL de un `body` ya limpio a una lista de grupos — cada uno garantizado
     `{'id', 'kind': 'group', 'label', 'icon', 'children'}` — para que una página (Historia de usuario, Caso de
@@ -1536,8 +1597,8 @@ def pack_grid_rows(nodes, columns=12):
 # global todavía). Fase 1: 'container'/'line'/'table' (literal). Fase 2: 'text'/'image' (fijos) y 'list'/
 # 'checklist' (adelantados desde fase 3 al revisar plantillas de referencia reales -- ver el plan de la
 # sesión). Fase 3: 'field' (dinámico: catálogo fijo de core.KNOWN_FIELDS_BY_APPLIES_TO + los campos propios
-# de la Plantilla de entrada asociada al diseño, `input_template_id`) y `table` en modo 'field' (vinculada a
-# un campo propio tipo tabla de esa misma plantilla). Fase 4: 'repeat' -- clona sus `children` una vez por
+# de las Plantillas de entrada asociadas al diseño, `input_template_ids`) y `table` en modo 'field' (vinculada
+# a un campo propio tipo tabla de una de esas plantillas). Fase 4: 'repeat' -- clona sus `children` una vez por
 # fila real de un campo propio tipo Tabla, para darle a cada fila más libertad visual que una celda de tabla
 # (un 'field' hijo con source='row' saca su valor de esa fila en vez de resolverse contra todo el registro).
 # Fase 5: 'related' -- clona sus `children` una vez por cada Caso de prueba REAL asociado a la Historia de
@@ -1648,8 +1709,8 @@ def _clean_layout_node(entry):
         return {'id': node_id, 'kind': 'related', 'col_span': col_span,
                'element_data': _clean_table_example(entry.get('element_data')), 'children': children}
     # 'field': dinámico -- 'source'='fixed' referencia core.KNOWN_FIELDS_BY_APPLIES_TO[layout.applies_to];
-    # 'source'='template' referencia un campo propio (field_type declarado) de la Plantilla de entrada
-    # asociada al diseño (`report_layouts.input_template_id`); 'source'='row' solo tiene sentido como hijo de
+    # 'source'='template' referencia un campo propio (field_type declarado) de alguna de las Plantillas de
+    # entrada asociadas al diseño (`report_layouts.input_template_ids`); 'source'='row' solo tiene sentido como hijo de
     # un 'repeat' -- saca su valor de una columna (por posición, `column_index`) de la fila que ese 'repeat'
     # está clonando en este momento, ver report_designer.py; 'source'='related' solo tiene sentido como hijo
     # de un 'related' -- saca un dato (o la última corrida real) del Caso de prueba que ese 'related' está
@@ -1715,21 +1776,26 @@ def _clean_layout_region(children):
     return [n for n in (_clean_layout_node(c) for c in (children or [])) if n]
 
 
-def _clean_layout_input_template_id(input_template_id, applies_to, project_id):
-    """La Plantilla de ENTRADA (spec_templates, kind='input') asociada al diseño -- amplía el catálogo de
-    'field' con sus campos propios (ver _clean_layout_node). None si no aplica (la plantilla ya no existe,
-    es de otro `applies_to`, o no visible para este proyecto) -- nunca deja un puntero colgado."""
-    if not input_template_id:
-        return None
-    template = get('spec_templates', input_template_id)
-    if template is None or template.get('kind') != 'input' or template.get('applies_to') != applies_to:
-        return None
-    if not any(t['id'] == input_template_id for t in visible_templates('input', applies_to, project_id)):
-        return None
-    return input_template_id
+def _clean_layout_input_template_ids(input_template_ids, applies_to, project_id):
+    """Las Plantillas de ENTRADA (spec_templates, kind='input') asociadas al diseño -- amplían el catálogo de
+    'field' con sus campos propios (ver _clean_layout_node). Se admite más de una (el usuario puede combinar
+    campos de varias Plantillas de entrada en un mismo diseño); se descarta cada id que ya no exista, sea de
+    otro `applies_to`, o no sea visible para este proyecto -- nunca deja un puntero colgado -- y se deduplica
+    preservando el orden elegido (ese orden decide quién gana un `field_key` repetido entre dos Plantillas,
+    ver report_designer._field_catalog)."""
+    visible_ids = {t['id'] for t in visible_templates('input', applies_to, project_id)}
+    cleaned = []
+    for input_template_id in (input_template_ids or []):
+        if not input_template_id or input_template_id in cleaned or input_template_id not in visible_ids:
+            continue
+        template = get('spec_templates', input_template_id)
+        if template is None or template.get('kind') != 'input' or template.get('applies_to') != applies_to:
+            continue
+        cleaned.append(input_template_id)
+    return cleaned
 
 
-def create_report_layout(name, applies_to, project_id, header=None, body=None, footer=None, description='', input_template_id=None, kind='output'):
+def create_report_layout(name, applies_to, project_id, header=None, body=None, footer=None, description='', input_template_ids=None, kind='output'):
     name = (name or '').strip()
     if not name:
         raise ValueError('El nombre del diseño es obligatorio')
@@ -1744,12 +1810,12 @@ def create_report_layout(name, applies_to, project_id, header=None, body=None, f
     if kind not in REPORT_LAYOUT_KINDS:
         raise ValueError('Tipo de diseño inválido')
     item = {'name': name, 'description': (description or '').strip(), 'applies_to': applies_to, 'project_id': project_id,
-           'kind': kind, 'input_template_id': _clean_layout_input_template_id(input_template_id, applies_to, project_id),
+           'kind': kind, 'input_template_ids': _clean_layout_input_template_ids(input_template_ids, applies_to, project_id),
            'header': _clean_layout_region(header), 'body': _clean_layout_region(body), 'footer': _clean_layout_region(footer)}
     return save('report_layouts', item)
 
 
-def update_report_layout(layout_id, name, applies_to, header=None, body=None, footer=None, description='', input_template_id=None, kind='output'):
+def update_report_layout(layout_id, name, applies_to, header=None, body=None, footer=None, description='', input_template_ids=None, kind='output'):
     layout = get('report_layouts', layout_id)
     if layout is None:
         raise ValueError('Diseño inexistente')
@@ -1761,7 +1827,7 @@ def update_report_layout(layout_id, name, applies_to, header=None, body=None, fo
     if kind not in REPORT_LAYOUT_KINDS:
         raise ValueError('Tipo de diseño inválido')
     layout.update({'name': name, 'description': (description or '').strip(), 'applies_to': applies_to, 'kind': kind,
-                   'input_template_id': _clean_layout_input_template_id(input_template_id, applies_to, layout['project_id']),
+                   'input_template_ids': _clean_layout_input_template_ids(input_template_ids, applies_to, layout['project_id']),
                    'header': _clean_layout_region(header), 'body': _clean_layout_region(body), 'footer': _clean_layout_region(footer)})
     return save('report_layouts', layout)
 

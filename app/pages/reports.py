@@ -13,7 +13,7 @@ from pathlib import Path
 from nicegui import ui, run
 from .. import core, report_catalog, report_doc as rd, report_render
 from .common import frame, guard, empty_state, require_project, protected_page, open_evidence_in_new_tab, CONTENT_TYPES
-from .report_designer import layout_to_blocks
+from .report_designer import layout_to_blocks, _field_types_for
 
 FORMAT_OPTIONS = {'html': 'HTML', 'pdf': 'PDF', 'docx': 'Word', 'md': 'Markdown'}
 # Un Diseño visual (report_layouts) solo tiene sentido para un tipo de reporte con registros PROPIOS reales
@@ -97,8 +97,9 @@ def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):
     - 'single': Encabezado se resuelve una sola vez (contra el primer ítem) y Pie una sola vez (contra el
       último), envolviendo todos los Cuerpos concatenados -- para cuando el Encabezado/Pie es contenido
       fijo (logo, título de la empresa) que no tiene sentido repetir por cada ítem."""
-    input_template = core.get('spec_templates', layout['input_template_id']) if layout.get('input_template_id') else None
-    field_types = core.custom_field_type_catalog(input_template['body']) if input_template else {}
+    # input_template_ids: lista (ver report_designer.py, Fase 8) -- _field_types_for ya agrega sobre varias
+    # Plantillas de entrada, con el mismo criterio "la primera de la lista gana" un field_key repetido.
+    field_types = _field_types_for(layout.get('input_template_ids') or [])
 
     def header_for(record):
         return layout_to_blocks(layout.get('header') or [], record, applies_to=layout['applies_to'], project_id=pid, field_types=field_types)

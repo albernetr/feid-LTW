@@ -15,7 +15,7 @@ from ..layouts import app_shell
 NAV = [
     ('Inicio', '/', 'home'), ('Resumen', '/resumen', 'monitor_heart'), ('Espacio de trabajo', '/workspace', 'space_dashboard'), ('Proyectos', '/projects', 'folder_open'),
     ('Módulos', '/module-groups', 'account_tree'), ('Componentes', '/modules', 'widgets'), ('Ambientes', '/environments', 'dns'),
-    ('Historias de usuario', '/stories', 'auto_stories'), ('Casos de prueba', '/test-specs', 'checklist'), ('Plantillas', '/spec-templates', 'description'),
+    ('Historias de usuario', '/stories', 'auto_stories'), ('Casos de prueba', '/test-specs', 'checklist'),
     ('Casos API', '/cases', 'http'), ('Casos UI', '/ui-cases', 'web'), ('Funcionalidades', '/features', 'flag'),
     ('Flujos', '/suites', 'playlist_play'), ('Suites', '/suite-groups', 'folder_special'), ('Chat', '/chat', 'forum'), ('Observador', '/observer', 'visibility'), ('Programaciones', '/schedules', 'schedule'),
     ('Modelos de IA', '/models', 'smart_toy'), ('Variables y secuencias', '/sequences', 'numbers'), ('Conjuntos de datos', '/datasets', 'dataset'),
@@ -31,7 +31,7 @@ NAV = [
 # y autoritativa (test_manual.py la recorre tal cual); esto solo decide cómo se presenta en el drawer.
 NAV_GROUPS = [
     ('Proyecto', 'folder_open', ('/projects', '/module-groups', '/modules', '/environments')),
-    ('Especificación', 'auto_stories', ('/stories', '/test-specs', '/spec-templates', '/report-designer')),
+    ('Especificación', 'auto_stories', ('/stories', '/test-specs', '/report-designer')),
     ('Pruebas', 'science', ('/cases', '/ui-cases', '/features', '/suites', '/suite-groups', '/chat')),
     ('Automatización', 'smart_toy', ('/observer', '/schedules', '/sequences', '/datasets', '/integrations')),
     ('Resultados', 'history', ('/runs', '/portable')),
@@ -582,6 +582,78 @@ def _custom_file_editor(values, key, on_change, accept):
         refresh_label()
         on_change()
     ui.button('Quitar archivo', icon='close', on_click=remove).props('flat dense color=negative')
+
+
+# Nombres legibles de los campos FIJOS conocidos (core.KNOWN_FIELDS_BY_APPLIES_TO) — solo para el selector
+# "Campo existente" de un editor de árbol de plantilla; no es un contrato de datos, por eso vive acá y no en
+# core.py. Compartido entre el editor de Plantillas (ya retirado) y el Diseñador (Secciones y campos).
+KNOWN_FIELD_LABELS = {
+    'user_story': {'title': 'Título', 'feature_id': 'Funcionalidad', 'priority': 'Prioridad', 'status': 'Estado',
+                  'as_a': 'Como (rol)', 'i_want': 'Quiero (acción)', 'so_that': 'Para (beneficio)', 'content': 'Contenido (formato libre)',
+                  'criteria': 'Criterios de aceptación', 'given': 'Dado (contexto inicial)', 'when': 'Cuando (acción)', 'then': 'Entonces (resultado esperado)',
+                  'definition_of_ready': 'Definición de Listo', 'definition_of_done': 'Definición de Hecho',
+                  'business_rules': 'Reglas de negocio', 'assumptions': 'Supuestos', 'risks': 'Riesgos', 'out_of_scope': 'Fuera de alcance',
+                  'story_points': 'Story points', 'assigned_to': 'Asignado a', 'depends_on': 'Depende de'},
+    'test_case': {'title': 'Título', 'story_id': 'Historia de usuario', 'feature_id': 'Funcionalidad', 'linked_case_id': 'Caso API/UI automatizado',
+                  'preconditions': 'Precondición', 'steps': 'Pasos de ejecución', 'expected': 'Resultado esperado', 'priority': 'Prioridad', 'type': 'Tipo'},
+    'report': {'story': 'Historia de usuario', 'as_a': 'Como (rol)', 'i_want': 'Quiero (acción)', 'so_that': 'Para (beneficio)',
+              'content': 'Contenido (formato libre)', 'criteria': 'Criterios de aceptación', 'definition_of_ready': 'Definición de Listo',
+              'definition_of_done': 'Definición de Hecho', 'business_rules': 'Reglas de negocio', 'assumptions': 'Supuestos',
+              'business_risks': 'Riesgos (redactados)', 'out_of_scope': 'Fuera de alcance', 'dependencies': 'Depende de',
+              'test_cases': 'Casos de prueba', 'traceability': 'Trazabilidad', 'matrix': 'Matriz HU → Casos → Estado',
+              'summary': 'Resumen', 'coverage': 'Cobertura', 'risks': 'Riesgos (calculados)', 'story_points': 'Story points',
+              'assigned_to': 'Asignado a', 'preconditions': 'Precondición', 'steps': 'Pasos de ejecución', 'expected': 'Resultado esperado',
+              'priority': 'Prioridad', 'type': 'Tipo',
+              'suite_status': 'Suite: estado', 'suite_kpis': 'Suite: indicadores (tasa/variación/ejecuciones)',
+              'suite_trend': 'Suite: tendencia', 'suite_members': 'Suite: miembros',
+              'case_status': 'Caso ejecutable: estado', 'case_target': 'Caso ejecutable: método y ruta',
+              'case_kpis': 'Caso ejecutable: indicadores (tasa/variación/ejecuciones/respuesta media)',
+              'case_trend': 'Caso ejecutable: tendencia', 'case_recent_runs': 'Caso ejecutable: corridas recientes',
+              'evidence_status': 'Evidencia: estado', 'evidence_summary': 'Evidencia: resumen de pasos',
+              'evidence_verdict': 'Evidencia: veredicto del modelo (si se pidió)', 'evidence_steps': 'Evidencia: pasos de la corrida'},
+}
+CUSTOM_SENTINEL = '__custom__'
+
+# Íconos curados para una SECCIÓN (nodo 'group') — el riel dinámico de Historia de usuario/Caso de prueba
+# (ver core.template_top_level_groups) usa este ícono para su pestaña; sin elegir uno, cae a 'folder'.
+ICON_SEP = '@@'   # ver el comentario junto a icon_select en report_designer.py — nunca llega a pantalla
+GROUP_ICON_OPTIONS = {
+    'folder': 'Carpeta (general)', 'edit_note': 'Notas', 'description': 'Documento', 'checklist': 'Lista',
+    'fact_check': 'Validación', 'business_center': 'Negocio', 'science': 'Ciencia / pruebas',
+    'flag': 'Bandera', 'bookmark': 'Marcador', 'label': 'Etiqueta', 'build': 'Herramientas',
+    'security': 'Seguridad', 'insights': 'Métricas',
+}
+
+
+def slugify_node_label(label):
+    return re.sub(r'[^a-z0-9]+', '_', (label or '').strip().lower()).strip('_') or core.uid()
+
+
+def radio_options_editor(node):
+    """Opciones FIJAS de un campo 'radio' — mismo patrón visual que una lista editable, pero de strings
+    planos (sin casilla): cada registro que use esta plantilla elige UNA de estas opciones, nunca escribe
+    las suyas (ver core._clean_template_node, que las limpia/dedupe al guardar)."""
+    options = node.setdefault('options', [])
+
+    @ui.refreshable
+    def rows():
+        for i, opt in enumerate(options):
+            with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                ui.input(value=opt).props('outlined dense').classes('grow').mark('template-node-radio-option') \
+                    .on_value_change(lambda e, i=i: options.__setitem__(i, e.value))
+                ui.button(icon='delete', on_click=lambda _, i=i: (options.pop(i) if i < len(options) else None, rows.refresh())) \
+                    .props('flat round dense color=negative')
+    rows()
+    ui.button('Agregar opción', icon='add', on_click=lambda: (options.append(''), rows.refresh())) \
+        .props('outline dense color=primary').mark('template-node-radio-add')
+
+
+def new_field_node():
+    return {'id': core.uid(), 'kind': 'field', 'label': '', 'field_key': '', 'field_type': 'text', 'width': 'full'}
+
+
+def new_group_node():
+    return {'id': core.uid(), 'kind': 'group', 'label': 'Nueva sección', 'width': 'full', 'as_tab': False, 'children': []}
 
 
 def render_template_tree(body, values, known_renderers, on_change=None):
