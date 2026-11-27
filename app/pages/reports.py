@@ -11,7 +11,9 @@ import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
-from .. import core, report_catalog, report_doc as rd, report_render
+from .. import core, report_catalog
+from feid_quality.modules.representation.domain import document_blocks as rd
+from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 from .common import frame, guard, empty_state, require_project, protected_page, open_evidence_in_new_tab, CONTENT_TYPES
 from .report_designer import layout_to_blocks, _field_types_for
 
@@ -78,7 +80,7 @@ def _resolved_source(select):
     kind, _, item_id = select.value.partition(':')
     if kind == 'layout':
         return None, core.get('report_layouts', item_id)
-    return core.get('spec_templates', item_id), None
+    return core.get_output_template(item_id), None   # the active project's documents
 
 
 def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):

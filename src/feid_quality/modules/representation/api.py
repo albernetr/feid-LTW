@@ -5,11 +5,14 @@ from sqlalchemy import Connection
 
 from feid_quality.shared_kernel.artifacts import ArtifactType
 
+from .application import documents as _documents
 from .application import schemas as _schemas
 from .application.schemas import Edit, InUse
 from .domain import builtins
+from .domain.document import DocumentStatus, DocumentTarget, DocumentTemplate
 from .domain.fields import AttributeType, FieldDefinition
 from .domain.schema import FieldSchema, SchemaStatus
+from .infrastructure.persistence.document_repository import SqlDocumentRepository
 from .infrastructure.persistence.schema_repository import SqlSchemaRepository
 
 DEFAULT_REQUIREMENT_SCHEMA = builtins.DEFAULT_REQUIREMENT_SCHEMA
@@ -21,6 +24,8 @@ __all__ = [
     'BASE_FIELDS', 'STORY_FIELDS',
     'ensure_builtin_schemas', 'resolve_schema', 'get_schema', 'schema_versions', 'list_schemas', 'create_schema',
     'clone_schema', 'update_schema', 'archive_schema',
+    'DocumentTemplate', 'DocumentTarget', 'DocumentStatus', 'ensure_builtin_documents', 'get_document', 'list_documents',
+    'create_document', 'clone_document', 'update_document', 'delete_document',
 ]
 
 
@@ -60,3 +65,34 @@ def update_schema(connection: Connection, in_use: InUse, **fields) -> Edit:
 
 def archive_schema(connection: Connection, **fields) -> FieldSchema:
     return _schemas.archive(SqlSchemaRepository(connection), **fields)
+
+
+# --------------------------------------------------------------------------- document templates
+
+def ensure_builtin_documents(connection: Connection) -> int:
+    return _documents.ensure_builtins(SqlDocumentRepository(connection))
+
+
+def get_document(connection: Connection, project_id: str | None, key: str) -> DocumentTemplate:
+    return _documents.get(SqlDocumentRepository(connection), project_id, key)
+
+
+def list_documents(connection: Connection, project_id: str | None,
+                   target: DocumentTarget | None = None) -> list[DocumentTemplate]:
+    return SqlDocumentRepository(connection).visible(project_id, target)
+
+
+def create_document(connection: Connection, **fields) -> DocumentTemplate:
+    return _documents.create(SqlDocumentRepository(connection), **fields)
+
+
+def clone_document(connection: Connection, **fields) -> DocumentTemplate:
+    return _documents.clone(SqlDocumentRepository(connection), **fields)
+
+
+def update_document(connection: Connection, **fields) -> tuple[DocumentTemplate, DocumentTemplate]:
+    return _documents.update(SqlDocumentRepository(connection), **fields)
+
+
+def delete_document(connection: Connection, **fields) -> DocumentTemplate:
+    return _documents.delete(SqlDocumentRepository(connection), **fields)

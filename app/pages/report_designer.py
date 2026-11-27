@@ -12,7 +12,7 @@ source='related' que saca Título/Precondición/Pasos/Resultado esperado/Priorid
 el estado/fecha de su última corrida real; solo tiene sentido con "Aplica a: Historia de usuario"). Fase 6
 (por estrangulamiento, hacia unificar con spec_templates.py), incremento 1: un 'field' con source='template'
 ya no SIEMPRE cae a texto plano -- si el campo propio elegido declara un tipo rico (Lista/Tabla/Imagen/
-Adjunto, ver core.CUSTOM_FIELD_TYPES), se resuelve con report_tree.content_to_blocks (el mismo motor que ya
+Adjunto, ver core.CUSTOM_FIELD_TYPES), se resuelve con rendering.content_to_blocks (el mismo motor que ya
 usa el reporte EXPORTADO de spec_templates.py), nunca un resolvedor propio nuevo. Incremento 2: un 'field'
 (o una columna de Tabla en modo 'listing') puede tener source='manual' -- field_key tipeado a mano, Tipo
 explícito y un valor de `example` propio, útil para adelantar el diseño de un reporte ANTES de que exista o
@@ -24,7 +24,10 @@ import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
-from .. import core, domain, domain_bootstrap as db_bootstrap, domain_render, report_doc as rd, report_render, report_tree, spec_report
+from .. import core, domain, domain_bootstrap as db_bootstrap, spec_report, v2_render
+from feid_quality.modules.representation.application import rendering
+from feid_quality.modules.representation.domain import document_blocks as rd
+from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 from ..infrastructure import SqliteTemplateRepository
 from .common import (frame, guard, confirm, empty_state, require_project, protected_page, custom_table_editor,
                      custom_list_editor, read_upload, remembered, doc_typography, live_doc_html, typography_button,
@@ -49,7 +52,7 @@ WIDTH_OPTIONS = {12: 'Completo (12/12)', 6: 'Mitad (6/12)', 4: 'Tercio (4/12)', 
 # de lorem ipsum) -- 'report' no tiene una tabla única (Suite/Caso/Evidencia/HU/TC/Matriz comparten el pool
 # KNOWN_REPORT_FIELDS sin un resolvedor único), así que esa combinación siempre usa placeholders por ahora.
 PREVIEW_TABLE_BY_APPLIES_TO = {'user_story': 'user_stories', 'test_case': 'test_case_specs'}
-_LOREM = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'
+_LOREM = rendering.LOREM
 _NODE_ICON = {'container': 'crop_din', 'line': 'horizontal_rule', 'table': 'table_chart', 'text': 'text_fields',
              'image': 'image', 'list': 'format_list_bulleted', 'checklist': 'checklist', 'field': 'data_object',
              'repeat': 'repeat', 'related': 'fact_check'}
@@ -202,7 +205,7 @@ def _field_catalog(applies_to, input_templates):
 def _field_types_for(input_template_ids):
     """field_key -> field_type de las Plantillas de entrada asociadas al diseño (o {} sin ninguna elegida) --
     para que un 'field' con source='template' sepa si resolver como texto plano o con
-    report_tree.content_to_blocks (ver _node_to_block). Mismo criterio "la primera de la lista gana" que
+    rendering.content_to_blocks (ver _node_to_block). Mismo criterio "la primera de la lista gana" que
     _field_catalog ante un field_key repetido."""
     field_types = {}
     for input_template_id in (input_template_ids or []):
@@ -318,171 +321,9 @@ def _manual_example_editor(node, on_change, key='example'):
                  'dato real.').classes('text-xs text-gray-400')
 
 
-def layout_to_blocks(nodes, record=None, row=None, applies_to=None, project_id=None, related=None, field_types=None):
-    """Punto de entrada: empaqueta HERMANOS en filas de 12 columnas (core.pack_grid_rows -- el mismo motor que
-    ya usan report_tree.py y el editor de Plantillas) antes de convertir a bloques, así el ancho (col_span) de
-    un elemento SUELTO (sin envolverlo a mano en un Contenedor fila) ya alcanza para que quede en línea con
-    sus vecinos -- "poder colocar elementos en línea" sin que haga falta un contenedor explícito para eso.
-    `record`: la Historia/Caso de prueba elegida para previsualizar (o None) -- ver _resolve_field_value.
-    `row`: la fila actual que un 'repeat' ancestro está clonando (o None fuera de uno) -- se enhebra sin
-    tocarla hasta un 'field' hijo con source='row'. `applies_to`/`project_id`: el tipo y proyecto del DISEÑO
-    (no del registro de previsualización) -- solo los usa una `table` en modo 'listing' (ver
-    _listing_table_block), que es siempre del proyecto completo, independiente de cualquier registro elegido.
-    `related`: el Caso de prueba actual que un 'related' ancestro está clonando (`{'spec','last_run',
-    'automated'}`, un row de core.story_coverage) -- se enhebra sin tocarla hasta un 'field' hijo con
-    source='related', igual criterio que `row`. `field_types`: field_key -> field_type de la Plantilla de
-    entrada asociada al diseño (core.custom_field_type_catalog, calculado UNA vez por el caller) -- lo usa un
-    'field' con source='template' para saber si resolver como texto plano o con report_tree.content_to_blocks
-    (Lista/Tabla/Imagen/Adjunto)."""
-    blocks = []
-    for row_nodes in core.pack_grid_rows(nodes or []):
-        if len(row_nodes) == 1:
-            blocks.append(_node_to_block(row_nodes[0], record, row, applies_to, project_id, related, field_types))
-        else:
-            cells = [{'span': core.node_col_span(n), 'children': [_node_to_block(n, record, row, applies_to, project_id, related, field_types)]} for n in row_nodes]
-            blocks.append(rd.row(cells))
-    return blocks
-
-
-def _resolve_listing_cell(col, record):
-    """Valor de UNA celda de una Tabla-listado. Una columna 'manual' (Fase 6, incremento 2) puede declarar
-    cualquiera de los 8 Tipos -- pero una celda de tabla es siempre texto plano, así que un valor de forma
-    rica (Lista/Tabla/Imagen/Adjunto) se vuelca como JSON en vez de intentar mostrar su forma real (que acá
-    no cabe) -- trade-off explícito, aceptado para no restringir qué Tipo puede usarse en una columna."""
-    if col.get('source') == 'manual':
-        field_type = col.get('field_type') or 'text'
-        raw_value = (record.get('custom_fields') or {}).get(col['field_key']) if record else None
-        value = report_tree.validate_custom_value(raw_value, field_type)
-        if value is None:
-            value = col.get('example')
-        if value is None:
-            return None
-        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return _resolve_field_value(col['field_key'], col['source'], record)
-
-
-def _listing_table_block(node, applies_to, project_id):
-    """Tabla 'listing': una fila por cada registro REAL del proyecto (todas las Historias de usuario o Casos
-    de prueba, según `applies_to` del DISEÑO) -- a diferencia de 'field' (los datos de UN registro elegido),
-    acá siempre son los datos reales del proyecto completo, nunca un placeholder/lorem ipsum (no hay "sin
-    dato" posible: si el proyecto no tiene registros, la tabla sale con encabezados y sin filas, igual que
-    cualquier listado vacío)."""
-    columns = node.get('columns') or []
-    labels = [c['label'] for c in columns] or ['Columna']
-    table = PREVIEW_TABLE_BY_APPLIES_TO.get(applies_to)
-    if not table or not project_id:
-        return rd.table(labels, [])
-    records = core.list_project_items(table, project_id)
-    rows = [[_resolve_listing_cell(c, record) or '—' for c in columns] for record in records]
-    return rd.table(labels, rows)
-
-
-def _node_to_block(node, record=None, row=None, applies_to=None, project_id=None, related=None, field_types=None):
-    """Traduce UN nodo a su bloque de report_doc.py -- casi no hace falta un renderer nuevo, un contenedor
-    fila/columna ES `rd.row`/`rd.group` (ver el plan de la sesión)."""
-    kind = node.get('kind')
-    if kind == 'container':
-        children = node.get('children') or []
-        if node.get('direction') == 'row':
-            # Fila EXPLÍCITA (pedida a propósito, no por empaquetado automático): todos los hijos van en una
-            # sola fila con el ancho que cada uno declare, sin re-empaquetar -- a diferencia de 'column', que
-            # sí vuelve a pasar por layout_to_blocks (empaquetado automático también puertas adentro).
-            cells = [{'span': c.get('col_span', 12), 'children': [_node_to_block(c, record, row, applies_to, project_id, related, field_types)]} for c in children]
-            return rd.row(cells, background=node.get('background'), border=bool(node.get('border')), gap=node.get('gap', 16))
-        return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, related, field_types), background=node.get('background'), border=bool(node.get('border')))
-    if kind == 'line':
-        return rd.divider(node.get('orientation', 'horizontal'), node.get('thickness', 1), node.get('color', '#d1d5db'))
-    if kind == 'table':
-        if node.get('mode') == 'field':
-            table_value = _resolve_table_field_value(node.get('field_key'), record)
-            if table_value:
-                return rd.table(table_value['headers'], table_value.get('rows') or [])
-            label = node.get('label') or node.get('field_key') or 'Tabla'
-            return rd.table([label, label], [])
-        if node.get('mode') == 'listing':
-            return _listing_table_block(node, applies_to, project_id)
-        return rd.table(node.get('headers') or [], node.get('rows') or [])
-    if kind == 'text':
-        value = node.get('value') or ''
-        return rd.heading(value, node.get('level', 2)) if node.get('heading') else rd.text(value)
-    if kind == 'image':
-        file_ref = node.get('file')
-        if file_ref:
-            return rd.file(_file_url(file_ref), node.get('label') or file_ref['filename'], image=True,
-                           path=str(core.ARTIFACTS / f'{file_ref["id"]}-{file_ref["filename"]}'))
-        return rd.text(f'[{node.get("label") or "Imagen"} -- sin subir]')
-    if kind == 'list':
-        return rd.bullet_list(node.get('items') or [], ordered=bool(node.get('ordered')))
-    if kind == 'checklist':
-        return rd.checks([{'label': i['label'], 'ok': bool(i.get('checked'))} for i in (node.get('items') or [])])
-    if kind == 'repeat':
-        # Clona `children` una vez por fila REAL del campo tipo Tabla elegido -- sin registro, o sin filas
-        # todavía, una sola pasada de los hijos con row=None (cada 'field' hijo source='row' cae a su lorem
-        # ipsum, igual que cualquier 'field' sin dato: nunca una sección vacía/oculta, ver el plan).
-        children = node.get('children') or []
-        table_value = _resolve_table_field_value(node.get('field_key'), record)
-        rows = table_value.get('rows') if table_value else None
-        if not rows:
-            return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, related, field_types))
-        cloned = []
-        for i, row_cells in enumerate(rows):
-            if i:
-                cloned.append(rd.divider('horizontal', 1, '#e5e7eb'))
-            cloned += layout_to_blocks(children, record, row_cells, applies_to, project_id, related, field_types)
-        return rd.group(cloned)
-    if kind == 'related':
-        # Clona `children` una vez por cada Caso de prueba REAL asociado a la Historia de usuario del
-        # registro -- reusa core.story_coverage (el mismo que ya usa la Matriz de pruebas), nunca un
-        # resolvedor propio. Solo tiene sentido con applies_to=='user_story'; sin eso, o sin registro
-        # elegido, una sola pasada placeholder (related=None, cada 'field' hijo cae a su lorem ipsum).
-        children = node.get('children') or []
-        rows = core.story_coverage(record['id'])['rows'] if (applies_to == 'user_story' and record) else None
-        if not rows:
-            return rd.group(layout_to_blocks(children, record, row, applies_to, project_id, None, field_types))
-        cloned = []
-        for i, rel in enumerate(rows):
-            if i:
-                cloned.append(rd.divider('horizontal', 1, '#e5e7eb'))
-            cloned += layout_to_blocks(children, record, row, applies_to, project_id, rel, field_types)
-        return rd.group(cloned)
-    if kind == 'field' and node.get('source') == 'related':
-        field_key = node.get('field_key')
-        if field_key == 'steps':
-            steps = (related or {}).get('spec', {}).get('steps') or []
-            if steps:
-                return rd.bullet_list([f'{s.get("action", "")} → {s.get("expected", "")}' for s in steps], ordered=True)
-            return rd.text(_LOREM)
-        value = _resolve_related_value(field_key, related)
-        return rd.text(value if value is not None else _LOREM)
-    if kind == 'field' and node.get('source') == 'manual':
-        # Campo manual (Fase 6, incremento 2): field_key tipeado a mano, sin Plantilla asociada (o la
-        # Plantilla asociada no declara este field_key todavía). Dato real primero (si existe y matchea el
-        # Tipo declarado acá), después el `example` que cargó quien diseñó el reporte, recién al final lorem
-        # ipsum -- así, el día que una Plantilla real declare este mismo field_key con un valor compatible,
-        # el dato real empieza a ganar solo, sin tocar este nodo.
-        field_type = node.get('field_type') or 'text'
-        raw_value = (record.get('custom_fields') or {}).get(node['field_key']) if record else None
-        valid_value = report_tree.validate_custom_value(raw_value, field_type)
-        if valid_value is None:
-            valid_value = node.get('example')
-        if valid_value is not None:
-            return rd.group(report_tree.content_to_blocks(valid_value, field_type))
-        return rd.text(_LOREM)
-    if kind == 'field' and node.get('source') == 'template':
-        field_type = (field_types or {}).get(node.get('field_key'))
-        if field_type and field_type not in ('text', 'textarea'):
-            # Campo propio de tipo rico (Lista/Tabla/Imagen/Adjunto): se resuelve con el mismo motor que ya
-            # usa el reporte EXPORTADO de Plantillas (report_tree.py), nunca un resolvedor propio nuevo --
-            # lorem ipsum (como cualquier otro 'field') si no hay registro, o el valor no matchea su tipo.
-            raw_value = (record.get('custom_fields') or {}).get(node['field_key']) if record else None
-            valid_value = report_tree.validate_custom_value(raw_value, field_type)
-            if valid_value is not None:
-                return rd.group(report_tree.content_to_blocks(valid_value, field_type))
-            return rd.text(_LOREM)
-    # 'field': dato real si hay registro elegido y el campo tiene valor; lorem ipsum como respaldo -- nunca
-    # una sección vacía/oculta por falta de dato (ese era justo el problema del editor viejo, ver el plan).
-    value = _resolve_field_value(node.get('field_key'), node.get('source'), record, row, node.get('column_index'))
-    return rd.text(value if value is not None else _LOREM)
+# The Designer's three renderers (this module's _node_to_block, domain_render.py and report_tree.py) are now one
+# engine: feid_quality.modules.representation.application.rendering (E5.3), reached through app/v2_render.py.
+layout_to_blocks = v2_render.layout_to_blocks
 
 
 def _stem(text_value):
@@ -1633,16 +1474,10 @@ def report_designer_edit(id: str = ''):
                 _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
 
         def _region_blocks(nodes):
-            """Puente hacia el backend nuevo para la vista previa/exportación: convierte el árbol legacy que
-            edita esta pantalla a `Element`/`ElementSlot` (mismo adaptador que usa la persistencia, ver
-            `_sync_layout_to_domain`) y lo renderiza con `domain_render.py` -- que ahora SÍ resuelve datos
-            reales (`domain_resolve.py`) del registro elegido en `_preview_record_row` antes de caer a
-            `element_data`/lorem ipsum, igual que `layout_to_blocks` hacía (ese camino viejo sigue sin
-            usarse, pero su lógica ya está portada)."""
-            slots = [db_bootstrap._make_slot(i, db_bootstrap.element_from_legacy_node(n)) for i, n in enumerate(nodes or [])]
-            ctx = domain_render.RenderContext(record=_get_preview_record(), project_id=pid, applies_to=applies_to.value,
-                                              field_types=_field_types_for(state['input_template_ids']))
-            return domain_render._slots_to_blocks(slots, ctx)
+            """Preview/export of what this screen edits, by the one document engine, resolving real data of the
+            record chosen in `_preview_record_row` before falling back to `element_data`/lorem ipsum."""
+            return v2_render.layout_to_blocks(nodes, record=_get_preview_record(), applies_to=applies_to.value,
+                                              project_id=pid, field_types=_field_types_for(state['input_template_ids']))
 
         @ui.refreshable
         def document_view():

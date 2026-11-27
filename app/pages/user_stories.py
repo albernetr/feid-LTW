@@ -45,7 +45,7 @@ def _open_export_matrix_dialog(pid):
         kind_select = ui.select({'html': 'HTML', 'pdf': 'PDF', 'docx': 'Word', 'md': 'Markdown'}, value='html', label='Formato').props('outlined dense').classes('w-full')
 
         async def do_export():
-            data = spec_report.build_test_matrix_report_data(pid, core.get('spec_templates', template_select.value) if template_select.value else None)
+            data = spec_report.build_test_matrix_report_data(pid, core.get_output_template(template_select.value, pid))
             content = await render_spec_download(data, kind_select.value)
             ui.download(content, f'matriz_trazabilidad.{kind_select.value}')
             dialog.close()
@@ -808,7 +808,7 @@ def story_detail(id: str = ''):
                 default_tpl = next((t['id'] for t in output_templates if 'detallada' in t['name'].lower()), output_templates[0]['id'])
                 export_template = ui.select({t['id']: t['name'] for t in output_templates}, value=default_tpl,
                                             label='Plantilla de salida').props('outlined dense').classes('w-full').mark('story-export-template')
-                tpl = lambda: core.get('spec_templates', export_template.value)   # noqa: E731
+                tpl = lambda: core.get_output_template(export_template.value)   # noqa: E731
                 ui.button('Vista previa', icon='open_in_new', on_click=guard(lambda: _preview_story_report(current, tpl()))).props('flat dense no-caps').classes('w-full').mark('story-export-preview')
                 with ui.row().classes('gap-1 w-full').style('flex-wrap:wrap'):
                     ui.button('HTML', icon='download', on_click=guard(lambda: _download_story_report(current, tpl(), 'html'))).props('flat dense no-caps')

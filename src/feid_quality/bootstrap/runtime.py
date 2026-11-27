@@ -51,6 +51,7 @@ def seed_reference_data(engine: Engine) -> None:
     from feid_quality.modules.representation import api as representation
     with engine.begin() as connection:
         representation.ensure_builtin_schemas(connection)
+        representation.ensure_builtin_documents(connection)
 
 
 def build_runtime(database_url: str | None = None, *, migrate: bool | None = None) -> Runtime:

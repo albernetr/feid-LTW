@@ -2,7 +2,9 @@
 (report_layouts, CRUD + limpieza del árbol) y app/pages/report_designer.py (layout_to_blocks, la traducción
 a los bloques de report_doc.py que ya existen)."""
 import pytest
-from app import core, report_doc as rd, report_render
+from app import core
+from feid_quality.modules.representation.domain import document_blocks as rd
+from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 from app.pages import report_designer as design
 
 

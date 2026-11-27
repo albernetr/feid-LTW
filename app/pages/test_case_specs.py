@@ -681,7 +681,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                 default_tpl = output_templates[0]['id']
                 export_template = ui.select({t['id']: t['name'] for t in output_templates}, value=default_tpl,
                                             label='Plantilla de salida').props('outlined dense').classes('w-full').mark('spec-export-template')
-                tpl = lambda: core.get('spec_templates', export_template.value)   # noqa: E731
+                tpl = lambda: core.get_output_template(export_template.value)   # noqa: E731
                 ui.button('Vista previa', icon='open_in_new', on_click=guard(lambda: _preview_spec_report(current, tpl()))).props('flat dense no-caps').classes('w-full').mark('spec-export-preview')
                 with ui.row().classes('gap-1 w-full').style('flex-wrap:wrap'):
                     ui.button('HTML', icon='download', on_click=guard(lambda: _download_spec_report(current, tpl(), 'html'))).props('flat dense no-caps')

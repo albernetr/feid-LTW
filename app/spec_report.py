@@ -9,7 +9,10 @@ import html
 import io
 import json
 import re
-from . import core, reporting, evidence_report, report_doc as rd, report_render, report_tree as rt
+from . import core, reporting, evidence_report, v2_render
+from feid_quality.modules.representation.application import rendering
+from feid_quality.modules.representation.domain import document_blocks as rd
+from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 
 FORMAT = 'ltw.spec_report/1'
 _TYPE_ES = {'functional': 'Funcional', 'regression': 'Regresión', 'smoke': 'Smoke', 'exploratory': 'Exploratorio'}
@@ -148,7 +151,7 @@ def build_story_report_data(story, template=None, sample=False):
     ctx = {'story': source, 'stories': [source], 'rows': rows}
     resolve_known = lambda f: _resolve_field(f, ctx)   # noqa: E731
     body = (template or {}).get('body') or DEFAULT_STORY_TEMPLATE_BODY
-    sections = rt._build_tree_sections(body, resolve_known, source.get('custom_fields'))
+    sections = rendering.build_sections(body, resolve_known, source.get('custom_fields'))
     return {'format': FORMAT, 'kind': 'story', 'title': source['title'], 'generated_at': core.now(), 'sample': sample,
             'template_name': (template or {}).get('name') or 'Especificación detallada (por defecto)', 'sections': sections}
 
@@ -163,7 +166,7 @@ def build_test_matrix_report_data(project_id, template=None):
     ctx = {'story': None, 'stories': stories, 'rows': rows}
     resolve_known = lambda f: _resolve_field(f, ctx)   # noqa: E731
     body = (template or {}).get('body') or DEFAULT_MATRIX_TEMPLATE_BODY
-    sections = rt._build_tree_sections(body, resolve_known, None)
+    sections = rendering.build_sections(body, resolve_known, None)
     return {'format': FORMAT, 'kind': 'matrix', 'title': 'Matriz de trazabilidad', 'generated_at': core.now(), 'sample': False,
             'template_name': (template or {}).get('name') or 'Matriz de trazabilidad (por defecto)', 'sections': sections}
 
@@ -190,7 +193,7 @@ def build_test_case_report_data(spec, template=None, sample=False):
     source = PLACEHOLDER_CASES[0] if sample else spec
     resolve_known = lambda f: _resolve_test_case_report_field(f, source)   # noqa: E731
     body = (template or {}).get('body') or [{'field': 'preconditions', 'label': 'Precondición'}, {'field': 'steps', 'label': 'Pasos de ejecución'}]
-    sections = rt._build_tree_sections(body, resolve_known, source.get('custom_fields'))
+    sections = rendering.build_sections(body, resolve_known, source.get('custom_fields'))
     return {'format': FORMAT, 'kind': 'test_case', 'title': source['title'], 'generated_at': core.now(), 'sample': sample,
             'template_name': (template or {}).get('name') or 'Caso de prueba', 'sections': sections}
 
@@ -212,7 +215,7 @@ def build_template_preview(template, story=None, spec=None):
         title, custom = record['title'], record.get('custom_fields')
     else:
         return build_story_report_data(story, template, sample=story is None)
-    sections = rt._build_tree_sections(template.get('body') or [], resolve_known, custom)
+    sections = rendering.build_sections(template.get('body') or [], resolve_known, custom)
     return {'format': FORMAT, 'kind': applies_to, 'title': title, 'generated_at': core.now(), 'sample': sample,
             'template_name': template.get('name', ''), 'sections': sections}
 
@@ -239,7 +242,7 @@ def _spec_doc(data):
     blocks = []
     if data.get('sample'):
         blocks.append(rd.text('Vista previa con datos de ejemplo — no corresponde a un registro real.'))
-    blocks += rt._sections_to_blocks(data['sections'])
+    blocks += rendering.sections_to_blocks(data['sections'], file_path=v2_render.file_path)
     return rd.doc(data['title'], blocks, meta=meta)
 
 

@@ -68,7 +68,7 @@ def _render_viewer(title, back_label, back_route, build_data):
 
             @ui.refreshable
             def body():
-                template = core.get('spec_templates', template_select.value)
+                template = core.get_output_template(template_select.value)
                 data = build_data(template)
                 typography = doc_typography()[0]
                 tab_sections, rest_sections = _split_tab_groups(data['sections'])

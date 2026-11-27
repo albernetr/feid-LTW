@@ -6,7 +6,10 @@ import json
 import statistics
 import sys
 from pathlib import Path
-from . import core, observer, report_doc as rd, report_render, report_tree as rt
+from . import core, observer, v2_render
+from feid_quality.modules.representation.application import rendering
+from feid_quality.modules.representation.domain import document_blocks as rd
+from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 
 FORMAT = 'ltw.status/1'
 RANGES = (7, 14, 30, 90)
@@ -385,7 +388,7 @@ def render_html(report):
 def render_pdf(html_text, destination):
     """Alias de compatibilidad: la implementación real vive en report_render.render_pdf_from_html (motor de
     render único de toda la reportería), para que nadie que ya llame `reporting.render_pdf` deba cambiar."""
-    from . import report_render
+    from feid_quality.modules.representation.infrastructure.renderers import render as report_render
     return report_render.render_pdf_from_html(html_text, destination)
 
 
@@ -469,13 +472,13 @@ def build_suite_group_report_data(group_id, days=14, now=None, template=None):
             'members': members, 'trend': trend}
     body = (template or {}).get('body') or DEFAULT_SUITE_GROUP_TEMPLATE_BODY
     data['template_name'] = (template or {}).get('name') or 'Suite (por defecto)'
-    data['sections'] = rt._build_tree_sections(body, lambda f: _resolve_suite_group_report_field(f, data), None)
+    data['sections'] = rendering.build_sections(body, lambda f: _resolve_suite_group_report_field(f, data), None)
     return data
 
 
 def _suite_group_doc(data):
     meta = f'Últimos {data["period"]["days"]} días · generado {_fmt(data["generated_at"])}'
-    return rd.doc(data['title'], rt._sections_to_blocks(data['sections']), meta=meta)
+    return rd.doc(data['title'], rendering.sections_to_blocks(data['sections'], file_path=v2_render.file_path), meta=meta)
 
 
 def render_suite_group_html(data):
@@ -561,13 +564,13 @@ def build_case_report_data(case_id, days=14, now=None, template=None):
             'avg_duration_ms': round(statistics.mean(durations)) if durations else None, 'recent': recent[::-1], 'trend': trend}
     body = (template or {}).get('body') or DEFAULT_CASE_TEMPLATE_BODY
     data['template_name'] = (template or {}).get('name') or 'Caso ejecutable (por defecto)'
-    data['sections'] = rt._build_tree_sections(body, lambda f: _resolve_case_report_field(f, data), None)
+    data['sections'] = rendering.build_sections(body, lambda f: _resolve_case_report_field(f, data), None)
     return data
 
 
 def _case_doc(data):
     meta = f'Últimos {data["period"]["days"]} días · generado {_fmt(data["generated_at"])}'
-    return rd.doc(data['title'], rt._sections_to_blocks(data['sections']), meta=meta)
+    return rd.doc(data['title'], rendering.sections_to_blocks(data['sections'], file_path=v2_render.file_path), meta=meta)
 
 
 def render_case_html(data):

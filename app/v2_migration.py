@@ -199,6 +199,53 @@ def migrate_schemas(current: Runtime, *, apply: bool, previous: dict | None = No
     return report
 
 
+# --------------------------------------------------------------------------- documents (v1 classic output templates)
+
+V1_BUILTIN_DOCUMENT = {'Reporte ejecutivo': 'executive_report', 'Especificación detallada': 'detailed_specification',
+                       'Matriz de trazabilidad': 'traceability_matrix'}
+
+
+def migrate_documents(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """Classic output templates (E5.3, cheap on purpose: the product is still in development). Built-ins and
+    copies of them are already the built-in documents; any other one becomes a document of its project. The
+    Designer's layouts stay in `report_layouts` until the Designer itself moves (E5.4)."""
+    from . import v2_templates
+    report = {'context': 'documents', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'merged': 0,
+              'new': 0, 'template_map': {}, 'rejected': []}
+    templates = [t for t in _v1_rows('spec_templates') if t.get('kind') == 'output']
+    by_id = {t['id']: t for t in templates}
+    report['total'] = len(templates)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for t in templates:
+                builtin = V1_BUILTIN_DOCUMENT.get(t.get('name')) if t.get('is_builtin') or \
+                    (by_id.get(t.get('cloned_from')) or {}).get('is_builtin') else None
+                if builtin:
+                    report['template_map'][t['id']] = builtin
+                    report['merged'] += 1
+                    continue
+                try:
+                    with connection.begin_nested():
+                        if t.get('project_id') and projects.get_project(connection, t['project_id']) is None:
+                            raise ValueError('El proyecto de la plantilla no existe en la base nueva')
+                        document = representation.create_document(
+                            connection, project_id=t.get('project_id'), target=representation.DocumentTarget.SPECIFICATION,
+                            name=t.get('name') or 'Documento', description=t.get('description') or '',
+                            body=v2_templates.document_body_from_nodes(core.normalize_template_body(t.get('body'), 'report')),
+                            by=MIGRATION_ACTOR, at=utc_now())
+                except Exception as exc:
+                    report['rejected'].append({'id': t['id'], 'name': t.get('name'), 'reason': str(exc)})
+                    continue
+                report['template_map'][t['id']] = document.key
+                report['new'] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 # --------------------------------------------------------------------------- requirements (user_stories)
 
 V1_STATUS = {'draft': LifecycleStatus.DRAFT, 'ready': LifecycleStatus.APPROVED, 'done': LifecycleStatus.ACTIVE}
@@ -323,7 +370,8 @@ def migrate_requirements(current: Runtime, *, apply: bool, previous: dict | None
     return report
 
 
-CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('requirements', migrate_requirements)]
+CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
+            ('requirements', migrate_requirements)]
 
 
 if __name__ == '__main__':

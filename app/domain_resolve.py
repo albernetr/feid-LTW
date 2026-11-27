@@ -15,7 +15,8 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
-from . import core, report_tree
+from . import core
+from feid_quality.modules.representation.application import rendering
 
 PREVIEW_TABLE_BY_APPLIES_TO = {'user_story': 'user_stories', 'test_case': 'test_case_specs'}
 
@@ -94,7 +95,7 @@ def resolve_listing_cell(column: dict, record: dict) -> Optional[str]:
     if column.get('source') == 'manual':
         field_type = column.get('field_type') or 'text'
         raw_value = (record.get('custom_fields') or {}).get(column.get('field_key'))
-        value = report_tree.validate_custom_value(raw_value, field_type)
+        value = rendering.validate_custom_value(raw_value, field_type)
         if value is None:
             value = column.get('example')
         if value is None:

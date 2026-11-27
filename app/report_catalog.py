@@ -6,7 +6,8 @@ reporting.py, evidence_report.py) — acá solo se decide CÓMO combinar varios 
 alcance es "varios"/"todos"."""
 from dataclasses import dataclass
 from typing import Callable, Optional
-from . import core, evidence_report, reporting, spec_report, report_doc as rd
+from . import core, evidence_report, reporting, spec_report
+from feid_quality.modules.representation.domain import document_blocks as rd
 
 EVIDENCE_RUN_TYPES = ('api', 'ui')
 EVIDENCE_LIST_LIMIT = 50   # corridas hoja más recientes a ofrecer en el selector — no todo el historial

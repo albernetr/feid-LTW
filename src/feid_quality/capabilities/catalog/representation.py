@@ -186,3 +186,132 @@ CAPABILITIES = [
     Capability('representation.schemas.archive', 'Archiva un esquema: deja de ofrecerse para registros nuevos.',
                EffectClass.DESTRUCTIVE, SchemaRef, SchemaOut, _archive),
 ]
+
+
+# --------------------------------------------------------------------------- document templates
+
+DOCUMENT = 'DOCUMENT_TEMPLATE'
+
+
+class DocumentOut(BaseModel):
+    id: str
+    key: str
+    name: str
+    description: str
+    target: str
+    status: str
+    project_id: str | None
+    is_builtin: bool
+    cloned_from: str | None
+    header: list | None
+    body: list
+    footer: list | None
+    schema_refs: list[str]
+    version: int
+    updated_by: str
+    updated_at: dt.datetime
+
+
+def _doc_out(d: representation.DocumentTemplate) -> DocumentOut:
+    content = d.content()
+    return DocumentOut(id=d.id, key=d.key, name=d.name, description=d.description, target=d.target.value,
+                       status=d.status.value, project_id=d.project_id, is_builtin=d.is_builtin,
+                       cloned_from=d.cloned_from, header=content['header'], body=content['body'],
+                       footer=content['footer'], schema_refs=content['schema_refs'], version=d.version,
+                       updated_by=d.updated_by, updated_at=d.updated_at)
+
+
+class DocumentListInput(_Input):
+    target: representation.DocumentTarget | None = None
+
+
+class DocumentListOutput(BaseModel):
+    documents: list[DocumentOut]
+
+
+def _list_documents(ctx: CapabilityContext, data: DocumentListInput) -> DocumentListOutput:
+    found = representation.list_documents(ctx.connection, ctx.project_id, data.target)
+    return DocumentListOutput(documents=[_doc_out(d) for d in found
+                                         if d.status is representation.DocumentStatus.ACTIVE])
+
+
+class DocumentRef(_Input):
+    key: str = Field(..., max_length=128)
+
+
+def _get_document(ctx: CapabilityContext, data: DocumentRef) -> DocumentOut:
+    found = representation.get_document(ctx.connection, ctx.project_id, data.key)
+    ctx.touch(DOCUMENT, found.id, found.version)
+    return _doc_out(found)
+
+
+class DocumentCreateInput(_Input):
+    target: representation.DocumentTarget
+    name: str = Field(..., max_length=255)
+    key: str | None = Field(None, max_length=64)
+    description: str = ''
+    header: list | None = None
+    body: list = Field(default_factory=list)
+    footer: list | None = None
+    schema_refs: list[str] = Field(default_factory=list)
+
+
+def _create_document(ctx: CapabilityContext, data: DocumentCreateInput) -> DocumentOut:
+    created = representation.create_document(ctx.connection, project_id=ctx.project_id, by=ctx.actor.id,
+                                             at=utc_now(), **data.model_dump())
+    ctx.record_version(DOCUMENT, created.id, created.version, created.content(), 'Documento creado')
+    return _doc_out(created)
+
+
+class DocumentCloneInput(DocumentRef):
+    name: str | None = Field(None, max_length=255)
+
+
+def _clone_document(ctx: CapabilityContext, data: DocumentCloneInput) -> DocumentOut:
+    copy = representation.clone_document(ctx.connection, project_id=ctx.project_id, key=data.key, name=data.name,
+                                         by=ctx.actor.id, at=utc_now())
+    ctx.record_version(DOCUMENT, copy.id, copy.version, copy.content(), f'Clonado de {copy.cloned_from}')
+    return _doc_out(copy)
+
+
+class DocumentUpdateInput(DocumentRef):
+    name: str | None = Field(None, max_length=255)
+    description: str | None = None
+    target: representation.DocumentTarget | None = None
+    header: list | None = Field(None, description='null quita el encabezado (solo si se envía)')
+    body: list | None = None
+    footer: list | None = Field(None, description='null quita el pie (solo si se envía)')
+    schema_refs: list[str] | None = None
+
+
+def _update_document(ctx: CapabilityContext, data: DocumentUpdateInput) -> DocumentOut:
+    given = data.model_dump(exclude_unset=True, exclude={'key'})
+    before, after = representation.update_document(ctx.connection, project_id=ctx.project_id, key=data.key,
+                                                   by=ctx.actor.id, at=utc_now(), **given)
+    if after.version != before.version:
+        ctx.record_version(DOCUMENT, after.id, after.version, after.content(), 'Documento actualizado')
+    else:
+        ctx.touch(DOCUMENT, after.id, after.version)
+    return _doc_out(after)
+
+
+def _delete_document(ctx: CapabilityContext, data: DocumentRef) -> DocumentOut:
+    gone = representation.delete_document(ctx.connection, project_id=ctx.project_id, key=data.key)
+    ctx.touch(DOCUMENT, gone.id, gone.version)
+    return _doc_out(gone)
+
+
+CAPABILITIES += [
+    Capability('representation.documents.list', 'Lista los documentos (plantillas de salida) que ve el proyecto.',
+               EffectClass.READ, DocumentListInput, DocumentListOutput, _list_documents),
+    Capability('representation.documents.get', 'Devuelve un documento con su encabezado, cuerpo y pie.',
+               EffectClass.READ, DocumentRef, DocumentOut, _get_document),
+    Capability('representation.documents.create', 'Crea un documento.', EffectClass.WRITE, DocumentCreateInput,
+               DocumentOut, _create_document),
+    Capability('representation.documents.clone', 'Crea un documento a partir de otro (p. ej. de uno incorporado).',
+               EffectClass.WRITE, DocumentCloneInput, DocumentOut, _clone_document),
+    Capability('representation.documents.update', 'Cambia un documento; su historia queda en las versiones.',
+               EffectClass.WRITE, DocumentUpdateInput, DocumentOut, _update_document),
+    Capability('representation.documents.delete', 'Elimina un documento propio. Irreversible.',
+               EffectClass.DESTRUCTIVE, DocumentRef, DocumentOut, _delete_document),
+]

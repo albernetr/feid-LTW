@@ -2,7 +2,10 @@
 HTML, PDF (reusa reporting.render_pdf) y Word. Ninguno de los tres intenta igualar el diseño del Resumen ejecutivo
 — esto es evidencia de QUÉ pasó en una corrida puntual, no un tablero de salud del proyecto."""
 import json
-from . import core, automation, reporting, report_doc as rd, report_render, report_tree as rt
+from . import core, automation, reporting, v2_render
+from feid_quality.modules.representation.application import rendering
+from feid_quality.modules.representation.domain import document_blocks as rd
+from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 
 FORMAT = 'ltw.evidence/1'
 STATUS_ES = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
@@ -80,7 +83,7 @@ def _resolve_evidence_report_field(field, data):
 def _with_evidence_sections(data, template):
     body = (template or {}).get('body') or DEFAULT_EVIDENCE_TEMPLATE_BODY
     data['template_name'] = (template or {}).get('name') or 'Evidencia (por defecto)'
-    data['sections'] = rt._build_tree_sections(body, lambda f: _resolve_evidence_report_field(f, data), None)
+    data['sections'] = rendering.build_sections(body, lambda f: _resolve_evidence_report_field(f, data), None)
     return data
 
 
@@ -160,7 +163,7 @@ def _verdict_block(verdict):
 
 def _to_doc(data):
     meta = f'Corrida {data.get("run_id") or ""} · generada {data["generated_at"]}' + (f' · inicio {data["started_at"]}' if data.get('started_at') else '')
-    return rd.doc(data['title'], rt._sections_to_blocks(data['sections']), meta=meta)
+    return rd.doc(data['title'], rendering.sections_to_blocks(data['sections'], file_path=v2_render.file_path), meta=meta)
 
 
 def render_evidence_html(data):

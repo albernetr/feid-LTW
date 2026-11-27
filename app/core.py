@@ -26,6 +26,7 @@ import httpx
 from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
 from feid_quality.platform.persistence.location import on_network_drive as _platform_on_network_drive
+from feid_quality.modules.representation.application import rendering
 from feid_quality.platform.secrets.store import SecretStore
 import yaml
 from . import azure_sql_backend
@@ -392,7 +393,7 @@ def create_project(name, description='', *, project_id=None, actor=None):
         set_active_project(project['id'])
     for template in list_items('spec_templates'):
         if template.get('project_id') is None and template.get('is_builtin') and \
-                not (template.get('kind') == 'input' and template.get('applies_to') == 'user_story'):
+                template.get('kind') == 'input' and template.get('applies_to') == 'test_case':
             adopt_template(template['id'], project['id'])
     return project
 
@@ -1613,6 +1614,23 @@ def _with_story_schema_keys(template):
     return dict(template, linked_story_fields={mapping.get(k, k): v for k, v in linked.items()})
 
 
+def _output_templates(project_id):
+    """Output templates (E5.3): the document templates the project sees, in the v1 template shape."""
+    from feid_quality.modules.representation import api as representation
+    from . import v2_templates
+    with _v2().reading() as connection:
+        found = representation.list_documents(connection, project_id)
+    return [v2_templates.template_from_document(d) for d in found if d.status.value == 'ACTIVE']
+
+
+def get_output_template(template_id, project_id=None):
+    """An output template by its id: a document key since E5.3."""
+    if not template_id:
+        return None
+    project_id = project_id or get_active_project_id()
+    return next((t for t in _output_templates(project_id) if t['id'] == template_id), None)
+
+
 def _is_schema_key(template_id):
     """Schema keys are snake_case; v1 template ids are UUIDs (always with dashes)."""
     return bool(template_id) and '-' not in template_id
@@ -1625,6 +1643,8 @@ def visible_templates(kind, applies_to, project_id):
     copia propia recién clonada, con el mismo nombre) apenas se crea un proyecto."""
     if kind == 'input' and applies_to == 'user_story':
         return _story_schema_templates(project_id)
+    if kind == 'output':
+        return _output_templates(project_id)
     all_templates = [t for t in list_items('spec_templates') if t.get('kind') == kind and t.get('applies_to') == applies_to]
     adopted_from = {t['cloned_from'] for t in all_templates if t.get('project_id') == project_id and t.get('cloned_from')}
     return [_with_story_schema_keys(t) for t in all_templates
@@ -1751,31 +1771,13 @@ def pair_rows(nodes):
 _WIDTH_TO_COL_SPAN = {'full': 12, 'half': 6}
 
 
+# The 12-column grid moved to the document engine (E5.3); the v1 keeps these names.
 def node_col_span(node):
-    """`col_span` (1-12, estilo Bootstrap) de un nodo — Fase 2 (diseñador visual), aditivo a `width`/
-    `pair_rows` (que no se tocan, siguen gobernando la vista en vivo existente). Si el nodo no declara
-    `col_span`, se deriva de `width` para que una plantilla vieja no cambie de forma: 'half' -> 6, cualquier
-    otra cosa (incluido 'full' o ausente) -> 12."""
-    return node.get('col_span') or _WIDTH_TO_COL_SPAN.get(node.get('width', 'full'), 12)
+    return rendering.col_span(node)
 
 
 def pack_grid_rows(nodes, columns=12):
-    """Empaqueta nodos HERMANOS en filas de una grilla de `columns` columnas, acumulando `node_col_span` hasta
-    llenarla (no solo pares de a 2, como `pair_rows`) — motor de la grilla real del documento EXPORTADO
-    (report_tree.py) y del lienzo visual (pages/spec_templates.py). Un nodo cuyo span no entra en lo que
-    queda de la fila actual empieza una fila nueva; uno que por sí solo ya ocupa toda la grilla siempre va
-    solo en su fila."""
-    rows, row, used = [], [], 0
-    for node in nodes:
-        span = min(node_col_span(node), columns)
-        if row and used + span > columns:
-            rows.append(row)
-            row, used = [], 0
-        row.append(node)
-        used += span
-    if row:
-        rows.append(row)
-    return rows
+    return rendering.pack_grid_rows(nodes, columns)
 
 
 # --------------------------------------------------------------------------- report_layouts (Reportería,
@@ -1942,8 +1944,7 @@ def _clean_manual_example(value, field_type):
     incremento anterior) -- misma forma que un valor REAL de ese field_type, validada con el mismo criterio
     que report_tree.validate_custom_value usa para datos reales, para no mantener dos nociones paralelas de
     "forma válida" de un field_type."""
-    from . import report_tree  # import perezoso: report_tree importa core a nivel de módulo, evita el ciclo
-    return report_tree.validate_custom_value(value, field_type)
+    return rendering.validate_custom_value(value, field_type)
 
 
 def _clean_table_example(value):

@@ -1,5 +1,6 @@
 """Bloque `row` (Fase 2: grilla real para el documento exportado) — report_doc.py/report_render.py."""
-from app import report_doc as rd, report_render
+from feid_quality.modules.representation.domain import document_blocks as rd
+from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 
 
 def _doc_with_row():
