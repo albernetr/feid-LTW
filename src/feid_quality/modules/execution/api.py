@@ -7,6 +7,7 @@ from sqlalchemy import Connection
 from .application import records as _records
 from .application.http_engine import HttpOutcome, HttpPorts, HttpSender, HttpTransport, run_http
 from .application.records import standalone_run, with_run
+from .application.ui_engine import UiDriver, UiOutcome, UiPorts, run_ui
 from .domain.enrichment import STEP_REF, EnrichmentError, apply_enrichment, describe_enrichment, resolve_source
 from .domain.evaluation import JSON_TYPES, check_assertions, run_extractions
 from .domain.execution import (
@@ -14,8 +15,10 @@ from .domain.execution import (
     TargetType, TestExecution, TestRun)
 from .domain.http import Headers, HttpRequest, HttpResponse, TransportFailure
 from .domain.json_paths import PathError, extract_path, json_diff, prune_schema_path, remove_path, set_path, tokens
+from .domain.ui import allowed_hosts, resolve_url, ui_base
 from .domain.variables import SENSITIVE_HEADERS, VAR_RE, find_unresolved, redact_headers, scrub, substitute
 from .infrastructure.http_transport import HttpxTransport
+from .infrastructure.playwright_driver import PlaywrightDriver, build_locator, use_system_browsers
 from .infrastructure.persistence.execution_repository import SqlExecutionRepository
 
 __all__ = [
@@ -29,6 +32,8 @@ __all__ = [
     'ExecutionStatus', 'Outcome', 'EvaluationKind', 'EvidenceKind', 'standalone_run', 'with_run',
     'get_run', 'list_runs', 'get_execution', 'list_executions', 'record_run', 'record_execution',
     'delete_run', 'delete_execution', 'delete_for_project',
+    'run_ui', 'UiPorts', 'UiDriver', 'UiOutcome', 'PlaywrightDriver', 'build_locator', 'use_system_browsers',
+    'resolve_url', 'allowed_hosts', 'ui_base',
 ]
 
 

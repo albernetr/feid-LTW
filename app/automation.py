@@ -9,100 +9,18 @@ import time
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from feid_quality.modules.execution import api as _execution
+from feid_quality.modules.materialization import api as _materialization
+
 from . import core, logs, recorder
 
-LOCATOR_KINDS = ('label', 'text', 'role', 'testid', 'placeholder')
-STEP_ACTIONS = {
-    'navigate': {'label': 'Ir a URL', 'needs': ['url']},
-    'click': {'label': 'Clic', 'needs': ['locator']},
-    'fill': {'label': 'Escribir texto', 'needs': ['locator', 'value']},
-    'press': {'label': 'Presionar tecla', 'needs': ['locator', 'value']},
-    'check': {'label': 'Marcar casilla', 'needs': ['locator']},
-    'uncheck': {'label': 'Desmarcar casilla', 'needs': ['locator']},
-    'select_option': {'label': 'Elegir opción', 'needs': ['locator', 'value']},
-    'wait_visible': {'label': 'Esperar visible', 'needs': ['locator']},
-    'assert_visible': {'label': 'Verificar visible', 'needs': ['locator']},
-    'assert_not_visible': {'label': 'Verificar oculto', 'needs': ['locator']},
-    'assert_text': {'label': 'Verificar texto', 'needs': ['locator', 'expected']},
-    'assert_value': {'label': 'Verificar valor', 'needs': ['locator', 'expected']},
-    'assert_url': {'label': 'Verificar URL contiene', 'needs': ['expected']},
-}
-
-
-def validate_steps(steps):
-    """Returns a list of human-readable problems (empty when the steps are valid)."""
-    problems = []
-    if not isinstance(steps, list) or not steps:
-        return ['El caso necesita al menos un paso']
-    for index, step in enumerate(steps, 1):
-        if not isinstance(step, dict) or step.get('action') not in STEP_ACTIONS:
-            problems.append(f'Paso {index}: acción no soportada «{step.get("action") if isinstance(step, dict) else step}»')
-            continue
-        for need in STEP_ACTIONS[step['action']]['needs']:
-            if need == 'locator':
-                spec = step.get('locator')
-                if not isinstance(spec, dict) or spec.get('by') not in LOCATOR_KINDS:
-                    problems.append(f'Paso {index}: locator inválido')
-                elif spec['by'] == 'role' and not spec.get('role'):
-                    problems.append(f'Paso {index}: el locator de rol requiere el rol')
-                elif spec['by'] != 'role' and not spec.get('value'):
-                    problems.append(f'Paso {index}: el locator requiere un valor')
-            elif step.get(need) in (None, ''):
-                problems.append(f'Paso {index}: falta «{need}»')
-    return problems
-
-
-def build_locator(page, spec):
-    locator = _base_locator(page, spec)
-    if spec.get('first'):
-        return locator.first
-    if spec.get('nth') is not None:
-        return locator.nth(int(spec['nth']))
-    return locator
-
-
-def _base_locator(page, spec):
-    frame_selector = spec.get('frame')
-    if frame_selector:
-        page = page.frame_locator(frame_selector)   # FrameLocator exposes the same get_by_* methods as Page
-    kind = spec.get('by')
-    value = spec.get('value', '')
-    exact = bool(spec.get('exact', False))  # Playwright default: case-insensitive substring match
-    if kind == 'label':
-        return page.get_by_label(value, exact=exact)
-    if kind == 'text':
-        return page.get_by_text(value, exact=exact)
-    if kind == 'role':
-        return page.get_by_role(spec['role'], name=spec.get('name') or None)
-    if kind == 'testid':
-        return page.get_by_test_id(value)
-    if kind == 'placeholder':
-        return page.get_by_placeholder(value, exact=exact)
-    raise ValueError('Locator no soportado: ' + str(kind))
-
-
-def _resolve_url(base, target, allowed_hosts):
-    if urlparse(target).scheme:
-        url = target
-    else:
-        url = urljoin(base.rstrip('/') + '/', target.lstrip('/'))
-    if urlparse(url).hostname not in allowed_hosts:
-        raise ValueError('Navegación fuera del host autorizado.')
-    return url
-
-
-def _use_system_browsers():
-    """Frozen (PyInstaller) builds look for Chromium inside the bundle; use the standard Playwright cache instead."""
-    import sys
-    if not getattr(sys, 'frozen', False) or os.environ.get('PLAYWRIGHT_BROWSERS_PATH'):
-        return
-    if sys.platform == 'win32':
-        cache = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.join(os.path.expanduser('~'), 'AppData', 'Local'), 'ms-playwright')
-    elif sys.platform == 'darwin':
-        cache = os.path.expanduser('~/Library/Caches/ms-playwright')
-    else:
-        cache = os.path.expanduser('~/.cache/ms-playwright')
-    os.environ['PLAYWRIGHT_BROWSERS_PATH'] = cache
+# The step vocabulary lives in materialization and the engine in execution (E6.3b); these names stay for the v1.
+LOCATOR_KINDS = _materialization.LOCATOR_KINDS
+STEP_ACTIONS = _materialization.STEP_ACTIONS
+validate_steps = _materialization.ui_steps_problems
+build_locator = _execution.build_locator
+_resolve_url = _execution.resolve_url
+_use_system_browsers = _execution.use_system_browsers
 
 
 NOT_FOUND_MARKERS = ('404', 'página no encontrada', 'pagina no encontrada', 'page not found', 'not found', 'no encontrada', 'no existe', 'no fue encontrada')
@@ -198,211 +116,63 @@ def discover_views(base_url, start_path=None, max_pages=15, timeout_ms=8000, on_
         return {'ok': False, 'detail': str(exc), 'views': []}
 
 
-def _execute_ui_mcp(run, steps, base, allowed_hosts, case, environment):
+class _McpDriver:
     """Modo «Extensión de Chrome (MCP)»: habla con el puente que abrió Ambientes → «Extensión de Chrome (MCP)»
-    (ver mcp_bridge.py) en vez de con la API de Playwright — mismo contrato que el loop nativo (run['steps'],
-    run['status'], run['error'], run['screenshot']), para que show_run/evidence_report no necesiten saber cuál
-    de los dos modos corrió."""
-    from . import mcp_bridge, mcp_client, mcp_steps
-    port = environment.get('ui_mcp_port') or mcp_bridge.DEFAULT_MCP_PORT
-    try:
-        session = mcp_client.MCPSession(port)
-        session.initialize()
-    except Exception as exc:
-        run['status'] = 'failed'
-        run['error'] = (f'No se pudo conectar al puente MCP (puerto {port}): abrilo primero desde Ambientes → '
-                         f'«Extensión de Chrome (MCP)». ({type(exc).__name__}: {exc})')[:700]
-        return
-    try:
-        mcp_steps.run_mcp_steps(session, steps, base, allowed_hosts, case.get('timeout_ms', 10000), run['steps'])
-        run['status'] = 'passed'
-    except Exception as exc:
-        if run['steps']:
-            run['steps'][-1]['passed'] = False
-        run['status'] = 'failed'
-        run['error'] = f'{type(exc).__name__}: {str(exc)}'[:700]
-    shot = core.ARTIFACTS / (run['id'] + '.png')
-    try:
-        mcp_steps.capture_screenshot(session, shot)
-        run['screenshot'] = shot.name
-    except Exception:
-        pass
+    (ver mcp_bridge.py) en vez de con la API de Playwright — mismo contrato que el driver de Playwright, para que
+    show_run/evidence_report no necesiten saber cuál de los dos modos corrió. Sigue en la v1 con el puente."""
+
+    def run(self, execution_id, steps, base, hosts, settings, environment, record):
+        from . import mcp_bridge, mcp_client, mcp_steps
+        port = environment.get('ui_mcp_port') or mcp_bridge.DEFAULT_MCP_PORT
+        try:
+            session = mcp_client.MCPSession(port)
+            session.initialize()
+        except Exception as exc:
+            record['status'] = 'failed'
+            record['error'] = (f'No se pudo conectar al puente MCP (puerto {port}): abrilo primero desde Ambientes → '
+                               f'«Extensión de Chrome (MCP)». ({type(exc).__name__}: {exc})')[:700]
+            return
+        try:
+            mcp_steps.run_mcp_steps(session, steps, base, hosts, settings.get('timeout_ms', 10000), record['steps'])
+            record['status'] = 'passed'
+        except Exception as exc:
+            if record['steps']:
+                record['steps'][-1]['passed'] = False
+            record['status'] = 'failed'
+            record['error'] = f'{type(exc).__name__}: {str(exc)}'[:700]
+        shot = core.ARTIFACTS / (execution_id + '.png')
+        try:
+            mcp_steps.capture_screenshot(session, shot)
+            record['screenshot'] = shot.name
+        except Exception:
+            pass
+
+
+def _ui_driver(mode):
+    if mode == 'mcp':
+        return _McpDriver()
+    return _execution.PlaywrightDriver(lambda: core.ARTIFACTS, core.get_ui_session, live=mode == 'live',
+                                       live_port=recorder.DEFAULT_LIVE_PORT)
+
+
+def ui_ports():
+    """The browser engine's ports over the v1, looked up on every call so tests can patch them."""
+    return _execution.UiPorts(driver_for=_ui_driver, resolve_secret=lambda name: core.secret_get(name),
+                              validate_steps=lambda steps: validate_steps(steps))
 
 
 def execute_ui(case, environment, variables=None, meta=None):
     """Execute declarative UI steps; browser is isolated per case. Keeps screenshot (always) and trace (on failure).
-    `meta` (e.g. {'suite_id':, 'alias':, 'executed_by':}) is mixed straight into the run, same as core.execute_api."""
-    variables = {**environment.get('variables', {}), **(variables or {})}
-    secrets_used = set()
+    `meta` (e.g. {'suite_id':, 'alias':, 'executed_by':}) is mixed straight into the run, same as core.execute_api.
+    The engine is execution.run_ui (E6.3b); this keeps the v1 record and enters it in the history."""
     run = {'id': core.uid(), 'case_id': case['id'], 'case_name': case.get('name', ''), 'type': 'ui',
            'project_id': case.get('project_id'), 'case_snapshot': case, 'environment_id': environment['id'],
            'started_at': core.now(), 'steps': [], **(meta or {})}
-    browser = None
-    live_mode = False
-    video_dir = None
-    try:
-        steps = core.substitute(case.get('steps', []), variables, secrets_used)
-        missing = core.find_unresolved(steps)
-        if missing:
-            raise ValueError('Variables sin resolver: ' + ', '.join(missing))
-        problems = validate_steps(steps)
-        if problems:
-            raise ValueError('; '.join(problems))
-        base = environment.get('ui_base_url') or environment.get('base_url', '')
-        base_host = urlparse(base).hostname
-        if not base_host:
-            raise ValueError('Configura la URL base del ambiente.')
-        # Hosts adicionales de confianza (SSO/MFA como PingID, que redirige a otro dominio) — nunca cualquier
-        # dominio: solo los que el ambiente declaró explícitamente (ver Ambientes → «Hosts adicionales»).
-        allowed_hosts = {base_host} | {h for h in (environment.get('trusted_hosts') or []) if h}
-        if environment.get('ui_session_mode') == 'mcp' and environment.get('id'):
-            # Puro HTTP/JSON-RPC contra el puente Node+Playwright MCP (ver mcp_bridge.py) — nunca toca la API
-            # de Playwright, así que ni siquiera hace falta sync_playwright() acá.
-            _execute_ui_mcp(run, steps, base, allowed_hosts, case, environment)
-        else:
-            _use_system_browsers()
-            from playwright.sync_api import sync_playwright
-            with sync_playwright() as p:
-                live_mode = environment.get('ui_session_mode') == 'live' and bool(environment.get('id'))
-                if live_mode:
-                    # Navegador real, ya logueado, que alguien dejó abierto a propósito (Ambientes → «Navegador en
-                    # vivo», ver recorder.launch_live_browser) — para un proveedor de identidad que ata la sesión al
-                    # navegador/dispositivo concreto, no solo a la cookie: ahí, repetir las cookies capturadas (ver
-                    # el otro modo, más abajo) en un contexto nuevo puede quedar rechazado aunque sean válidas. Se
-                    # abre una pestaña NUEVA en ese mismo navegador (comparte su sesión) y, al terminar, se cierra
-                    # solo esa pestaña — nunca el navegador ni sus otras pestañas (ver el cierre, más abajo).
-                    port = environment.get('ui_live_port') or recorder.DEFAULT_LIVE_PORT
-                    try:
-                        browser = p.chromium.connect_over_cdp(f'http://127.0.0.1:{port}')
-                    except Exception as exc:
-                        raise ValueError(f'No se pudo conectar al navegador en vivo (puerto {port}): abrilo primero '
-                                          f'desde Ambientes → «Navegador en vivo». ({exc})') from exc
-                    context = browser.contexts[0] if browser.contexts else browser.new_context()
-                    page = context.new_page()
-                else:
-                    browser = p.chromium.launch(headless=True)
-                    # Una sesión capturada a mano (ver core.save_ui_session/recorder.capture_session) deja al caso
-                    # arrancar ya logueado — sin eso, un login detrás de SSO/MFA no se puede completar solo: la
-                    # aprobación por push al teléfono no la puede scriptear ninguna herramienta.
-                    session_state = core.get_ui_session(environment['id']) if environment.get('id') else None
-                    # Video a demanda (Fase D): nunca en cada corrida, solo si el caso lo pide explícitamente.
-                    # Playwright escribe el .webm en una carpeta temporal propia y solo lo deja listo para leer
-                    # una vez cerrado el contexto (page.video.path(), más abajo) — se mueve de ahí a ARTIFACTS.
-                    video_dir = tempfile.mkdtemp(prefix='ltw-video-') if case.get('record_video') else None
-                    context_kwargs = {'accept_downloads': False, 'storage_state': session_state}
-                    if video_dir:
-                        context_kwargs['record_video_dir'] = video_dir
-                        context_kwargs['record_video_size'] = {'width': 1280, 'height': 720}
-                    context = browser.new_context(**context_kwargs)
-                    context.tracing.start(screenshots=True, snapshots=True)
-                    page = context.new_page()
-                page.set_default_timeout(int(case.get('timeout_ms', 10000)))
-
-                def guard(route):  # navigations/redirects to a host outside allowed_hosts are blocked at network level
-                    if route.request.is_navigation_request() and urlparse(route.request.url).hostname not in allowed_hosts:
-                        route.abort()
-                    else:
-                        route.continue_()
-                page.route('**/*', guard)
-                try:
-                    for index, step in enumerate(steps):
-                        action = step['action']
-                        outcome = {'index': index, 'action': action}
-                        run['steps'].append(outcome)
-                        try:
-                            if action == 'navigate':
-                                page.goto(_resolve_url(base, step['url'], allowed_hosts), wait_until='domcontentloaded')
-                            elif action == 'assert_url':
-                                if step['expected'] not in page.url:
-                                    raise AssertionError(f'URL actual «{page.url}» no contiene «{step["expected"]}»')
-                            else:
-                                loc = build_locator(page, step['locator'])
-                                if action == 'click': loc.click()
-                                elif action == 'fill': loc.fill(str(step['value']))
-                                elif action == 'press': loc.press(str(step['value']))
-                                elif action == 'check': loc.check()
-                                elif action == 'uncheck': loc.uncheck()
-                                elif action == 'select_option': loc.select_option(str(step['value']))
-                                elif action in ('wait_visible', 'assert_visible'): loc.wait_for(state='visible')
-                                elif action == 'assert_not_visible': loc.wait_for(state='hidden')
-                                elif action == 'assert_text':
-                                    deadline = time.monotonic() + int(case.get('timeout_ms', 10000)) / 1000
-                                    text = loc.inner_text()
-                                    while step['expected'] not in text and time.monotonic() < deadline:
-                                        time.sleep(0.1)
-                                        text = loc.inner_text()
-                                    if step['expected'] not in text:
-                                        raise AssertionError(f'Texto esperado «{step["expected"]}» no encontrado en «{text[:80]}»')
-                                elif action == 'assert_value':
-                                    expected = str(step['expected'])
-                                    deadline = time.monotonic() + int(case.get('timeout_ms', 10000)) / 1000
-                                    value = loc.input_value()
-                                    while value != expected and time.monotonic() < deadline:
-                                        time.sleep(0.1)
-                                        value = loc.input_value()
-                                    if value != expected:
-                                        raise AssertionError('Valor distinto del esperado')
-                            outcome['passed'] = True
-                        finally:
-                            # A demanda (Fase per-step), no en cada corrida: una captura además de la del final,
-                            # tanto si el paso pasó como si fue el que falló — ver qué mostraba la pantalla en
-                            # ese momento exacto es lo que se pidió, y eso incluye al paso que rompió la corrida.
-                            if case.get('record_step_screenshots'):
-                                step_shot = core.ARTIFACTS / f"{run['id']}-step{index}.png"
-                                try:
-                                    page.screenshot(path=str(step_shot))
-                                    outcome['screenshot'] = step_shot.name
-                                except Exception:
-                                    pass
-                    run['status'] = 'passed'
-                except Exception as exc:
-                    if run['steps']:
-                        run['steps'][-1]['passed'] = False
-                    run['status'] = 'failed'
-                    run['error'] = f'{type(exc).__name__}: {str(exc)}'[:700]
-                shot = core.ARTIFACTS / (run['id'] + '.png')
-                try:
-                    page.screenshot(path=str(shot), full_page=True)
-                    run['screenshot'] = shot.name
-                except Exception:
-                    pass
-                if live_mode:
-                    # El navegador y el resto de sus pestañas son del usuario (los dejó abiertos a propósito, ver
-                    # «Navegador en vivo» arriba) — nunca se tocan. Tampoco hay tracing que parar: no se inició
-                    # (ver arriba) para no competir con lo que esa misma pestaña compartida esté haciendo.
-                    page.close()
-                else:
-                    if run['status'] != 'passed':
-                        trace = core.ARTIFACTS / (run['id'] + '-trace.zip')
-                        try:
-                            context.tracing.stop(path=str(trace))
-                            run['trace'] = trace.name
-                        except Exception:
-                            pass
-                    else:
-                        context.tracing.stop()
-                    context.close()
-                    if video_dir:
-                        try:
-                            video_src = Path(page.video.path())   # recién se termina de escribir al cerrar el contexto
-                            dest = core.ARTIFACTS / f"{run['id']}.webm"
-                            if video_src.exists():
-                                shutil.move(str(video_src), str(dest))
-                                run['video'] = dest.name
-                        except Exception:
-                            pass
-                        shutil.rmtree(video_dir, ignore_errors=True)
-                    browser.close()
-                browser = None
-    except Exception as exc:
-        run['status'] = 'failed'
-        run['error'] = f'{type(exc).__name__}: {str(exc)}'[:700]
-        if browser and not live_mode:
-            try: browser.close()
-            except Exception: pass
-        if video_dir:
-            shutil.rmtree(video_dir, ignore_errors=True)
-    run = core.scrub(run, secrets_used)
+    settings = {key: case[key] for key in ('timeout_ms', 'record_video', 'record_step_screenshots') if key in case}
+    outcome = _execution.run_ui(run['id'], case.get('steps', []), environment, settings, ui_ports(),
+                                variables=variables)
+    run.update(outcome.fields)
+    run = core.scrub(run, outcome.secrets_used)
     run['finished_at'] = core.now()
     logs.event('run.finished', run_id=run['id'], case=run['case_name'], status=run['status'], type='ui')
     return core.save('runs', run)
