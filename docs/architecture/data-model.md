@@ -124,7 +124,7 @@ Ejemplo de `attributes` con el esquema «Historia INVEST»: `{"as_a": "usuario r
 `id` R · `project_id` · `agent_actor_id` R → `actors` · `initiated_by` → `actors` · `context_type` / `context_id` (artefacto sobre el que se trabaja) · `model_connector_id` → `connectors` · `status` R · `messages` JSON (sin secretos) · `tokens_in` · `tokens_out` · `cost` · `correlation_id` R · `started_at` R · `finished_at`.
 
 ### audit_events
-`id` R · `occurred_at` R · `actor_id` R · `capability_id` R (p. ej. `requirements.create`) · `artifact_type` · `artifact_id` · `artifact_version` · `outcome` R (SUCCESS, DENIED, ERROR) · `correlation_id` R · `details` JSON (sin secretos). Solo inserción.
+`id` R · `occurred_at` R · `actor_id` R · `capability_id` R (p. ej. `requirements.create`) · `project_id` (2026-11-26: para listar la auditoría de un proyecto) · `artifact_type` · `artifact_id` · `artifact_version` · `outcome` R (SUCCESS, DENIED, ERROR) · `correlation_id` R · `details` JSON (sin secretos). Solo inserción.
 
 ### connectors
 `id` R · `kind` R (STORAGE, MODEL, ISSUE_TRACKER, MCP_SERVER, BROWSER) · `provider` R (p. ej. `azure_foundry`, `ollama`, `azure_sql`, `azure_devops`) · `name` R · `endpoint` · `auth` JSON (`secret_ref`) · `settings` JSON (modelo, timeout…) · `is_local` R · `status` D · `created_*`/`updated_*` R.

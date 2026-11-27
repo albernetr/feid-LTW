@@ -15,6 +15,9 @@ dependencies = [
     "httpx>=0.27,<1",       # E1: platform.http, platform.llm
     "truststore>=0.9,<1",   # E1: system trust store (corporate TLS inspection)
     "keyring>=25,<26",      # E1: platform.secrets
+    "pydantic>=2.7,<3",     # E3: capability contracts (JSON Schema for API, MCP and agents)
+    "sqlalchemy>=2.0,<3",   # E3: platform.persistence (Core, no ORM)
+    "alembic>=1.13,<2",     # E3: schema migrations
 ]
 
 [project.optional-dependencies]
@@ -25,6 +28,10 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+# Alembic loads these files itself; the folder is deliberately not a Python package.
+"feid_quality.platform.persistence" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
 
 # >>> generated import-linter contracts (tools/architecture/generate_import_contracts.py)
 [tool.importlinter]
@@ -145,6 +152,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of execution is pure"
@@ -220,6 +228,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of exploration is pure"
@@ -295,6 +304,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of governance is pure"
@@ -370,6 +380,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of materialization is pure"
@@ -445,6 +456,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of projects is pure"
@@ -520,6 +532,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of representation is pure"
@@ -595,6 +608,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of requirements is pure"
@@ -670,6 +684,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of test_design is pure"
@@ -745,6 +760,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of test_items is pure"
@@ -820,6 +836,7 @@ forbidden_modules = [
     "feid_quality.modules.traceability.application",
     "feid_quality.modules.traceability.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R1 - domain of traceability is pure"
@@ -895,6 +912,7 @@ forbidden_modules = [
     "feid_quality.modules.test_items.application",
     "feid_quality.modules.test_items.infrastructure",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R4 - entry points only call capabilities"
@@ -906,6 +924,7 @@ forbidden_modules = [
     "feid_quality.modules",
     "feid_quality.bootstrap",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R4 - capabilities only use module facades"
@@ -950,6 +969,7 @@ forbidden_modules = [
     "feid_quality.entrypoints",
     "feid_quality.bootstrap",
 ]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "R6 - no module depends on traceability"

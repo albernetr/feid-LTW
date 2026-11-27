@@ -55,6 +55,9 @@ def _contract(name: str, kind: str, **fields) -> str:
 
 
 def contracts() -> list[str]:
+    # R2 and R4 are about DIRECT imports: going through a facade (`<module>.api`) or through `capabilities` is
+    # the allowed path, even though that facade imports its own internals. Every other contract also forbids
+    # indirect chains.
     pkg = PACKAGE
     mods = modules()
     out: list[str] = []
@@ -74,15 +77,18 @@ def contracts() -> list[str]:
                                  f'{pkg}.capabilities', f'{pkg}.entrypoints', f'{pkg}.platform', f'{pkg}.bootstrap'] + DOMAIN_FORBIDDEN_EXTERNAL))
         private = [f'{pkg}.modules.{o}.{layer}' for o in others for layer in LAYERS]
         out.append(_contract(f'R2 - {m} only uses other modules through their api', 'forbidden',
-                             source_modules=[f'{pkg}.modules.{m}'], forbidden_modules=private))
+                             source_modules=[f'{pkg}.modules.{m}'], forbidden_modules=private,
+                             allow_indirect_imports='true'))
 
     out.append(_contract('R4 - entry points only call capabilities', 'forbidden',
                          source_modules=[f'{pkg}.entrypoints'],
-                         forbidden_modules=[f'{pkg}.modules', f'{pkg}.bootstrap']))
+                         forbidden_modules=[f'{pkg}.modules', f'{pkg}.bootstrap'],
+                         allow_indirect_imports='true'))
     out.append(_contract('R4 - capabilities only use module facades', 'forbidden',
                          source_modules=[f'{pkg}.capabilities'],
                          forbidden_modules=[f'{pkg}.modules.{m}.{layer}' for m in mods for layer in LAYERS] + [
-                             f'{pkg}.entrypoints', f'{pkg}.bootstrap']))
+                             f'{pkg}.entrypoints', f'{pkg}.bootstrap'],
+                         allow_indirect_imports='true'))
     out.append(_contract('R6 - no module depends on traceability', 'forbidden',
                          source_modules=[f'{pkg}.modules.{m}' for m in mods if m != 'traceability'],
                          forbidden_modules=[f'{pkg}.modules.traceability']))

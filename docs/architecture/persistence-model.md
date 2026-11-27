@@ -57,7 +57,11 @@ Después del *commit*, un despachador en proceso lee el *outbox* y entrega los e
 
 **Concurrencia optimista**: `UPDATE … SET revision = revision + 1 … WHERE id = :id AND revision = :revision`. Si no afecta ninguna fila, la capacidad responde `CONFLICT`.
 
-**`domain_events_outbox`** *(infraestructura)*: `id` · `occurred_at` · `event_type` · `aggregate_type` · `aggregate_id` · `payload` JSON · `processed_at`.
+**`domain_events_outbox`** *(infraestructura)*: `id` · `occurred_at` · `event_type` · `aggregate_type` · `aggregate_id` · `correlation_id` · `payload` JSON · `processed_at`.
+
+**`idempotency_keys`** *(infraestructura, 2026-11-26)*: `actor_id` + `idempotency_key` (clave primaria) · `capability_id` · `response` JSON · `created_at`. La misma clave del mismo actor devuelve la respuesta guardada sin repetir el cambio; reutilizarla con otra capacidad es `CONFLICT`.
+
+**READ y SUGGEST** se ejecutan en una transacción que siempre se revierte: no pueden persistir nada, ni por error.
 
 ## 5. Validación en dos niveles
 

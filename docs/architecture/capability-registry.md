@@ -47,7 +47,16 @@ Ningún punto de entrada se salta un paso. Una pantalla y un agente que ejecutan
 
 Regla central: **la IA propone; una capacidad de escritura dispone.** Las capacidades con IA (`*.generate`, `*.refine`, `*.analyze`, `*.explain`) son `SUGGEST`: devuelven borradores y nunca escriben. Lo que se acepta se guarda con la capacidad de escritura correspondiente, sujeta a su política. Así una persona y un agente usan la IA igual, y todo cambio queda auditado con su autor real.
 
-El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer esta tabla, nunca relajar `APPROVE` ni `DESTRUCTIVE`.
+El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer esta tabla, nunca relajar `APPROVE` ni `DESTRUCTIVE`. Concretado en E3 (2026-11-26):
+
+| Efecto | Persona | READ_ONLY | PROPOSE (por defecto) | ACT_WITH_APPROVAL | ACT_REVERSIBLE |
+|---|---|---|---|---|---|
+| READ, SUGGEST | sí | sí | sí | sí | sí |
+| WRITE | sí | no | borradores | borradores | sí |
+| EXECUTE | sí | no | propuesta | sí* | sí* |
+| APPROVE, DESTRUCTIVE | sí | no | no | no | no |
+
+«Borradores»: puede crear y cambiar borradores; cambiar algo `APPROVED`/`ACTIVE` se convierte en propuesta (la capacidad lo verifica con el estado del artefacto). \* Solo en ambientes con `agent_execution_allowed`. Una lista `allowed_capabilities` en el agente solo restringe.
 
 ## 4. Errores
 
