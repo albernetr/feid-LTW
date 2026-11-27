@@ -5,6 +5,11 @@ import pytest
 from app import core, logs, recorder
 
 
+def _pid():
+    """E6.2b: a case is a TestImplementation, which always belongs to a project."""
+    return next((p['id'] for p in core.list_projects()), None) or core.create_project('Pruebas')['id']
+
+
 def make_zip(path, entries, manifest=None):
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('manifest.json', json.dumps(manifest or {'format': 'local-test-workspace', 'schema_version': 1}))
@@ -55,7 +60,7 @@ def test_invalid_manifest_and_records(tmp_path):
 
 
 def test_failed_import_rolls_back_completely(tmp_path, monkeypatch):
-    p = make_zip(tmp_path / 'ok.zip', {f'cases/{ID1}.json': {'id': ID1, 'name': 'a'}, f'cases/{ID2}.json': {'id': ID2, 'name': 'b'}})
+    p = make_zip(tmp_path / 'ok.zip', {f'environments/{ID1}.json': {'id': ID1, 'name': 'a'}, f'environments/{ID2}.json': {'id': ID2, 'name': 'b'}})
     original = core.save_in
     calls = {'n': 0}
 
@@ -68,9 +73,9 @@ def test_failed_import_rolls_back_completely(tmp_path, monkeypatch):
     monkeypatch.setattr(core, 'save_in', failing)
     with pytest.raises(RuntimeError):
         core.import_workspace(p, 'replace')
-    assert core.list_items('cases') == []
+    assert core.list_items('environments') == []
     monkeypatch.setattr(core, 'save_in', original)
-    assert core.import_workspace(p, 'replace')['cases'] == 2
+    assert core.import_workspace(p, 'replace')['environments'] == 2
 
 
 def test_preview_does_not_write_and_reports_conflicts_and_warnings(tmp_path):
@@ -119,7 +124,7 @@ def test_secrets_use_os_store_and_never_reach_runs_or_exports(sample_app, tmp_pa
     assert 'qa-token' in core.secret_names()
     assert core.secret_get('qa-token') == 'tok-abc123'
     env = core.save('environments', {'name': 'e', 'base_url': sample_app.url, 'auth': {'type': 'bearer', 'secret': 'qa-token'}})
-    case = core.save('cases', {'name': 'items', 'method': 'GET', 'path': '/api/items', 'assertions': [{'type': 'status', 'expected': 200}],
+    case = core.save('cases', {'project_id': _pid(), 'name': 'items', 'method': 'GET', 'path': '/api/items', 'assertions': [{'type': 'status', 'expected': 200}],
                                'headers': {'X-Debug': '{{secret:qa-token}}'}})
     run = core.execute_api(case, env)
     assert run['status'] == 'passed'
@@ -136,7 +141,7 @@ def test_secrets_use_os_store_and_never_reach_runs_or_exports(sample_app, tmp_pa
 
 def test_unresolved_variables_block_execution_without_sending(sample_app):
     env = core.save('environments', {'name': 'e', 'base_url': sample_app.url, 'auth': {'type': 'none'}, 'variables': {}})
-    case = core.save('cases', {'name': 'c', 'method': 'GET', 'path': '/api/items/{{item_id}}', 'assertions': [{'type': 'status', 'expected': 200}]})
+    case = core.save('cases', {'project_id': _pid(), 'name': 'c', 'method': 'GET', 'path': '/api/items/{{item_id}}', 'assertions': [{'type': 'status', 'expected': 200}]})
     run = core.execute_api(case, env)
     assert run['status'] == 'error' and 'item_id' in run['error']
     assert 'request' not in run

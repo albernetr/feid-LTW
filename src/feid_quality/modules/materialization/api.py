@@ -5,14 +5,18 @@ from __future__ import annotations
 from sqlalchemy import Connection
 
 from .application import implementations as _implementations
-from .application.implementations import implementation_id_for
-from .domain.implementation import HTTP_METHODS, ImplementationStep, StepKind, TestImplementation, clean_technical
+from .application.implementations import implementation_id_for, is_own
+from .domain.assertions import ASSERTION_TYPES, EXTRACTION_SOURCES, JSON_TYPES, assertion_problem, extraction_problem
+from .domain.implementation import (
+    EPHEMERAL_ATTRIBUTES, HTTP_METHODS, PROOF_KEYS, ImplementationStep, StepKind, TestImplementation, clean_technical)
 from .infrastructure.persistence.implementation_repository import SqlImplementationRepository
 
 __all__ = [
-    'TestImplementation', 'ImplementationStep', 'StepKind', 'HTTP_METHODS', 'clean_technical',
-    'implementation_id_for', 'get_implementation', 'implementations_of', 'list_implementations',
-    'save_for_specification', 'delete_for_specification', 'migrate_implementation',
+    'TestImplementation', 'ImplementationStep', 'StepKind', 'HTTP_METHODS', 'PROOF_KEYS', 'EPHEMERAL_ATTRIBUTES',
+    'clean_technical', 'ASSERTION_TYPES', 'JSON_TYPES', 'EXTRACTION_SOURCES', 'assertion_problem',
+    'extraction_problem', 'implementation_id_for', 'is_own', 'get_implementation', 'implementations_of',
+    'list_implementations', 'save_for_specification', 'create_implementation', 'update_implementation',
+    'delete_implementation', 'release_specification', 'delete_for_project', 'migrate_implementation',
 ]
 
 
@@ -32,8 +36,25 @@ def save_for_specification(connection: Connection, **fields):
     return _implementations.save_for_specification(SqlImplementationRepository(connection), **fields)
 
 
-def delete_for_specification(connection: Connection, specification_id: str) -> list[TestImplementation]:
-    return _implementations.delete_for_specification(SqlImplementationRepository(connection), specification_id)
+def create_implementation(connection: Connection, **fields) -> TestImplementation:
+    return _implementations.create(SqlImplementationRepository(connection), **fields)
+
+
+def update_implementation(connection: Connection, implementation_id: str, **fields):
+    return _implementations.update(SqlImplementationRepository(connection), implementation_id, **fields)
+
+
+def delete_implementation(connection: Connection, implementation_id: str) -> TestImplementation:
+    return _implementations.delete(SqlImplementationRepository(connection), implementation_id)
+
+
+def release_specification(connection: Connection, specification_id: str, **fields):
+    return _implementations.release_specification(SqlImplementationRepository(connection), specification_id,
+                                                  **fields)
+
+
+def delete_for_project(connection: Connection, project_id: str) -> list[TestImplementation]:
+    return _implementations.delete_for_project(SqlImplementationRepository(connection), project_id)
 
 
 def migrate_implementation(connection: Connection, implementation: TestImplementation) -> str:

@@ -5,8 +5,7 @@ from app import core, storage_config, storage_sync
 
 def _seed_case():
     project = core.create_project('P')
-    return core.save('cases', {'name': 'Mi caso', 'type': 'api', 'project_id': project['id'], 'method': 'GET',
-                               'path': '/health', 'assertions': []})
+    return core.save('environments', {'name': 'Mi ambiente', 'project_id': project['id'], 'base_url': 'http://127.0.0.1'})
 
 
 async def test_sync_card_shows_a_hint_without_an_azure_sql_configuration(user: User):
@@ -19,8 +18,8 @@ async def test_preview_shows_counts_without_writing_anything(user: User, fake_az
     case = _seed_case()
     await user.open('/storage')
     user.find(marker='storage-sync-preview').click()
-    await user.should_see('Casos: 1 (1 nuevo(s), 0 coincidente(s))')
-    assert fake_azure_sql.get('cases', {}) == {}   # vista previa: no escribió nada
+    await user.should_see('Ambientes: 1 (1 nuevo(s), 0 coincidente(s))')
+    assert fake_azure_sql.get('environments', {}) == {}   # vista previa: no escribió nada
 
 
 async def test_sync_merge_requires_simple_confirmation_and_writes_new_rows(user: User, fake_azure_sql):
@@ -30,9 +29,9 @@ async def test_sync_merge_requires_simple_confirmation_and_writes_new_rows(user:
     user.find(marker='storage-sync-submit').click()
     await user.should_see('¿Sincronizar')
     user.find(marker='confirm-dialog-accept').click()
-    # only the case: projects live in the new database since E4.1, which stays local until Q-020
+    # only the environment: projects and cases live in the new database since E4.1, which stays local until Q-020
     await user.should_see('Sincronizado: 1 registro(s) escritos.', retries=10)
-    assert len(fake_azure_sql.get('cases', {})) == 1
+    assert len(fake_azure_sql.get('environments', {})) == 1
 
 
 async def test_sync_replace_requires_the_confirmation_phrase(user: User, fake_azure_sql):
@@ -50,7 +49,7 @@ async def test_sync_replace_requires_the_confirmation_phrase(user: User, fake_az
 
 async def test_sync_azure_to_sqlite_direction_writes_into_the_local_database(user: User, fake_azure_sql):
     storage_config.set_azure_sql('srv.database.windows.net', 'db', 'user', 'x', activate=False)
-    storage_sync._azure_upsert('cases', {'id': 'from-azure', 'name': 'solo en Azure', 'type': 'api',
+    storage_sync._azure_upsert('environments', {'id': 'from-azure', 'name': 'solo en Azure', 'type': 'api',
                                          'method': 'GET', 'path': '/x', 'assertions': []})
     await user.open('/storage')
     user.find(marker='storage-sync-direction').click()
@@ -59,4 +58,4 @@ async def test_sync_azure_to_sqlite_direction_writes_into_the_local_database(use
     await user.should_see('¿Sincronizar')
     user.find(marker='confirm-dialog-accept').click()
     await user.should_see('Sincronizado: 1 registro(s) escritos.', retries=10)
-    assert core.get('cases', 'from-azure')['name'] == 'solo en Azure'
+    assert core.get('environments', 'from-azure')['name'] == 'solo en Azure'

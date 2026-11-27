@@ -1,12 +1,17 @@
 import datetime as dt
 from app import core, automation, mcp_client, mcp_steps
 
+
+def _pid():
+    """E6.2b: a case is a TestImplementation, which always belongs to a project."""
+    return next((p['id'] for p in core.list_projects()), None) or core.create_project('Pruebas')['id']
+
 def test_scheduler_daily(monkeypatch,tmp_path):
     monkeypatch.setattr(core,'ROOT',tmp_path)
     monkeypatch.setattr(core,'DB',tmp_path/'db.sqlite3')
     monkeypatch.setattr(core,'ARTIFACTS',tmp_path/'evidence')
     env=core.save('environments',{'name':'QA','base_url':'http://127.0.0.1:8000','auth':{'type':'none'}})
-    case=core.save('cases',{'name':'check','type':'api','method':'GET','path':'/health','assertions':[{'type':'status','expected':200}]})
+    case=core.save('cases',{'project_id': _pid(), 'name':'check','type':'api','method':'GET','path':'/health','assertions':[{'type':'status','expected':200}]})
     suite=core.save('suites',{'name':'smoke','environment_id':env['id'],'case_ids':[case['id']]})
     schedule=automation.create_schedule(suite['id'],'daily','10:00','UTC')
     assert dt.datetime.fromisoformat(schedule['next_run_at']).tzinfo is not None

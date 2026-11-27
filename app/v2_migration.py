@@ -545,6 +545,7 @@ def migrate_specifications(current: Runtime, *, apply: bool, previous: dict | No
                                            source_id=specification.id, source_version=specification.version,
                                            targets=targets, by=MIGRATION_ACTOR, at=utc_now(), origin=LinkOrigin.MIGRATED)
                         _implementation(connection, specification, automation, created)
+                        notes.extend(automation.get('notes') or [])
                 except Exception as exc:   # D3: reported, never silently dropped
                     report['rejected'].append({'id': item.get('id'), 'title': item.get('title'), 'reason': str(exc)})
                     continue
@@ -567,24 +568,36 @@ V1_STEP_KIND = {'manual': materialization.StepKind.MANUAL, 'api': materializatio
                 'ui': materialization.StepKind.UI}
 
 
+def _technical(kind, technical, notes: list[str], where: str) -> dict:
+    """The technical part in its canonical shape; one the v1 let through with a rule the catalog rejects is kept
+    as it was (D5) and reported, so it can be fixed from its screen."""
+    try:
+        return materialization.clean_technical(kind, technical)
+    except Exception as exc:
+        notes.append(f'{where}: parte técnica conservada tal cual ({exc})')
+        return dict(technical or {})
+
+
 def _implementation(connection, specification, automation: dict, created: dt.datetime) -> str | None:
-    """The v1 how of a specification (step types, technical parts, linked case) as its implementation, with its
-    first version and the IMPLEMENTS link. None when there was nothing to carry out."""
-    steps = []
+    """The v1 how of a specification (step types, technical parts) as its own implementation, with its first
+    version and the IMPLEMENTS link. None when there was nothing to carry out. The linked case becomes that case's
+    IMPLEMENTS when the cases migrate (migrate_cases)."""
+    steps, notes = [], automation.setdefault('notes', [])
     for step in specification.steps:
         how = (automation.get('steps') or {}).get(step.id) or {}
         kind = V1_STEP_KIND.get(how.get('type') or 'manual', materialization.StepKind.MANUAL)
         if kind is not materialization.StepKind.MANUAL:
             steps.append(materialization.ImplementationStep(
                 id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'{specification.id}:{step.id}:how')), position=len(steps),
-                test_step_id=step.id, kind=kind, technical=materialization.clean_technical(kind, how.get('technical'))))
-    if not steps and not automation.get('linked_case_id'):
+                test_step_id=step.id, kind=kind,
+                technical=_technical(kind, how.get('technical'), notes, f'paso {len(steps) + 1}')))
+    if not steps:
         return None
     implementation = materialization.TestImplementation(
         id=materialization.implementation_id_for(specification.id), project_id=specification.project_id,
         specification_id=specification.id, specification_version=specification.version, version=1,
         created_by=MIGRATION_ACTOR, created_at=created, updated_by=MIGRATION_ACTOR, updated_at=created,
-        linked_case_id=automation.get('linked_case_id') or None, steps=tuple(steps))
+        steps=tuple(steps))
     outcome = materialization.migrate_implementation(connection, implementation)
     if outcome == 'new':
         record_artifact_version(connection, artifact_type=ArtifactType.TEST_IMPLEMENTATION.value,
@@ -632,9 +645,101 @@ def migrate_implementations(current: Runtime, *, apply: bool, previous: dict | N
     return report
 
 
+V1_CASE_LINK = 'v1_linked_case_id'   # where migration 0008 kept the case an implementation of E6.2a pointed to
+
+
+def _case(item: dict, created: dt.datetime, specification) -> tuple[materialization.TestImplementation, list[str]]:
+    """A v1 case (API, UI or conversation) as a standalone implementation with the same id."""
+    notes = []
+    parts = core.case_parts(item)
+    title = parts['title'][:250] or f'{item.get("method") or "Caso"} {item.get("path") or ""}'.strip()
+    if not parts['title']:
+        notes.append('sin nombre: se le puso uno con su petición')
+    steps = []
+    for index, entry in enumerate(parts['steps']):
+        kind = materialization.StepKind(entry['kind'])
+        steps.append(materialization.ImplementationStep(
+            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'{item["id"]}:step:{index}')), position=index, kind=kind,
+            technical=_technical(kind, entry['technical'], notes, f'paso {index + 1}')))
+    at = _timestamp(item.get('updated_at')) or created
+    implementation = materialization.TestImplementation(
+        id=item['id'], project_id=item['project_id'], title=title, version=1,
+        specification_id=specification.id if specification else None,
+        specification_version=specification.version if specification else None,
+        environment_id=parts['environment_id'], tags=tuple(dict.fromkeys(t.strip() for t in parts['tags'] if t.strip())),
+        settings=parts['settings'], attributes=parts['attributes'], steps=tuple(steps), created_by=MIGRATION_ACTOR,
+        created_at=created, updated_by=MIGRATION_ACTOR, updated_at=max(at, created))
+    return implementation, notes
+
+
+def migrate_cases(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 cases -> materialization (E6.2b, A′): every API, UI or conversation case is a standalone implementation
+    with the same id, so suites, runs and schedules keep pointing to it. A case a test case was linked to now
+    IMPLEMENTS that test case."""
+    report = {'context': 'cases', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0, 'updated': 0,
+              'unchanged': 0, 'by_kind': {}, 'implementing': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('cases')
+    report['total'] = len(rows)
+    linked = {s['linked_case_id']: s['id'] for s in _v1_rows('test_case_specs') if s.get('linked_case_id')}
+    last = None
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for pid in [p.id for p in projects.list_projects(connection)]:
+                for implementation in materialization.list_implementations(connection, pid):
+                    case_id = implementation.attributes.get(V1_CASE_LINK)
+                    if case_id:   # installations that migrated E6.2a: the link waited in the attributes
+                        linked.setdefault(case_id, implementation.specification_id)
+                        attributes = {k: v for k, v in implementation.attributes.items() if k != V1_CASE_LINK}
+                        if implementation.steps:
+                            materialization.migrate_implementation(
+                                connection, dataclasses.replace(implementation, attributes=attributes))
+                        else:   # it only held the link: nothing left to carry out
+                            materialization.delete_implementation(connection, implementation.id)
+            for item in rows:
+                created = _timestamp(item.get('created_at')) or _timestamp(item.get('updated_at')) or utc_now()
+                if last is not None and created <= last:
+                    created = last + dt.timedelta(microseconds=1)
+                try:
+                    with connection.begin_nested():
+                        if projects.get_project(connection, item.get('project_id') or '') is None:
+                            raise ValueError('El proyecto del caso no existe en la base nueva')
+                        specification = test_design.get_specification(connection, linked.get(item['id']) or '')
+                        if specification is not None and specification.project_id != item['project_id']:
+                            specification = None
+                        implementation, notes = _case(item, created, specification)
+                        outcome = materialization.migrate_implementation(connection, implementation)
+                        if outcome == 'new':
+                            record_artifact_version(connection, artifact_type=ArtifactType.TEST_IMPLEMENTATION.value,
+                                                    artifact_id=implementation.id, version=1,
+                                                    snapshot=implementation.snapshot(),
+                                                    origin=VersionOrigin.MIGRATION, created_by=MIGRATION_ACTOR,
+                                                    created_at=utc_now(), change_summary='Migrado desde la v1')
+                        targets = [(ArtifactType.TEST_SPECIFICATION.value, specification.id, specification.version)] \
+                            if specification else []
+                        set_outgoing_links(connection, project_id=implementation.project_id, link_type=LinkType.IMPLEMENTS,
+                                           source_type=ArtifactType.TEST_IMPLEMENTATION.value,
+                                           source_id=implementation.id, source_version=implementation.version,
+                                           targets=targets, by=MIGRATION_ACTOR, at=utc_now(), origin=LinkOrigin.MIGRATED)
+                except Exception as exc:   # D3: reported, never silently dropped
+                    report['rejected'].append({'id': item.get('id'), 'name': item.get('name'), 'reason': str(exc)})
+                    continue
+                last = created
+                report[outcome] += 1
+                kind = implementation.kind.value
+                report['by_kind'][kind] = report['by_kind'].get(kind, 0) + 1
+                report['implementing'] += bool(specification)
+                report['notes'].extend(f'{implementation.title}: {note}' for note in notes)
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
-            ('implementations', migrate_implementations)]
+            ('implementations', migrate_implementations), ('cases', migrate_cases)]
 
 
 if __name__ == '__main__':

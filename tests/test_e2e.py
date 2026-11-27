@@ -5,6 +5,11 @@ import pytest
 from app import core, automation, recorder
 
 
+def _pid():
+    """E6.2b: a case is a TestImplementation, which always belongs to a project."""
+    return next((p['id'] for p in core.list_projects()), None) or core.create_project('Pruebas')['id']
+
+
 @pytest.fixture
 def world(sample_app):
     project = core.create_project('E2E')
@@ -131,34 +136,34 @@ def test_ui_case_with_real_chromium(world):
     assert [s['passed'] for s in run['steps']] == [True] * 8
     assert core.evidence_path(run['id'], run['screenshot']).stat().st_size > 1000
     # failing step keeps screenshot + trace and reports the failing step
-    failing = core.save('cases', {'name': 'ui fail', 'type': 'ui', 'timeout_ms': 800, 'steps': [
+    failing = core.save('cases', {'project_id': _pid(), 'name': 'ui fail', 'type': 'ui', 'timeout_ms': 800, 'steps': [
         {'action': 'navigate', 'url': '/clientes'}, {'action': 'assert_visible', 'locator': {'by': 'text', 'value': 'No existe'}}]})
     bad = automation.execute_ui(failing, env)
     assert bad['status'] == 'failed' and bad['steps'][-1]['passed'] is False
     assert core.evidence_path(bad['id'], bad['trace']).suffix == '.zip'
     # a navigation to another host is refused
-    offsite = core.save('cases', {'name': 'offsite', 'type': 'ui', 'steps': [{'action': 'navigate', 'url': 'http://example.org/'}]})
+    offsite = core.save('cases', {'project_id': _pid(), 'name': 'offsite', 'type': 'ui', 'steps': [{'action': 'navigate', 'url': 'http://example.org/'}]})
     assert 'fuera del host' in automation.execute_ui(offsite, env)['error']
     # secrets typed from variables are scrubbed out of history
     assert 'qa-pass' not in str(core.get('runs', run['id']))  # not a registered secret, but the value is not echoed in steps either
     # unresolved variable is rejected before launching the browser
-    unresolved = core.save('cases', {'name': 'u', 'type': 'ui', 'steps': [{'action': 'navigate', 'url': '/{{x}}'}]})
+    unresolved = core.save('cases', {'project_id': _pid(), 'name': 'u', 'type': 'ui', 'steps': [{'action': 'navigate', 'url': '/{{x}}'}]})
     assert 'sin resolver' in automation.execute_ui(unresolved, world['env'])['error']
 
 
 def test_ui_case_records_a_video_only_when_asked(world):
     """Fase D: a demanda por caso (`record_video`), nunca en cada corrida — ni siquiera para un caso que falla."""
     steps = [{'action': 'navigate', 'url': '/clientes'}, {'action': 'assert_visible', 'locator': {'by': 'role', 'role': 'heading', 'name': 'Clientes'}}]
-    plain = core.save('cases', {'name': 'sin video', 'type': 'ui', 'steps': steps})
+    plain = core.save('cases', {'project_id': _pid(), 'name': 'sin video', 'type': 'ui', 'steps': steps})
     assert 'video' not in automation.execute_ui(plain, world['env'])
 
-    recorded = core.save('cases', {'name': 'con video', 'type': 'ui', 'record_video': True, 'steps': steps})
+    recorded = core.save('cases', {'project_id': _pid(), 'name': 'con video', 'type': 'ui', 'record_video': True, 'steps': steps})
     run = automation.execute_ui(recorded, world['env'])
     assert run['status'] == 'passed', run
     video_path = core.evidence_path(run['id'], run['video'])
     assert video_path.suffix == '.webm' and video_path.stat().st_size > 1000
 
-    failing = core.save('cases', {'name': 'con video falla', 'type': 'ui', 'record_video': True, 'timeout_ms': 800, 'steps': [
+    failing = core.save('cases', {'project_id': _pid(), 'name': 'con video falla', 'type': 'ui', 'record_video': True, 'timeout_ms': 800, 'steps': [
         {'action': 'navigate', 'url': '/clientes'}, {'action': 'assert_visible', 'locator': {'by': 'text', 'value': 'No existe'}}]})
     bad = automation.execute_ui(failing, world['env'])
     assert bad['status'] == 'failed'
@@ -169,18 +174,18 @@ def test_ui_case_takes_a_screenshot_per_step_only_when_asked(world):
     """`record_step_screenshots`: a demanda por caso, una captura además de la del final — por cada paso, pase o
     falle (incluido el paso que rompe la corrida, para ver qué mostraba la pantalla justo ahí)."""
     steps = [{'action': 'navigate', 'url': '/clientes'}, {'action': 'assert_visible', 'locator': {'by': 'role', 'role': 'heading', 'name': 'Clientes'}}]
-    plain = core.save('cases', {'name': 'sin capturas por paso', 'type': 'ui', 'steps': steps})
+    plain = core.save('cases', {'project_id': _pid(), 'name': 'sin capturas por paso', 'type': 'ui', 'steps': steps})
     plain_run = automation.execute_ui(plain, world['env'])
     assert all('screenshot' not in s for s in plain_run['steps'])
 
-    recorded = core.save('cases', {'name': 'con capturas por paso', 'type': 'ui', 'record_step_screenshots': True, 'steps': steps})
+    recorded = core.save('cases', {'project_id': _pid(), 'name': 'con capturas por paso', 'type': 'ui', 'record_step_screenshots': True, 'steps': steps})
     run = automation.execute_ui(recorded, world['env'])
     assert run['status'] == 'passed', run
     assert len(run['steps']) == 2
     for step in run['steps']:
         assert core.evidence_path(run['id'], step['screenshot']).stat().st_size > 1000
 
-    failing = core.save('cases', {'name': 'con capturas por paso falla', 'type': 'ui', 'record_step_screenshots': True, 'timeout_ms': 800, 'steps': [
+    failing = core.save('cases', {'project_id': _pid(), 'name': 'con capturas por paso falla', 'type': 'ui', 'record_step_screenshots': True, 'timeout_ms': 800, 'steps': [
         {'action': 'navigate', 'url': '/clientes'}, {'action': 'assert_visible', 'locator': {'by': 'text', 'value': 'No existe'}}]})
     bad = automation.execute_ui(failing, world['env'])
     assert bad['status'] == 'failed'
@@ -192,7 +197,7 @@ def test_trusted_hosts_allows_navigating_to_an_additional_host(world):
     """`localhost` y `127.0.0.1` son hosts DISTINTOS para el chequeo (aunque el mismo servidor responda a los
     dos) — sirve para probar `trusted_hosts` (SSO/MFA como PingID) sin levantar un segundo dominio real."""
     alt_url = world['app'].url.replace('127.0.0.1', 'localhost') + '/clientes'
-    case = core.save('cases', {'name': 'cross-host', 'type': 'ui', 'steps': [
+    case = core.save('cases', {'project_id': _pid(), 'name': 'cross-host', 'type': 'ui', 'steps': [
         {'action': 'navigate', 'url': alt_url}, {'action': 'assert_url', 'expected': '/clientes'}]})
     assert 'fuera del host' in automation.execute_ui(case, world['env'])['error']   # sin listarlo, sigue bloqueado
     trusting_env = dict(world['env'], trusted_hosts=['localhost'])
@@ -211,7 +216,7 @@ def test_ui_session_lets_a_case_start_already_logged_in(world):
         context.new_page().goto(world['app'].url + '/set-cookie')
         state = context.storage_state()
         browser.close()
-    case = core.save('cases', {'name': 'whoami', 'type': 'ui', 'steps': [
+    case = core.save('cases', {'project_id': _pid(), 'name': 'whoami', 'type': 'ui', 'steps': [
         {'action': 'navigate', 'url': '/whoami'},
         {'action': 'assert_text', 'locator': {'by': 'testid', 'value': 'cookie'}, 'expected': 'session=qa-token'}]})
     before = automation.execute_ui(case, world['env'])
@@ -232,7 +237,7 @@ expect(page.get_by_test_id("msg")).to_contain_text("Bienvenido qa")
     imported = recorder.import_codegen(script)
     assert imported['unsupported'] == []
     assert automation.validate_steps(imported['steps']) == []
-    case = core.save('cases', {'name': 'recorded', 'type': 'ui', 'steps': imported['steps']})
+    case = core.save('cases', {'project_id': _pid(), 'name': 'recorded', 'type': 'ui', 'steps': imported['steps']})
     assert automation.execute_ui(case, world['env'])['status'] == 'passed'
 
 
@@ -330,7 +335,7 @@ def test_real_codegen_recording_imports_and_runs(world):
     steps = [dict(s) for s in imported['steps']]
     steps[0]['url'] = '/login'  # the recording used the author's host; the environment decides the host
     steps.append({'action': 'assert_text', 'locator': {'by': 'text', 'value': 'bienvenido'}, 'expected': 'Bienvenido qa'})  # substring, like Codegen
-    case = core.save('cases', {'name': 'real recording', 'type': 'ui', 'steps': steps})
+    case = core.save('cases', {'project_id': _pid(), 'name': 'real recording', 'type': 'ui', 'steps': steps})
     run = automation.execute_ui(case, world['env'])
     assert run['status'] == 'passed', run
 
@@ -338,16 +343,16 @@ def test_real_codegen_recording_imports_and_runs(world):
 def test_first_and_nth_locators_avoid_strict_mode_violations(world):
     steps = [{'action': 'navigate', 'url': '/clientes'},
              {'action': 'assert_visible', 'locator': {'by': 'role', 'role': 'listitem'}}]       # 1 item in the sample app -> fine
-    case = core.save('cases', {'name': 'one', 'type': 'ui', 'steps': steps, 'timeout_ms': 3000})
+    case = core.save('cases', {'project_id': _pid(), 'name': 'one', 'type': 'ui', 'steps': steps, 'timeout_ms': 3000})
     assert automation.execute_ui(case, world['env'])['status'] == 'passed'
     world['app'].server.items.append({'id': 2, 'name': 'Globex'})
     ambiguous = automation.execute_ui(case, world['env'])
     assert ambiguous['status'] == 'failed' and 'strict mode' in ambiguous['error']          # two <li>: Playwright refuses to guess
     steps[1] = {'action': 'assert_text', 'locator': {'by': 'role', 'role': 'listitem', 'nth': 1}, 'expected': 'Globex'}
-    case = core.save('cases', {'name': 'nth', 'type': 'ui', 'steps': steps, 'timeout_ms': 3000})
+    case = core.save('cases', {'project_id': _pid(), 'name': 'nth', 'type': 'ui', 'steps': steps, 'timeout_ms': 3000})
     assert automation.execute_ui(case, world['env'])['status'] == 'passed'
     steps[1] = {'action': 'assert_text', 'locator': {'by': 'role', 'role': 'listitem', 'first': True}, 'expected': 'Acme'}
-    case = core.save('cases', {'name': 'first', 'type': 'ui', 'steps': steps, 'timeout_ms': 3000})
+    case = core.save('cases', {'project_id': _pid(), 'name': 'first', 'type': 'ui', 'steps': steps, 'timeout_ms': 3000})
     assert automation.execute_ui(case, world['env'])['status'] == 'passed'
     spec = recorder.import_codegen('page.get_by_role("link", name="a").nth(2).click()\npage.get_by_text("z").first.click()')
     assert [s['locator'] for s in spec['steps']] == [{'by': 'role', 'role': 'link', 'name': 'a', 'nth': 2}, {'by': 'text', 'value': 'z', 'first': True}]
@@ -359,7 +364,7 @@ def test_locator_needs_the_frame_selector_to_reach_inside_an_iframe(world):
     antes de resolver el resto del locator (ver automation._base_locator)."""
     without_frame = [{'action': 'navigate', 'url': '/con-iframe'},
                       {'action': 'assert_visible', 'locator': {'by': 'testid', 'value': 'campo-interno'}}]
-    case = core.save('cases', {'name': 'sin frame', 'type': 'ui', 'steps': without_frame, 'timeout_ms': 800})
+    case = core.save('cases', {'project_id': _pid(), 'name': 'sin frame', 'type': 'ui', 'steps': without_frame, 'timeout_ms': 800})
     missing = automation.execute_ui(case, world['env'])
     assert missing['status'] == 'failed'                                           # no cruza al iframe solo
 
@@ -367,7 +372,7 @@ def test_locator_needs_the_frame_selector_to_reach_inside_an_iframe(world):
                   {'action': 'fill', 'locator': {'by': 'testid', 'value': 'campo-interno', 'frame': '#caja'}, 'value': 'hola'},
                   {'action': 'click', 'locator': {'by': 'testid', 'value': 'boton-interno', 'frame': '#caja'}},
                   {'action': 'assert_value', 'locator': {'by': 'testid', 'value': 'campo-interno', 'frame': '#caja'}, 'expected': 'hola'}]
-    case = core.save('cases', {'name': 'con frame', 'type': 'ui', 'steps': with_frame, 'timeout_ms': 3000})
+    case = core.save('cases', {'project_id': _pid(), 'name': 'con frame', 'type': 'ui', 'steps': with_frame, 'timeout_ms': 3000})
     result = automation.execute_ui(case, world['env'])
     assert result['status'] == 'passed', result
     assert [s['passed'] for s in result['steps']] == [True] * 4

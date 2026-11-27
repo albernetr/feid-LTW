@@ -283,8 +283,13 @@ class DeleteOutput(BaseModel):
 
 def _delete(ctx: CapabilityContext, data: SpecificationRef) -> DeleteOutput:
     found = _own(ctx, data.specification_id)
-    for implementation in materialization.delete_for_specification(ctx.connection, found.id):
+    # its own implementation goes with it; one that implemented it stays, on its own
+    removed, released = materialization.release_specification(ctx.connection, found.id, by=ctx.actor.id, at=utc_now())
+    for implementation in removed:
         traceability.remove_links_of(ctx.connection, ArtifactType.TEST_IMPLEMENTATION.value, implementation.id)
+    for implementation in released:
+        ctx.record_version(ArtifactType.TEST_IMPLEMENTATION.value, implementation.id, implementation.version,
+                           implementation.snapshot(), 'Su caso de prueba se eliminó: queda suelta')
     test_design.delete_specification(ctx.connection, found.id)
     traceability.remove_links_of(ctx.connection, SPECIFICATION, found.id)
     ctx.touch(SPECIFICATION, found.id, found.version)

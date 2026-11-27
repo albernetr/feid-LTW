@@ -54,8 +54,8 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | test_design | `TestSuite` | AR | Lo que se ejecuta junto | `suite_groups` | |
 | test_design | `TestSuiteItem` | E | Miembro: una implementación o un flujo, con orden | `suite_groups.members[]` | |
 | test_design | `TestPlan` | AR | Ciclo planificado: suites, ambiente, fechas | — | |
-| materialization | `TestImplementation` | AR | Materialización: MANUAL, HTTP, UI, CONVERSATION, AGENT, MCP; apunta a la especificación y su versión | `cases` | ✓ |
-| materialization | `ImplementationStep` | E | Parte técnica de un paso (petición, acción UI o turno), ligada a un `TestStep` | `cases.steps[]`, `steps[].technical` | ✓ |
+| materialization | `TestImplementation` | AR | Materialización: MANUAL, HTTP, UI, CONVERSATION, AGENT, MCP. Puede ser suelta (solo título, P13) o apuntar a la especificación y la versión que implementa; una especificación admite varias, y la propia tiene id estable (A′, 2026-11-27) | `cases` | ✓ |
+| materialization | `ImplementationStep` | E | Parte técnica de un paso (petición, acción UI o turno), ligada a un `TestStep` cuando implementa una especificación | `cases.steps[]`, `steps[].technical` | ✓ |
 | materialization | `Assertion` | VO | Verificación determinista de un paso | `cases.assertions[]` | ✓ |
 | materialization | `AssertionType` | C | Catálogo de tipos de aserción (26 en la v1) | `core.ASSERTION_TYPES` | ✓ |
 | materialization | `ExtractionRule` | VO | Valor extraído de una respuesta para pasos siguientes | `cases.extract[]` | ✓ |

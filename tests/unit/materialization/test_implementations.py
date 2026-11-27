@@ -61,6 +61,49 @@ def test_nothing_to_carry_out_means_no_implementation_and_it_goes_with_its_speci
     spec, (a, _) = _spec(rt)
     save(rt, spec, [{'test_step_id': a, 'kind': 'HTTP'}])
     assert save(rt, spec, [{'test_step_id': a, 'kind': 'MANUAL'}]) is None
-    assert save(rt, spec, [], linked_case_id='v1-case')['linked_case_id'] == 'v1-case'   # a linked case is enough
+    save(rt, spec, [{'test_step_id': a, 'kind': 'HTTP'}])
     call(rt, 'test_design.specifications.delete', {'specification_id': spec['id']})
+    assert call(rt, 'materialization.implementations.list')['implementations'] == []
+
+
+def create(rt, **fields):
+    return call(rt, 'materialization.implementations.create', fields)['implementation']
+
+
+def test_a_saved_request_needs_only_a_name_and_becomes_a_test_with_an_assertion(rt):
+    request = create(rt, title='GET usuarios', steps=[{'technical': {'method': 'get', 'path': '/users'}}])
+    assert request['standalone'] and not request['own'] and request['kind'] == 'HTTP' and request['version'] == 1
+    assert request['steps'][0]['technical']['method'] == 'GET' and request['steps'][0]['test_step_id'] is None
+    step = request['steps'][0]
+    tested = call(rt, 'materialization.implementations.update', {
+        'implementation_id': request['id'],
+        'steps': [{'id': step['id'], 'technical': {**step['technical'], 'assertions': [{'type': 'status', 'expected': 200}]}}],
+    })['implementation']
+    assert tested['version'] == 2 and tested['steps'][0]['id'] == step['id'] and tested['title'] == 'GET usuarios'
+    with pytest.raises(CapabilityError):   # an assertion the catalog does not know
+        call(rt, 'materialization.implementations.update', {'implementation_id': request['id'], 'steps': [
+            {'technical': {'method': 'GET', 'path': '/x', 'assertions': [{'type': 'magic'}]}}]})
+    with pytest.raises(CapabilityError):   # a name is the only thing it needs
+        create(rt, title=' ')
+    # exploration state is kept with it but never makes a version
+    kept = call(rt, 'materialization.implementations.update', {'implementation_id': request['id'],
+                                                             'attributes': {'chat_session': {'messages': [1]}}})
+    assert kept['implementation']['version'] == 2 and kept['implementation']['attributes']['chat_session']
+
+
+def test_a_standalone_implementation_may_implement_a_specification_and_outlives_it(rt):
+    spec, (a, b) = _spec(rt)
+    request = create(rt, title='Login', specification_id=spec['id'],
+                     steps=[{'test_step_id': b, 'technical': {'method': 'POST', 'path': '/login'}}])
+    assert request['specification_version'] == 1 and request['steps'][0]['test_step_id'] == b
+    found = call(rt, 'materialization.implementations.for_specification', {'specification_id': spec['id']})
+    assert found['implementation'] is None and [i['id'] for i in found['implementing']] == [request['id']]
+    with pytest.raises(CapabilityError):   # its own implementation changes only from the specification
+        call(rt, 'materialization.implementations.delete',
+             {'implementation_id': save(rt, spec, [{'test_step_id': a, 'kind': 'HTTP'}])['id']})
+    call(rt, 'test_design.specifications.delete', {'specification_id': spec['id']})
+    left = call(rt, 'materialization.implementations.list')['implementations']
+    assert [i['id'] for i in left] == [request['id']] and left[0]['standalone']
+    assert left[0]['steps'][0]['test_step_id'] is None
+    call(rt, 'materialization.implementations.delete', {'implementation_id': request['id']})
     assert call(rt, 'materialization.implementations.list')['implementations'] == []

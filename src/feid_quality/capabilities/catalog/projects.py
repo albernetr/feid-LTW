@@ -144,19 +144,21 @@ class DeleteOutput(BaseModel):
 
 
 class DeleteInput(_Input):
-    include_requirements: bool = Field(False, description='Borrar también sus requisitos y casos de prueba '
-                                                          '(borrado en cascada)')
+    include_requirements: bool = Field(False, description='Borrar también sus requisitos, casos de prueba e '
+                                                          'implementaciones (borrado en cascada)')
 
 
 def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     owned = requirements.list_requirements(ctx.connection, ctx.project_id)
     specifications = test_design.list_specifications(ctx.connection, ctx.project_id)
-    if (owned or specifications) and not data.include_requirements:
-        raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s) y {len(specifications)} '
-                                 'caso(s) de prueba. Bórralos o muévelos a otro proyecto primero.')
+    implementations = materialization.list_implementations(ctx.connection, ctx.project_id)
+    if (owned or specifications or implementations) and not data.include_requirements:
+        raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s), {len(specifications)} '
+                                 f'caso(s) de prueba y {len(implementations)} implementación(es). Bórralos o '
+                                 'muévelos a otro proyecto primero.')
+    for implementation in materialization.delete_for_project(ctx.connection, ctx.project_id):
+        traceability.remove_links_of(ctx.connection, ArtifactType.TEST_IMPLEMENTATION.value, implementation.id)
     for specification in specifications:
-        for implementation in materialization.delete_for_specification(ctx.connection, specification.id):
-            traceability.remove_links_of(ctx.connection, ArtifactType.TEST_IMPLEMENTATION.value, implementation.id)
         test_design.delete_specification(ctx.connection, specification.id)
         traceability.remove_links_of(ctx.connection, ArtifactType.TEST_SPECIFICATION.value, specification.id)
     remaining = {r.id: r for r in owned}

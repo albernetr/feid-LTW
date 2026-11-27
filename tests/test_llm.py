@@ -3,6 +3,11 @@ import asyncio
 import json
 import pytest
 from app import core, llm, agent
+
+
+def _pid():
+    """E6.2b: a case is a TestImplementation, which always belongs to a project."""
+    return next((p['id'] for p in core.list_projects()), None) or core.create_project('Pruebas')['id']
 from sample_app.fake_llm import FakeLLM
 
 
@@ -19,7 +24,7 @@ def configure(fake, **extra):
 
 def failing_run(sample_app):
     env = core.save('environments', {'name': 'e', 'base_url': sample_app.url, 'variables': {}, 'auth': {'type': 'none'}})
-    case = core.save('cases', {'name': 'items', 'method': 'GET', 'path': '/api/items', 'headers': {}, 'query': {}, 'body': None, 'assertions': [{'type': 'status', 'expected': 500}],
+    case = core.save('cases', {'project_id': _pid(), 'name': 'items', 'method': 'GET', 'path': '/api/items', 'headers': {}, 'query': {}, 'body': None, 'assertions': [{'type': 'status', 'expected': 500}],
                                'variables': {}, 'extract': [], 'timeout': 10})
     run = core.execute_api(case, env)
     return agent.failure_from_run(run)
@@ -129,7 +134,7 @@ def test_generate_spec_validates_and_is_importable(fake):
     result = llm.generate_spec('probar el health check')
     assert result['valid'] and result['attempts'] == 1 and result['spec']['cases'][0]['path'] == '/health'
     project = agent.ensure_project('Generado')
-    assert len(agent.import_spec(result['spec'], project)['cases']) == 1
+    assert len(agent.import_spec(result['spec'], project['id'])['cases']) == 1
 
 
 def test_generate_spec_repairs_once_then_gives_up(fake):

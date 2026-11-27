@@ -22,7 +22,7 @@
 
 Una plataforma de **ingeniería y aseguramiento de calidad de software, nativamente integrada con IA**, que gestiona la trazabilidad desde la necesidad de negocio hasta la evidencia de cumplimiento, con participación de humanos y agentes en igualdad de reglas.
 
-No es (aunque las incluye como capacidades): un cliente HTTP, una alternativa a Postman/Bruno, un repositorio de casos, un gestor de historias, un ejecutor, un generador de reportes ni un chatbot.
+No es solo (aunque las incluye como capacidades): un cliente HTTP, un repositorio de casos, un gestor de historias, un ejecutor, un generador de reportes ni un chatbot. **Sí es, además, un banco de trabajo integral** (P13, 2026-11-27): desde ella se hace todo lo trivial de probar —armar y lanzar una petición, guardarla, ponerle aserciones, cambiar de ambiente, ver el historial— sin salir a Postman, Bruno o SoapUI. No pretende reemplazarlas por completo.
 
 Ciclo cubierto: identificación → especificación → refinamiento → validación → criterios de aceptación → diseño de pruebas → materialización → automatización → ejecución → evaluación → defectos → evidencia → reportería → cobertura → impacto → mejora continua.
 
@@ -70,6 +70,7 @@ Restricciones del propietario (no se discuten salvo que él las reabra):
 | P10 | Baja fricción | Captura mínima (identidad + título), enriquecimiento progresivo (humano o agente), valores por defecto razonables. Ninguna clasificación bloquea el trabajo. |
 | P11 | Explorar primero, formalizar después *(aprobado 2026-11-26)* | El ciclo admite dos puertas: de arriba hacia abajo (requisito → prueba) y de abajo hacia arriba (exploración → promoción). Ninguna es de segunda. |
 | P12 | Conectividad opcional y granular | El núcleo funciona sin red; cada servicio externo es un conector opcional, autorizado por separado y aprovechado al máximo cuando está disponible (§2.2). |
+| P13 | Banco de trabajo *(aprobado 2026-11-27)* | Lo suelto es de primera clase: una petición sin guardar, una guardada sin caso de prueba y una ejecución aislada no exigen especificación, suite ni plan. Una petición guardada es una `TestImplementation` (con caso de prueba y aserciones opcionales) que se vuelve prueba al ponerle una aserción, sin copiarse a otro lado. En lo trivial, la experiencia no es peor que la de un cliente HTTP dedicado. |
 
 Reglas transversales: identificadores en inglés (clases, módulos, tablas, enums); prosa y documentación en español técnico.
 

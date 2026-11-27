@@ -70,9 +70,10 @@ SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|coo
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
 # 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
-TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations')
-# 'test_case_specs' moved too (E6.1); how its steps are carried out lives in materialization (E6.2a).
-PORTABLE_TABLES = ('projects',) + TABLES + ('user_stories', 'test_case_specs')
+TABLES = ('module_groups', 'modules', 'environments', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations')
+# 'test_case_specs' moved too (E6.1); how its steps are carried out lives in materialization (E6.2a), and so do the
+# standalone executable cases, 'cases' (E6.2b): each one is a TestImplementation with the same id.
+PORTABLE_TABLES = ('projects',) + TABLES[:3] + ('cases',) + TABLES[3:] + ('user_stories', 'test_case_specs')
 ALL_TABLES = TABLES + ('settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
 
@@ -171,7 +172,8 @@ def reset_workspace(remove_evidence=True):
 
 MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'user_stories': 'get_story / list_stories / create_user_story',
-                'test_case_specs': 'get_test_case_spec / list_test_case_specs / create_test_case_spec'}
+                'test_case_specs': 'get_test_case_spec / list_test_case_specs / create_test_case_spec',
+                'cases': "get('cases') / save('cases') / delete('cases'), outside a v1 transaction"}
 
 
 def _not_moved(table):
@@ -181,6 +183,8 @@ def _not_moved(table):
 
 
 def list_items(table):
+    if table == 'cases':
+        return _list_cases()
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -196,6 +200,8 @@ def list_project_items(table, project_id):
         return list_stories(project_id)
     if table == 'test_case_specs':
         return list_test_case_specs(project_id)
+    if table == 'cases':
+        return _list_cases(project_id)
     items = list_items(table)
     if project_id is None:
         return items
@@ -203,6 +209,8 @@ def list_project_items(table, project_id):
 
 
 def get(table, identifier):
+    if table == 'cases':
+        return _get_case(identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -216,6 +224,8 @@ def get(table, identifier):
 def save(table, item, expected_updated_at=_UNSET):
     """Insert or replace. With expected_updated_at the write is refused (ConflictError) if the stored record
     changed since it was loaded, so two people editing the same record cannot silently overwrite each other."""
+    if table == 'cases':
+        return _save_case(item, expected_updated_at)
     _not_moved(table)
     initialize()
     item = copy.deepcopy(item)
@@ -237,6 +247,8 @@ def save(table, item, expected_updated_at=_UNSET):
 
 
 def delete(table, identifier):
+    if table == 'cases':
+        return _delete_case(identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -456,8 +468,8 @@ def delete_project(project_id):
         set_active_project(None)
 
 
-CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations',
-                  )   # stories, specifications and implementations live in the new database: projects.delete removes them
+CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations',
+                  )   # stories, specifications and implementations (cases included) live in the new database: projects.delete removes them
 
 
 def delete_project_cascade(project_id):
@@ -881,15 +893,14 @@ _KIND_TO_V1 = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat', 'MANUAL': 'man
 _KIND_FROM_V1 = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION', 'manual': 'MANUAL'}
 
 
-def _spec_how(implementation):
-    """A materialization implementation (domain object, capability output dict or None) as the v1 'how' of a
-    specification: {linked_case_id, steps: {test step id: {type, technical}}}."""
+def _spec_how(implementation, linked_case_id=None):
+    """A specification's own implementation (domain object, capability output dict or None) and the standalone
+    one that implements it, if any, as the v1 'how': {linked_case_id, steps: {test step id: {type, technical}}}."""
     if implementation is None:
-        return {'linked_case_id': None, 'steps': {}}
+        return {'linked_case_id': linked_case_id, 'steps': {}}
     if not isinstance(implementation, dict):
-        implementation = {'linked_case_id': implementation.linked_case_id,
-                          'steps': [s.snapshot() for s in implementation.steps]}
-    return {'linked_case_id': implementation.get('linked_case_id'),
+        implementation = {'steps': [s.snapshot() for s in implementation.steps]}
+    return {'linked_case_id': linked_case_id,
             'steps': {s['test_step_id']: {'type': _KIND_TO_V1.get(s['kind'], 'manual'), 'technical': s['technical']}
                       for s in implementation.get('steps') or []}}
 
@@ -902,7 +913,9 @@ def _spec_dict(s, how=None):
         with _v2().reading() as connection:
             links = traceability.outgoing_links(connection, 'TEST_SPECIFICATION', s.id, traceability.LinkType.VERIFIES)
             if how is None:
-                how = _spec_how(materialization.get_implementation(connection, materialization.implementation_id_for(s.id)))
+                found = materialization.implementations_of(connection, s.id)
+                how = _spec_how(next((i for i in found if materialization.is_own(i)), None),
+                                _linked_case_of(found))
         s = {'id': s.id, 'project_id': s.project_id, 'code': s.code, 'title': s.title, 'preconditions': s.preconditions,
              'lifecycle_status': s.lifecycle_status.value, 'version': s.version, 'priority': s.priority.value,
              'test_type': s.test_type.value, 'feature_id': s.feature_id, 'schema_ref': s.schema_ref,
@@ -950,10 +963,26 @@ def list_test_case_specs(project_id=None):
     with _v2().reading() as connection:
         project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
         found = [s for pid in project_ids for s in test_design.list_specifications(connection, pid)]
-        hows = {i.specification_id: _spec_how(i) for pid in project_ids
-                for i in materialization.list_implementations(connection, pid)}
+        implementing = {}
+        for pid in project_ids:
+            for i in materialization.list_implementations(connection, pid):
+                if i.specification_id:
+                    implementing.setdefault(i.specification_id, []).append(i)
+    hows = {spec_id: _spec_how(next((i for i in found_ if materialization.is_own(i)), None), _linked_case_of(found_))
+            for spec_id, found_ in implementing.items()}
     found.sort(key=lambda s: s.created_at, reverse=True)
     return [_spec_dict(s, hows.get(s.id) or _spec_how(None)) for s in found]
+
+
+def _linked_case_of(implementations):
+    """The v1 'linked case' of a specification: the first standalone implementation that implements it."""
+    standalone = sorted((i for i in implementations if not _materialization().is_own(i)), key=lambda i: i.created_at)
+    return standalone[0].id if standalone else None
+
+
+def _materialization():
+    from feid_quality.modules.materialization import api as materialization
+    return materialization
 
 
 def _spec_schema_key(project_id, input_template_id):
@@ -985,9 +1014,139 @@ def save_spec_implementation(spec_id, project_id, how_by_step, linked_case_id):
     steps = [{'test_step_id': step_id, 'kind': _KIND_FROM_V1.get(h.get('type') or 'manual', 'MANUAL'),
               'technical': h.get('technical') or {}} for step_id, h in (how_by_step or {}).items()]
     saved = _v2().invoke('materialization.implementations.save_for_specification',
-                         {'specification_id': spec_id, 'steps': steps, 'linked_case_id': linked_case_id or None},
-                         project_id=project_id)
-    return _spec_how(saved['implementation'])
+                         {'specification_id': spec_id, 'steps': steps}, project_id=project_id)
+    return _spec_how(saved['implementation'], _link_case(spec_id, project_id, linked_case_id or None))
+
+
+def _link_case(spec_id, project_id, linked_case_id):
+    """The v1 has one linked case per specification: the standalone implementation that implements it. Another
+    one stops implementing it (it stays, on its own). Answers the linked case's id."""
+    materialization = _materialization()
+    with _v2().reading() as connection:
+        current = _linked_case_of(materialization.implementations_of(connection, spec_id))
+    if current == linked_case_id:
+        return current
+    if current:
+        _v2().invoke('materialization.implementations.update', {'implementation_id': current, 'specification_id': None},
+                     project_id=project_id)
+    if linked_case_id:
+        _v2().invoke('materialization.implementations.update',
+                     {'implementation_id': linked_case_id, 'specification_id': spec_id}, project_id=project_id)
+    return linked_case_id
+
+
+# --------------------------------------------------------------------------- standalone executable cases (E6.2b)
+# A v1 'case' (API, UI or conversation) is a standalone TestImplementation with the same id. These functions keep
+# the v1 dict shape for the ~20 modules that read and write cases through get/save/delete/list_items.
+
+_CASE_HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
+_CASE_UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
+_CASE_KEYS = {'id', 'project_id', 'name', 'type', 'environment_id', 'tags', 'updated_at', 'steps', 'chat',
+              *_CASE_HTTP_KEYS, *_CASE_UI_SETTINGS}
+
+
+def case_parts(item):
+    """A v1 case dict as the parts of an implementation: {title, steps, environment_id, tags, settings, attributes}.
+    Whatever the case carried that has no field of its own (origin, notes, hints…) goes to the attributes."""
+    if item.get('type') == 'ui':
+        steps = [{'kind': 'UI', 'technical': dict(step)} for step in item.get('steps') or [] if isinstance(step, dict)]
+        settings = {k: item[k] for k in _CASE_UI_SETTINGS if k in item}
+    else:
+        kind = 'CONVERSATION' if item.get('chat') else 'HTTP'
+        technical = {k: item[k] for k in _CASE_HTTP_KEYS if k in item}
+        if kind == 'CONVERSATION':
+            technical['chat'] = item['chat']
+        steps, settings = [{'kind': kind, 'technical': technical}], {}
+    return {'title': (item.get('name') or '').strip(), 'steps': steps, 'environment_id': item.get('environment_id') or None,
+            'tags': [t for t in (item.get('tags') or []) if isinstance(t, str)], 'settings': settings,
+            'attributes': {k: v for k, v in item.items() if k not in _CASE_KEYS}}
+
+
+def _iso(value):
+    """One spelling for a timestamp, whether it comes from the facade (datetime) or a capability's JSON output
+    ('…Z'): the v1 compares it as text to detect a concurrent edit."""
+    if isinstance(value, str):
+        value = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+    return value.isoformat()
+
+
+def _case_dict(i):
+    """A standalone implementation (domain object or capability output dict) as a v1 case dict."""
+    if not isinstance(i, dict):
+        i = {'id': i.id, 'project_id': i.project_id, 'title': i.title, 'kind': i.kind.value,
+             'environment_id': i.environment_id, 'tags': list(i.tags), 'settings': i.settings,
+             'attributes': i.attributes, 'steps': [s.snapshot() for s in i.steps], 'updated_at': i.updated_at}
+    case = copy.deepcopy(i['attributes'] or {})
+    case.update(id=i['id'], project_id=i['project_id'], name=i['title'])
+    if i['kind'] == 'UI':
+        case.update(type='ui', steps=[copy.deepcopy(s['technical']) for s in i['steps']], **copy.deepcopy(i['settings']))
+    else:
+        technical = copy.deepcopy(i['steps'][0]['technical']) if i['steps'] else {}
+        case.update(type='api', method=technical.get('method', 'GET'), path=technical.get('path', ''),
+                    headers=technical.get('headers') or {}, query=technical.get('query') or {},
+                    variables=technical.get('variables') or {}, body=technical.get('body'),
+                    assertions=technical.get('assertions') or [], extract=technical.get('extract') or [])
+        if 'timeout' in technical:
+            case['timeout'] = technical['timeout']
+        if technical.get('chat'):
+            case['chat'] = technical['chat']
+    case.update(environment_id=i['environment_id'], tags=list(i['tags']), updated_at=_iso(i['updated_at']))
+    return case
+
+
+def _case_implementation(case_id):
+    if not case_id:
+        return None
+    materialization = _materialization()
+    with _v2().reading() as connection:
+        found = materialization.get_implementation(connection, case_id)
+    return None if found is None or materialization.is_own(found) else found
+
+
+def _list_cases(project_id=None):
+    """The standalone implementations of a project (every project without one), newest first."""
+    materialization = _materialization()
+    with _v2().reading() as connection:
+        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
+        found = [i for pid in project_ids for i in materialization.list_implementations(connection, pid)
+                 if not materialization.is_own(i)]
+    found.sort(key=lambda i: i.created_at, reverse=True)
+    return [_case_dict(i) for i in found]
+
+
+def _get_case(case_id):
+    found = _case_implementation(case_id)
+    return _case_dict(found) if found else None
+
+
+def _save_case(item, expected_updated_at=_UNSET):
+    """Creates or replaces the case (as v1 save did), through the materialization capabilities."""
+    item = copy.deepcopy(item)
+    project_id = item.get('project_id')
+    if not project_id:
+        raise ValueError('El caso necesita un proyecto')
+    current = _case_implementation(item.get('id'))
+    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
+        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
+    parts = case_parts(item)
+    if current is None:
+        payload = dict(parts, id=item['id']) if item.get('id') else parts
+        saved = _v2().invoke('materialization.implementations.create', payload, project_id=project_id)
+    else:
+        if current.project_id != project_id:
+            raise ValueError('Un caso no cambia de proyecto: duplícalo en el otro proyecto')
+        for step, kept in zip(parts['steps'], current.steps):   # a step keeps its identity while it is edited
+            step['id'] = kept.id
+        saved = _v2().invoke('materialization.implementations.update', dict(parts, implementation_id=current.id),
+                             project_id=project_id)
+    return _case_dict(saved['implementation'])
+
+
+def _delete_case(case_id):
+    found = _case_implementation(case_id)
+    if found is not None:
+        _v2().invoke('materialization.implementations.delete', {'implementation_id': found.id},
+                     project_id=found.project_id)
 
 
 def get_spec_implementation(spec_id, project_id):
@@ -4426,6 +4585,16 @@ def _import_spec(obj, strategy):
     return True
 
 
+def _import_case(obj, strategy):
+    """True when the case was written (as a standalone implementation)."""
+    if not obj.get('project_id') or get_project(obj['project_id']) is None:
+        return False
+    if get('cases', obj['id']) is not None and strategy == 'merge':
+        return False
+    save('cases', obj)
+    return True
+
+
 def import_workspace(source, strategy='merge'):
     """Validates everything first, then writes in a single transaction (all or nothing)."""
     if strategy not in ('merge', 'replace', 'new'):
@@ -4482,6 +4651,9 @@ def import_workspace(source, strategy='merge'):
         if table == 'projects' and _import_project(obj, strategy):
             imported['projects'] += 1
     for table, obj in prepared:
+        if table == 'cases' and _import_case(obj, strategy):
+            imported['cases'] += 1
+    for table, obj in prepared:
         if table == 'user_stories' and _import_story(obj, strategy):
             imported['user_stories'] += 1
     for table, obj in prepared:
@@ -4489,7 +4661,7 @@ def import_workspace(source, strategy='merge'):
             imported['test_case_specs'] += 1
     with transaction() as con:
         for table, obj in prepared:
-            if table in ('projects', 'user_stories', 'test_case_specs'):
+            if table in ('projects', 'cases', 'user_stories', 'test_case_specs'):
                 continue
             exists = con.execute(f'SELECT 1 FROM {table} WHERE id=?', (obj['id'],)).fetchone()
             if exists and strategy == 'merge':

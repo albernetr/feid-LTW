@@ -8,6 +8,11 @@ from pathlib import Path
 import pytest
 from app import core
 
+
+def _pid():
+    """E6.2b: a case is a TestImplementation, which always belongs to a project."""
+    return next((p['id'] for p in core.list_projects()), None) or core.create_project('Pruebas')['id']
+
 SPEC='''openapi: 3.0.3
 info:
   title: Demo
@@ -411,7 +416,7 @@ def test_safe_delete_also_purges_orphaned_history_and_its_evidence():
 
 def test_roundtrip(tmp_path):
     m=core.import_openapi(SPEC)
-    c=core.save('cases',{'name':'demo','module_id':m['id'],'assertions':[]})
+    c=core.save('cases',{'project_id': _pid(), 'name':'demo','module_id':m['id'],'assertions':[]})
     core.save('suites',{'name':'smoke','case_ids':[c['id']]})
     p=core.export_workspace(tmp_path/'out.zip')
     assert core.import_workspace(p,'merge')['modules']==0
@@ -429,7 +434,7 @@ def test_http_run():
     thread=Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
         env=core.save('environments',{'base_url':f'http://127.0.0.1:{server.server_port}','auth':{'type':'none'}})
-        case=core.save('cases',{'name':'test','method':'GET','path':'/hello','assertions':[{'type':'status','expected':200},{'type':'json_equals','path':'ok','expected':True},{'type':'header_equals','name':'X-Test','expected':'ok'},{'type':'numeric_greater','path':'count','expected':2},{'type':'response_time_max','expected':1000}]})
+        case=core.save('cases',{'project_id': _pid(), 'name':'test','method':'GET','path':'/hello','assertions':[{'type':'status','expected':200},{'type':'json_equals','path':'ok','expected':True},{'type':'header_equals','name':'X-Test','expected':'ok'},{'type':'numeric_greater','path':'count','expected':2},{'type':'response_time_max','expected':1000}]})
         result=core.execute_api(case,env)
         assert result['status']=='passed'
         assert len(core.list_items('runs'))==1
@@ -522,7 +527,7 @@ def test_execute_api_proactively_refreshes_a_missing_token_via_http():
         core.secret_delete('proactive-tok')
         env = core.save('environments', {'base_url': base, 'auth': {'type': 'bearer', 'secret': 'proactive-tok',
                         'refresh': {'mode': 'http', 'url': base + '/token', 'token_path': '$.access_token', 'expires_path': '$.expires_in'}}})
-        case = core.save('cases', {'name': 'secure', 'method': 'GET', 'path': '/secure', 'assertions': [{'type': 'status', 'expected': 200}]})
+        case = core.save('cases', {'project_id': _pid(), 'name': 'secure', 'method': 'GET', 'path': '/secure', 'assertions': [{'type': 'status', 'expected': 200}]})
         result = core.execute_api(case, env)
         assert result['status'] == 'passed'
         assert core.secret_get('proactive-tok') == 'fresh-token'
@@ -551,7 +556,7 @@ def test_execute_api_reactively_refreshes_on_401():
         core.secret_set('reactive-tok', 'stale-token')  # already present, no known expiry: no *proactive* refresh
         env = core.save('environments', {'base_url': base, 'auth': {'type': 'bearer', 'secret': 'reactive-tok',
                         'refresh': {'mode': 'http', 'url': base + '/token', 'token_path': '$.access_token'}}})
-        case = core.save('cases', {'name': 'secure', 'method': 'GET', 'path': '/secure', 'assertions': [{'type': 'status', 'expected': 200}]})
+        case = core.save('cases', {'project_id': _pid(), 'name': 'secure', 'method': 'GET', 'path': '/secure', 'assertions': [{'type': 'status', 'expected': 200}]})
         result = core.execute_api(case, env)
         assert result['status'] == 'passed'   # the initial 401 with the stale token got a reactive retry
         assert result['http_status'] == 200

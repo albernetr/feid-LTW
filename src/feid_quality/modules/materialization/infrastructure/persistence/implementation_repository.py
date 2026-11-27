@@ -65,15 +65,17 @@ class SqlImplementationRepository:
 
 
 def _row(i: TestImplementation) -> dict:
-    return {'id': i.id, 'project_id': i.project_id, 'specification_id': i.specification_id,
+    return {'id': i.id, 'project_id': i.project_id, 'title': i.title, 'specification_id': i.specification_id,
             'specification_version': i.specification_version, 'version': i.version,
-            'linked_case_id': i.linked_case_id, 'created_by': i.created_by, 'created_at': i.created_at,
+            'environment_id': i.environment_id, 'tags': list(i.tags), 'settings': i.settings,
+            'attributes': i.attributes, 'created_by': i.created_by, 'created_at': i.created_at,
             'updated_by': i.updated_by, 'updated_at': i.updated_at}
 
 
 def _implementation(row, steps) -> TestImplementation:
     return TestImplementation(
-        id=row['id'], project_id=row['project_id'], specification_id=row['specification_id'],
-        specification_version=row['specification_version'], version=row['version'],
-        linked_case_id=row['linked_case_id'], steps=steps, created_by=row['created_by'],
+        id=row['id'], project_id=row['project_id'], title=row['title'] or '',
+        specification_id=row['specification_id'], specification_version=row['specification_version'],
+        version=row['version'], environment_id=row['environment_id'], tags=tuple(row['tags'] or ()),
+        settings=row['settings'] or {}, attributes=row['attributes'] or {}, steps=steps, created_by=row['created_by'],
         created_at=row['created_at'], updated_by=row['updated_by'], updated_at=row['updated_at'])

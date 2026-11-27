@@ -1,11 +1,12 @@
-"""`TestImplementation` and its `ImplementationStep` entities (domain-model.md section 3.2, A4): how a test
-specification is carried out. An implementation points to the specification (and the version) it implements;
-each of its steps points to the `TestStep` it carries out and holds the technical part of that step: an HTTP
-request with its assertions and extractions, or a browser action. Whether a specification is automated is derived
-from its implementations.
+"""`TestImplementation` and its `ImplementationStep` entities (domain-model.md section 3.2, A4): how a test is
+carried out. Each step holds its technical part: an HTTP request with its assertions and extractions, a browser
+action, or a conversation turn over HTTP.
 
-E6.2a: the implementations of test specifications (what the v1 kept per step). The standalone executable cases of
-the v1 join in E6.2b; until then an implementation may point to one of them (`linked_case_id`)."""
+An implementation may stand on its own (E6.2b, A′): a request saved from the workbench needs only a title (P10)
+and becomes a test as soon as it has an assertion, without being copied anywhere. When it IMPLEMENTS a test
+specification it points to it and to the version it implements, and each of its steps may point to the
+`TestStep` it carries out. A specification may have several implementations; its own one (one technical step per
+test step, written from its screen) has a stable id. Whether a specification is automated is derived."""
 from __future__ import annotations
 
 import dataclasses
@@ -13,6 +14,8 @@ import datetime as dt
 import enum
 
 from feid_quality.shared_kernel.errors import InvalidValue
+
+from .assertions import clean_assertions, clean_extractions
 
 
 class StepKind(str, enum.Enum):
@@ -25,6 +28,10 @@ class StepKind(str, enum.Enum):
 HTTP_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 # The proof of a trial run (the technical part exactly as it last passed): kept as given, never edited by hand.
 PROOF_KEYS = ('last_run_status', 'last_run_environment_id', 'last_run_snapshot')
+# State of an exploration that started from this implementation (a conversation in progress): kept with it until
+# the exploration context moves, but never part of its content, so it never makes a new version.
+EPHEMERAL_ATTRIBUTES = ('chat_session',)
+TITLE_MAX = 250
 
 
 def _pairs(value, where: str) -> dict:
@@ -35,52 +42,67 @@ def _pairs(value, where: str) -> dict:
     return {str(k).strip(): '' if v is None else str(v) for k, v in value.items() if str(k or '').strip()}
 
 
-def _rules(value, where: str) -> list:
-    if value in (None, ''):
-        return []
-    if not isinstance(value, list) or not all(isinstance(r, dict) for r in value):
-        raise InvalidValue(f'{where}: se esperaba una lista de reglas')
-    return [dict(r) for r in value]
+def _http(technical: dict) -> dict:
+    method = str(technical.get('method') or 'GET').upper()
+    if method not in HTTP_METHODS:
+        raise InvalidValue(f'Método HTTP no admitido: {method}')
+    cleaned = {'method': method, 'path': str(technical.get('path') or '').strip(),
+               'headers': _pairs(technical.get('headers'), 'headers'), 'query': _pairs(technical.get('query'), 'query'),
+               'variables': _pairs(technical.get('variables'), 'variables'), 'body': technical.get('body'),
+               'extract': clean_extractions(technical.get('extract')),
+               'assertions': clean_assertions(technical.get('assertions'))}
+    timeout = technical.get('timeout')
+    if timeout not in (None, ''):
+        try:
+            timeout = float(timeout)
+        except (TypeError, ValueError):
+            raise InvalidValue('El tiempo de espera debe ser numérico') from None
+        if timeout <= 0:
+            raise InvalidValue('El tiempo de espera debe ser mayor que cero')
+        cleaned['timeout'] = int(timeout) if timeout == int(timeout) else timeout
+    return cleaned
+
+
+def _ui(technical: dict) -> dict:
+    action = str(technical.get('action') or '').strip()
+    if not action:
+        raise InvalidValue('Un paso de navegador necesita una acción')
+    cleaned = {'action': action}
+    locator = technical.get('locator')
+    if isinstance(locator, dict) and str(locator.get('by') or '').strip():
+        # by/value/role are what every locator has; the rest (exact, nth, first, frame…) is kept as given
+        cleaned['locator'] = {**locator, 'by': str(locator['by']).strip(),
+                              'value': str(locator.get('value') or '').strip(),
+                              'role': str(locator.get('role') or '').strip()}
+    for key in ('value', 'expected', 'url'):
+        v = str(technical.get(key) or '').strip()
+        if v:
+            cleaned[key] = v
+    return cleaned
 
 
 def clean_technical(kind: StepKind, technical: dict | None) -> dict:
-    """The technical part in its canonical shape for the step kind. Assertion and extraction rules keep the v1
-    schema (validated by its editor and its engine) until the executable cases move in E6.2b."""
+    """The technical part in its canonical shape for the step kind; assertion and extraction rules are checked
+    against the catalog. A proof of a trial run is kept as given."""
     technical = dict(technical or {})
     if kind is StepKind.MANUAL:
         return {}
     proof = {k: technical[k] for k in PROOF_KEYS if k in technical}
     if kind is StepKind.HTTP:
-        method = technical.get('method') or 'GET'
-        if method not in HTTP_METHODS:
-            raise InvalidValue(f'Método HTTP no admitido: {method}')
-        return {'method': method, 'path': str(technical.get('path') or '').strip(),
-                'headers': _pairs(technical.get('headers'), 'headers'), 'query': _pairs(technical.get('query'), 'query'),
-                'variables': _pairs(technical.get('variables'), 'variables'), 'body': technical.get('body'),
-                'extract': _rules(technical.get('extract'), 'extract'),
-                'assertions': _rules(technical.get('assertions'), 'assertions'), **proof}
+        return {**_http(technical), **proof}
     if kind is StepKind.UI:
-        action = str(technical.get('action') or '').strip()
-        if not action:
-            raise InvalidValue('Un paso de navegador necesita una acción')
-        cleaned = {'action': action}
-        locator = technical.get('locator')
-        if isinstance(locator, dict) and str(locator.get('by') or '').strip():
-            cleaned['locator'] = {'by': str(locator['by']).strip(), 'value': str(locator.get('value') or '').strip(),
-                                  'role': str(locator.get('role') or '').strip()}
-        for key in ('value', 'expected', 'url'):
-            v = str(technical.get(key) or '').strip()
-            if v:
-                cleaned[key] = v
-        return cleaned
-    return technical   # a conversation turn: no shape fixed until E6.2b
+        return {**_ui(technical), **proof}
+    chat = technical.get('chat')
+    if chat is not None and not isinstance(chat, dict):
+        raise InvalidValue('La configuración de la conversación debe ser un objeto')
+    return {**_http(technical), 'chat': dict(chat or {}), **proof}   # a conversation turn travels over HTTP
 
 
 @dataclasses.dataclass(frozen=True)
 class ImplementationStep:
     id: str
     position: int
-    test_step_id: str
+    test_step_id: str | None = None     # the TestStep it carries out, when it implements a specification
     kind: StepKind = StepKind.MANUAL
     technical: dict = dataclasses.field(default_factory=dict)
 
@@ -94,14 +116,18 @@ class TestImplementation:
     __test__ = False
     id: str
     project_id: str
-    specification_id: str
-    specification_version: int
     version: int
     created_by: str
     created_at: dt.datetime
     updated_by: str
     updated_at: dt.datetime
-    linked_case_id: str | None = None     # a standalone v1 executable case (until E6.2b)
+    title: str = ''                     # a specification's own implementation takes the specification's title
+    specification_id: str | None = None
+    specification_version: int | None = None
+    environment_id: str | None = None   # where it runs by default (`environments` still lives in the v1)
+    tags: tuple[str, ...] = ()
+    settings: dict = dataclasses.field(default_factory=dict)      # how it runs: timeouts, recording
+    attributes: dict = dataclasses.field(default_factory=dict)    # anything else it carries (origin, hints, notes)
     steps: tuple[ImplementationStep, ...] = ()
 
     @property
@@ -113,25 +139,62 @@ class TestImplementation:
 
     @property
     def automated(self) -> bool:
-        return bool(self.linked_case_id) or any(s.kind is not StepKind.MANUAL for s in self.steps)
+        return any(s.kind is not StepKind.MANUAL for s in self.steps)
+
+    @property
+    def standalone(self) -> bool:
+        return self.specification_id is None
 
     def snapshot(self) -> dict:
-        return {'specification_id': self.specification_id, 'specification_version': self.specification_version,
-                'linked_case_id': self.linked_case_id, 'steps': [s.snapshot() for s in self.steps]}
+        return {'title': self.title, 'specification_id': self.specification_id,
+                'specification_version': self.specification_version, 'environment_id': self.environment_id,
+                'tags': list(self.tags), 'settings': self.settings, 'attributes': self.attributes,
+                'steps': [s.snapshot() for s in self.steps]}
 
     def content(self) -> dict:
-        """The snapshot without the proofs of trial runs: what makes a new version."""
+        """The snapshot without the proofs of trial runs and the state of explorations: what makes a version."""
         snapshot = self.snapshot()
+        snapshot['attributes'] = {k: v for k, v in snapshot['attributes'].items() if k not in EPHEMERAL_ATTRIBUTES}
         for step in snapshot['steps']:
             step['technical'] = {k: v for k, v in step['technical'].items() if k not in PROOF_KEYS}
         return snapshot
 
     def changed(self, *, by: str, at: dt.datetime, **fields) -> 'TestImplementation':
         """A new version when the content changes (implementing a newer version of the specification included);
-        the same object when nothing changes. A new proof of a trial run is kept without a new version."""
+        the same object when nothing changes. A new proof or exploration state is kept without a new version."""
         updated = dataclasses.replace(self, **fields)
         if updated.snapshot() == self.snapshot():
             return self
         if updated.content() == self.content():
-            return updated
+            return dataclasses.replace(updated, updated_at=at)
         return dataclasses.replace(updated, version=self.version + 1, updated_by=by, updated_at=at)
+
+
+def clean_title(title) -> str:
+    title = str(title or '').strip()
+    if not title:
+        raise InvalidValue('El nombre de la implementación es obligatorio')
+    if len(title) > TITLE_MAX:
+        raise InvalidValue(f'El nombre admite hasta {TITLE_MAX} caracteres')
+    return title
+
+
+def clean_tags(tags) -> tuple[str, ...]:
+    if tags in (None, ''):
+        return ()
+    if not isinstance(tags, (list, tuple)):
+        raise InvalidValue('tags: se esperaba una lista')
+    seen = []
+    for tag in tags:
+        tag = str(tag or '').strip()
+        if tag and tag not in seen:
+            seen.append(tag)
+    return tuple(seen)
+
+
+def clean_object(value, where: str) -> dict:
+    if value in (None, ''):
+        return {}
+    if not isinstance(value, dict):
+        raise InvalidValue(f'{where}: se esperaba un objeto')
+    return dict(value)

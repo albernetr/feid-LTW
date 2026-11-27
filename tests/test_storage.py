@@ -29,8 +29,8 @@ def test_database_file_is_created_in_the_data_folder():
     assert core.DB.parent == core.ROOT and core.DB.exists()
     with sqlite3.connect(core.DB) as con:
         tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
-    assert {'cases', 'suites', 'runs', 'settings'} <= tables
-    assert 'projects' not in tables   # E4.1: projects live in the new database next to it
+    assert {'suites', 'runs', 'settings'} <= tables
+    assert not {'projects', 'cases'} & tables   # E4.1 / E6.2b: they live in the new database next to it
 
 
 def test_legacy_workspace_is_copied_once_and_not_deleted(monkeypatch, tmp_path):
