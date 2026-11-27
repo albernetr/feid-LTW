@@ -145,7 +145,7 @@ def test_corrected_request_example_fills_only_what_the_contract_requires_and_was
     """A validation (422) failure whose operation is a known contract: the brief proposes a corrected query/body
     using what the contract declares, keeping whatever was actually sent and filling only what's missing — never
     invented business values, and never offered for a failure that isn't about a rejected request."""
-    project = core.save('projects', {'name': 'p', 'description': '', 'version': 1})
+    project = core.create_project('p')
     core.save('modules', {'name': 'Items API', 'project_id': project['id'], 'is_backend': True, 'is_frontend': False, 'operations': [
         {'method': 'POST', 'path': '/api/items', 'summary': 'Crea un item',
          'parameters': [], 'requestBody': {'content': {'application/json': {'schema': {
@@ -205,9 +205,9 @@ def test_cli_uses_a_throwaway_workspace_unless_asked(sample_app, second_app, tmp
     assert agent.cli(['--run', str(spec_path)]) == 0
     assert core.DB != real_db                                                                       # ran somewhere else...
     core.ROOT, core.DB, core.ARTIFACTS = real_db.parent, real_db, real_db.parent / 'evidence'
-    assert core.list_items('projects') == []                                                        # ...and left the real workspace untouched
+    assert core.list_projects() == []                                                        # ...and left the real workspace untouched
     assert agent.cli(['--run', str(spec_path), '--persist', '--project', 'Persistido']) == 0
-    assert [p['name'] for p in core.list_items('projects')] == ['Persistido'] and core.list_items('runs')
+    assert [p['name'] for p in core.list_projects()] == ['Persistido'] and core.list_items('runs')
 
 
 def test_http_api_requires_the_token_and_is_local_only(sample_app, second_app):
@@ -290,7 +290,7 @@ def test_import_spec_bundle_creates_then_upserts_by_title_when_the_project_has_n
     story = result['stories']['Recuperar contraseña']
     spec = result['test_cases']['Enviar email']
     assert story['as_a'] == 'usuario' and spec['story_id'] == story['id'] and spec['preconditions'] == 'cuenta activa'
-    assert [p['name'] for p in core.list_items('projects')] == [project]
+    assert [p['name'] for p in core.list_projects()] == [project]
 
     bundle['stories'][0]['as_a'] = 'usuario registrado'
     bundle['stories'][0]['test_cases'][0]['preconditions'] = 'cuenta activa y verificada'
@@ -299,7 +299,7 @@ def test_import_spec_bundle_creates_then_upserts_by_title_when_the_project_has_n
     assert again['stories']['Recuperar contraseña']['as_a'] == 'usuario registrado'
     assert again['test_cases']['Enviar email']['id'] == spec['id']
     assert again['test_cases']['Enviar email']['preconditions'] == 'cuenta activa y verificada'
-    assert len(core.list_items('user_stories')) == 1 and len(core.list_items('test_case_specs')) == 1
+    assert len(core.list_stories()) == 1 and len(core.list_items('test_case_specs')) == 1
 
 
 def test_import_spec_bundle_upserts_by_code_even_when_the_title_changes():
@@ -322,7 +322,7 @@ def test_import_spec_bundle_upserts_by_code_even_when_the_title_changes():
     updated_spec = again['test_cases']['Enviar email de recuperación']
     assert updated_story['id'] == story['id'] and updated_story['title'] == 'Recuperar contraseña por email'
     assert updated_spec['id'] == spec['id'] and updated_spec['title'] == 'Enviar email de recuperación'
-    assert len(core.list_items('user_stories')) == 1 and len(core.list_items('test_case_specs')) == 1
+    assert len(core.list_stories()) == 1 and len(core.list_items('test_case_specs')) == 1
 
 
 def test_import_spec_bundle_raises_spec_error_for_an_invalid_bundle():

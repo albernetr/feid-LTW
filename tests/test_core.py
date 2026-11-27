@@ -211,7 +211,7 @@ def test_component_environment_falls_back_to_url_matching_for_legacy_components(
 def test_projects_persist_and_select_active():
   project=core.create_project('Comercial', 'Pruebas del módulo comercial')
   module=core.import_openapi(SPEC, project['id'])
-  assert core.get('projects', project['id'])['name']=='Comercial'
+  assert core.get_project(project['id'])['name']=='Comercial'
   assert module['project_id']==project['id']
   assert core.get_active_project_id()==project['id']
   other=core.create_project('Operaciones')
@@ -249,7 +249,7 @@ def test_delete_project_cascade_wipes_everything_and_evidence_files():
 
     core.delete_project_cascade(project['id'])
 
-    assert core.get('projects', project['id']) is None
+    assert core.get_project(project['id']) is None
     assert core.get('modules', module['id']) is None
     assert core.get('environments', env['id']) is None
     assert core.get('cases', case['id']) is None
@@ -388,7 +388,7 @@ def test_project_update_stats_and_safe_delete():
     core.delete_project(project['id'])
   empty=core.create_project('Vacío')
   core.delete_project(empty['id'])
-  assert core.get('projects', empty['id']) is None
+  assert core.get_project(empty['id']) is None
 
 
 def test_safe_delete_also_purges_orphaned_history_and_its_evidence():
@@ -404,7 +404,7 @@ def test_safe_delete_also_purges_orphaned_history_and_its_evidence():
 
     core.delete_project(project['id'])
 
-    assert core.get('projects', project['id']) is None
+    assert core.get_project(project['id']) is None
     assert core.get('runs', run['id']) is None
     assert core.get('interfaces', interface['id']) is None
     assert not shot.exists()
@@ -594,7 +594,7 @@ def test_export_import_keeps_projects(tmp_path):
     path=core.export_workspace(tmp_path/'p.zip')
     counts=core.import_workspace(path,'new')
     assert counts['projects']==1 and counts['modules']==1
-    new_ids={p['id'] for p in core.list_items('projects')}-{a['id']}
+    new_ids={p['id'] for p in core.list_projects()}-{a['id']}
     assert len(new_ids)==1
     copied=[m for m in core.list_items('modules') if m['project_id'] in new_ids]
     assert len(copied)==1
@@ -606,7 +606,7 @@ def test_reset_workspace_wipes_everything():
     shot=core.ARTIFACTS/'evidence.txt'
     shot.write_text('x')
     core.reset_workspace()
-    assert core.list_items('projects')==[]
+    assert core.list_projects()==[]
     assert core.list_items('modules')==[]
     assert core.get_active_project_id() is None
     assert not shot.exists()
@@ -618,7 +618,7 @@ def test_reset_workspace_can_keep_evidence():
     shot=core.ARTIFACTS/'evidence.txt'
     shot.write_text('x')
     core.reset_workspace(remove_evidence=False)
-    assert core.list_items('projects')==[]
+    assert core.list_projects()==[]
     assert shot.exists()
 
 
@@ -872,7 +872,7 @@ def test_delete_user_story_blocks_while_a_test_case_spec_is_linked():
         core.delete_user_story(story['id'])
     core.delete_test_case_spec(spec['id'])
     core.delete_user_story(story['id'])
-    assert core.get('user_stories', story['id']) is None
+    assert core.get_story(story['id']) is None
 
 
 def test_user_story_criteria_accept_gherkin_and_keep_old_flat_text_working():
@@ -958,8 +958,8 @@ def test_user_story_custom_fields_round_trip_through_create_update_and_list_item
     story = core.create_user_story('Con campos custom', project['id'], custom_fields=custom)
     assert story['custom_fields'] == {'presupuesto': '5000 USD', 'riesgos_extra': [{'text': 'Proveedor único', 'done': False}],
                                       'matriz': {'headers': ['A', 'B'], 'rows': [['1', '2']]}}
-    assert core.get('user_stories', story['id'])['custom_fields'] == story['custom_fields']
-    assert next(s for s in core.list_items('user_stories') if s['id'] == story['id'])['custom_fields'] == story['custom_fields']
+    assert core.get_story(story['id'])['custom_fields'] == story['custom_fields']
+    assert next(s for s in core.list_stories() if s['id'] == story['id'])['custom_fields'] == story['custom_fields']
 
     updated = core.update_user_story(story['id'], 'Con campos custom', custom_fields={'presupuesto': '7000 USD'})
     assert updated['custom_fields'] == {'presupuesto': '7000 USD'}   # reemplaza entero, igual que criteria/dor/dod
@@ -1149,9 +1149,9 @@ def test_input_template_id_round_trips_on_user_story_and_test_case_spec():
     pid = core.create_project('Plantilla elegida')['id']
     tpl = core.create_spec_template('Mi plantilla', 'input', 'user_story', project_id=pid, body=[])
     story = core.create_user_story('Con plantilla', pid, input_template_id=tpl['id'])
-    assert core.get('user_stories', story['id'])['input_template_id'] == tpl['id']
+    assert core.get_story(story['id'])['input_template_id'] == tpl['id']
     core.update_user_story(story['id'], 'Con plantilla', input_template_id=None)
-    assert core.get('user_stories', story['id'])['input_template_id'] is None
+    assert core.get_story(story['id'])['input_template_id'] is None
 
     spec_tpl = core.create_spec_template('Mi plantilla de caso', 'input', 'test_case', project_id=pid, body=[])
     spec = core.create_test_case_spec('Con plantilla', pid, input_template_id=spec_tpl['id'])
@@ -1476,8 +1476,8 @@ def test_deleting_a_project_is_blocked_by_stories_and_specs_then_cascade_removes
     with pytest.raises(ValueError):
         core.delete_project(project['id'])
     core.delete_project_cascade(project['id'])
-    assert core.get('user_stories', story['id']) is None
-    assert core.get('projects', project['id']) is None
+    assert core.get_story(story['id']) is None
+    assert core.get_project(project['id']) is None
 
 
 def test_story_coverage_crosses_specs_with_their_linked_case_last_run():
@@ -1508,7 +1508,7 @@ def test_set_id_prefix_assigns_codes_to_new_records():
     core.set_id_prefix(project['id'], 'user_story', 'hu')
     assert core.get_id_prefix(project['id'], 'user_story') == 'HU'
     # Backfill retroactivo del registro ya existente
-    backfilled = core.get('user_stories', story_before['id'])
+    backfilled = core.get_story(story_before['id'])
     assert backfilled['code'] == 'HU-001'
 
     story_after = core.create_user_story('Historia nueva', project['id'])

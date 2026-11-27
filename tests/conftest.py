@@ -4,7 +4,7 @@ import keyring.backend
 import pytest
 from nicegui import app as nicegui_app
 from nicegui.testing import User
-from app import assistant_memory, core
+from app import assistant_memory, core, v2_bridge
 
 
 class FakeAzureCursor:
@@ -124,6 +124,7 @@ def isolated_workspace(tmp_path, monkeypatch):
     keyring.set_keyring(MemoryKeyring())
     core.initialize()
     yield
+    v2_bridge.forget()   # each test's new database (projects…) is released with its folder
     keyring.set_keyring(previous)
 
 

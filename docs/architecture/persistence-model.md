@@ -26,7 +26,7 @@ Los UUID se guardan como texto en ambos motores: los ids de la v1 se conservan s
 - Claves foráneas reales, `ON DELETE RESTRICT`: no hay borrado físico de artefactos (se archivan).
 - Únicos: `(project_id, code)` en todo artefacto con código; `(project_id, name)` en ambientes y datasets; `(artifact_type, artifact_id, version)` en `artifact_versions`; origen + destino + tipo en `trace_links`; proyecto + `key` + versión en `field_schemas`.
 - Tablas de solo inserción: `test_executions` (al terminar), `step_executions`, `evaluations`, `evidence`, `artifact_versions`, `audit_events`.
-- SQLite: `PRAGMA foreign_keys = ON`, `journal_mode = WAL`, `busy_timeout`.
+- SQLite: `PRAGMA foreign_keys = ON`, `journal_mode = WAL` (`DELETE` si el archivo está en una carpeta de red, donde WAL no es seguro), `busy_timeout`.
 
 ## 3. Índices (por consultas reales)
 
@@ -84,6 +84,7 @@ Uno por agregado, en `modules/<contexto>/infrastructure/persistence/`, implement
 - Directorio de datos fuera del código (`platform/config`): por defecto, el de datos de usuario del sistema operativo (en Windows, `%LOCALAPPDATA%\FEID Quality\`); modo portable explícito para llevarlo junto al ejecutable.
 - Dentro: `feid_quality.sqlite3`, `evidence/<run_id>/`, `logs/`, `reports/`.
 - La base de la v1 (`workspace.sqlite3`, `ltwfeid/`) no se toca; la nueva es otro archivo (D2).
+- **Mientras conviven (2026-11-26, E4.0):** la base nueva vive **junto a la de la v1**, en la misma carpeta y sobre el mismo backend que eligió el usuario (`platform/persistence/storage_config`), para que lo que un equipo comparte (carpeta de red o Azure SQL) siga compartido al mover cada contexto (D7). Con Azure SQL activo, ningún contexto pasa a la base nueva antes de Q-020.
 - La evidencia vive en archivos; la base guarda ruta relativa, tamaño y `sha256`.
 - Los secretos nunca se guardan en la base: keyring o variables de entorno; la base solo guarda **nombres**.
 

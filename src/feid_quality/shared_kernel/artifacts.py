@@ -1,0 +1,32 @@
+"""Cross-cutting artifact vocabulary (domain-model.md section 3.1)."""
+from __future__ import annotations
+
+import enum
+
+
+class ArtifactType(str, enum.Enum):
+    """A code enumeration, not a table (data-model.md section 3)."""
+    PROJECT = 'PROJECT'
+    REQUIREMENT = 'REQUIREMENT'
+    ACCEPTANCE_CRITERION = 'ACCEPTANCE_CRITERION'
+    TEST_SPECIFICATION = 'TEST_SPECIFICATION'
+    TEST_STEP = 'TEST_STEP'
+    TEST_IMPLEMENTATION = 'TEST_IMPLEMENTATION'
+    DEFECT = 'DEFECT'
+    TEST_PLAN = 'TEST_PLAN'
+
+
+class LifecycleStatus(str, enum.Enum):
+    DRAFT = 'DRAFT'
+    IN_REVIEW = 'IN_REVIEW'
+    APPROVED = 'APPROVED'
+    ACTIVE = 'ACTIVE'
+    DEPRECATED = 'DEPRECATED'
+    ARCHIVED = 'ARCHIVED'
+
+
+class Priority(str, enum.Enum):
+    CRITICAL = 'CRITICAL'
+    HIGH = 'HIGH'
+    MEDIUM = 'MEDIUM'
+    LOW = 'LOW'

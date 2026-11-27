@@ -40,7 +40,7 @@ Flujo: **base v1 (solo lectura) → simular (informe de conciliación) → aplic
 | D3 | Simulación previa con informe: conteos, transformaciones, derivaciones, lo que no encajó. |
 | D4 | Idempotente: actualiza por id, no duplica. |
 | D5 | Nada se pierde: lo que no valida contra el esquema va a `attributes.legacy` y al informe. |
-| D6 | Por contexto, en el orden del roadmap; scripts en `tools/migration/<contexto>/`, borrados al final. |
+| D6 | Por contexto, en el orden del roadmap, borrados al final. Ajuste 2026-11-26 (E4.1): la migración vive en `app/v2_migration.py` y no en `tools/`, porque cada instalación la corre sola en su primer arranque; queda registrada en `feid_quality_migrations.json`, junto a la base, para que un equipo que comparte carpeta migre una sola vez. La simulación a mano sigue disponible: `python -m app.v2_migration projects`. |
 | D7 | Un solo dueño por dato: migrado un contexto, su pantalla v1 se retira. |
 
 ## 3. Transformaciones

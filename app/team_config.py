@@ -1,10 +1,8 @@
 """Exportar/importar, en un solo archivo cifrado, la configuración local que todo el equipo necesita igual
 pero que no puede vivir en git: los modelos de IA registrados (con su clave de API) y la conexión a la base de
-datos (Azure SQL, con su contraseña). Reutiliza el cifrado de storage_config (PBKDF2 + Fernet, misma forma de
-sobre) — cada sección es opcional, así que se puede exportar solo modelos, solo base de datos, o ambos."""
-import base64
-import json
-import os
+datos (Azure SQL, con su contraseña). El cifrado (PBKDF2 + Fernet) vive en feid_quality.platform.secrets.envelope
+(ADR-0004, M3), el mismo que usa storage_config — cada sección es opcional, así que se puede exportar solo modelos, solo base de datos, o ambos."""
+from feid_quality.platform.secrets import envelope
 from . import core, llm, storage_config
 
 EXPORT_FORMAT = 'ltw-team-config/1'
@@ -50,11 +48,7 @@ def export_encrypted(passphrase, include_db=True, include_models=True):
         if models is None:
             raise ValueError('Todavía no hay modelos de IA registrados para exportar')
         payload['models'] = models
-    from cryptography.fernet import Fernet
-    salt = os.urandom(16)
-    token = Fernet(storage_config._derive_key(passphrase, salt)).encrypt(json.dumps(payload, ensure_ascii=False).encode('utf-8'))
-    envelope = {'format': EXPORT_FORMAT, 'salt': base64.b64encode(salt).decode('ascii'), 'ciphertext': token.decode('ascii')}
-    return json.dumps(envelope, indent=2, ensure_ascii=False).encode('utf-8')
+    return envelope.seal(payload, passphrase, format=EXPORT_FORMAT)
 
 
 def import_encrypted(data, passphrase):
@@ -63,23 +57,8 @@ def import_encrypted(data, passphrase):
     con `llm.save_profile`, preservando su id — reimportar el mismo archivo actualiza en vez de duplicar; un
     modelo cuyo nombre choque con uno de otro id en esta máquina se omite (se reporta, no rompe el resto).
     Nada queda activado solo por importar: activar sigue siendo un paso aparte en cada pantalla."""
-    from cryptography.fernet import Fernet, InvalidToken
-    try:
-        envelope = json.loads(data)
-    except ValueError:
-        raise ValueError('El archivo no es una configuración válida (JSON inválido).')
-    if not isinstance(envelope, dict) or envelope.get('format') != EXPORT_FORMAT:
-        raise ValueError('El archivo no es una configuración de equipo de LTW reconocible.')
-    try:
-        salt = base64.b64decode(envelope['salt'])
-        token = envelope['ciphertext'].encode('ascii')
-    except (KeyError, ValueError):
-        raise ValueError('El archivo está corrupto o incompleto.')
-    try:
-        plaintext = Fernet(storage_config._derive_key(passphrase, salt)).decrypt(token)
-    except InvalidToken:
-        raise ValueError('La frase no coincide con la que se usó para exportar este archivo.')
-    payload = json.loads(plaintext)
+    payload = envelope.unseal(data, passphrase, format=EXPORT_FORMAT,
+                              unrecognized='El archivo no es una configuración de equipo de LTW reconocible.')
     summary = {'db': False, 'models_imported': 0, 'models_skipped': []}
     if payload.get('db'):
         db = payload['db']

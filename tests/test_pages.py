@@ -71,7 +71,7 @@ async def test_projects_flow_and_filtering(user: User):
     user.find('project-name').type('Proyecto QA')
     user.find('project-save').click()
     await user.should_see('Proyecto creado y seleccionado')
-    assert [p['name'] for p in core.list_items('projects')] == ['Proyecto QA']
+    assert [p['name'] for p in core.list_projects()] == ['Proyecto QA']
     for route in ROUTES:
         await user.open(route)
         await user.should_see('Proyecto QA')
@@ -204,20 +204,20 @@ async def test_reset_workspace_requires_the_exact_phrase(user: User):
     user.find('Confirmación').type('no')
     user.find('Borrar todo y reiniciar').click()
     await user.should_see('Escribe exactamente REINICIAR')
-    assert core.list_items('projects') != []  # the wrong phrase changed nothing
+    assert core.list_projects() != []  # the wrong phrase changed nothing
 
     user.find('Confirmación').clear()
     user.find('Confirmación').type('REINICIAR')
     user.find('Borrar todo y reiniciar').click()
     await user.should_see('Workspace reiniciado')
-    assert core.list_items('projects') == []
+    assert core.list_projects() == []
     assert core.list_items('cases') == []
 
 
 async def test_projects_table_row_click_opens_the_detail_page(user: User):
     from nicegui import ui
     seed()
-    pid = core.list_items('projects')[0]['id']
+    pid = core.list_projects()[0]['id']
     await user.open('/projects')
     user.find(kind=ui.table).trigger('rowClick', [None, {'id': pid}, 0])
     await user.should_see(marker='project-save')
@@ -246,16 +246,15 @@ async def test_projects_table_row_actions_select_edit_and_delete(user: User):
     await user.should_see('¿Eliminar el proyecto «A»')
     user.find('confirm-dialog-accept').click()
     await user.should_see('Proyecto eliminado')
-    assert core.list_items('projects') == [core.get('projects', b['id'])]
+    assert core.list_projects() == [core.get_project(b['id'])]
 
 
-async def test_projects_page_marks_duplicate_names_with_a_short_id(user: User):
-    from nicegui import ui
-    core.save('projects', {'name': 'p', 'description': '', 'version': 1})  # bypasses create_project's own dedup check
-    second = core.save('projects', {'name': 'p', 'description': '', 'version': 1})
-    await user.open('/projects')
-    table = user.find(kind=ui.table).elements.pop()  # ui.table keeps cell text in `rows` data, not as discoverable element content
-    assert any(f'#{second["id"][:8]}' in row['name'] for row in table.rows)
+def test_duplicate_project_names_can_no_longer_exist():
+    """E4.1: the new database enforces unique names (ignoring capitalization), so the old «#id» disambiguation
+    of duplicated names on the projects page has nothing left to disambiguate."""
+    core.create_project('p')
+    with pytest.raises(ValueError, match='Ya existe un proyecto llamado'):
+        core.create_project('P ')
 
 
 async def test_projects_page_search_filters_the_table(user: User):
@@ -272,14 +271,14 @@ async def test_projects_detail_page_save_select_and_delete(user: User):
     core.create_project('Original')
     other = core.create_project('Otro activo')
     core.set_active_project(other['id'])
-    original_id = [p for p in core.list_items('projects') if p['name'] == 'Original'][0]['id']
+    original_id = [p for p in core.list_projects() if p['name'] == 'Original'][0]['id']
 
     await user.open(f'/projects/edit?id={original_id}')
     user.find('project-name').clear()
     user.find('project-name').type('Renombrado')
     user.find('project-save').click()
     await user.should_see('Proyecto actualizado')
-    assert core.get('projects', original_id)['name'] == 'Renombrado'
+    assert core.get_project(original_id)['name'] == 'Renombrado'
 
     user.find('project-select').click()
     await user.should_see('Activo')
@@ -289,12 +288,12 @@ async def test_projects_detail_page_save_select_and_delete(user: User):
     await user.should_see('¿Eliminar el proyecto')
     user.find('confirm-dialog-accept').click()
     await user.should_see('Proyecto eliminado')
-    assert core.get('projects', original_id) is None
+    assert core.get_project(original_id) is None
 
 
 async def test_projects_detail_page_cascade_delete_requires_typing_the_name(user: User):
     seed()
-    pid = core.list_items('projects')[0]['id']
+    pid = core.list_projects()[0]['id']
     await user.open(f'/projects/edit?id={pid}')
     user.find('project-delete').click()
     await user.should_see('¿Eliminar el proyecto')
@@ -304,13 +303,13 @@ async def test_projects_detail_page_cascade_delete_requires_typing_the_name(user
     user.find('project-cascade-phrase').type('nombre incorrecto')
     user.find('project-cascade-accept').click()
     await user.should_see('Escribe exactamente')
-    assert core.get('projects', pid) is not None  # the wrong phrase changed nothing
+    assert core.get_project(pid) is not None  # the wrong phrase changed nothing
 
     user.find('project-cascade-phrase').clear()
     user.find('project-cascade-phrase').type('Demo Sample App')
     user.find('project-cascade-accept').click()
     await user.should_see('Proyecto y todo su contenido eliminados')
-    assert core.get('projects', pid) is None
+    assert core.get_project(pid) is None
     assert core.list_items('cases') == []
     assert core.list_items('modules') == []
 
@@ -318,7 +317,7 @@ async def test_projects_detail_page_cascade_delete_requires_typing_the_name(user
 async def test_projects_table_cascade_delete(user: User):
     from nicegui import ui
     seed()
-    pid = core.list_items('projects')[0]['id']
+    pid = core.list_projects()[0]['id']
     await user.open('/projects')
     interaction = user.find(kind=ui.table)
     row = next(r for r in next(iter(interaction.elements)).rows if r['id'] == pid)
@@ -329,7 +328,7 @@ async def test_projects_table_cascade_delete(user: User):
     user.find('project-cascade-phrase').type('Demo Sample App')
     user.find('project-cascade-accept').click()
     await user.should_see('Proyecto y todo su contenido eliminados')
-    assert core.get('projects', pid) is None
+    assert core.get_project(pid) is None
 
 
 async def test_projects_detail_page_disable_and_enable(user: User):
@@ -340,7 +339,7 @@ async def test_projects_detail_page_disable_and_enable(user: User):
     user.find('project-toggle-enabled').click()
     await user.should_see('Proyecto deshabilitado')
     assert core.get_active_project_id() is None
-    assert core.get('projects', project['id'])['disabled'] is True
+    assert core.get_project(project['id'])['disabled'] is True
 
     # a fresh open (not just the in-app navigate.to the handler already did) guarantees we click the
     # button rendered for the *current* state, not a stale one left over from the previous render
@@ -348,7 +347,7 @@ async def test_projects_detail_page_disable_and_enable(user: User):
     await user.should_not_see(marker='project-select')  # can't select a disabled project
     user.find('project-toggle-enabled').click()
     await user.should_see('Proyecto habilitado')
-    assert core.get('projects', project['id'])['disabled'] is False
+    assert core.get_project(project['id'])['disabled'] is False
 
 
 async def test_projects_table_toggle_enabled(user: User):
@@ -358,7 +357,7 @@ async def test_projects_table_toggle_enabled(user: User):
     interaction = user.find(kind=ui.table)
     row = next(r for r in next(iter(interaction.elements)).rows if r['id'] == project['id'])
     interaction.trigger('toggleProject', row)
-    await eventually(lambda: core.get('projects', project['id']).get('disabled') is True)
+    await eventually(lambda: core.get_project(project['id']).get('disabled') is True)
     assert core.get_active_project_id() is None
 
 
@@ -371,7 +370,7 @@ async def test_projects_detail_page_sets_an_id_prefix_and_locks_it_after_use(use
     user.find('project-id-prefix-user-story-save').click()
     await user.should_see('Prefijo guardado')
     assert core.get_id_prefix(project['id'], 'user_story') == 'HU'
-    assert core.get('user_stories', core.list_project_items('user_stories', project['id'])[0]['id'])['code'] == 'HU-001'
+    assert core.get_story(core.list_stories(project['id'])[0]['id'])['code'] == 'HU-001'
 
     await user.open(f'/projects/edit?id={project["id"]}')
     with pytest.raises(AssertionError):   # ya está en uso: el botón Guardar deja de mostrarse
@@ -385,7 +384,7 @@ async def test_projects_edit_page_shows_a_clear_message_for_a_missing_project(us
 
 async def test_projects_detail_page_shows_its_resources(user: User):
     seed()
-    pid = core.list_items('projects')[0]['id']
+    pid = core.list_projects()[0]['id']
     await user.open(f'/projects/edit?id={pid}')
     await user.should_see('Componentes')
     await user.should_see('Sample API')
@@ -426,7 +425,7 @@ async def test_environments_edit_param_cannot_steal_another_projects_environment
     seed()
     other = core.create_project('Otro proyecto')
     foreign_env = core.save('environments', {'name': 'Ajeno', 'project_id': other['id'], 'base_url': 'https://ajeno.example.com', 'auth': {'type': 'none'}, 'variables': {}})
-    pid = [p for p in core.list_items('projects') if p['name'] == 'Demo Sample App'][0]['id']
+    pid = [p for p in core.list_projects() if p['name'] == 'Demo Sample App'][0]['id']
     core.set_active_project(pid)
     await user.open(f'/environments/edit?id={foreign_env["id"]}')
     await user.should_see('no pertenece al proyecto activo')
@@ -466,7 +465,7 @@ async def test_environments_rejects_invalid_ui_base_url(user: User):
 async def test_environments_delete_blocked_by_a_step_level_reference(user: User):
     from nicegui import ui
     seed()
-    pid = [p for p in core.list_items('projects') if p['name'] == 'Demo Sample App'][0]['id']
+    pid = [p for p in core.list_projects() if p['name'] == 'Demo Sample App'][0]['id']
     other_env = core.save('environments', {'name': 'Solo en un paso', 'project_id': pid, 'base_url': 'https://solo-paso.example.com', 'auth': {'type': 'none'}, 'variables': {}})
     health = [c for c in core.list_items('cases') if c['name'] == 'Health OK'][0]
     suite = core.list_items('suites')[0]
@@ -855,7 +854,7 @@ def code_texts(user):
 
 
 async def test_workspace_sends_records_history_and_saves_into_a_new_project(user: User, sample_app):
-    assert core.list_items('projects') == []
+    assert core.list_projects() == []
     await user.open('/workspace')
     await user.should_see('Escribe una URL y pulsa Enviar')
     user.find('ws-url').type(sample_app.url + '/api/users/2')
@@ -871,7 +870,7 @@ async def test_workspace_sends_records_history_and_saves_into_a_new_project(user
     user.find('Nombre del proyecto nuevo').type('Proyecto del espacio')
     user.find('ws-save').click()
     await user.should_see('guardado en el proyecto')
-    [project] = core.list_items('projects')
+    [project] = core.list_projects()
     [case] = core.list_items('cases')
     assert project['name'] == 'Proyecto del espacio' and case['project_id'] == project['id'] and case['path'] == '/api/users/2'
     assert case['assertions'][1]['type'] == 'json_matches'
@@ -1270,7 +1269,7 @@ async def test_user_story_can_be_created_linked_to_a_feature_and_deleted(user: U
     user.find(marker='story-criterion-text').type('Veo la confirmación del pago')
     user.find(marker='story-save').click()
     await user.should_see('Historia creada')
-    [story] = core.list_items('user_stories')
+    [story] = core.list_stories()
     assert story['title'] == 'Pagar con tarjeta' and story.get('feature_id')
     assert len(story['criteria']) == 1
 
@@ -1280,7 +1279,7 @@ async def test_user_story_can_be_created_linked_to_a_feature_and_deleted(user: U
     user.find(marker='story-delete').click()
     user.find(marker='confirm-dialog-accept').click()
     await user.should_see('Historia eliminada')
-    assert core.list_items('user_stories') == []
+    assert core.list_stories() == []
 
 
 async def test_stories_and_test_specs_lists_show_the_code_column_when_the_project_has_a_prefix(user: User):
@@ -1533,7 +1532,7 @@ async def test_user_story_renders_and_saves_a_custom_field_defined_by_its_input_
     user.find(marker='story-save').click()
     await user.should_see('Historia creada')
 
-    [story] = core.list_items('user_stories')
+    [story] = core.list_stories()
     assert story['as_a'] == 'marketing' and story['custom_fields'] == {'presupuesto': '12000 USD'}
 
     await user.open(f'/stories/edit?id={story["id"]}')
@@ -1610,7 +1609,7 @@ async def test_user_story_professional_fields_round_trip_through_save(user: User
     user.find(marker='story-save').click()
     await user.should_see('Historia creada')
 
-    [story] = core.list_items('user_stories')
+    [story] = core.list_stories()
     assert story['story_points'] == 5
     assert story['criteria'][0]['given'] == 'una tarjeta válida' and story['criteria'][0]['then'] == 'se aprueba la compra'
     assert story['definition_of_ready'] == [{'text': 'Mockups aprobados', 'done': False}]
@@ -1645,7 +1644,7 @@ async def test_user_story_switching_the_input_template_reshapes_the_form(user: U
     user.find(marker='story-save').click()
     await user.should_see('Historia creada')
 
-    [story] = core.list_items('user_stories')
+    [story] = core.list_stories()
     assert story['content'] == 'Historia completa pegada tal cual vino del documento del cliente.'
     assert story['as_a'] == '' and story['i_want'] == '' and story['so_that'] == ''
 
@@ -1721,7 +1720,7 @@ async def test_user_story_input_template_choice_persists_across_reload(user: Use
     user.find(marker='story-save').click()
     await user.should_see('Historia creada')
 
-    [story] = core.list_items('user_stories')
+    [story] = core.list_stories()
     assert story['input_template_id'] == tpl['id']
 
     await user.open(f'/stories/edit?id={story["id"]}')
@@ -1753,7 +1752,7 @@ async def test_custom_fields_marked_width_half_still_render_and_save_side_by_sid
     user.find(marker='story-save').click()
     await user.should_see('Historia creada')
 
-    [story] = core.list_items('user_stories')
+    [story] = core.list_stories()
     assert story['custom_fields'] == {'canal': 'WhatsApp', 'region': 'LatAm'}
 
 
@@ -1782,10 +1781,10 @@ async def test_story_assistant_generates_a_draft_from_a_description(user: User):
         user.find(marker='story-assistant-send').click()
         await user.should_see('Generé una propuesta', retries=30)
         assert user.find(marker='story-title').elements.pop().value == 'Pagar con tarjeta'
-        assert core.list_items('user_stories') == []   # todavía no se guardó nada
+        assert core.list_stories() == []   # todavía no se guardó nada
         user.find(marker='story-save').click()
         await user.should_see('Historia creada')
-        [story] = core.list_items('user_stories')
+        [story] = core.list_stories()
         assert story['as_a'] == 'cliente' and story['criteria'][0]['text'] == 'Veo la confirmación del pago'
 
 
@@ -1807,7 +1806,7 @@ async def test_story_assistant_refine_keyword_updates_the_open_form(user: User):
         assert user.find(marker='story-title').elements.pop().value == 'Pagar'
         inputs = user.find(marker='story-criterion-text').elements
         assert len(inputs) == 2 and {i.value for i in inputs} == {'veo confirmación', 'recibo un email de confirmación'}
-        assert core.get('user_stories', story['id'])['as_a'] == 'cliente'   # no se guardó solo
+        assert core.get_story(story['id'])['as_a'] == 'cliente'   # no se guardó solo
 
 
 async def test_story_assistant_generates_test_cases_and_creates_the_selected_ones(user: User):
@@ -1934,10 +1933,10 @@ async def test_story_import_from_pasted_text_previews_then_confirms(user: User):
         user.find(marker='story-import-generate').click()
         await user.should_see('Vista previa', retries=30)
         await user.should_see('Pagar con tarjeta')
-        assert core.list_items('user_stories') == []   # todavía no se guardó nada
+        assert core.list_stories() == []   # todavía no se guardó nada
         user.find(marker='story-import-confirm').click()
         await user.should_see('Importado: 1 historia + 1 caso(s) de prueba', retries=30)
-        [story] = core.list_items('user_stories')
+        [story] = core.list_stories()
         assert story['source'] == 'import' and story['criteria'][0]['text'] == 'veo confirmación'
         [spec] = core.list_items('test_case_specs')
         assert spec['source'] == 'import' and spec['story_id'] == story['id']

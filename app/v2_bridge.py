@@ -1,0 +1,107 @@
+"""Bridge from the v1 to LTW 2.0 (ADR-0004, M3): the v1 uses the new runtime, never the other way round.
+
+- One runtime per v1 data folder, next to the v1 database and on its backend (persistence-model.md section 8).
+- Writes go through capabilities (actor, policy, versions, audit). Reads go through module facades, like any
+  module reading another one, so a page render does not write audit rows.
+- The first time a data folder is opened, the contexts already moved are migrated once from the v1 tables
+  (migration-strategy.md section 2). The record of what was migrated lives next to the database, so a team sharing
+  a folder migrates it once.
+
+Everything here disappears with `app/`."""
+from __future__ import annotations
+
+import contextlib
+import json
+import threading
+import uuid
+
+from feid_quality.bootstrap.runtime import Runtime, build_runtime, default_database_url
+from feid_quality.capabilities import CapabilityError
+from feid_quality.modules.governance.api import Actor, ActorKind
+
+from . import core, storage_config
+
+LEDGER_FILE = 'feid_quality_migrations.json'
+# Calls made without a logged-in person (CLI, scheduler, tests) act as the person running this installation.
+LOCAL_ACTOR = Actor('v1-local', ActorKind.HUMAN, 'Usuario local (v1)')
+
+_lock = threading.RLock()
+_runtimes: dict[str, Runtime] = {}
+
+
+def runtime() -> Runtime:
+    key = f'{core.ROOT}|{storage_config.active_backend()}'
+    with _lock:
+        current = _runtimes.get(key)
+        if current is None:
+            current = build_runtime(default_database_url(core.ROOT, storage_config.active_backend()))
+            _runtimes[key] = current
+            _migrate_once(current)
+        return current
+
+
+def forget() -> None:
+    """Drops the cached runtimes (after the v1 database is wiped or its folder changes)."""
+    with _lock:
+        for current in _runtimes.values():
+            current.engine.dispose()
+        _runtimes.clear()
+
+
+@contextlib.contextmanager
+def reading():
+    """A read-only connection to the new database."""
+    with runtime().engine.connect() as connection:
+        yield connection
+
+
+def current_actor() -> Actor:
+    try:
+        from nicegui import app
+        user_id = app.storage.user.get('user_id')
+    except Exception:
+        user_id = None
+    if not user_id:
+        return LOCAL_ACTOR
+    user = core.get('users', user_id) or {}
+    name = f'{user.get("first_name", "")} {user.get("last_name", "")}'.strip() or user.get('email') or user_id
+    return Actor(user_id, ActorKind.HUMAN, name)
+
+
+def invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None,
+           actor: Actor | None = None, idempotency_key: str | None = None) -> dict:
+    """Runs a capability; its error becomes the ValueError the v1 screens already show."""
+    actor = actor or current_actor()
+    if not actor.is_human and not idempotency_key:
+        idempotency_key = str(uuid.uuid4())
+    try:
+        return runtime().pipeline.invoke(capability_id, payload, actor=actor, project_id=project_id,
+                                         idempotency_key=idempotency_key)
+    except CapabilityError as exc:
+        raise ValueError(exc.message) from exc
+
+
+# --------------------------------------------------------------------------- one-time migration
+
+def _ledger_path():
+    return core.ROOT / LEDGER_FILE
+
+
+def ledger() -> dict:
+    path = _ledger_path()
+    try:
+        return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    except (ValueError, OSError):
+        return {}
+
+
+def _migrate_once(current: Runtime) -> None:
+    from . import v2_migration
+    done = ledger()
+    for context, migrate in v2_migration.CONTEXTS:
+        if context in done:
+            continue
+        report = migrate(current, apply=True)
+        done[context] = report
+        core.ROOT.mkdir(parents=True, exist_ok=True)
+        _ledger_path().write_text(json.dumps(done, indent=2, ensure_ascii=False), encoding='utf-8')

@@ -9,9 +9,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from fastapi.responses import RedirectResponse
 from nicegui import app, ui, run
-from .. import core, automation, evidence_report, integrations, llm, reporting, spec_report
+from .. import core, automation, evidence_report, integrations, llm, reporting, spec_report, v2_bridge
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
 from feid_quality.entrypoints.web.design_system.layouts import app_shell
+from feid_quality.entrypoints.web.shell.project_selector import project_selector
 
 NAV = [
     ('Inicio', '/', 'home'), ('Resumen', '/resumen', 'monitor_heart'), ('Espacio de trabajo', '/workspace', 'space_dashboard'), ('Proyectos', '/projects', 'folder_open'),
@@ -215,24 +216,12 @@ def protected_page(route, **kwargs):
 
 
 def _frame_header_right():
-    projects = core.list_items('projects')
-    active = core.get_active_project_id()
-    if projects:
-        def switch(e):
-            try:
-                core.set_active_project(e.value)
-                ui.navigate.reload()
-            except Exception as exc:
-                ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
-        selectable = {p['id']: p['name'] for p in projects if not p.get('disabled')}
-        if selectable:
-            ui.select(selectable, value=active, label='Proyecto activo', on_change=switch) \
-                .props('outlined dense options-dense').classes('w-60').tooltip('Todo lo que ves y creas pertenece a este proyecto')
-        else:
-            ui.button('Todos los proyectos están deshabilitados', icon='warning', on_click=lambda: ui.navigate.to('/projects')) \
-                .props('flat dense color=warning no-caps').tooltip('Habilita alguno en Proyectos para poder seleccionarlo')
-    else:
-        ui.button('Crear primer proyecto', icon='add', on_click=lambda: ui.navigate.to('/projects')).props('color=primary dense')
+    def switch(project_id):
+        core.set_active_project(project_id)
+        ui.navigate.reload()
+    # Moved to feid_quality.entrypoints.web.shell (E4.1, ADR-0004 M3): it reads projects through projects.list.
+    project_selector(v2_bridge.invoke, active_id=core.get_active_project_id(), on_switch=switch,
+                     on_manage=lambda: ui.navigate.to('/projects'))
     user = current_user()
     if user:
         label = f'{user.get("first_name", "")} {user.get("last_name", "")}'.strip() or user.get('email', '')
@@ -301,7 +290,7 @@ def active_project_id():
 
 def require_project(message='Primero crea y selecciona un proyecto.'):
     """Shows a call to action and returns False when there is no active project."""
-    if active_project_id() and core.get('projects', active_project_id()):
+    if active_project_id() and core.get_project(active_project_id()):
         return True
     with ui.card().classes('bg-amber-50'):
         ui.label(message)

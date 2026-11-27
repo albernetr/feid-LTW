@@ -55,7 +55,7 @@ def test_specs_list():
             empty_state('Este proyecto no tiene casos de prueba (especificación) todavía.')
             return
 
-        stories = {s['id']: s['title'] for s in core.list_project_items('user_stories', pid)}
+        stories = {s['id']: s['title'] for s in core.list_stories(pid)}
         columns = [
             {'name': 'code', 'label': 'Código', 'field': 'code', 'align': 'left', 'sortable': True},
             {'name': 'title', 'label': 'Título', 'field': 'title', 'align': 'left', 'sortable': True},
@@ -189,7 +189,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
             return 'Refiné el caso de prueba — revisá los cambios arriba y guardá si te sirven.'
 
         async def _handle_generate_candidates(text):
-            linked_story = core.get('user_stories', d['meta']['story_id']) if d['meta']['story_id'] else None
+            linked_story = core.get_story(d['meta']['story_id'])
             envs = core.list_project_items('environments', pid)
             result = await run.io_bound(llm.generate_test_cases, linked_story,
                                         None if linked_story else [{'text': text}], envs[0] if envs else None)
@@ -206,7 +206,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
         async def _handle_check_coherence(text):
             if not d['meta']['story_id'] or not d['meta']['criteria_ids']:
                 raise ValueError('Para validar coherencia primero ligá una Historia y marcá al menos un criterio en el panel «Criterios».')
-            linked_story = core.get('user_stories', d['meta']['story_id'])
+            linked_story = core.get_story(d['meta']['story_id'])
             linked_criteria = [c for c in linked_story['criteria'] if c['id'] in d['meta']['criteria_ids']]
             case = {'preconditions': _v(preconditions), 'steps': d['steps']}
             return await run.io_bound(llm.check_test_case_coherence, linked_criteria, case, text)
@@ -371,7 +371,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
 
             def render_story():
                 nonlocal story
-                stories = core.list_project_items('user_stories', pid)
+                stories = core.list_stories(pid)
                 story = ui.select({s['id']: s['title'] for s in stories}, value=d['meta']['story_id'],
                                   label='Historia de usuario (opcional)', clearable=True).props('outlined dense').classes('w-full').mark('spec-story') \
                     .on_value_change(_on_story_change)
@@ -396,7 +396,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                 if not d['meta']['story_id']:
                     empty_state('Elegí primero una Historia de usuario.')
                     return
-                linked_story = core.get('user_stories', d['meta']['story_id'])
+                linked_story = core.get_story(d['meta']['story_id'])
                 criteria = (linked_story or {}).get('criteria') or []
                 if not criteria:
                     empty_state('Esa Historia todavía no tiene Criterios de aceptación.')
@@ -619,7 +619,7 @@ def test_spec_detail(id: str = '', story_id: str = ''):
                 tpl = core.get_input_template(input_template.value) if input_template and input_template.value else None
                 fields = list(core.iter_template_fields(tpl.get('body'))) if tpl else \
                     [{'kind': 'field', 'field_key': k, 'field_type': None} for k in ('preconditions', 'steps')]
-                linked_story = core.get('user_stories', d['meta']['story_id']) if d['meta']['story_id'] else None
+                linked_story = core.get_story(d['meta']['story_id'])
                 linked_story_title, linked_story_fragment, linked_criteria = '', '', None
                 if linked_story:
                     # Siempre el título, como referencia — el resto de la Historia (campos + criterios) solo si

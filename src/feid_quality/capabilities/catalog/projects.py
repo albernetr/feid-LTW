@@ -1,0 +1,220 @@
+"""Projects capabilities. The project an operation works on travels as the pipeline's `project_id`, not in the
+payload, so audit and authorization see it the same way for every capability."""
+from __future__ import annotations
+
+import datetime as dt
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from feid_quality.modules.projects import api as projects
+from feid_quality.modules.requirements import api as requirements
+from feid_quality.modules.traceability import api as traceability
+from feid_quality.platform.persistence.schema import utc_now
+from feid_quality.shared_kernel.artifacts import ArtifactType
+from feid_quality.shared_kernel.effects import EffectClass
+from feid_quality.shared_kernel.errors import NotFound, PreconditionFailed
+
+from ..context import CapabilityContext
+from ..descriptor import Capability
+
+PROJECT = ArtifactType.PROJECT.value
+CodedType = ArtifactType   # validated against projects.CODED_TYPES by the use case
+
+
+class _Input(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class CodeCounterOut(BaseModel):
+    artifact_type: str
+    prefix: str
+    next_value: int
+
+
+class ProjectOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    lifecycle_status: str
+    settings: dict
+    version: int
+    created_by: str
+    created_at: dt.datetime
+    updated_by: str
+    updated_at: dt.datetime
+    codes: list[CodeCounterOut]
+
+
+def _out(ctx: CapabilityContext, project: projects.Project) -> ProjectOut:
+    return ProjectOut(
+        id=project.id, name=project.name, description=project.description,
+        lifecycle_status=project.lifecycle_status.value, settings=project.settings, version=project.version,
+        created_by=project.created_by, created_at=project.created_at, updated_by=project.updated_by,
+        updated_at=project.updated_at,
+        codes=[CodeCounterOut(artifact_type=c.artifact_type.value, prefix=c.prefix, next_value=c.next_value)
+               for c in projects.code_counters(ctx.connection, project.id)])
+
+
+def _versioned(ctx: CapabilityContext, before: projects.Project | None, after: projects.Project,
+               summary: str) -> None:
+    if before is None or after.version != before.version:
+        ctx.record_version(PROJECT, after.id, after.version, after.snapshot(), summary)
+    else:
+        ctx.touch(PROJECT, after.id, after.version)
+
+
+# --------------------------------------------------------------------------- reads
+
+class ListInput(_Input):
+    include_archived: bool = Field(True, description='Incluir los proyectos archivados')
+
+
+class ListOutput(BaseModel):
+    projects: list[ProjectOut]
+
+
+def _list(ctx: CapabilityContext, data: ListInput) -> ListOutput:
+    found = projects.list_projects(ctx.connection)
+    if not data.include_archived:
+        found = [p for p in found if p.is_active]
+    return ListOutput(projects=[_out(ctx, p) for p in found])
+
+
+def _get(ctx: CapabilityContext, data: _Input) -> ProjectOut:
+    project = projects.get_project(ctx.connection, ctx.project_id)
+    if project is None:
+        raise NotFound('Proyecto inexistente', project_id=ctx.project_id)
+    ctx.touch(PROJECT, project.id, project.version)
+    return _out(ctx, project)
+
+
+# --------------------------------------------------------------------------- writes
+
+class CreateInput(_Input):
+    name: str = Field(..., max_length=255)
+    description: str = ''
+    settings: dict = Field(default_factory=dict, description='Preferencias del proyecto (esquemas por defecto…)')
+    id: str | None = Field(None, max_length=36, description='Solo al importar: conserva el id de origen')
+
+
+def _create(ctx: CapabilityContext, data: CreateInput) -> ProjectOut:
+    history = traceability.artifact_history(ctx.connection, PROJECT, data.id) if data.id else []
+    project = projects.create_project(ctx.connection, name=data.name, description=data.description,
+                                      settings=data.settings, by=ctx.actor.id, at=utc_now(), project_id=data.id,
+                                      version=history[-1].version + 1 if history else 1)
+    _versioned(ctx, None, project, 'Proyecto creado')
+    ctx.emit('project.created', PROJECT, project.id, {'name': project.name})
+    return _out(ctx, project)
+
+
+class UpdateInput(_Input):
+    name: str | None = Field(None, max_length=255)
+    description: str | None = None
+    settings: dict | None = Field(None, description='Se combina clave por clave; una clave en null se quita')
+
+
+def _update(ctx: CapabilityContext, data: UpdateInput) -> ProjectOut:
+    before = projects.get_project(ctx.connection, ctx.project_id)
+    after = projects.update_project(ctx.connection, ctx.project_id, by=ctx.actor.id, at=utc_now(),
+                                    name=data.name, description=data.description, settings=data.settings)
+    _versioned(ctx, before, after, 'Proyecto actualizado')
+    return _out(ctx, after)
+
+
+def _archive(ctx: CapabilityContext, data: _Input) -> ProjectOut:
+    before = projects.get_project(ctx.connection, ctx.project_id)
+    after = projects.archive_project(ctx.connection, ctx.project_id, by=ctx.actor.id, at=utc_now())
+    _versioned(ctx, before, after, 'Proyecto archivado')
+    ctx.emit('project.archived', PROJECT, after.id)
+    return _out(ctx, after)
+
+
+def _restore(ctx: CapabilityContext, data: _Input) -> ProjectOut:
+    before = projects.get_project(ctx.connection, ctx.project_id)
+    after = projects.restore_project(ctx.connection, ctx.project_id, by=ctx.actor.id, at=utc_now())
+    _versioned(ctx, before, after, 'Proyecto restaurado')
+    return _out(ctx, after)
+
+
+class DeleteOutput(BaseModel):
+    id: str
+    name: str
+
+
+class DeleteInput(_Input):
+    include_requirements: bool = Field(False, description='Borrar también sus requisitos (borrado en cascada)')
+
+
+def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
+    owned = requirements.list_requirements(ctx.connection, ctx.project_id)
+    if owned and not data.include_requirements:
+        raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s). '
+                                 'Bórralos o muévelos a otro proyecto primero.')
+    remaining = {r.id: r for r in owned}
+    while remaining:   # leaves first, so no parent is deleted before its children
+        parents = {r.parent_id for r in remaining.values()}
+        for requirement_id in [i for i in remaining if i not in parents]:
+            requirements.delete_requirement(ctx.connection, requirement_id)
+            traceability.remove_links_of(ctx.connection, ArtifactType.REQUIREMENT.value, requirement_id)
+            del remaining[requirement_id]
+    project = projects.delete_project(ctx.connection, ctx.project_id)
+    ctx.touch(PROJECT, project.id, project.version)
+    ctx.emit('project.deleted', PROJECT, project.id, {'name': project.name})
+    return DeleteOutput(id=project.id, name=project.name)
+
+
+class CodesConfigureInput(_Input):
+    artifact_type: CodedType
+    prefix: str = Field(..., max_length=10)
+    reserve: int = Field(0, ge=0, le=100_000, description='Códigos a entregar ya, para numerar lo existente')
+
+
+class CodesNextInput(_Input):
+    artifact_type: CodedType
+    count: int = Field(1, ge=1, le=100_000)
+
+
+class CodesOutput(BaseModel):
+    artifact_type: str
+    prefix: str | None
+    codes: list[str]
+
+
+def _configure_codes(ctx: CapabilityContext, data: CodesConfigureInput) -> CodesOutput:
+    counter, codes = projects.configure_codes(ctx.connection, ctx.project_id, data.artifact_type, data.prefix,
+                                              reserve=data.reserve)
+    ctx.touch(PROJECT, ctx.project_id)
+    return CodesOutput(artifact_type=counter.artifact_type.value, prefix=counter.prefix, codes=codes)
+
+
+def _next_codes(ctx: CapabilityContext, data: CodesNextInput) -> CodesOutput:
+    codes = projects.next_codes(ctx.connection, ctx.project_id, data.artifact_type, data.count)
+    ctx.touch(PROJECT, ctx.project_id)
+    prefix = codes[0].rsplit('-', 1)[0] if codes else None
+    return CodesOutput(artifact_type=data.artifact_type.value, prefix=prefix, codes=codes)
+
+
+CAPABILITIES = [
+    Capability('projects.list', 'Lista los proyectos, del más reciente al más antiguo.', EffectClass.READ,
+               ListInput, ListOutput, _list),
+    Capability('projects.get', 'Devuelve un proyecto con sus prefijos de código.', EffectClass.READ,
+               _Input, ProjectOut, _get, requires_project=True),
+    Capability('projects.create', 'Crea un proyecto (nombre único, sin distinguir mayúsculas).', EffectClass.WRITE,
+               CreateInput, ProjectOut, _create, events=('project.created',)),
+    Capability('projects.update', 'Cambia nombre, descripción o preferencias de un proyecto.', EffectClass.WRITE,
+               UpdateInput, ProjectOut, _update, requires_project=True),
+    Capability('projects.archive', 'Archiva un proyecto: deja de poder seleccionarse, sin perder nada.',
+               EffectClass.DESTRUCTIVE, _Input, ProjectOut, _archive, events=('project.archived',),
+               requires_project=True),
+    Capability('projects.restore', 'Devuelve un proyecto archivado al estado activo.', EffectClass.WRITE,
+               _Input, ProjectOut, _restore, requires_project=True),
+    Capability('projects.delete', 'Elimina un proyecto y sus contadores de código (y sus requisitos, si se pide). Irreversible.',
+               EffectClass.DESTRUCTIVE, DeleteInput, DeleteOutput, _delete, events=('project.deleted',),
+               requires_project=True),
+    Capability('projects.codes.configure', 'Fija el prefijo de código de un tipo de artefacto mientras no se '
+               'haya usado; puede entregar de una vez los códigos para numerar lo existente.', EffectClass.WRITE,
+               CodesConfigureInput, CodesOutput, _configure_codes, requires_project=True),
+    Capability('projects.codes.next', 'Entrega los siguientes códigos de un tipo (vacío si el proyecto no tiene '
+               'prefijo para ese tipo).', EffectClass.WRITE, CodesNextInput, CodesOutput, _next_codes,
+               requires_project=True),
+]

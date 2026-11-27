@@ -72,7 +72,7 @@ def collect(project_id=None, days=14, now=None, notes='', title=''):
     """Builds the `ltw.status/1` document for the project over the last `days` days."""
     now = now or dt.datetime.now(dt.timezone.utc)
     start, previous_start = now - dt.timedelta(days=days), now - dt.timedelta(days=2 * days)
-    project = core.get('projects', project_id) if project_id else None
+    project = core.get_project(project_id)
     runs = [r for r in core.list_items('runs') if project_id is None or r.get('project_id') == project_id]
     for run in runs:
         run['_t'] = _when(run.get('started_at'))
@@ -608,9 +608,9 @@ def cli(argv):
         return 2
     project_id = None
     if project_name:
-        match = next((p for p in core.list_items('projects') if p['name'].lower() == project_name.lower()), None)
+        match = core.find_project_by_name(project_name)
         if match is None:
-            print(f'No existe el proyecto «{project_name}». Disponibles: ' + ', '.join(p['name'] for p in core.list_items('projects')), file=sys.stderr)
+            print(f'No existe el proyecto «{project_name}». Disponibles: ' + ', '.join(p['name'] for p in core.list_projects()), file=sys.stderr)
             return 2
         project_id = match['id']
     report = collect(project_id, days, notes=notes or '')

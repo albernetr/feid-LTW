@@ -188,9 +188,9 @@ def import_spec_bundle(bundle, project_name=None):
     for item in bundle['stories']:
         code = item.get('code')
         if code:
-            existing = next((s for s in core.list_project_items('user_stories', pid) if s.get('code') == code), None)
+            existing = next((s for s in core.list_stories(pid) if s.get('code') == code), None)
         else:
-            existing = next((s for s in core.list_project_items('user_stories', pid) if s['title'] == item['title']), None)
+            existing = next((s for s in core.list_stories(pid) if s['title'] == item['title']), None)
         if existing:
             story = core.update_user_story(existing['id'], item['title'], item.get('as_a', ''), item.get('i_want', ''), item.get('so_that', ''),
                                            existing.get('feature_id'), item.get('priority', 'medium'), item.get('criteria', []), existing.get('status'))
@@ -215,7 +215,7 @@ def import_spec_bundle(bundle, project_name=None):
 
 
 def export_spec_bundle(project_name):
-    project = next((p for p in core.list_items('projects') if p['name'] == project_name), None)
+    project = next((p for p in core.list_projects() if p['name'] == project_name), None)
     if project is None:
         raise ValueError(f'Proyecto inexistente: {project_name}')
     pid = project['id']
@@ -223,7 +223,7 @@ def export_spec_bundle(project_name):
     for spec in core.list_project_items('test_case_specs', pid):
         specs_by_story.setdefault(spec.get('story_id'), []).append(spec)
     stories = []
-    for story in core.list_project_items('user_stories', pid):
+    for story in core.list_stories(pid):
         stories.append({'title': story['title'], 'code': story.get('code', ''), 'as_a': story.get('as_a', ''), 'i_want': story.get('i_want', ''),
                         'so_that': story.get('so_that', ''), 'priority': story.get('priority', 'medium'),
                         'criteria': [{'text': c['text'], 'status': c.get('status', 'pending')} for c in story.get('criteria', [])],
@@ -287,10 +287,12 @@ def import_spec(spec, project_id, overrides=None):
 
 def ensure_project(name):
     name = (name or AGENT_PROJECT).strip()
-    found = next((p for p in core.list_items('projects') if p['name'] == name), None)
+    found = next((p for p in core.list_projects() if p['name'] == name), None)
     if found:
         return found
-    project = core.save('projects', {'name': name, 'description': 'Creado por el protocolo de agentes', 'version': 1})
+    # Same as before: no built-in templates adopted (create_project's job for people), only the project.
+    from . import v2_bridge
+    project = core._project_dict(v2_bridge.invoke('projects.create', {'name': name, 'description': 'Creado por el protocolo de agentes'}))
     if core.get_active_project_id() is None:
         core.set_active_project(project['id'])
     return project

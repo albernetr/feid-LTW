@@ -125,7 +125,7 @@ def _matrix_project_doc(project_id, template=None):
 
 REPORT_TYPES = [
     ReportType(key='user_story', label='Historias de usuario', icon='auto_stories', slug='user-story', scope='items', uses_template=True,
-               list_fn=lambda pid: core.list_project_items('user_stories', pid), label_fn=_story_label,
+               list_fn=lambda pid: core.list_stories(pid), label_fn=_story_label,
                single_doc_fn=_story_single_doc, batch_doc_fn=_story_batch_doc),
     ReportType(key='test_case', label='Casos de prueba', icon='checklist', slug='test-case', scope='items', uses_template=True,
                list_fn=lambda pid: core.list_project_items('test_case_specs', pid), label_fn=_test_case_label,

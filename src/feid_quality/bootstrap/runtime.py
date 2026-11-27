@@ -10,15 +10,19 @@ from feid_quality.capabilities import CapabilityPipeline, CapabilityRegistry
 from feid_quality.capabilities import catalog
 from feid_quality.platform.config.data_dir import feid_quality_data_dir
 from feid_quality.platform.messaging.outbox import EventBus
-from feid_quality.platform.persistence.engine import DATABASE_FILE, create_database_engine, sqlite_url
+from feid_quality.platform.persistence.engine import create_database_engine
+from feid_quality.platform.persistence.location import database_url
 from feid_quality.platform.persistence.migrate import upgrade_to_head
 from feid_quality.platform.persistence.schema import METADATA
+from feid_quality.platform.persistence.storage_config import SQLITE
 
 
 def schema() -> MetaData:
     """The complete MetaData: importing every table module registers its tables."""
     import feid_quality.capabilities.idempotency  # noqa: F401
     import feid_quality.modules.governance.infrastructure.persistence.tables  # noqa: F401
+    import feid_quality.modules.projects.infrastructure.persistence.tables  # noqa: F401
+    import feid_quality.modules.requirements.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.modules.traceability.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.platform.messaging.outbox  # noqa: F401
     return METADATA
@@ -32,10 +36,12 @@ class Runtime:
     events: EventBus
 
 
-def default_database_url() -> str:
-    folder = feid_quality_data_dir()
+def default_database_url(folder: Path | None = None, backend: str = SQLITE) -> str:
+    """While the v1 coexists it passes its own data folder and backend, so the new database sits next to the v1
+    one (E4.0); on its own, FEID Quality uses its data folder."""
+    folder = Path(folder) if folder is not None else feid_quality_data_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    return sqlite_url(Path(folder) / DATABASE_FILE)
+    return database_url(folder, backend)
 
 
 def build_runtime(database_url: str | None = None, *, migrate: bool | None = None) -> Runtime:

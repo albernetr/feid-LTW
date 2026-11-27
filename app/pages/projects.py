@@ -51,7 +51,7 @@ def _offer_cascade_delete(project, message, on_done):
 def projects_list():
     with frame('Proyectos', '/projects'):
         active_id = core.get_active_project_id()
-        items = core.list_items('projects')
+        items = core.list_projects()
 
         with ui.row().classes('items-center gap-3 w-full'):
             ui.button('Nuevo proyecto', icon='add', on_click=lambda: ui.navigate.to('/projects/edit')).props('color=primary')
@@ -204,7 +204,7 @@ def _resource_card(project, icon, color, title, table_name, route, render_item):
 def project_edit(id: str = ''):
     with frame('Proyecto' if id else 'Nuevo proyecto', '/projects'):
         ui.link('← Volver a Proyectos', '/projects').classes('text-sm')
-        current = core.get('projects', id) if id else None
+        current = core.get_project(id)
         if id and current is None:
             ui.label('Este proyecto ya no existe.').classes('text-amber-700')
             return

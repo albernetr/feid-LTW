@@ -7,7 +7,7 @@ from .common import frame, status_badge, fmt_time, show_run, protected_page
 def home():
     with frame('Inicio', '/'):
         pid = core.get_active_project_id()
-        project = core.get('projects', pid) if pid else None
+        project = core.get_project(pid)
         counts = {t: len(core.list_project_items(t, pid)) for t in ('modules', 'environments', 'cases', 'suites', 'schedules')}
         ui.label(f'Proyecto activo: {project["name"]}' if project else 'Aún no hay un proyecto activo').classes('text-gray-600')
 

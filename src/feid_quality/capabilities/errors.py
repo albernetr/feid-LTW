@@ -33,6 +33,7 @@ class CapabilityError(Exception):
 
 
 _DOMAIN_CODES = {
+    domain.InvalidValue: ErrorCode.VALIDATION_ERROR,
     domain.NotFound: ErrorCode.NOT_FOUND,
     domain.Conflict: ErrorCode.CONFLICT,
     domain.PreconditionFailed: ErrorCode.PRECONDITION_FAILED,

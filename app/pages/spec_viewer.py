@@ -85,7 +85,7 @@ def _render_viewer(title, back_label, back_route, build_data):
 
 @protected_page('/stories/view')
 def story_viewer(id: str = ''):
-    story = core.get('user_stories', id) if id else None
+    story = core.get_story(id)
     if not story:
         with frame('Historia de usuario', '/stories', doc_style=True):
             ui.link('← Volver a Historias de usuario', '/stories').classes('text-sm')

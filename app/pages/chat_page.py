@@ -47,7 +47,7 @@ def chat_route(case: str = ''):
 
 
 def build(preset_case_id=None):
-    projects_by_id = {p['id']: p['name'] for p in core.list_items('projects')}
+    projects_by_id = {p['id']: p['name'] for p in core.list_projects()}
     all_envs = [e for e in core.list_items('environments') if e.get('name')]
     d = ws.new_draft()
     S = {'messages': [], 'thread_id': '', 'last_request': None, 'last_response': None, 'suite_id': None, 'runs': {}, 'replay': None, 'ai_run': None}

@@ -264,7 +264,7 @@ def test_portability_end_to_end(world, tmp_path):
     assert core.list_items('schedules')[0]['enabled'] is False
     imported_suite = core.list_items('suites')[0]
     assert core.get('cases', imported_suite['case_ids'][0])
-    assert core.import_workspace(path, 'merge') == {t: 0 for t in core.TABLES}
+    assert core.import_workspace(path, 'merge') == {t: 0 for t in core.PORTABLE_TABLES}
 
 
 def test_scheduler_variants_and_missed_policy(world):

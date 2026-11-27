@@ -491,7 +491,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                             ui.button('Eliminar componente', icon='delete', on_click=lambda: confirm(f'¿Eliminar el componente «{module["name"]}»?', remove)) \
                                 .props('flat dense color=negative mt-2').mark('module-delete')
 
-                            other_projects = [p for p in core.list_items('projects') if p['id'] != pid]
+                            other_projects = [p for p in core.list_projects() if p['id'] != pid]
                             if other_projects:
                                 def open_move_dialog():
                                     with ui.dialog() as move_dialog, ui.card():
@@ -969,7 +969,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                                     dialog.close()
                                                 result_box.clear()
                                                 with result_box:
-                                                    ui.code(explorer.narrate(module, E['result'], core.get('projects', pid)['name']), language='markdown').classes('w-full').style('max-height:50vh;overflow:auto')
+                                                    ui.code(explorer.narrate(module, E['result'], core.get_project(pid)['name']), language='markdown').classes('w-full').style('max-height:50vh;overflow:auto')
                                                     if E['result']['results']:
                                                         ui.button('Guardar como casos', icon='save', on_click=guard(save_results)).props('dense size=sm no-caps color=primary')
 

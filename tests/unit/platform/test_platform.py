@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
 from feid_quality.platform.config import data_dir  # noqa: E402
 from feid_quality.platform.llm import transport  # noqa: E402
@@ -43,3 +45,24 @@ def test_model_transport_builds_both_protocols():
     assert transport.request_headers(foundry, 'k')['api-key'] == 'k'
     assert transport.request_payload(claude, 's', 'u', 10)['system'] == 's'
     assert transport.is_local('http://127.0.0.1:11434/v1') and not transport.is_local(foundry.base_url)
+
+
+def test_the_new_database_follows_the_v1_folder_and_never_uses_wal_on_a_network_share(tmp_path):
+    from feid_quality.platform.persistence.location import UnsupportedBackend, database_url, journal_mode
+    assert database_url(tmp_path).endswith(f'{tmp_path.as_posix()}/feid_quality.sqlite3')
+    assert journal_mode(r'\\servidor\equipo\workspace.sqlite3') == 'DELETE'
+    with pytest.raises(UnsupportedBackend):
+        database_url(tmp_path, 'azure_sql')   # until the Q-020 spike
+
+
+def test_storage_config_keeps_passwords_out_of_its_file_and_seals_exports(tmp_path):
+    from feid_quality.platform.persistence.storage_config import StorageConfig
+    vault = {}
+    config = StorageConfig(lambda: tmp_path, read_secret=vault.get, write_secret=vault.__setitem__,
+                           backend_env='FQ_TEST_BACKEND', export_format='test/1')
+    config.set_azure_sql('srv', 'db', 'user', 'pw')
+    assert 'pw' not in (tmp_path / 'storage_config.json').read_text(encoding='utf-8')
+    sealed = config.export_sealed('frase')
+    vault.clear()
+    assert config.import_sealed(sealed, 'frase')['server'] == 'srv' and vault['azure_sql_password'] == 'pw'
+    assert config.active_backend() == 'sqlite'   # importing never activates

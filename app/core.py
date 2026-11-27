@@ -25,6 +25,7 @@ from urllib.parse import urlparse, urljoin
 import httpx
 from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
+from feid_quality.platform.persistence.location import on_network_drive as _platform_on_network_drive
 from feid_quality.platform.secrets.store import SecretStore
 import yaml
 from . import azure_sql_backend
@@ -61,8 +62,10 @@ SENSITIVE_HEADERS = ('authorization', 'cookie', 'set-cookie', 'x-api-key', 'prox
 SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|cookie', re.I)
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
-TABLES = ('projects', 'module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations',
-          'user_stories', 'test_case_specs', 'spec_templates', 'report_layouts')
+# 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
+TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations',
+          'test_case_specs', 'spec_templates', 'report_layouts')
+PORTABLE_TABLES = ('projects',) + TABLES + ('user_stories',)
 ALL_TABLES = TABLES + ('settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
 
@@ -98,18 +101,7 @@ class ConflictError(ValueError):
 _UNSET = object()
 
 
-def on_network_drive(path):
-    """True for UNC paths and mapped network drives: SQLite's WAL mode is unsafe there."""
-    text = str(path)
-    if text.startswith('\\\\'):
-        return True
-    if os.name == 'nt':
-        try:
-            import ctypes
-            return ctypes.windll.kernel32.GetDriveTypeW(os.path.splitdrive(text)[0] + '\\') == 4  # DRIVE_REMOTE
-        except Exception:
-            return False
-    return False
+on_network_drive = _platform_on_network_drive  # moved to feid_quality.platform.persistence (ADR-0004, M3); tests patch it here
 
 
 @contextlib.contextmanager
@@ -168,13 +160,34 @@ def reset_workspace(remove_evidence=True):
                 raise ValueError(
                     f'No se pudo borrar «{path.name}»: está en uso. Cierra el scheduler (scheduler.bat) y '
                     'cualquier otra ventana o proceso de la aplicación, y vuelve a intentar.') from exc
+    _v2().forget()   # the new database (projects…) is part of "start from zero" too
+    for name in ('feid_quality.sqlite3', 'feid_quality.sqlite3-wal', 'feid_quality.sqlite3-shm',
+                 'feid_quality.sqlite3-journal', 'feid_quality_migrations.json'):
+        path = ROOT / name
+        if path.exists():
+            try:
+                path.unlink()
+            except OSError as exc:
+                raise ValueError(f'No se pudo borrar «{path.name}»: está en uso. Cierra cualquier otra ventana o '
+                                 'proceso de la aplicación, y vuelve a intentar.') from exc
     if remove_evidence and ARTIFACTS.exists():
         shutil.rmtree(ARTIFACTS, ignore_errors=True)
     _SEEDED_TEMPLATES_FOR.discard(str(DB))   # the file is gone — the fresh one needs the defaults seeded again
     initialize()
 
 
+MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
+                'user_stories': 'get_story / list_stories / create_user_story'}
+
+
+def _not_moved(table):
+    """A table whose context moved to the new database must never be read or written here again (D7)."""
+    if table in MOVED_TABLES:
+        raise RuntimeError(f'«{table}» vive en la base nueva; usa core.{MOVED_TABLES[table]}')
+
+
 def list_items(table):
+    _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
         return [json.loads(payload) for payload in azure_sql_backend.list_items(table)]
@@ -183,7 +196,10 @@ def list_items(table):
 
 
 def list_project_items(table, project_id):
-    """Items of the project; without a project (None) every item is returned."""
+    """Items of the project; without a project (None) every item is returned. Report and preview code picks the
+    table by artifact type, so the moved user stories are answered here from the new database."""
+    if table == 'user_stories':
+        return list_stories(project_id)
     items = list_items(table)
     if project_id is None:
         return items
@@ -191,6 +207,7 @@ def list_project_items(table, project_id):
 
 
 def get(table, identifier):
+    _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
         payload = azure_sql_backend.get(table, identifier)
@@ -203,6 +220,7 @@ def get(table, identifier):
 def save(table, item, expected_updated_at=_UNSET):
     """Insert or replace. With expected_updated_at the write is refused (ConflictError) if the stored record
     changed since it was loaded, so two people editing the same record cannot silently overwrite each other."""
+    _not_moved(table)
     initialize()
     item = copy.deepcopy(item)
     item.setdefault('id', uid())
@@ -223,6 +241,7 @@ def save(table, item, expected_updated_at=_UNSET):
 
 
 def delete(table, identifier):
+    _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
         azure_sql_backend.delete(table, identifier)
@@ -261,6 +280,7 @@ def transaction():
 
 
 def save_in(con, table, item):
+    _not_moved(table)
     item = copy.deepcopy(item)
     item.setdefault('id', uid())
     item['updated_at'] = now()
@@ -282,6 +302,62 @@ def set_setting(name, value):
 
 
 # --------------------------------------------------------------------------- projects
+# Projects moved to feid_quality.modules.projects (E4.1, ADR-0004 M3): this section keeps the v1 names and the
+# v1 dict shape for its callers; writes go through capabilities (v2_bridge.invoke), reads through the facade.
+# The v1 `projects` table is no longer written: it is only the source of the one-time migration (D2).
+
+V1_CODE_TYPES = {'user_story': 'REQUIREMENT', 'criterion': 'ACCEPTANCE_CRITERION', 'test_case': 'TEST_SPECIFICATION'}
+_V2_CODE_TYPES = {v: k for k, v in V1_CODE_TYPES.items()}
+
+
+def _v2():
+    from . import v2_bridge   # lazy: v2_bridge imports this module
+    return v2_bridge
+
+
+def _project_dict(project, counters=()):
+    """A projects.Project (or a capability's ProjectOut dict) in the shape the v1 has always used."""
+    if isinstance(project, dict):
+        data, counters = project, [(c['artifact_type'], c['prefix'], c['next_value']) for c in project['codes']]
+        status, settings = data['lifecycle_status'], data['settings']
+        created_at, updated_at = data['created_at'], data['updated_at']
+    else:
+        data = {'id': project.id, 'name': project.name, 'description': project.description, 'version': project.version}
+        counters = [(c.artifact_type.value, c.prefix, c.next_value) for c in counters]
+        status, settings = project.lifecycle_status.value, project.settings
+        created_at, updated_at = project.created_at.isoformat(), project.updated_at.isoformat()
+    item = {'id': data['id'], 'name': data['name'], 'description': data['description'], 'version': data['version'],
+            'disabled': status == 'ARCHIVED', 'created_at': created_at, 'updated_at': updated_at,
+            'id_prefixes': {_V2_CODE_TYPES[t]: prefix for t, prefix, _ in counters if t in _V2_CODE_TYPES},
+            'id_counters': {_V2_CODE_TYPES[t]: n - 1 for t, _, n in counters if t in _V2_CODE_TYPES}}
+    if settings.get('default_templates'):
+        item['default_templates'] = dict(settings['default_templates'])
+    return item
+
+
+def get_project(project_id):
+    """The project as a v1 dict, or None."""
+    if not project_id:
+        return None
+    from feid_quality.modules.projects import api as projects
+    with _v2().reading() as connection:
+        project = projects.get_project(connection, project_id)
+        return _project_dict(project, projects.code_counters(connection, project_id)) if project else None
+
+
+def list_projects():
+    """Every project as v1 dicts, newest first (the order list_items always had)."""
+    from feid_quality.modules.projects import api as projects
+    with _v2().reading() as connection:
+        return [_project_dict(p, projects.code_counters(connection, p.id)) for p in projects.list_projects(connection)]
+
+
+def find_project_by_name(name):
+    from feid_quality.modules.projects import api as projects
+    with _v2().reading() as connection:
+        project = projects.find_project(connection, name or '')
+        return _project_dict(project, projects.code_counters(connection, project.id)) if project else None
+
 
 def get_active_project_id():
     return get_setting('active_project_id')
@@ -289,7 +365,7 @@ def get_active_project_id():
 
 def set_active_project(project_id):
     if project_id is not None:
-        project = get('projects', project_id)
+        project = get_project(project_id)
         if project is None:
             raise ValueError('Proyecto inexistente')
         if project.get('disabled'):
@@ -298,27 +374,20 @@ def set_active_project(project_id):
 
 
 def set_project_enabled(project_id, enabled):
-    project = get('projects', project_id)
+    project = get_project(project_id)
     if project is None:
         raise ValueError('Proyecto inexistente')
-    project['disabled'] = not enabled
-    saved = save('projects', project)
+    if project['disabled'] == (not enabled):
+        return project
+    saved = _project_dict(_v2().invoke('projects.restore' if enabled else 'projects.archive', project_id=project_id))
     if not enabled and get_active_project_id() == project_id:
         set_active_project(None)
     return saved
 
 
-def _project_name_taken(name, exclude_id=None):
-    return any(p['id'] != exclude_id and p['name'].strip().lower() == name.lower() for p in list_items('projects'))
-
-
-def create_project(name, description=''):
-    name = name.strip()
-    if not name:
-        raise ValueError('El nombre del proyecto es obligatorio')
-    if _project_name_taken(name):
-        raise ValueError(f'Ya existe un proyecto llamado «{name}»')
-    project = save('projects', {'name': name, 'description': description.strip(), 'version': 1})
+def create_project(name, description='', *, project_id=None, actor=None):
+    project = _project_dict(_v2().invoke('projects.create', {'name': name or '', 'description': description or '',
+                                                             'id': project_id}, actor=actor))
     if get_active_project_id() is None:
         set_active_project(project['id'])
     for template in list_items('spec_templates'):
@@ -328,26 +397,27 @@ def create_project(name, description=''):
 
 
 def update_project(project_id, name, description=''):
-    project = get('projects', project_id)
-    if project is None:
+    if get_project(project_id) is None:
         raise ValueError('Proyecto inexistente')
-    name = name.strip()
-    if not name:
-        raise ValueError('El nombre del proyecto es obligatorio')
-    if _project_name_taken(name, exclude_id=project_id):
-        raise ValueError(f'Ya existe un proyecto llamado «{name}»')
-    project.update({'name': name, 'description': description.strip()})
-    return save('projects', project)
+    return _project_dict(_v2().invoke('projects.update', {'name': name or '', 'description': description or ''},
+                                      project_id=project_id))
+
+
+def _set_project_setting(project_id, key, value):
+    """`value` None removes the key."""
+    _v2().invoke('projects.update', {'settings': {key: value}}, project_id=project_id)
 
 
 def project_stats(project_id):
-    if get('projects', project_id) is None:
+    if get_project(project_id) is None:
         raise ValueError('Proyecto inexistente')
-    return {
+    stats = {
         table: sum(item.get('project_id') == project_id for item in list_items(table))
         for table in ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations',
-                       'user_stories', 'test_case_specs')
+                       'test_case_specs')
     }
+    stats['user_stories'] = len(list_stories(project_id))
+    return stats
 
 
 PROJECT_RESOURCE_LABELS = {'module_groups': 'módulo(s)', 'modules': 'componente(s)', 'environments': 'ambiente(s)', 'cases': 'caso(s)',
@@ -383,7 +453,7 @@ def _purge_project_history(project_id):
 
 
 def delete_project(project_id):
-    if get('projects', project_id) is None:
+    if get_project(project_id) is None:
         raise ValueError('Proyecto inexistente')
     stats = project_stats(project_id)
     blocking = {table: count for table, count in stats.items() if count}
@@ -391,20 +461,21 @@ def delete_project(project_id):
         detail = ', '.join(f'{count} {PROJECT_RESOURCE_LABELS.get(table, table)}' for table, count in blocking.items())
         raise ValueError(f'No se puede eliminar: tiene {detail}. Bórralos o muévelos a otro proyecto primero.')
     _purge_project_history(project_id)
-    delete('projects', project_id)
+    _v2().invoke('projects.delete', project_id=project_id)
     if get_active_project_id() == project_id:
         set_active_project(None)
 
 
 CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations',
-                  'user_stories', 'test_case_specs')
+                  'test_case_specs')   # user stories live in the new database: projects.delete removes them
 
 
 def delete_project_cascade(project_id):
     """Deletes the project AND every resource that belongs to it: irreversible, unlike the safe delete_project()
     above (which refuses when there is still content). Lab history is per-author, not per-project, so it is
-    left untouched."""
-    if get('projects', project_id) is None:
+    left untouched. The v1 resources go first, in one transaction; the project itself lives in the new database
+    and is deleted right after, through its capability."""
+    if get_project(project_id) is None:
         raise ValueError('Proyecto inexistente')
     _purge_project_history(project_id)
     with transaction() as con:
@@ -412,14 +483,14 @@ def delete_project_cascade(project_id):
             ids = [item['id'] for item in list_items(table) if item.get('project_id') == project_id]
             for item_id in ids:
                 con.execute(f'DELETE FROM {table} WHERE id=?', (item_id,))
-        con.execute('DELETE FROM projects WHERE id=?', (project_id,))
+    _v2().invoke('projects.delete', {'include_requirements': True}, project_id=project_id)
     if get_active_project_id() == project_id:
         set_active_project(None)
 
 
 def adopt_unassigned(project_id):
     """Assigns legacy records that have no project to the given project."""
-    if get('projects', project_id) is None:
+    if get_project(project_id) is None:
         raise ValueError('Proyecto inexistente')
     adopted = {}
     for table in ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps'):
@@ -576,95 +647,170 @@ PRIORITY_LABELS = {'low': 'Baja', 'medium': 'Media', 'high': 'Alta', 'critical':
 STORY_SOURCES = ('manual', 'ai', 'import', 'agent')
 
 
-def create_user_story(title, project_id, as_a='', i_want='', so_that='', feature_id=None, priority='medium', criteria=None, source='manual',
-                      definition_of_ready=None, definition_of_done=None, depends_on=None, story_points=None, assigned_to=None,
-                      business_rules='', assumptions='', risks='', out_of_scope='', content='', custom_fields=None, input_template_id=None):
-    title = (title or '').strip()
-    if not title:
-        raise ValueError('El título de la historia de usuario es obligatorio')
+# User stories moved to feid_quality.modules.requirements (E4.2, ADR-0004 M3): a story is a Requirement with the
+# «Historia de usuario» schema. These functions keep the v1 names and the v1 dict shape for their callers; writes
+# go through capabilities, reads through the facade. Team-process fields (definition of ready/done, story points,
+# assignee) are not part of the requirement schemas (2026-11-27): they travel as custom fields.
+
+STORY_PROCESS_FIELDS = ('definition_of_ready', 'definition_of_done', 'story_points', 'assigned_to')
+_STATUS_TO_V1 = {'DRAFT': 'draft', 'IN_REVIEW': 'draft', 'APPROVED': 'ready', 'ACTIVE': 'done'}
+_STATUS_FROM_V1 = {'draft': 'DRAFT', 'ready': 'APPROVED', 'done': 'ACTIVE'}
+
+
+def _story_dict(r):
+    """A requirements.Requirement (or a capability's RequirementOut dict) in the shape the v1 always used."""
+    if not isinstance(r, dict):
+        from feid_quality.modules.requirements import api as requirements
+        from feid_quality.modules.traceability import api as traceability
+        with _v2().reading() as connection:
+            depends = [l.target_id for l in traceability.outgoing_links(
+                connection, 'REQUIREMENT', r.id, traceability.LinkType.DEPENDS_ON)]
+        r = {'id': r.id, 'project_id': r.project_id, 'code': r.code, 'title': r.title, 'description': r.description,
+             'lifecycle_status': r.lifecycle_status.value, 'version': r.version, 'priority': r.priority.value,
+             'feature_id': r.feature_id, 'attributes': r.attributes, 'depends_on': depends,
+             'criteria': [{'id': c.id, 'code': c.code, 'text': c.text, 'attributes': c.attributes} for c in r.criteria],
+             'created_at': r.created_at.isoformat(), 'updated_at': r.updated_at.isoformat()}
+    attributes = dict(r['attributes'])
+    custom = dict(attributes.get('custom_fields') or {})
+    process = {key: custom.pop(key, None) for key in STORY_PROCESS_FIELDS}
+    story = {'id': r['id'], 'project_id': r['project_id'], 'title': r['title'], 'content': r['description'],
+             'priority': r['priority'].lower(), 'status': _STATUS_TO_V1.get(r['lifecycle_status'], r['lifecycle_status'].lower()),
+             'version': r['version'], 'source': attributes.get('source') or 'manual',
+             'input_template_id': attributes.get('input_template_id'), 'custom_fields': custom,
+             'definition_of_ready': process['definition_of_ready'] or [], 'definition_of_done': process['definition_of_done'] or [],
+             'story_points': process['story_points'], 'depends_on': list(r['depends_on']),
+             'feature_id': r['feature_id'], 'assigned_to': process['assigned_to'],
+             'created_at': str(r['created_at']), 'updated_at': str(r['updated_at'])}
+    for key in ('as_a', 'i_want', 'so_that', 'business_rules', 'assumptions', 'risks', 'out_of_scope'):
+        story[key] = attributes.get(key) or ''
+    story['criteria'] = []
+    for c in r['criteria']:
+        attrs = c['attributes'] or {}
+        criterion = {'id': c['id'], 'text': c['text'], 'given': attrs.get('given', ''), 'when': attrs.get('when', ''),
+                     'then': attrs.get('then', ''), 'status': (attrs.get('legacy') or {}).get('status', 'pending')}
+        if c.get('code'):
+            criterion['code'] = c['code']
+        story['criteria'].append(criterion)
+    if r.get('code'):
+        story['code'] = r['code']
+    return story
+
+
+def get_story(story_id):
+    """The user story as a v1 dict, or None."""
+    if not story_id:
+        return None
+    from feid_quality.modules.requirements import api as requirements
+    with _v2().reading() as connection:
+        found = requirements.get_requirement(connection, story_id)
+    return _story_dict(found) if found else None
+
+
+def list_stories(project_id=None):
+    """The stories of a project (every project without one), newest first, as v1 dicts."""
+    from feid_quality.modules.requirements import api as requirements
+    with _v2().reading() as connection:
+        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
+        found = [r for pid in project_ids for r in requirements.list_requirements(connection, pid)]
+    found.sort(key=lambda r: r.created_at, reverse=True)
+    return [_story_dict(r) for r in found]
+
+
+def _story_criteria(criteria):
+    """v1 criteria -> the capability's CriterionIn. «met» is derived in the target model; the v1 value is kept
+    as legacy so the v1 screens still show it."""
+    result = []
+    for entry in (criteria or []):
+        if not isinstance(entry, dict):
+            entry = {'text': str(entry)}
+        item = {'text': entry.get('text') or '', 'given': entry.get('given') or '', 'when': entry.get('when') or '',
+                'then': entry.get('then') or ''}
+        if entry.get('id'):
+            item['id'] = entry['id']
+        if entry.get('status') and entry['status'] != 'pending':
+            item['legacy'] = {'status': entry['status']}
+        result.append(item)
+    return result
+
+
+def _story_attributes(as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope, source, custom_fields,
+                      input_template_id, definition_of_ready, definition_of_done, story_points, assigned_to, legacy=None):
+    custom = _clean_custom_fields(custom_fields)
+    process = {'definition_of_ready': _clean_checklist(definition_of_ready),
+               'definition_of_done': _clean_checklist(definition_of_done),
+               'story_points': _clean_story_points(story_points), 'assigned_to': assigned_to or None}
+    custom.update({k: v for k, v in process.items() if v not in (None, [], '')})
+    attributes = {'as_a': as_a or '', 'i_want': i_want or '', 'so_that': so_that or '',
+                  'business_rules': business_rules or '', 'assumptions': assumptions or '', 'risks': risks or '',
+                  'out_of_scope': out_of_scope or '', 'source': source if source in STORY_SOURCES else 'manual',
+                  'input_template_id': input_template_id or None, 'custom_fields': custom}
+    if legacy:
+        attributes['legacy'] = legacy
+    return attributes
+
+
+def _check_story_refs(feature_id, assigned_to):
     if feature_id and get('features', feature_id) is None:
         raise ValueError('Funcionalidad inexistente')
     if assigned_to and get('users', assigned_to) is None:
         raise ValueError('Usuario inexistente')
-    item = {'title': title, 'as_a': (as_a or '').strip(), 'i_want': (i_want or '').strip(), 'so_that': (so_that or '').strip(),
-            'content': (content or '').strip(), 'priority': priority if priority in PRIORITIES else 'medium', 'status': 'draft',
-            'criteria': _clean_criteria(criteria, project_id), 'source': source if source in STORY_SOURCES else 'manual', 'project_id': project_id,
-            'definition_of_ready': _clean_checklist(definition_of_ready), 'definition_of_done': _clean_checklist(definition_of_done),
-            'depends_on': _clean_depends_on(depends_on, project_id), 'story_points': _clean_story_points(story_points),
-            'business_rules': (business_rules or '').strip(), 'assumptions': (assumptions or '').strip(),
-            'risks': (risks or '').strip(), 'out_of_scope': (out_of_scope or '').strip(), 'custom_fields': _clean_custom_fields(custom_fields)}
-    if feature_id:
-        item['feature_id'] = feature_id
-    if assigned_to:
-        item['assigned_to'] = assigned_to
-    if input_template_id:
-        item['input_template_id'] = input_template_id
-    code = next_record_code(project_id, 'user_story')
-    if code:
-        item['code'] = code
-    return save('user_stories', item)
+
+
+def create_user_story(title, project_id, as_a='', i_want='', so_that='', feature_id=None, priority='medium', criteria=None, source='manual',
+                      definition_of_ready=None, definition_of_done=None, depends_on=None, story_points=None, assigned_to=None,
+                      business_rules='', assumptions='', risks='', out_of_scope='', content='', custom_fields=None, input_template_id=None,
+                      *, story_id=None, actor=None):
+    if not (title or '').strip():
+        raise ValueError('El título de la historia de usuario es obligatorio')
+    _check_story_refs(feature_id, assigned_to)
+    payload = {'title': title.strip(), 'description': (content or '').strip(),
+               'priority': (priority if priority in PRIORITIES else 'medium').upper(), 'feature_id': feature_id or None,
+               'attributes': _story_attributes(as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope, source,
+                                               custom_fields, input_template_id, definition_of_ready, definition_of_done,
+                                               story_points, assigned_to),
+               'criteria': _story_criteria(criteria), 'depends_on': list(depends_on or []), 'schema_ref': 'user_story'}
+    if story_id:
+        payload['id'] = story_id
+    return _story_dict(_v2().invoke('requirements.create', payload, project_id=project_id, actor=actor))
 
 
 def update_user_story(story_id, title, as_a='', i_want='', so_that='', feature_id=None, priority='medium', criteria=None, status=None,
                       definition_of_ready=None, definition_of_done=None, depends_on=None, story_points=None, assigned_to=None,
                       business_rules='', assumptions='', risks='', out_of_scope='', content='', custom_fields=None, input_template_id=None):
-    story = get('user_stories', story_id)
+    story = get_story(story_id)
     if story is None:
         raise ValueError('Historia de usuario inexistente')
-    title = (title or '').strip()
-    if not title:
+    if not (title or '').strip():
         raise ValueError('El título de la historia de usuario es obligatorio')
-    if feature_id and get('features', feature_id) is None:
-        raise ValueError('Funcionalidad inexistente')
-    if assigned_to and get('users', assigned_to) is None:
-        raise ValueError('Usuario inexistente')
-    story.update({'title': title, 'as_a': (as_a or '').strip(), 'i_want': (i_want or '').strip(), 'so_that': (so_that or '').strip(),
-                  'content': (content or '').strip(), 'priority': priority if priority in PRIORITIES else 'medium',
-                  'criteria': _clean_criteria(criteria, story['project_id']),
-                  'definition_of_ready': _clean_checklist(definition_of_ready), 'definition_of_done': _clean_checklist(definition_of_done),
-                  'depends_on': _clean_depends_on(depends_on, story['project_id'], exclude_id=story_id), 'story_points': _clean_story_points(story_points),
-                  'business_rules': (business_rules or '').strip(), 'assumptions': (assumptions or '').strip(),
-                  'risks': (risks or '').strip(), 'out_of_scope': (out_of_scope or '').strip(), 'custom_fields': _clean_custom_fields(custom_fields)})
-    story['feature_id'] = feature_id or None
-    story['assigned_to'] = assigned_to or None
-    story['input_template_id'] = input_template_id or None
-    if status:
-        story['status'] = status
-    return save('user_stories', story)
+    _check_story_refs(feature_id, assigned_to)
+    from feid_quality.modules.requirements import api as requirements
+    with _v2().reading() as connection:
+        legacy = requirements.get_requirement(connection, story_id).attributes.get('legacy')
+    payload = {'requirement_id': story_id, 'title': title.strip(), 'description': (content or '').strip(),
+               'priority': (priority if priority in PRIORITIES else 'medium').upper(), 'feature_id': feature_id or None,
+               'attributes': _story_attributes(as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope,
+                                               story['source'], custom_fields, input_template_id, definition_of_ready,
+                                               definition_of_done, story_points, assigned_to, legacy),
+               'criteria': _story_criteria(criteria), 'depends_on': list(depends_on or [])}
+    pid = story['project_id']
+    updated = _v2().invoke('requirements.update', payload, project_id=pid)
+    if status and status != story['status'] and status in _STATUS_FROM_V1:
+        target = _STATUS_FROM_V1[status]
+        if target == 'APPROVED':
+            updated = _v2().invoke('requirements.approve', {'requirement_id': story_id}, project_id=pid)
+        else:
+            updated = _v2().invoke('requirements.transition', {'requirement_id': story_id, 'to': target}, project_id=pid)
+    return _story_dict(updated)
 
 
 def delete_user_story(story_id):
-    if get('user_stories', story_id) is None:
+    story = get_story(story_id)
+    if story is None:
         raise ValueError('Historia de usuario inexistente')
     linked = [t for t in list_items('test_case_specs') if t.get('story_id') == story_id]
     if linked:
         raise ValueError(f'No se puede eliminar: tiene {len(linked)} caso(s) de prueba ligado(s). Desvincúlalos primero.')
-    dependents = [s for s in list_items('user_stories') if story_id in (s.get('depends_on') or [])]
-    if dependents:
-        raise ValueError(f'No se puede eliminar: {len(dependents)} historia(s) dependen de esta. Quita la dependencia primero.')
-    delete('user_stories', story_id)
-
-
-def _clean_criteria(criteria, project_id=None):
-    """Normaliza los criterios de aceptación a escenarios Gherkin: cada uno con su propio id, un resumen
-    opcional (`text`), Dado/Cuando/Entonces y su estado — sin descartar un criterio «viejo» que solo tenga
-    `text` (se sigue mostrando como una frase sola, sin forzar la estructura). Un criterio que ya tenía
-    `code` lo conserva; uno nuevo recibe uno si el proyecto configuró prefijo para 'criterion'."""
-    result = []
-    for entry in (criteria or []):
-        if not isinstance(entry, dict):
-            entry = {'text': str(entry)}
-        text = (entry.get('text') or '').strip()
-        given, when, then = (entry.get('given') or '').strip(), (entry.get('when') or '').strip(), (entry.get('then') or '').strip()
-        if not (text or given or when or then):
-            continue
-        code = entry.get('code') or (next_record_code(project_id, 'criterion') if project_id else None)
-        cleaned = {'id': entry.get('id') or uid(), 'text': text, 'given': given, 'when': when, 'then': then,
-                   'status': entry.get('status') or 'pending'}
-        if code:
-            cleaned['code'] = code
-        result.append(cleaned)
-    return result
+    _v2().invoke('requirements.delete', {'requirement_id': story_id}, project_id=story['project_id'])
 
 
 def _clean_checklist(items):
@@ -684,7 +830,7 @@ def _clean_depends_on(depends_on, project_id, exclude_id=None):
     for story_id in (depends_on or []):
         if story_id == exclude_id or story_id in result:
             continue
-        other = get('user_stories', story_id)
+        other = get_story(story_id)
         if other and other.get('project_id') == project_id:
             result.append(story_id)
     return result
@@ -722,7 +868,7 @@ def create_test_case_spec(title, project_id, story_id=None, feature_id=None, pre
     title = (title or '').strip()
     if not title:
         raise ValueError('El título del caso de prueba es obligatorio')
-    story = get('user_stories', story_id) if story_id else None
+    story = get_story(story_id)
     if story_id and story is None:
         raise ValueError('Historia de usuario inexistente')
     if feature_id and get('features', feature_id) is None:
@@ -751,7 +897,7 @@ def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, precon
     title = (title or '').strip()
     if not title:
         raise ValueError('El título del caso de prueba es obligatorio')
-    story = get('user_stories', story_id) if story_id else None
+    story = get_story(story_id)
     if story_id and story is None:
         raise ValueError('Historia de usuario inexistente')
     if feature_id and get('features', feature_id) is None:
@@ -798,7 +944,7 @@ def story_coverage(story_id):
     """Matriz de pruebas de una HU: sus Casos de prueba y, para los que ya están automatizados (ligados a mano
     a un Caso API/UI, o con un Flujo materializado desde sus propios steps), el estado de su última corrida —
     mismo espíritu que feature_health, a nivel de Historia."""
-    story = get('user_stories', story_id)
+    story = get_story(story_id)
     if story is None:
         raise ValueError('Historia de usuario inexistente')
     specs = [s for s in list_items('test_case_specs') if s.get('story_id') == story_id]
@@ -956,7 +1102,7 @@ def materialize_spec_steps_as_flow(tc):
     if not code:
         return None
     project_id = tc['project_id']
-    story = get('user_stories', tc['story_id']) if tc.get('story_id') else None
+    story = get_story(tc.get('story_id'))
     case_ids, first_environment_id = [], None
     for index, step in enumerate((tc.get('steps') or []), start=1):
         technical = step.get('technical') or {}
@@ -1163,12 +1309,12 @@ def delete_spec_template(template_id):
         raise ValueError('No se puede eliminar/desvincular: hay Historias o Casos de prueba que la tienen asignada ahora mismo')
     # Si era la plantilla por defecto del proyecto para algún applies_to, ese puntero quedaría apuntando a un
     # id inexistente — se limpia acá para no tener que validarlo cada vez que se lee (ver get_default_template_id).
-    project = get('projects', template['project_id'])
+    project = get_project(template['project_id'])
     if project is not None:
         defaults = dict(project.get('default_templates') or {})
         if any(tid == template_id for tid in defaults.values()):
-            project['default_templates'] = {k: v for k, v in defaults.items() if v != template_id}
-            save('projects', project)
+            _set_project_setting(project['id'], 'default_templates',
+                                 {k: v for k, v in defaults.items() if v != template_id} or None)
     delete('spec_templates', template_id)
 
 
@@ -1177,7 +1323,7 @@ def count_template_usage(template_id):
     para avisar (no bloquear) antes de eliminarla, ver delete_spec_template/pages/spec_templates.py. Una
     plantilla de SALIDA (reporte) nunca queda ligada a un registro, así que acá siempre da 0 para esas — no
     hace falta distinguir el caso, el conteo ya resuelve a cero por su cuenta."""
-    return (sum(1 for s in list_items('user_stories') if s.get('input_template_id') == template_id)
+    return (sum(1 for s in list_stories() if s.get('input_template_id') == template_id)
             + sum(1 for s in list_items('test_case_specs') if s.get('input_template_id') == template_id))
 
 
@@ -1185,7 +1331,7 @@ def get_default_template_id(project_id, applies_to):
     """La plantilla de ENTRADA que usan, por defecto, las Historias/Casos de prueba NUEVOS de este proyecto
     para `applies_to` ('user_story'|'test_case') — None si el proyecto no fijó ninguna (ver set_default_template),
     en cuyo caso el caller sigue con su heurístico de siempre (ver user_stories.py/test_case_specs.py)."""
-    project = get('projects', project_id)
+    project = get_project(project_id)
     return (project or {}).get('default_templates', {}).get(applies_to)
 
 
@@ -1196,7 +1342,7 @@ def set_default_template(project_id, applies_to, template_id):
     exporta/visualiza, nunca queda ligado a un registro, así que "por defecto" no aplica ahí."""
     if applies_to not in ('user_story', 'test_case'):
         raise ValueError('Solo Historias de usuario y Casos de prueba tienen plantilla por defecto')
-    project = get('projects', project_id)
+    project = get_project(project_id)
     if project is None:
         raise ValueError('Proyecto inexistente')
     template = get_input_template(template_id)
@@ -1206,8 +1352,7 @@ def set_default_template(project_id, applies_to, template_id):
         raise ValueError('Esa plantilla no está disponible para este proyecto')
     defaults = dict(project.get('default_templates') or {})
     defaults[applies_to] = template_id
-    project['default_templates'] = defaults
-    save('projects', project)
+    _set_project_setting(project_id, 'default_templates', defaults)
 
 
 CODE_APPLIES_TO_TABLE = {'user_story': 'user_stories', 'test_case': 'test_case_specs'}
@@ -1218,7 +1363,7 @@ def get_id_prefix(project_id, applies_to):
     """Prefijo de identificador ('HU', 'TC', 'CA', ...) que este proyecto usa para `applies_to`
     ('user_story'|'test_case'|'criterion') — None si el proyecto nunca lo configuró (entonces sus registros
     no tienen `code`, ver next_record_code)."""
-    project = get('projects', project_id)
+    project = get_project(project_id)
     return (project or {}).get('id_prefixes', {}).get(applies_to)
 
 
@@ -1234,50 +1379,34 @@ def set_id_prefix(project_id, applies_to, prefix):
     prefix = (prefix or '').strip().upper()
     if not re.fullmatch(r'[A-Z0-9][A-Z0-9-]{0,9}', prefix or ''):
         raise ValueError('El prefijo debe tener entre 1 y 10 caracteres: letras, números o guión')
-    project = get('projects', project_id)
+    project = get_project(project_id)
     if project is None:
         raise ValueError('Proyecto inexistente')
-    counters = dict(project.get('id_counters') or {})
-    if counters.get(applies_to, 0) > 0:
+    if project['id_counters'].get(applies_to, 0) > 0:
         raise ValueError('El identificador de este tipo ya está en uso en este proyecto — no se puede cambiar el prefijo')
-    prefixes = dict(project.get('id_prefixes') or {})
-    prefixes[applies_to] = prefix
-    project['id_prefixes'] = prefixes
-    if applies_to == 'criterion':
-        n = 0
-        for story in reversed(list_project_items('user_stories', project_id)):
-            changed = False
-            for crit in (story.get('criteria') or []):
-                if not crit.get('code'):
-                    n += 1
-                    crit['code'] = f'{prefix}-{n:03d}'
-                    changed = True
-            if changed:
-                save('user_stories', story)
-        counters[applies_to] = n
-    else:
-        table = CODE_APPLIES_TO_TABLE[applies_to]
-        existing = [item for item in reversed(list_project_items(table, project_id)) if not item.get('code')]
-        for n, item in enumerate(existing, start=1):
-            item['code'] = f'{prefix}-{n:03d}'
-            save(table, item)
-        counters[applies_to] = len(existing)
-    project['id_counters'] = counters
-    save('projects', project)
+    if applies_to in ('user_story', 'criterion'):
+        # Stories and criteria live in the new database: the capability sets the prefix and numbers what exists.
+        _v2().invoke('requirements.codes.configure', {'artifact_type': V1_CODE_TYPES[applies_to], 'prefix': prefix},
+                     project_id=project_id)
+        return
+    # The counter lives in the new database (projects.codes.configure); test cases are still v1 records.
+    table = CODE_APPLIES_TO_TABLE[applies_to]
+    pending = [item for item in reversed(list_project_items(table, project_id)) if not item.get('code')]
+    codes = iter(_v2().invoke('projects.codes.configure', {'artifact_type': V1_CODE_TYPES[applies_to], 'prefix': prefix,
+                                                           'reserve': len(pending)}, project_id=project_id)['codes'])
+    for item in pending:
+        item['code'] = next(codes)
+        save(table, item)
 
 
 def next_record_code(project_id, applies_to):
     """Código a asignar a un registro NUEVO ('HU-004', ...) — None si el proyecto no configuró prefijo para
     `applies_to` (ver set_id_prefix), en cuyo caso el registro simplemente no tiene `code`."""
-    project = get('projects', project_id)
-    prefix = (project or {}).get('id_prefixes', {}).get(applies_to)
-    if not prefix:
+    project = get_project(project_id)
+    if not (project or {}).get('id_prefixes', {}).get(applies_to):
         return None
-    counters = dict(project.get('id_counters') or {})
-    counters[applies_to] = counters.get(applies_to, 0) + 1
-    project['id_counters'] = counters
-    save('projects', project)
-    return f'{prefix}-{counters[applies_to]:03d}'
+    codes = _v2().invoke('projects.codes.next', {'artifact_type': V1_CODE_TYPES[applies_to]}, project_id=project_id)['codes']
+    return codes[0] if codes else None
 
 
 def _slugify_field_key(label):
@@ -1397,7 +1526,7 @@ def _records_using_input_template(template_id):
     """Historias de usuario y Casos de prueba que tienen ESTA Plantilla de entrada asignada -- las dos únicas
     tablas con `custom_fields` hoy."""
     for table in ('user_stories', 'test_case_specs'):
-        for item in list_items(table):
+        for item in (list_stories() if table == 'user_stories' else list_items(table)):
             if item.get('input_template_id') == template_id:
                 yield table, item
 
@@ -2409,7 +2538,7 @@ def move_component_to_project(component_id, project_id):
     component = get('modules', component_id)
     if component is None:
         raise ValueError('Componente inexistente')
-    project = get('projects', project_id)
+    project = get_project(project_id)
     if project is None:
         raise ValueError('Proyecto inexistente')
     if component.get('project_id') == project_id:
@@ -4422,9 +4551,26 @@ def _sanitize_for_export(table, obj):
     return obj
 
 
+def _record(table, identifier):
+    """A portable record by id, wherever it lives now (projects: the new database)."""
+    if table == 'projects':
+        return get_project(identifier)
+    if table == 'user_stories':
+        return get_story(identifier)
+    return get(table, identifier)
+
+
+def _records(table):
+    if table == 'projects':
+        return list_projects()
+    if table == 'user_stories':
+        return list_stories()
+    return list_items(table)
+
+
 def _closure(project_id=None, case_ids=None, suite_ids=None):
     """Selects records for a project / case / suite export including their dependencies."""
-    selected = {t: {} for t in TABLES}
+    selected = {t: {} for t in PORTABLE_TABLES}
 
     def add(table, item):
         if item:
@@ -4451,15 +4597,15 @@ def _closure(project_id=None, case_ids=None, suite_ids=None):
         for table in ('suites', 'cases', 'environments', 'modules'):
             for item in list(selected[table].values()):
                 if item.get('project_id'):
-                    add('projects', get('projects', item['project_id']))
+                    add('projects', get_project(item['project_id']))
     elif project_id:
-        add('projects', get('projects', project_id))
-        for table in TABLES[1:]:
+        add('projects', get_project(project_id))
+        for table in TABLES:
             for item in list_project_items(table, project_id):
                 add(table, item)
     else:
-        for table in TABLES:
-            for item in list_items(table):
+        for table in PORTABLE_TABLES:
+            for item in _records(table):
                 add(table, item)
     return selected
 
@@ -4471,7 +4617,7 @@ def export_workspace(destination, include_runs=False, project_id=None, case_ids=
     scope = 'selection' if (case_ids or suite_ids) else 'project' if project_id else 'workspace'
     with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('manifest.json', json.dumps({'format': 'local-test-workspace', 'schema_version': 1, 'created_at': now(), 'scope': scope}, indent=2))
-        for table in TABLES:
+        for table in PORTABLE_TABLES:
             for obj in selected[table].values():
                 z.writestr(f'{table}/{obj["id"]}.json', json.dumps(_sanitize_for_export(table, obj), ensure_ascii=False))
         if include_runs and scope == 'workspace':
@@ -4518,7 +4664,7 @@ def read_package(source):
                 manifest = obj
                 continue
             parts = e.filename.split('/')
-            if len(parts) != 2 or parts[0] not in TABLES or not parts[1].endswith('.json'):
+            if len(parts) != 2 or parts[0] not in PORTABLE_TABLES or not parts[1].endswith('.json'):
                 raise ValueError('Entrada ZIP inválida.')
             if not isinstance(obj, dict) or not isinstance(obj.get('id'), str) or not UUID_RE.fullmatch(obj['id']):
                 raise ValueError(f'Registro inválido en {e.filename}.')
@@ -4539,18 +4685,18 @@ def preview_import(source, strategy='merge'):
     if strategy not in ('merge', 'replace', 'new'):
         raise ValueError('Estrategia inválida')
     package = read_package(source)
-    summary = {t: {'total': 0, 'new': 0, 'existing': 0} for t in TABLES}
+    summary = {t: {'total': 0, 'new': 0, 'existing': 0} for t in PORTABLE_TABLES}
     items, warnings = [], []
     ids = {obj['id'] for _, obj in package['records']}
     for table, obj in package['records']:
-        exists = strategy != 'new' and get(table, obj['id']) is not None
+        exists = strategy != 'new' and _record(table, obj['id']) is not None
         summary[table]['total'] += 1
         summary[table]['existing' if exists else 'new'] += 1
         label = obj.get('name') or obj['id'][:8]
         items.append({'table': table, 'name': label, 'action': ('omitir' if strategy == 'merge' else 'reemplazar') if exists else 'crear'})
         for field, ref_table in REFERENCE_FIELDS.items():
             ref = obj.get(field)
-            if ref and ref not in ids and get(ref_table, ref) is None:
+            if ref and ref not in ids and _record(ref_table, ref) is None:
                 warnings.append(f'{table}/{label}: la referencia {field} no existe; se vaciará')
         for case_id in obj.get('case_ids', []):
             if case_id not in ids and get('cases', case_id) is None:
@@ -4566,13 +4712,68 @@ def preview_import(source, strategy='merge'):
     return {'scope': package['manifest'].get('scope', 'workspace'), 'summary': summary, 'items': items, 'warnings': sorted(set(warnings))}
 
 
+def _free_project_name(name):
+    """A name not taken yet: an imported project never merges into another one by name."""
+    candidate, n = name, 1
+    while find_project_by_name(candidate) is not None:
+        n += 1
+        candidate = f'{name} (importado{"" if n == 2 else f" {n - 1}"})'
+    return candidate
+
+
+def _import_project(obj, strategy):
+    """True when the project was written."""
+    current = get_project(obj['id'])
+    if current is not None:
+        if strategy == 'merge':
+            return False
+        update_project(obj['id'], obj.get('name') or current['name'], obj.get('description') or '')
+    else:
+        _v2().invoke('projects.create', {'name': _free_project_name((obj.get('name') or '').strip() or 'Proyecto'),
+                                         'description': obj.get('description') or '', 'id': obj['id']})
+        counters = obj.get('id_counters') or {}
+        for applies_to, prefix in (obj.get('id_prefixes') or {}).items():
+            if applies_to in V1_CODE_TYPES and prefix:
+                _v2().invoke('projects.codes.configure', {'artifact_type': V1_CODE_TYPES[applies_to], 'prefix': prefix,
+                                                          'reserve': int(counters.get(applies_to, 0) or 0)},
+                             project_id=obj['id'])
+    if obj.get('disabled') is not None:
+        set_project_enabled(obj['id'], not obj['disabled'])
+    return True
+
+
+_STORY_ARGS = ('as_a', 'i_want', 'so_that', 'feature_id', 'priority', 'criteria', 'definition_of_ready', 'definition_of_done',
+               'depends_on', 'story_points', 'assigned_to', 'business_rules', 'assumptions', 'risks', 'out_of_scope', 'content',
+               'custom_fields', 'input_template_id')
+
+
+def _import_story(obj, strategy):
+    """True when the story was written. References that do not exist here (feature, assignee) are dropped."""
+    if not obj.get('project_id') or get_project(obj['project_id']) is None:
+        return False
+    fields = {k: obj.get(k) for k in _STORY_ARGS}
+    if fields['feature_id'] and get('features', fields['feature_id']) is None:
+        fields['feature_id'] = None
+    if fields['assigned_to'] and get('users', fields['assigned_to']) is None:
+        fields['assigned_to'] = None
+    if get_story(obj['id']) is not None:
+        if strategy == 'merge':
+            return False
+        update_user_story(obj['id'], obj.get('title') or '', status=obj.get('status'), **fields)
+        return True
+    create_user_story(obj.get('title') or '', obj['project_id'], source=obj.get('source') or 'import', story_id=obj['id'], **fields)
+    if obj.get('status') and obj['status'] != 'draft':
+        update_user_story(obj['id'], obj.get('title') or '', status=obj['status'], **fields)
+    return True
+
+
 def import_workspace(source, strategy='merge'):
     """Validates everything first, then writes in a single transaction (all or nothing)."""
     if strategy not in ('merge', 'replace', 'new'):
         raise ValueError('Estrategia inválida')
     package = read_package(source)
     data = package['records']
-    imported = {t: 0 for t in TABLES}
+    imported = {t: 0 for t in PORTABLE_TABLES}
     ids = {obj['id'] for _, obj in data}
     id_map = {obj['id']: uid() for _, obj in data} if strategy == 'new' else {}
     prepared = []
@@ -4586,7 +4787,7 @@ def import_workspace(source, strategy='merge'):
                 continue
             if ref in id_map:
                 obj[field] = id_map[ref]
-            elif ref not in ids and get(ref_table, ref) is None:
+            elif ref not in ids and _record(ref_table, ref) is None:
                 obj[field] = None
         if 'case_ids' in obj:
             obj['case_ids'] = [id_map.get(x, x) for x in obj['case_ids'] if x in ids or get('cases', x) is not None]
@@ -4607,9 +4808,24 @@ def import_workspace(source, strategy='merge'):
             obj['steps'] = steps
         if table == 'schedules':
             obj['enabled'] = False
+        if table == 'user_stories' and strategy == 'new':
+            # criteria ids are global keys in the new database: a copy needs its own
+            for criterion in obj.get('criteria') or []:
+                criterion['id'] = uid()
+            obj['depends_on'] = [id_map.get(d, d) for d in obj.get('depends_on') or []]
         prepared.append((table, obj))
+    # Projects live in the new database: they are written first, through their capabilities; the v1 records
+    # follow in one transaction. A failure in the second step leaves the projects, which an import retries.
+    for table, obj in prepared:
+        if table == 'projects' and _import_project(obj, strategy):
+            imported['projects'] += 1
+    for table, obj in prepared:
+        if table == 'user_stories' and _import_story(obj, strategy):
+            imported['user_stories'] += 1
     with transaction() as con:
         for table, obj in prepared:
+            if table in ('projects', 'user_stories'):
+                continue
             exists = con.execute(f'SELECT 1 FROM {table} WHERE id=?', (obj['id'],)).fetchone()
             if exists and strategy == 'merge':
                 continue

@@ -52,7 +52,7 @@ La heredan `requirements`, `test_specifications`, `test_implementations` y `defe
 ## 3. Tablas
 
 ### projects
-`id` R · `name` R único · `description` · `lifecycle_status` D `ACTIVE` · `settings` JSON D `{}` (esquema por defecto de cada tipo de artefacto, preferencias) · `created_at`/`updated_at` R.
+`id` R · `name` R único (sin distinguir mayúsculas: se compara `name_key`, el nombre normalizado, igual en todos los motores) · `description` · `lifecycle_status` D `ACTIVE` (ACTIVE, ARCHIVED; archivar es reversible) · `settings` JSON D `{}` (esquema por defecto de cada tipo de artefacto, preferencias; lo migrado sin destino va a `settings.legacy`) · `version` R · `created_*`/`updated_*` R.
 
 ### artifact_code_counters *(infraestructura)*
 `project_id` R · `artifact_type` R · `prefix` R (HU, TC, CA, TI, DEF…) · `next_value` R. Clave: `project_id + artifact_type`. Asigna los códigos sin colisiones.
@@ -66,10 +66,10 @@ La heredan `requirements`, `test_specifications`, `test_implementations` y `defe
 ### requirements  *(base común +)*
 `requirement_type` D `FUNCTIONAL` (`RequirementType`: BUSINESS, FUNCTIONAL, NON_FUNCTIONAL, TECHNICAL, REGULATORY, CONSTRAINT) · `priority` D `MEDIUM` · `parent_id` → `requirements` · `level` (catálogo configurable: épica, funcionalidad, historia…) · `feature_id` → `features`.
 
-Ejemplo de `attributes` con el esquema «Historia INVEST»: `{"as_a": "usuario registrado", "i_want": "iniciar sesión", "so_that": "acceder a mi cuenta"}`.
+Esquemas incorporados (2026-11-27, E4.2): **«Requisito»** (base de todo tipo, todo opcional: `business_rules`, `assumptions`, `risks`, `out_of_scope`) y **«Historia de usuario»** = base + `as_a`, `i_want`, `so_that`. Los campos de planificación y proceso del equipo (Definición de Listo/Hecho, story points, responsable) **no** son parte del modelo: son campos personalizados (`attributes.custom_fields`) desde el Diseñador de plantillas. El catálogo editable llega con `representation` (Q-014) y adopta estos dos como sus primeros esquemas incorporados. `code` puede quedar vacío mientras el proyecto no tenga prefijo (como en la v1); su unicidad por proyecto la verifica el caso de uso, porque SQL Server trata los NULL como iguales en un UNIQUE. Ejemplo: `{"as_a": "usuario registrado", "i_want": "iniciar sesión", "so_that": "acceder a mi cuenta", "risks": "bloqueo de cuentas", "custom_fields": {"story_points": 5}}`.
 
 ### acceptance_criteria
-`id` R · `requirement_id` R → `requirements` · `code` R (único con el proyecto) · `position` R · `text` R · `format` D `FREE_TEXT` (`AcceptanceCriterionFormat`: FREE_TEXT, GHERKIN, CHECKLIST, FORMAL_EXPRESSION, OTHER) · `attributes` JSON D (p. ej. `given`/`when`/`then`) · `created_*`/`updated_*` R. Se versiona con su requisito, no por separado.
+`id` R · `requirement_id` R → `requirements` · `code` R (único con el proyecto) · `position` R · `text` R · `format` D `FREE_TEXT` (`AcceptanceCriterionFormat`: FREE_TEXT, GHERKIN, CHECKLIST, FORMAL_EXPRESSION, OTHER) · `attributes` JSON D (p. ej. `given`/`when`/`then`; `legacy.status` conserva el «cumplido» de la v1, que en el modelo objetivo es derivado). Se versiona con su requisito, no por separado: sin `created_*`/`updated_*` propios (2026-11-27).
 
 ### test_specifications  *(base común +)*
 `objective` · `preconditions` · `expected_result` · `priority` D `MEDIUM` · `test_type` D `FUNCTIONAL` · `test_level` D `SYSTEM` · `test_item_id` → `test_items` (objeto principal).

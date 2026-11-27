@@ -18,12 +18,12 @@ def _json_check(table: str, column: str, nullable: bool) -> sa.CheckConstraint:
     condition = function.format(column)
     if nullable:
         condition = f'{column} IS NULL OR {condition}'
-    return sa.CheckConstraint(condition, name=f'ck_{table}_{column}_json')
+    return sa.CheckConstraint(condition, name=op.f(f'ck_{table}_{column}_json'))
 
 
 def _enum_check(table: str, column: str, values: list[str]) -> sa.CheckConstraint:
     allowed = ', '.join(f"'{v}'" for v in values)
-    return sa.CheckConstraint(f'{column} IN ({allowed})', name=f'ck_{table}_{column}_enum')
+    return sa.CheckConstraint(f'{column} IN ({allowed})', name=op.f(f'ck_{table}_{column}_enum'))
 
 
 def upgrade() -> None:

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -28,7 +29,8 @@ def test_database_file_is_created_in_the_data_folder():
     assert core.DB.parent == core.ROOT and core.DB.exists()
     with sqlite3.connect(core.DB) as con:
         tables = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
-    assert {'projects', 'cases', 'suites', 'runs', 'settings'} <= tables
+    assert {'cases', 'suites', 'runs', 'settings'} <= tables
+    assert 'projects' not in tables   # E4.1: projects live in the new database next to it
 
 
 def test_legacy_workspace_is_copied_once_and_not_deleted(monkeypatch, tmp_path):
@@ -38,7 +40,12 @@ def test_legacy_workspace_is_copied_once_and_not_deleted(monkeypatch, tmp_path):
     monkeypatch.setattr(core, 'ROOT', legacy)
     monkeypatch.setattr(core, 'DB', legacy / 'workspace.sqlite3')
     monkeypatch.setattr(core, 'ARTIFACTS', legacy / 'evidence')
-    project = core.create_project('Heredado')
+    core.initialize()
+    project = {'id': core.uid(), 'name': 'Heredado', 'description': '', 'version': 1}
+    with sqlite3.connect(core.DB) as con:   # a pre-1.0 workspace keeps its projects in the v1 table
+        con.execute('CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+        con.execute('INSERT INTO projects VALUES (?, ?)', (project['id'], json.dumps(project)))
+    core.ARTIFACTS.mkdir(parents=True, exist_ok=True)
     (core.ARTIFACTS / 'old.png').write_bytes(b'png')
     # new package location
     package = tmp_path / 'package' / 'data'
@@ -47,9 +54,9 @@ def test_legacy_workspace_is_copied_once_and_not_deleted(monkeypatch, tmp_path):
     monkeypatch.setattr(core, 'ARTIFACTS', package / 'evidence')
     monkeypatch.delenv('TEST_WORKSPACE_HOME', raising=False)
     assert core.migrate_legacy_data() is True
-    assert core.get('projects', project['id'])['name'] == 'Heredado'
+    assert core.get_project(project['id'])['name'] == 'Heredado'
     assert (package / 'evidence' / 'old.png').exists()
     assert (legacy / 'workspace.sqlite3').exists()          # original untouched
-    core.save('projects', {'id': project['id'], 'name': 'Cambiado'})
+    core.update_project(project['id'], 'Cambiado')
     assert core.migrate_legacy_data() is False              # never overwrites
-    assert core.get('projects', project['id'])['name'] == 'Cambiado'
+    assert core.get_project(project['id'])['name'] == 'Cambiado'

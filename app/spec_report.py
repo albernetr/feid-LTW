@@ -109,7 +109,7 @@ def _resolve_field(field, ctx):
     if field == 'dependencies':
         if not story:
             return None
-        titles = [core.get('user_stories', sid) for sid in (story.get('depends_on') or [])]
+        titles = [core.get_story(sid) for sid in (story.get('depends_on') or [])]
         return [t['title'] for t in titles if t] or None
     if field == 'assigned_to':
         if not story:
@@ -158,7 +158,7 @@ def build_test_matrix_report_data(project_id, template=None):
     un Caso automatizado, el estado de su última corrida. Es un agregado de muchas Historias — un campo custom
     en la plantilla no tiene una sola Historia de la que resolverse, así que siempre queda vacío acá (se trata
     igual que cualquier otro valor ausente, nunca revienta)."""
-    stories = core.list_project_items('user_stories', project_id)
+    stories = core.list_stories(project_id)
     rows = [{'story': s, 'spec': r['spec'], 'last_run': r['last_run'], 'automated': r['automated']} for s in stories for r in core.story_coverage(s['id'])['rows']]
     ctx = {'story': None, 'stories': stories, 'rows': rows}
     resolve_known = lambda f: _resolve_field(f, ctx)   # noqa: E731

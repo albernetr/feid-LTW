@@ -162,7 +162,7 @@ def stories_list():
             ui.button('Importar', icon='upload_file', on_click=lambda: _open_import_dialog(pid)).props('outline color=primary').mark('stories-import')
             ui.button('Exportar matriz', icon='table_view', on_click=lambda: _open_export_matrix_dialog(pid)).props('outline color=primary').mark('stories-export-matrix')
 
-        items = core.list_project_items('user_stories', pid)
+        items = core.list_stories(pid)
         if not items:
             empty_state('Este proyecto no tiene historias de usuario todavía.')
             return
@@ -231,7 +231,7 @@ def story_detail(id: str = ''):
         def set_pref(key, value):
             remembered('story_split_width' if key.endswith('_split_value') else key)[1](value)
 
-        current = core.get('user_stories', id) if id else None
+        current = core.get_story(id)
         if id and (current is None or current.get('project_id') != pid):
             with ui.column().classes('w-full p-4 gap-2'):
                 ui.link('← Volver a Historias de usuario', '/stories').classes('text-sm')
@@ -250,7 +250,7 @@ def story_detail(id: str = ''):
                       'priority': (current or {}).get('priority', 'medium'), 'status': (current or {}).get('status', 'draft'),
                       'story_points': (current or {}).get('story_points'), 'assigned_to': (current or {}).get('assigned_to'),
                       'depends_on': (current or {}).get('depends_on', [])}}
-        other_stories = [s for s in core.list_project_items('user_stories', pid) if not current or s['id'] != current['id']]
+        other_stories = [s for s in core.list_stories(pid) if not current or s['id'] != current['id']]
 
         # Linealidad plantilla <-> sección: cuál de estos widgets existe de verdad depende de qué grupos/campos
         # trae la plantilla de ENTRADA elegida (ver build_side_panels() más abajo) — ninguno es obligatorio, así

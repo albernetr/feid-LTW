@@ -24,15 +24,18 @@ def create_database_engine(url: str, *, echo: bool = False) -> Engine:
         kwargs.update(poolclass=StaticPool, connect_args={'check_same_thread': False})
     engine = create_engine(url, **kwargs)
     if engine.dialect.name == 'sqlite':
-        event.listen(engine, 'connect', _sqlite_pragmas)
+        from feid_quality.platform.persistence.location import journal_mode
+        database = engine.url.database
+        mode = journal_mode(database) if database else 'WAL'   # WAL is unsafe on a shared network folder
+        event.listen(engine, 'connect', lambda connection, _record: _sqlite_pragmas(connection, mode))
     return engine
 
 
-def _sqlite_pragmas(dbapi_connection, _record) -> None:
+def _sqlite_pragmas(dbapi_connection, journal: str) -> None:
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute('PRAGMA foreign_keys = ON')
-        cursor.execute('PRAGMA journal_mode = WAL')
+        cursor.execute(f'PRAGMA journal_mode = {journal}')
         cursor.execute('PRAGMA busy_timeout = 5000')
     finally:
         cursor.close()

@@ -55,7 +55,7 @@ def workspace_page(case: str = '', method: str = '', path: str = '', environment
 
 
 def build(preset_case_id=None, prefill=None):
-    projects_by_id = {p['id']: p['name'] for p in core.list_items('projects')}
+    projects_by_id = {p['id']: p['name'] for p in core.list_projects()}
     all_envs = [e for e in core.list_items('environments') if e.get('name')]  # tolerant of a malformed record missing even the name
     active_project = core.get_active_project_id()
     d = ws.new_draft()

@@ -1,0 +1,242 @@
+"""One-time migration of the v1 tables of each moved context into the new database (migration-strategy.md
+section 2, rules D1-D7): read the v1 table without touching it, simulate (reconciliation report), apply
+(idempotent, by id). It lives in `app/` and not in `tools/` because every installation runs it on its first start;
+it disappears with `app/`.
+
+Simulate by hand:  python -m app.v2_migration projects requirements"""
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import json
+import sqlite3
+import sys
+
+from feid_quality.bootstrap.runtime import Runtime
+from feid_quality.modules.projects import api as projects
+from feid_quality.modules.requirements import api as requirements
+from feid_quality.modules.traceability.api import (
+    LinkOrigin, LinkType, VersionOrigin, record_artifact_version, set_outgoing_links)
+from feid_quality.platform.persistence.schema import utc_now
+from feid_quality.shared_kernel.artifacts import ArtifactType, LifecycleStatus, Priority
+
+from . import core
+
+MIGRATION_ACTOR = 'v1-migration'
+V1_CODE_TYPES = {'user_story': ArtifactType.REQUIREMENT, 'criterion': ArtifactType.ACCEPTANCE_CRITERION,
+                 'test_case': ArtifactType.TEST_SPECIFICATION}
+
+
+def _v1_rows(table: str) -> list[dict]:
+    """Read-only, straight from the v1 file (D2); an absent file or table means nothing to migrate."""
+    if not core.DB.is_file():
+        return []
+    # closing(): sqlite3's own context manager only commits, and an open handle blocks deleting the file.
+    with contextlib.closing(sqlite3.connect(f'file:{core.DB.as_posix()}?mode=ro', uri=True, timeout=30)) as con:
+        try:
+            rows = con.execute(f'SELECT payload FROM {table} ORDER BY rowid').fetchall()
+        except sqlite3.OperationalError:
+            return []
+    return [json.loads(row[0]) for row in rows]
+
+
+def _timestamp(value) -> dt.datetime | None:
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
+
+
+def _project(item: dict) -> tuple[projects.Project, list[projects.CodeCounter], list[str]]:
+    notes = []
+    at = _timestamp(item.get('updated_at')) or utc_now()
+    created = _timestamp(item.get('created_at')) or at
+    settings = {}
+    if item.get('default_templates'):
+        settings['default_templates'] = dict(item['default_templates'])
+    known = {'id', 'name', 'description', 'version', 'disabled', 'id_prefixes', 'id_counters', 'default_templates',
+             'created_at', 'updated_at'}
+    legacy = {k: v for k, v in item.items() if k not in known}
+    if legacy:
+        settings['legacy'] = legacy   # D5: nothing is lost
+        notes.append(f'campos sin destino guardados en settings.legacy: {sorted(legacy)}')
+    project = projects.Project(
+        id=item['id'], name=(item.get('name') or '').strip(), description=(item.get('description') or '').strip(),
+        lifecycle_status=LifecycleStatus.ARCHIVED if item.get('disabled') else LifecycleStatus.ACTIVE,
+        settings=settings, version=1, created_by=MIGRATION_ACTOR, created_at=created,
+        updated_by=MIGRATION_ACTOR, updated_at=at)
+    counters = []
+    used = item.get('id_counters') or {}
+    for v1_type, prefix in (item.get('id_prefixes') or {}).items():
+        artifact_type = V1_CODE_TYPES.get(v1_type)
+        if artifact_type is None or not prefix:
+            notes.append(f'prefijo de tipo desconocido ignorado: {v1_type}={prefix!r}')
+            continue
+        counters.append(projects.CodeCounter(item['id'], artifact_type, prefix,
+                                             next_value=int(used.get(v1_type, 0) or 0) + 1))
+    return project, counters, notes
+
+
+def migrate_projects(current: Runtime, *, apply: bool) -> dict:
+    report = {'context': 'projects', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0,
+              'new': 0, 'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('projects')
+    report['total'] = len(rows)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for item in rows:
+                try:
+                    with connection.begin_nested():   # a rejected row leaves nothing half-written
+                        project, counters, notes = _project(item)
+                        outcome = projects.migrate_project(connection, project, counters)
+                except Exception as exc:   # D3: reported, never silently dropped
+                    report['rejected'].append({'id': item.get('id'), 'name': item.get('name'), 'reason': str(exc)})
+                    continue
+                report[outcome] += 1
+                report['notes'].extend(f'{project.name}: {note}' for note in notes)
+                if outcome == 'new':
+                    record_artifact_version(connection, artifact_type=ArtifactType.PROJECT.value,
+                                            artifact_id=project.id, version=1, snapshot=project.snapshot(),
+                                            origin=VersionOrigin.MIGRATION, created_by=MIGRATION_ACTOR,
+                                            created_at=utc_now(), change_summary='Migrado desde la v1')
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
+# --------------------------------------------------------------------------- requirements (user_stories)
+
+V1_STATUS = {'draft': LifecycleStatus.DRAFT, 'ready': LifecycleStatus.APPROVED, 'done': LifecycleStatus.ACTIVE}
+V1_PRIORITY = {'low': Priority.LOW, 'medium': Priority.MEDIUM, 'high': Priority.HIGH, 'critical': Priority.CRITICAL}
+# Team-process fields are not built into the requirement schemas (2026-11-27): they become custom fields.
+PROCESS_FIELDS = ('definition_of_ready', 'definition_of_done', 'story_points', 'assigned_to')
+STORY_FIELDS = ('as_a', 'i_want', 'so_that', 'business_rules', 'assumptions', 'risks', 'out_of_scope')
+MAPPED = {'id', 'project_id', 'code', 'title', 'content', 'priority', 'status', 'criteria', 'feature_id', 'source',
+          'input_template_id', 'custom_fields', 'depends_on', 'created_at', 'updated_at', *PROCESS_FIELDS,
+          *STORY_FIELDS}
+
+
+def _empty(value) -> bool:
+    return value in (None, '', [], {})
+
+
+def _requirement(item: dict, created: dt.datetime) -> tuple[requirements.Requirement, list[str]]:
+    notes = []
+    legacy = {k: v for k, v in item.items() if k not in MAPPED}
+    custom = dict(item.get('custom_fields') or {})
+    for key in PROCESS_FIELDS:
+        if _empty(item.get(key)):
+            continue
+        if key in custom:   # a custom field with the same name already exists: the v1 value is not lost
+            legacy[key] = item[key]
+        else:
+            custom[key] = item[key]
+    attributes = {key: item.get(key) or '' for key in STORY_FIELDS}
+    attributes.update(source=item.get('source') or 'manual', input_template_id=item.get('input_template_id') or None,
+                      custom_fields=custom)
+    status = V1_STATUS.get(item.get('status'), LifecycleStatus.DRAFT)
+    if item.get('status') not in (None, *V1_STATUS):
+        legacy['status'] = item['status']     # an unknown value is kept; a missing one is just the default
+    priority = V1_PRIORITY.get(item.get('priority'), Priority.MEDIUM)
+    if item.get('priority') not in (None, *V1_PRIORITY):
+        legacy['priority'] = item['priority']
+    if legacy:
+        attributes['legacy'] = legacy
+        notes.append(f'campos sin destino guardados en attributes.legacy: {sorted(legacy)}')
+    schema = requirements.schemas.schema('user_story')
+    criteria = []
+    for entry in item.get('criteria') or []:
+        if not isinstance(entry, dict):
+            entry = {'text': str(entry)}
+        # «met» is derived from the tests in the target model; the old value is kept (D5)
+        extra = {'legacy': {'status': entry['status']}} if entry.get('status') not in (None, 'pending') else None
+        built = requirements.AcceptanceCriterion.build(
+            id=entry.get('id') or core.uid(), position=len(criteria), text=entry.get('text') or '',
+            given=entry.get('given') or '', when=entry.get('when') or '', then=entry.get('then') or '',
+            code=entry.get('code') or None, extra=extra)
+        if built is not None:
+            criteria.append(built)
+    title = (item.get('title') or '').strip()
+    if not title:
+        raise ValueError('La historia no tiene título')
+    at = _timestamp(item.get('updated_at')) or utc_now()
+    requirement = requirements.Requirement(
+        id=item['id'], project_id=item.get('project_id'), title=title, lifecycle_status=status, version=1,
+        created_by=MIGRATION_ACTOR, created_at=created, updated_by=MIGRATION_ACTOR, updated_at=max(at, created),
+        code=item.get('code') or None, description=(item.get('content') or '').strip(), priority=priority,
+        feature_id=item.get('feature_id') or None, schema_ref=schema.key, schema_version=schema.version,
+        attributes=schema.clean(attributes), criteria=tuple(criteria))
+    return requirement, notes
+
+
+def migrate_requirements(current: Runtime, *, apply: bool) -> dict:
+    report = {'context': 'requirements', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'criteria': 0, 'dependencies': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('user_stories')   # by rowid: the order the v1 created them
+    report['total'] = len(rows)
+    migrated = {}
+    previous = None
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for item in rows:
+                # The v1 never stored created_at: it is derived from updated_at and kept strictly increasing, so
+                # the requirements list keeps the v1 order (newest first).
+                created = _timestamp(item.get('created_at')) or _timestamp(item.get('updated_at')) or utc_now()
+                if previous is not None and created <= previous:
+                    created = previous + dt.timedelta(microseconds=1)
+                try:
+                    with connection.begin_nested():
+                        if projects.get_project(connection, item.get('project_id') or '') is None:
+                            raise ValueError('El proyecto de la historia no existe en la base nueva')
+                        requirement, notes = _requirement(item, created)
+                        outcome = requirements.migrate_requirement(connection, requirement)
+                        if outcome == 'new':
+                            record_artifact_version(connection, artifact_type=ArtifactType.REQUIREMENT.value,
+                                                    artifact_id=requirement.id, version=1,
+                                                    snapshot=requirement.snapshot(), origin=VersionOrigin.MIGRATION,
+                                                    created_by=MIGRATION_ACTOR, created_at=utc_now(),
+                                                    change_summary='Migrado desde la v1')
+                except Exception as exc:   # D3: reported, never silently dropped
+                    report['rejected'].append({'id': item.get('id'), 'title': item.get('title'), 'reason': str(exc)})
+                    continue
+                previous = created
+                migrated[requirement.id] = (requirement, item.get('depends_on') or [])
+                report[outcome] += 1
+                report['criteria'] += len(requirement.criteria)
+                report['notes'].extend(f'{requirement.code or requirement.title}: {note}' for note in notes)
+            for requirement, depends_on in migrated.values():   # DEPENDS_ON links, once every story exists
+                targets = [(ArtifactType.REQUIREMENT.value, other, 1) for other in depends_on
+                           if other in migrated and other != requirement.id
+                           and migrated[other][0].project_id == requirement.project_id]
+                if targets:
+                    set_outgoing_links(connection, project_id=requirement.project_id, link_type=LinkType.DEPENDS_ON,
+                                       source_type=ArtifactType.REQUIREMENT.value, source_id=requirement.id,
+                                       source_version=requirement.version, targets=targets, by=MIGRATION_ACTOR,
+                                       at=utc_now(), origin=LinkOrigin.MIGRATED)
+                    report['dependencies'] += len(targets)
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
+CONTEXTS = [('projects', migrate_projects), ('requirements', migrate_requirements)]
+
+
+if __name__ == '__main__':
+    from feid_quality.bootstrap.runtime import build_runtime
+    from feid_quality.platform.persistence.engine import memory_url
+    wanted = sys.argv[1:] or [name for name, _ in CONTEXTS]
+    preview = build_runtime(memory_url())   # simulating never touches the real new database
+    for name, migrate in CONTEXTS:
+        # Every context is applied to the in-memory preview, so the later ones find what they reference.
+        report = migrate(preview, apply=True)
+        if name in wanted:
+            report['applied'] = False   # nothing reached the real new database
+            print(json.dumps(report, indent=2, ensure_ascii=False))

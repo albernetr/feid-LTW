@@ -11,6 +11,10 @@ class DomainError(Exception):
         self.details = details
 
 
+class InvalidValue(DomainError):
+    """A value breaks a domain rule that the input contract alone cannot express (e.g. a blank name)."""
+
+
 class NotFound(DomainError):
     """The artifact does not exist in the project."""
 

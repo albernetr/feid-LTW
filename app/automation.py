@@ -721,7 +721,7 @@ def dispatch_due(now_utc=None, grace_seconds=120):
             continue
         missed = (current - due).total_seconds() > grace_seconds
         should_run = not (missed and schedule.get('missed_policy', 'run_once') == 'skip')
-        project = core.get('projects', schedule['project_id']) if schedule.get('project_id') else None
+        project = core.get_project(schedule.get('project_id'))
         project_disabled = bool(project and project.get('disabled'))
         # Advance before running so an execution error won't cause endless replays.
         if schedule['frequency'] == 'once':

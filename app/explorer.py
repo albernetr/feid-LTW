@@ -368,7 +368,7 @@ def cli(argv):
     if not project_name or not module_name:
         print('Indica --project NOMBRE y --module NOMBRE', file=sys.stderr)
         return 2
-    project = next((p for p in core.list_items('projects') if p['name'].lower() == project_name.lower()), None)
+    project = core.find_project_by_name(project_name)
     if project is None:
         print(f'No existe el proyecto «{project_name}»', file=sys.stderr)
         return 2
