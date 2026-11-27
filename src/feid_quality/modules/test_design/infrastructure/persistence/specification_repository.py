@@ -8,7 +8,7 @@ from sqlalchemy import Connection, delete, func, insert, select, update
 
 from feid_quality.shared_kernel.artifacts import LifecycleStatus, Priority
 
-from ...domain.specification import TestSpecification, TestStep, TestType
+from ...domain.specification import Source, TestSpecification, TestStep, TestType
 from .tables import TEST_SPECIFICATIONS, TEST_STEPS
 
 S, T = TEST_SPECIFICATIONS.c, TEST_STEPS.c
@@ -81,7 +81,7 @@ def _row(s: TestSpecification) -> dict:
             'preconditions': s.preconditions, 'lifecycle_status': s.lifecycle_status.value, 'version': s.version,
             'priority': s.priority.value, 'test_type': s.test_type.value, 'feature_id': s.feature_id,
             'schema_ref': s.schema_ref, 'schema_version': s.schema_version, 'attributes': s.attributes,
-            'tags': list(s.tags), 'created_by': s.created_by, 'created_at': s.created_at,
+            'tags': list(s.tags), 'source': s.source.value, 'created_by': s.created_by, 'created_at': s.created_at,
             'updated_by': s.updated_by, 'updated_at': s.updated_at}
 
 
@@ -92,5 +92,6 @@ def _specification(row, steps) -> TestSpecification:
         version=row['version'], priority=Priority(row['priority']), test_type=TestType(row['test_type']),
         feature_id=row['feature_id'], schema_ref=row['schema_ref'], schema_version=row['schema_version'],
         attributes=row['attributes'] or {}, tags=tuple(row['tags'] or ()), steps=steps,
+        source=Source(row['source'] or 'MANUAL'),
         created_by=row['created_by'], created_at=row['created_at'], updated_by=row['updated_by'],
         updated_at=row['updated_at'])

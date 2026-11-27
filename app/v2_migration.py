@@ -7,6 +7,7 @@ Simulate by hand:  python -m app.v2_migration projects requirements"""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime as dt
 import json
 import sqlite3
@@ -14,6 +15,7 @@ import sys
 import uuid
 
 from feid_quality.bootstrap.runtime import Runtime
+from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
@@ -443,7 +445,7 @@ def _is_uuid(value) -> bool:
 
 def _specification(item: dict, created: dt.datetime, schema) -> tuple[test_design.TestSpecification, dict, list[str]]:
     """The specification (the what) and its v1 automation record (the how: step types and technical parts, the
-    linked case), which stays in the v1 until E6.2."""
+    linked case), which becomes its implementation (E6.2a)."""
     notes = []
     legacy = {k: v for k, v in item.items() if k not in SPEC_MAPPED}
     declared = {f.key for f in schema.fields}
@@ -488,7 +490,8 @@ def _specification(item: dict, created: dt.datetime, schema) -> tuple[test_desig
         created_by=MIGRATION_ACTOR, created_at=created, updated_by=MIGRATION_ACTOR, updated_at=max(at, created),
         code=item.get('code') or None, preconditions=(item.get('preconditions') or '').strip(), priority=priority,
         test_type=test_type, feature_id=item.get('feature_id') or None, schema_ref=schema.key,
-        schema_version=schema.version, attributes=schema.clean(attributes), steps=tuple(steps))
+        schema_version=schema.version, attributes=schema.clean(attributes), steps=tuple(steps),
+        source=V1_SOURCE.get(item.get('source'), test_design.Source.MANUAL))
     automation = {'id': item['id'], 'project_id': item.get('project_id'), 'linked_case_id': item.get('linked_case_id') or None,
                   'source': item.get('source') or 'manual', 'steps': how}
     return specification, automation, notes
@@ -496,13 +499,12 @@ def _specification(item: dict, created: dt.datetime, schema) -> tuple[test_desig
 
 def migrate_specifications(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
     """v1 test_case_specs -> test_design (E6.1). story_id and criteria_ids become VERIFIES links; the how of each
-    step and the linked case go to the v1 table test_spec_automation (written only when applying)."""
+    step and the linked case become the specification's implementation (E6.2a)."""
     report = {'context': 'specifications', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
               'updated': 0, 'unchanged': 0, 'steps': 0, 'links': 0, 'automated_steps': 0, 'rejected': [], 'notes': []}
     rows = _v1_rows('test_case_specs')
     template_map = ((previous or {}).get('schemas') or {}).get('template_map') or {}
     report['total'] = len(rows)
-    automations = []
     last = None
     with current.engine.connect() as connection:
         transaction = connection.begin()
@@ -542,11 +544,11 @@ def migrate_specifications(current: Runtime, *, apply: bool, previous: dict | No
                                            source_type=ArtifactType.TEST_SPECIFICATION.value,
                                            source_id=specification.id, source_version=specification.version,
                                            targets=targets, by=MIGRATION_ACTOR, at=utc_now(), origin=LinkOrigin.MIGRATED)
+                        _implementation(connection, specification, automation, created)
                 except Exception as exc:   # D3: reported, never silently dropped
                     report['rejected'].append({'id': item.get('id'), 'title': item.get('title'), 'reason': str(exc)})
                     continue
                 last = created
-                automations.append(automation)
                 report[outcome] += 1
                 report['steps'] += len(specification.steps)
                 report['links'] += len(targets)
@@ -556,14 +558,83 @@ def migrate_specifications(current: Runtime, *, apply: bool, previous: dict | No
         except Exception:
             transaction.rollback()
             raise
-    if apply:
-        for automation in automations:   # the how stays in the v1 (option A, E6.1)
-            core.save(core.SPEC_AUTOMATION_TABLE, automation)
+    return report
+
+
+V1_SOURCE = {'manual': test_design.Source.MANUAL, 'ai': test_design.Source.AI, 'import': test_design.Source.IMPORT,
+             'agent': test_design.Source.AGENT}
+V1_STEP_KIND = {'manual': materialization.StepKind.MANUAL, 'api': materialization.StepKind.HTTP,
+                'ui': materialization.StepKind.UI}
+
+
+def _implementation(connection, specification, automation: dict, created: dt.datetime) -> str | None:
+    """The v1 how of a specification (step types, technical parts, linked case) as its implementation, with its
+    first version and the IMPLEMENTS link. None when there was nothing to carry out."""
+    steps = []
+    for step in specification.steps:
+        how = (automation.get('steps') or {}).get(step.id) or {}
+        kind = V1_STEP_KIND.get(how.get('type') or 'manual', materialization.StepKind.MANUAL)
+        if kind is not materialization.StepKind.MANUAL:
+            steps.append(materialization.ImplementationStep(
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'{specification.id}:{step.id}:how')), position=len(steps),
+                test_step_id=step.id, kind=kind, technical=materialization.clean_technical(kind, how.get('technical'))))
+    if not steps and not automation.get('linked_case_id'):
+        return None
+    implementation = materialization.TestImplementation(
+        id=materialization.implementation_id_for(specification.id), project_id=specification.project_id,
+        specification_id=specification.id, specification_version=specification.version, version=1,
+        created_by=MIGRATION_ACTOR, created_at=created, updated_by=MIGRATION_ACTOR, updated_at=created,
+        linked_case_id=automation.get('linked_case_id') or None, steps=tuple(steps))
+    outcome = materialization.migrate_implementation(connection, implementation)
+    if outcome == 'new':
+        record_artifact_version(connection, artifact_type=ArtifactType.TEST_IMPLEMENTATION.value,
+                                artifact_id=implementation.id, version=1, snapshot=implementation.snapshot(),
+                                origin=VersionOrigin.MIGRATION, created_by=MIGRATION_ACTOR, created_at=utc_now(),
+                                change_summary='Migrado desde la v1')
+    set_outgoing_links(connection, project_id=implementation.project_id, link_type=LinkType.IMPLEMENTS,
+                       source_type=ArtifactType.TEST_IMPLEMENTATION.value, source_id=implementation.id,
+                       source_version=implementation.version,
+                       targets=[(ArtifactType.TEST_SPECIFICATION.value, specification.id, specification.version)],
+                       by=MIGRATION_ACTOR, at=utc_now(), origin=LinkOrigin.MIGRATED)
+    return outcome
+
+
+def migrate_implementations(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """What E6.1 left in the v1 table test_spec_automation (installations that migrated their test cases before
+    E6.2a) -> materialization, plus where each specification came from. Idempotent with migrate_specifications:
+    both give an implementation the same stable id."""
+    report = {'context': 'implementations', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'empty': 0, 'rejected': []}
+    rows = _v1_rows('test_spec_automation')
+    report['total'] = len(rows)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for item in rows:
+                try:
+                    with connection.begin_nested():
+                        specification = test_design.get_specification(connection, item.get('id') or '')
+                        if specification is None:
+                            raise ValueError('Su caso de prueba no existe en la base nueva')
+                        source = V1_SOURCE.get(item.get('source'), test_design.Source.MANUAL)
+                        if specification.source is not source:
+                            specification = dataclasses.replace(specification, source=source)
+                            test_design.migrate_specification(connection, specification)
+                        outcome = _implementation(connection, specification, item, specification.created_at)
+                except Exception as exc:   # D3: reported, never silently dropped
+                    report['rejected'].append({'id': item.get('id'), 'reason': str(exc)})
+                    continue
+                report[outcome or 'empty'] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
     return report
 
 
 CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
-            ('requirements', migrate_requirements), ('specifications', migrate_specifications)]
+            ('requirements', migrate_requirements), ('specifications', migrate_specifications),
+            ('implementations', migrate_implementations)]
 
 
 if __name__ == '__main__':

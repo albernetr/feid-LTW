@@ -5,11 +5,12 @@ from feid_quality.platform.persistence.schema import (
     METADATA, UUID, Json, Key, LongText, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 from feid_quality.shared_kernel.artifacts import LifecycleStatus, Priority
 
-from ...domain.specification import TestType
+from ...domain.specification import Source, TestType
 
 _STATUSES = [s.value for s in LifecycleStatus]
 _PRIORITIES = [p.value for p in Priority]
 _TYPES = [t.value for t in TestType]
+_SOURCES = [s.value for s in Source]
 
 TEST_SPECIFICATIONS = Table(
     'test_specifications', METADATA,
@@ -27,6 +28,7 @@ TEST_SPECIFICATIONS = Table(
     Column('schema_version', Number, nullable=False),
     Column('attributes', Json, nullable=False),
     Column('tags', Json, nullable=False),
+    Column('source', enum_column_type(_SOURCES), nullable=False, server_default='MANUAL'),
     Column('created_by', UUID, nullable=False),
     Column('created_at', UtcTimestamp, nullable=False),
     Column('updated_by', UUID, nullable=False),
@@ -34,6 +36,7 @@ TEST_SPECIFICATIONS = Table(
     enum_check('lifecycle_status', _STATUSES),
     enum_check('priority', _PRIORITIES),
     enum_check('test_type', _TYPES),
+    enum_check('source', _SOURCES),
     *json_checks('attributes', nullable=False),
     *json_checks('tags', nullable=False),
     Index(None, 'project_id', 'created_at'),

@@ -6,6 +6,7 @@ import datetime as dt
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.requirements import api as requirements
 from feid_quality.modules.test_design import api as test_design
@@ -154,6 +155,8 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
         raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s) y {len(specifications)} '
                                  'caso(s) de prueba. Bórralos o muévelos a otro proyecto primero.')
     for specification in specifications:
+        for implementation in materialization.delete_for_specification(ctx.connection, specification.id):
+            traceability.remove_links_of(ctx.connection, ArtifactType.TEST_IMPLEMENTATION.value, implementation.id)
         test_design.delete_specification(ctx.connection, specification.id)
         traceability.remove_links_of(ctx.connection, ArtifactType.TEST_SPECIFICATION.value, specification.id)
     remaining = {r.id: r for r in owned}

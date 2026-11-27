@@ -10,7 +10,7 @@ from typing import Callable, Protocol
 from feid_quality.shared_kernel.artifacts import ArtifactType, LifecycleStatus, Priority
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
 
-from ..domain.specification import FREE_STATUSES, TestSpecification, TestStep, TestType, clean_title
+from ..domain.specification import FREE_STATUSES, Source, TestSpecification, TestStep, TestType, clean_title
 from .ports import SpecificationRepository
 
 NextCode = Callable[[ArtifactType], 'str | None']
@@ -65,7 +65,7 @@ def create(repository: SpecificationRepository, next_code: NextCode, *, project_
            at: dt.datetime, schema: Schema, preconditions: str = '', priority: Priority = Priority.MEDIUM,
            test_type: TestType = TestType.FUNCTIONAL, feature_id: str | None = None, attributes: dict | None = None,
            tags: list[str] | None = None, steps: list[dict] | None = None, specification_id: str | None = None,
-           version: int = 1) -> TestSpecification:
+           version: int = 1, source: Source = Source.MANUAL) -> TestSpecification:
     specification_id = specification_id or str(uuid.uuid4())
     if repository.get(specification_id) is not None:
         raise InvalidValue('Ya existe un caso de prueba con ese id')
@@ -74,7 +74,7 @@ def create(repository: SpecificationRepository, next_code: NextCode, *, project_
         version=version, created_by=by, created_at=at, updated_by=by, updated_at=at,
         preconditions=(preconditions or '').strip(), priority=priority, test_type=test_type, feature_id=feature_id,
         schema_ref=schema.key, schema_version=schema.version, attributes=schema.clean(attributes),
-        tags=_tags(tags), code=next_code(ArtifactType.TEST_SPECIFICATION))
+        tags=_tags(tags), code=next_code(ArtifactType.TEST_SPECIFICATION), source=source)
     specification = dataclasses.replace(specification, steps=_steps(repository, steps or [], ()))
     repository.add(specification)
     return specification

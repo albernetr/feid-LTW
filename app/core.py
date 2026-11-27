@@ -71,9 +71,9 @@ SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|coo
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
 # 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
 TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations')
-# 'test_case_specs' moved too (E6.1): its how (step technical parts, linked case) stays in 'test_spec_automation'.
+# 'test_case_specs' moved too (E6.1); how its steps are carried out lives in materialization (E6.2a).
 PORTABLE_TABLES = ('projects',) + TABLES + ('user_stories', 'test_case_specs')
-ALL_TABLES = TABLES + ('test_spec_automation', 'settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
+ALL_TABLES = TABLES + ('settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
 
 
@@ -457,7 +457,7 @@ def delete_project(project_id):
 
 
 CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations',
-                  'test_spec_automation')   # stories and specifications live in the new database: projects.delete removes them
+                  )   # stories, specifications and implementations live in the new database: projects.delete removes them
 
 
 def delete_project_cascade(project_id):
@@ -871,49 +871,60 @@ def _clean_criteria_ids(criteria_ids, story):
     return [cid for cid in (criteria_ids or []) if cid in valid]
 
 
-# Test case specifications moved to feid_quality.modules.test_design (E6.1, ADR-0004 M3). These functions keep
-# the v1 names and the v1 dict shape for their callers; writes go through capabilities, reads through the facade.
-# The *how* of each step (its type and technical part) and the link to an automated API/UI case still belong to
-# the v1 (option A, until `materialization` arrives in E6.2): they live in `test_spec_automation`, by spec id and
-# step id.
+# Test case specifications moved to feid_quality.modules.test_design (E6.1, ADR-0004 M3), and how each of their
+# steps is carried out to feid_quality.modules.materialization (E6.2a). These functions keep the v1 names and the
+# v1 dict shape for their callers; writes go through capabilities, reads through the facades.
 
-SPEC_AUTOMATION_TABLE = 'test_spec_automation'
 _SPEC_STATUS_TO_V1 = {'DRAFT': 'draft', 'IN_REVIEW': 'draft', 'APPROVED': 'ready', 'ACTIVE': 'ready',
                       'DEPRECATED': 'draft', 'ARCHIVED': 'draft'}
+_KIND_TO_V1 = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat', 'MANUAL': 'manual'}
+_KIND_FROM_V1 = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION', 'manual': 'MANUAL'}
 
 
-def _spec_automation(spec_id):
-    return get(SPEC_AUTOMATION_TABLE, spec_id) or {'id': spec_id, 'linked_case_id': None, 'source': 'manual', 'steps': {}}
+def _spec_how(implementation):
+    """A materialization implementation (domain object, capability output dict or None) as the v1 'how' of a
+    specification: {linked_case_id, steps: {test step id: {type, technical}}}."""
+    if implementation is None:
+        return {'linked_case_id': None, 'steps': {}}
+    if not isinstance(implementation, dict):
+        implementation = {'linked_case_id': implementation.linked_case_id,
+                          'steps': [s.snapshot() for s in implementation.steps]}
+    return {'linked_case_id': implementation.get('linked_case_id'),
+            'steps': {s['test_step_id']: {'type': _KIND_TO_V1.get(s['kind'], 'manual'), 'technical': s['technical']}
+                      for s in implementation.get('steps') or []}}
 
 
-def _spec_dict(s, automation=None):
+def _spec_dict(s, how=None):
     """A test_design.TestSpecification (or a capability's output dict) in the shape the v1 always used."""
     if not isinstance(s, dict):
+        from feid_quality.modules.materialization import api as materialization
         from feid_quality.modules.traceability import api as traceability
         with _v2().reading() as connection:
             links = traceability.outgoing_links(connection, 'TEST_SPECIFICATION', s.id, traceability.LinkType.VERIFIES)
+            if how is None:
+                how = _spec_how(materialization.get_implementation(connection, materialization.implementation_id_for(s.id)))
         s = {'id': s.id, 'project_id': s.project_id, 'code': s.code, 'title': s.title, 'preconditions': s.preconditions,
              'lifecycle_status': s.lifecycle_status.value, 'version': s.version, 'priority': s.priority.value,
              'test_type': s.test_type.value, 'feature_id': s.feature_id, 'schema_ref': s.schema_ref,
-             'attributes': s.attributes, 'steps': [st.snapshot() for st in s.steps],
+             'attributes': s.attributes, 'steps': [st.snapshot() for st in s.steps], 'source': s.source.value,
              'requirement_id': next((l.target_id for l in links if l.target_type == 'REQUIREMENT'), None),
              'criterion_ids': [l.target_id for l in links if l.target_type == 'ACCEPTANCE_CRITERION'],
              'created_at': s.created_at.isoformat(), 'updated_at': s.updated_at.isoformat()}
-    automation = automation or _spec_automation(s['id'])
+    how = how or _spec_how(None)
     attributes = dict(s['attributes'])
     attributes.pop('legacy', None)
-    linked = automation.get('linked_case_id')
+    linked = how.get('linked_case_id')
     steps = []
     for step in s['steps']:
-        how = (automation.get('steps') or {}).get(step['id']) or {}
+        step_how = (how.get('steps') or {}).get(step['id']) or {}
         steps.append({'id': step['id'], 'action': step['action'], 'expected': step['expected'],
-                      'type': how.get('type') or 'manual', 'data': dict(step['data']), 'mapping': dict(step['mapping']),
-                      'technical': copy.deepcopy(how.get('technical') or {})})
+                      'type': step_how.get('type') or 'manual', 'data': dict(step['data']),
+                      'mapping': dict(step['mapping']), 'technical': copy.deepcopy(step_how.get('technical') or {})})
     spec = {'id': s['id'], 'project_id': s['project_id'], 'title': s['title'], 'preconditions': s['preconditions'],
             'steps': steps, 'priority': s['priority'].lower(), 'type': s['test_type'].lower(),
             'status': 'automated' if linked else _SPEC_STATUS_TO_V1.get(s['lifecycle_status'], 'draft'),
             'lifecycle_status': s['lifecycle_status'], 'version': s['version'],
-            'source': automation.get('source') or 'manual', 'custom_fields': attributes,
+            'source': (s.get('source') or 'MANUAL').lower(), 'custom_fields': attributes,
             'input_template_id': s['schema_ref'], 'criteria_ids': list(s['criterion_ids']),
             'story_id': s['requirement_id'], 'feature_id': s['feature_id'], 'linked_case_id': linked,
             'created_at': str(s['created_at']), 'updated_at': str(s['updated_at'])}
@@ -934,13 +945,15 @@ def get_test_case_spec(spec_id):
 
 def list_test_case_specs(project_id=None):
     """The specifications of a project (every project without one), newest first, as v1 dicts."""
+    from feid_quality.modules.materialization import api as materialization
     from feid_quality.modules.test_design import api as test_design
     with _v2().reading() as connection:
         project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
         found = [s for pid in project_ids for s in test_design.list_specifications(connection, pid)]
+        hows = {i.specification_id: _spec_how(i) for pid in project_ids
+                for i in materialization.list_implementations(connection, pid)}
     found.sort(key=lambda s: s.created_at, reverse=True)
-    automations = {a['id']: a for a in list_items(SPEC_AUTOMATION_TABLE)}
-    return [_spec_dict(s, automations.get(s.id)) for s in found]
+    return [_spec_dict(s, hows.get(s.id) or _spec_how(None)) for s in found]
 
 
 def _spec_schema_key(project_id, input_template_id):
@@ -966,14 +979,21 @@ def _spec_steps(steps):
     return content, how
 
 
-def _save_spec_automation(saved, how, linked_case_id, source):
-    automation = _spec_automation(saved['id'])
-    automation.update({'project_id': saved['project_id'], 'linked_case_id': linked_case_id or None,
-                       'source': source or automation.get('source') or 'manual',
-                       'steps': {step['id']: h for step, h in zip(saved['steps'], how)
-                                 if h['type'] != 'manual' or h['technical']}})
-    save(SPEC_AUTOMATION_TABLE, automation)
-    return automation
+def save_spec_implementation(spec_id, project_id, how_by_step, linked_case_id):
+    """How each step of a specification is carried out, through materialization: {test step id: {type, technical}}.
+    Answers the v1 'how'."""
+    steps = [{'test_step_id': step_id, 'kind': _KIND_FROM_V1.get(h.get('type') or 'manual', 'MANUAL'),
+              'technical': h.get('technical') or {}} for step_id, h in (how_by_step or {}).items()]
+    saved = _v2().invoke('materialization.implementations.save_for_specification',
+                         {'specification_id': spec_id, 'steps': steps, 'linked_case_id': linked_case_id or None},
+                         project_id=project_id)
+    return _spec_how(saved['implementation'])
+
+
+def get_spec_implementation(spec_id, project_id):
+    """The capability's view of a specification's implementation: {implementation, specification_version, outdated}."""
+    return _v2().invoke('materialization.implementations.for_specification', {'specification_id': spec_id},
+                        project_id=project_id)
 
 
 def _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids, schema_key,
@@ -1008,12 +1028,14 @@ def create_test_case_spec(title, project_id, story_id=None, feature_id=None, pre
     payload = _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids,
                             schema_key, project_id)
     content, how = _spec_steps(steps)
-    payload.update(steps=content, schema_ref=schema_key)
+    payload.update(steps=content, schema_ref=schema_key,
+                   source=(source if source in STORY_SOURCES else 'manual').upper())
     if spec_id:
         payload['id'] = spec_id
     saved = _v2().invoke('test_design.specifications.create', payload, project_id=project_id, actor=actor)
-    automation = _save_spec_automation(saved, how, linked_case_id, source if source in STORY_SOURCES else 'manual')
-    return _spec_dict(saved, automation)
+    saved_how = save_spec_implementation(saved['id'], project_id,
+                                         {step['id']: h for step, h in zip(saved['steps'], how)}, linked_case_id)
+    return _spec_dict(saved, saved_how)
 
 
 def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, preconditions='', steps=None,
@@ -1031,11 +1053,9 @@ def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, precon
     # a specification keeps the schema it was captured with (as stories do)
     payload = _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids,
                             spec['input_template_id'], pid)
-    stored_legacy = None
     from feid_quality.modules.test_design import api as test_design
     with _v2().reading() as connection:
-        stored = test_design.get_specification(connection, spec_id)
-        stored_legacy = stored.attributes.get('legacy')
+        stored_legacy = test_design.get_specification(connection, spec_id).attributes.get('legacy')
     if stored_legacy:
         payload['attributes']['legacy'] = stored_legacy
     content, how = _spec_steps(steps)
@@ -1047,17 +1067,17 @@ def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, precon
         elif status == 'draft' and saved['lifecycle_status'] != 'DRAFT':
             saved = _v2().invoke('test_design.specifications.transition', {'specification_id': spec_id, 'to': 'DRAFT'},
                                  project_id=pid)
-    automation = _save_spec_automation(saved, how, linked_case_id, spec['source'])
-    return _spec_dict(saved, automation)
+    saved_how = save_spec_implementation(spec_id, pid, {step['id']: h for step, h in zip(saved['steps'], how)},
+                                         linked_case_id)
+    return _spec_dict(saved, saved_how)
 
 
 def delete_test_case_spec(spec_id):
+    """Its implementation goes with it (the capability removes both)."""
     spec = get_test_case_spec(spec_id)
     if spec is None:
         raise ValueError('Caso de prueba inexistente')
     _v2().invoke('test_design.specifications.delete', {'specification_id': spec_id}, project_id=spec['project_id'])
-    if get(SPEC_AUTOMATION_TABLE, spec_id):
-        delete(SPEC_AUTOMATION_TABLE, spec_id)
 
 
 def _last_run_for_test_case_spec(spec):

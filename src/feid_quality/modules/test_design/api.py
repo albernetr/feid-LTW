@@ -6,11 +6,11 @@ from sqlalchemy import Connection
 
 from .application import specifications as _specifications
 from .application.specifications import NextCode
-from .domain.specification import FREE_STATUSES, TestSpecification, TestStep, TestType
+from .domain.specification import FREE_STATUSES, Source, TestSpecification, TestStep, TestType
 from .infrastructure.persistence.specification_repository import SqlSpecificationRepository
 
 __all__ = [
-    'TestSpecification', 'TestStep', 'TestType', 'FREE_STATUSES', 'NextCode', 'get_specification',
+    'TestSpecification', 'TestStep', 'TestType', 'Source', 'FREE_STATUSES', 'NextCode', 'get_specification',
     'list_specifications', 'code_owner', 'count_with_schema', 'create_specification', 'update_specification',
     'transition_specification', 'approve_specification', 'archive_specification', 'delete_specification',
     'number_uncoded', 'migrate_specification',

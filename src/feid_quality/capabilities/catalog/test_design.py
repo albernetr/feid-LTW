@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
@@ -72,6 +73,7 @@ class SpecificationOut(BaseModel):
     steps: list[StepOut]
     requirement_id: str | None
     criterion_ids: list[str]
+    source: str
     created_by: str
     created_at: dt.datetime
     updated_by: str
@@ -92,7 +94,7 @@ def _out(ctx: CapabilityContext, s: test_design.TestSpecification) -> Specificat
         test_type=s.test_type.value, feature_id=s.feature_id, schema_ref=s.schema_ref,
         schema_version=s.schema_version, attributes=s.attributes, tags=list(s.tags),
         steps=[StepOut(**st.snapshot()) for st in s.steps], requirement_id=requirement_id,
-        criterion_ids=criterion_ids, created_by=s.created_by, created_at=s.created_at, updated_by=s.updated_by,
+        criterion_ids=criterion_ids, source=s.source.value, created_by=s.created_by, created_at=s.created_at, updated_by=s.updated_by,
         updated_at=s.updated_at)
 
 
@@ -200,6 +202,7 @@ class CreateInput(_Content):
     title: str = Field(..., max_length=250)
     schema_ref: str = Field(DEFAULT_SCHEMA, max_length=128, description='Esquema con el que se captura')
     id: str | None = Field(None, max_length=36, description='Solo al importar: conserva el id de origen')
+    source: test_design.Source = Field(test_design.Source.MANUAL, description='De dónde viene: se fija al crear')
 
 
 def _create(ctx: CapabilityContext, data: CreateInput) -> SpecificationOut:
@@ -212,7 +215,7 @@ def _create(ctx: CapabilityContext, data: CreateInput) -> SpecificationOut:
         test_type=data.test_type or test_design.TestType.FUNCTIONAL, feature_id=data.feature_id,
         schema=representation.resolve_schema(ctx.connection, ctx.project_id, data.schema_ref),
         attributes=data.attributes, tags=data.tags, steps=[s.model_dump() for s in data.steps or []],
-        specification_id=data.id, version=history[-1].version + 1 if history else 1)
+        specification_id=data.id, version=history[-1].version + 1 if history else 1, source=data.source)
     if data.verifies:
         _set_verifies(ctx, created, data.verifies)
     _versioned(ctx, None, created, 'Caso de prueba creado')
@@ -280,6 +283,8 @@ class DeleteOutput(BaseModel):
 
 def _delete(ctx: CapabilityContext, data: SpecificationRef) -> DeleteOutput:
     found = _own(ctx, data.specification_id)
+    for implementation in materialization.delete_for_specification(ctx.connection, found.id):
+        traceability.remove_links_of(ctx.connection, ArtifactType.TEST_IMPLEMENTATION.value, implementation.id)
     test_design.delete_specification(ctx.connection, found.id)
     traceability.remove_links_of(ctx.connection, SPECIFICATION, found.id)
     ctx.touch(SPECIFICATION, found.id, found.version)

@@ -24,6 +24,14 @@ class TestType(str, enum.Enum):
     EXPLORATORY = 'EXPLORATORY'
 
 
+class Source(str, enum.Enum):
+    """Where a specification came from: provenance, set once, never content."""
+    MANUAL = 'MANUAL'
+    AI = 'AI'
+    IMPORT = 'IMPORT'
+    AGENT = 'AGENT'
+
+
 def clean_title(title: str | None) -> str:
     title = (title or '').strip()
     if not title:
@@ -90,6 +98,7 @@ class TestSpecification:
     attributes: dict = dataclasses.field(default_factory=dict)
     tags: tuple[str, ...] = ()
     steps: tuple[TestStep, ...] = ()
+    source: Source = Source.MANUAL
 
     def snapshot(self) -> dict:
         """What a version records: the content, steps included; never who or when."""

@@ -1,7 +1,8 @@
 """The v1 hosts the test case screen, which lives in `feid_quality.entrypoints.web.test_design` (E6.1): this module
-supplies what the screen asks of its host (`TestDesignHost`) with the v1's data — the how of each step (type,
-technical part, a trial run), the linked automated case, materializing a flow, export and the AI assistant — and
-mounts its routes. Moved here from the retired `test_case_specs.py`; everything here disappears with `app/`."""
+supplies what the screen asks of its host (`TestDesignHost`) — the editors of how each step is carried out (type,
+technical part, a trial run with the v1 engines) and of the linked automated case, materializing a flow, export
+and the AI assistant — and mounts its routes. Since E6.2a what those editors produce is the specification's
+implementation, saved through `materialization`. Everything here disappears with `app/`."""
 import copy
 import json
 import re
@@ -196,6 +197,14 @@ def _render_automation(context):
     if not spec:
         ui.label('Guarda el caso de prueba primero.').classes('text-sm text-gray-400')
         return
+    found = core.get_spec_implementation(spec['id'], context.project_id)
+    implementation = found['implementation']
+    if implementation:
+        ui.label(f'Implementación v{implementation["version"]} · implementa la v{implementation["specification_version"]} '
+                 f'del caso').classes('text-xs text-gray-500').mark('spec-implementation-version')
+        if found['outdated']:
+            ui.label(f'El caso ya va en la v{found["specification_version"]}: revisa que sus pasos se sigan ejecutando '
+                     'así y guarda para ponerla al día.').classes('text-xs text-amber-700').mark('spec-implementation-outdated')
     last_run, automated = core._last_run_for_test_case_spec(spec)
     if not automated:
         ui.label('Todavía no está automatizado: liga un caso API/UI, o prueba sus pasos API con éxito para que se '
@@ -328,8 +337,9 @@ class V1TestDesignHost:
         return V1RequirementsHost().actor_name(actor_id)
 
     def load_automation(self, project_id, specification_id):
-        found = core.get(core.SPEC_AUTOMATION_TABLE, specification_id) if specification_id else None
-        return copy.deepcopy(found) if found else {'linked_case_id': None, 'source': 'manual', 'steps': {}}
+        if not specification_id:
+            return {'linked_case_id': None, 'steps': {}}
+        return copy.deepcopy(core._spec_how(core.get_spec_implementation(specification_id, project_id)['implementation']))
 
     def field_keys(self):
         return ('linked_case_id',)
@@ -356,16 +366,13 @@ class V1TestDesignHost:
         return f'{STEP_TYPE_LABELS[kind]}{" ✓" if proven else ""}'
 
     def after_save(self, context, saved):
-        automation_state = context.automation
+        state = context.automation
         step_ids = {s['id'] for s in saved['steps']}
-        record = {'id': saved['id'], 'project_id': saved['project_id'],
-                  'linked_case_id': automation_state.get('linked_case_id') or None,
-                  'source': automation_state.get('source') or 'manual',
-                  'steps': {k: v for k, v in (automation_state.get('steps') or {}).items()
-                            if k in step_ids and ((v.get('type') or 'manual') != 'manual' or v.get('technical'))}}
-        if record['linked_case_id'] and core.get('cases', record['linked_case_id']) is None:
-            record['linked_case_id'] = None
-        core.save(core.SPEC_AUTOMATION_TABLE, record)
+        linked = state.get('linked_case_id') or None
+        if linked and core.get('cases', linked) is None:
+            linked = None
+        core.save_spec_implementation(saved['id'], saved['project_id'],
+                                      {k: v for k, v in (state.get('steps') or {}).items() if k in step_ids}, linked)
         # a separate, explicit effect (see core.materialize_spec_steps_as_flow): it never breaks the save itself
         try:
             flow = core.materialize_spec_steps_as_flow(core.get_test_case_spec(saved['id']))
@@ -375,8 +382,7 @@ class V1TestDesignHost:
         return f' · flujo «{flow["name"]}» al día' if flow else ''
 
     def after_delete(self, project_id, specification_id):
-        if core.get(core.SPEC_AUTOMATION_TABLE, specification_id):
-            core.delete(core.SPEC_AUTOMATION_TABLE, specification_id)
+        pass   # the specification's implementation is deleted with it (test_design.specifications.delete)
 
     def automated(self, project_id):
         return {s['id'] for s in core.list_test_case_specs(project_id) if core._last_run_for_test_case_spec(s)[1]}
