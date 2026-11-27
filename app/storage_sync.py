@@ -7,8 +7,9 @@ hace core.py internamente (core._open() siempre-SQLite) o azure_sql_backend (lis
 flag global). Forzar ese flag temporalmente con os.environ para sincronizar rompería cualquier otra
 pestaña/sesión que esté corriendo al mismo tiempo.
 
-Mismo límite de «qué es portable» que ya usa export_workspace/import_workspace: core.TABLES, más `runs` si se
-pide include_runs. No se tocan settings/users/sequences/llm_profiles/lab_history/interfaces/taps."""
+Mismo límite de «qué es portable» que ya usa export_workspace/import_workspace: core.TABLES. El historial de
+ejecuciones vive en la base nueva desde E6.3a, que no sincroniza con Azure SQL hasta Q-020: `include_runs` ya no
+copia nada. No se tocan settings/users/sequences/llm_profiles/lab_history/interfaces/taps."""
 import json
 from . import core, azure_sql_backend
 
@@ -46,7 +47,7 @@ def _azure_upsert(table, item):
 
 
 def _tables(include_runs):
-    return core.TABLES + (('runs',) if include_runs else ())
+    return core.TABLES   # runs: in the new database since E6.3a (see the module docstring)
 
 
 def _source_and_target(direction):

@@ -4,8 +4,13 @@ nombre en las listas de Casos/Flujos/Suites."""
 from app import core
 
 
+def _pid():
+    """E6.3a: an execution, like a case, always belongs to a project."""
+    return next((p['id'] for p in core.list_projects()), None) or core.create_project('Pruebas')['id']
+
+
 def _run(**extra):
-    base = {'id': core.uid(), 'started_at': core.now(), 'status': 'passed'}
+    base = {'id': core.uid(), 'started_at': core.now(), 'status': 'passed', 'project_id': _pid()}
     base.update(extra)
     return core.save('runs', base)
 

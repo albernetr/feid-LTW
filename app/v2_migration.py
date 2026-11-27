@@ -15,6 +15,7 @@ import sys
 import uuid
 
 from feid_quality.bootstrap.runtime import Runtime
+from feid_quality.modules.execution import api as execution
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
@@ -737,9 +738,99 @@ def migrate_cases(current: Runtime, *, apply: bool, previous: dict | None = None
     return report
 
 
+def _enum(kind, value):
+    return kind(value) if value else None
+
+
+def _run_from(parts: dict, project_id: str) -> execution.TestRun:
+    return execution.TestRun(
+        project_id=project_id, **{**parts, 'trigger': execution.RunTrigger(parts['trigger']),
+                                  'target_type': execution.TargetType(parts['target_type']),
+                                  'execution_status': execution.ExecutionStatus(parts['execution_status']),
+                                  'outcome': _enum(execution.Outcome, parts['outcome'])})
+
+
+def _execution_from(parts: dict, project_id: str) -> execution.TestExecution:
+    fields = {k: v for k, v in parts.items() if k not in ('steps', 'evaluations', 'evidence')}
+    return execution.TestExecution(
+        project_id=project_id, **{**fields, 'execution_status': execution.ExecutionStatus(fields['execution_status']),
+                                  'outcome': _enum(execution.Outcome, fields['outcome'])},
+        steps=tuple(execution.StepExecution(**{**s, 'outcome': _enum(execution.Outcome, s.get('outcome'))})
+                    for s in parts['steps']),
+        evaluations=tuple(execution.Evaluation(**e) for e in parts['evaluations']),
+        evidence=tuple(execution.Evidence(**{**e, 'kind': execution.EvidenceKind(e['kind'])}) for e in parts['evidence']))
+
+
+def migrate_runs(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 history -> execution (E6.3a): a record of a flow or a suite is a run; a record of an API or browser test
+    (or a hand capture) is an execution, inside the run whose record lists it, or in a run of its own. Records whose
+    project no longer exists are reported and left in the v1 table."""
+    report = {'context': 'runs', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'runs': 0,
+              'executions': 0, 'in_runs': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('runs')
+    report['total'] = len(rows)
+    groups = [r for r in rows if r.get('type') == 'suite_group']
+    flows = [r for r in rows if r.get('type') == 'suite']
+    singles = [r for r in rows if r.get('type') not in core.RUN_RECORD_TYPES]
+    parent_of, run_of = {}, {}       # flow run -> suite run; execution -> its run
+    for group in groups:
+        for entry in group.get('item_runs') or []:
+            if entry.get('run_id'):
+                (parent_of if entry.get('type') == 'flow' else run_of)[entry['run_id']] = group['id']
+    for flow in flows:
+        for entry in flow.get('case_runs') or []:
+            if entry.get('run_id'):
+                run_of[entry['run_id']] = flow['id']
+    migrated_runs = set()
+
+    def reject(item, reason):
+        report['rejected'].append({'id': item.get('id'), 'type': item.get('type'), 'reason': reason})
+
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            known = {p.id for p in projects.list_projects(connection)}
+            for item in groups + flows:
+                if item.get('project_id') not in known:
+                    reject(item, 'El proyecto de la corrida no existe en la base nueva')
+                    continue
+                parent = parent_of.get(item['id'])
+                parts = core.run_parts({**item, 'parent_run_id': parent if parent in migrated_runs else None})
+                execution.record_run(connection, _run_from(parts, item['project_id']))
+                migrated_runs.add(item['id'])
+                report['runs'] += 1
+            for item in singles:
+                if item.get('project_id') not in known:
+                    reject(item, 'El proyecto de la ejecución no existe en la base nueva')
+                    continue
+                try:
+                    with connection.begin_nested():
+                        implementation = materialization.get_implementation(connection, item['case_id'])                             if item.get('case_id') else None
+                        parts = core.run_record_parts(item, implementation)
+                        run_id = run_of.get(item['id'])
+                        run = None
+                        if run_id in migrated_runs:
+                            parts['run_id'] = run_id
+                            report['in_runs'] += 1
+                        else:
+                            found = _execution_from(parts, item['project_id'])
+                            run = execution.standalone_run(found, execution.RunTrigger(
+                                {'scheduler': 'SCHEDULED', 'agent': 'AGENT'}.get(item.get('executed_by') or '', 'MANUAL')))
+                        execution.record_execution(connection, _execution_from(parts, item['project_id']), run)
+                except Exception as exc:   # D3: reported, never silently dropped
+                    reject(item, str(exc))
+                    continue
+                report['executions'] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
-            ('implementations', migrate_implementations), ('cases', migrate_cases)]
+            ('implementations', migrate_implementations), ('cases', migrate_cases), ('runs', migrate_runs)]
 
 
 if __name__ == '__main__':

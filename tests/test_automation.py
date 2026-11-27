@@ -39,7 +39,7 @@ def test_ui_missing_playwright_is_recorded(monkeypatch,tmp_path):
     monkeypatch.setattr(core,'DB',tmp_path/'db.sqlite3')
     monkeypatch.setattr(core,'ARTIFACTS',tmp_path/'evidence')
     core.initialize()
-    case={'id':'ui-1','name':'UI','type':'ui','steps':[{'action':'navigate','url':'/'}]}
+    case={'id':'ui-1','name':'UI','type':'ui','project_id':_pid(),'steps':[{'action':'navigate','url':'/'}]}
     env={'id':'env-1','base_url':'http://127.0.0.1:8765'}
     result=automation.execute_ui(case,env)
     assert result['status'] in ('failed','passed')
@@ -96,7 +96,7 @@ def test_execute_ui_live_mode_reuses_the_existing_context_and_only_closes_its_ow
             requested_urls.append(url)
             return browser
     monkeypatch.setattr('playwright.sync_api.sync_playwright', lambda: _FakeSyncPlaywright(FakeChromium()))
-    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'steps': [{'action': 'navigate', 'url': '/'}]}
+    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'project_id': _pid(), 'steps': [{'action': 'navigate', 'url': '/'}]}
     env = {'id': 'env-1', 'base_url': 'http://127.0.0.1:8765', 'ui_session_mode': 'live', 'ui_live_port': 9333}
     result = automation.execute_ui(case, env)
     assert result['status'] == 'passed', result
@@ -116,7 +116,7 @@ def test_execute_ui_live_mode_gives_a_clear_error_when_no_live_browser_is_listen
         def connect_over_cdp(self, url):
             raise RuntimeError('connection refused')
     monkeypatch.setattr('playwright.sync_api.sync_playwright', lambda: _FakeSyncPlaywright(RefusingChromium()))
-    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'steps': [{'action': 'navigate', 'url': '/'}]}
+    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'project_id': _pid(), 'steps': [{'action': 'navigate', 'url': '/'}]}
     env = {'id': 'env-1', 'base_url': 'http://127.0.0.1:8765', 'ui_session_mode': 'live', 'ui_live_port': 9333}
     result = automation.execute_ui(case, env)
     assert result['status'] == 'failed'
@@ -151,7 +151,7 @@ def test_execute_ui_mcp_mode_runs_steps_through_the_bridge_and_keeps_a_screensho
     monkeypatch.setattr(mcp_client, 'MCPSession', _FakeMCPSession)
     monkeypatch.setattr(mcp_steps, 'run_mcp_steps', fake_run_mcp_steps)
     monkeypatch.setattr(mcp_steps, 'capture_screenshot', fake_capture_screenshot)
-    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'steps': [{'action': 'navigate', 'url': '/'}]}
+    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'project_id': _pid(), 'steps': [{'action': 'navigate', 'url': '/'}]}
     env = {'id': 'env-1', 'base_url': 'http://127.0.0.1:8765', 'ui_session_mode': 'mcp', 'ui_mcp_port': 8931}
     result = automation.execute_ui(case, env)
     assert result['status'] == 'passed', result
@@ -173,7 +173,7 @@ def test_execute_ui_mcp_mode_gives_a_clear_error_when_no_bridge_is_listening(mon
         def initialize(self):
             raise mcp_client.MCPError('connection refused')
     monkeypatch.setattr(mcp_client, 'MCPSession', RefusingSession)
-    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'steps': [{'action': 'navigate', 'url': '/'}]}
+    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'project_id': _pid(), 'steps': [{'action': 'navigate', 'url': '/'}]}
     env = {'id': 'env-1', 'base_url': 'http://127.0.0.1:8765', 'ui_session_mode': 'mcp', 'ui_mcp_port': 8931}
     result = automation.execute_ui(case, env)
     assert result['status'] == 'failed'
@@ -192,7 +192,7 @@ def test_execute_ui_mcp_mode_marks_the_last_step_failed_when_a_step_raises(monke
     monkeypatch.setattr(mcp_client, 'MCPSession', _FakeMCPSession)
     monkeypatch.setattr(mcp_steps, 'run_mcp_steps', fake_run_mcp_steps)
     monkeypatch.setattr(mcp_steps, 'capture_screenshot', lambda session, path: None)
-    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'steps': [{'action': 'click', 'locator': {'by': 'text', 'value': 'x'}}]}
+    case = {'id': 'ui-1', 'name': 'UI', 'type': 'ui', 'project_id': _pid(), 'steps': [{'action': 'click', 'locator': {'by': 'text', 'value': 'x'}}]}
     env = {'id': 'env-1', 'base_url': 'http://127.0.0.1:8765', 'ui_session_mode': 'mcp', 'ui_mcp_port': 8931}
     result = automation.execute_ui(case, env)
     assert result['status'] == 'failed'

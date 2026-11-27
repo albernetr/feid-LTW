@@ -1,5 +1,6 @@
 """Capability descriptors, one file per context. Each handler is a thin adapter over the module facade."""
-from . import governance, materialization, projects, representation, requirements, test_design
+from . import execution, governance, materialization, projects, representation, requirements, test_design
 
 ALL = [*governance.CAPABILITIES, *projects.CAPABILITIES, *representation.CAPABILITIES, *requirements.CAPABILITIES,
-       *test_design.CAPABILITIES, *materialization.CAPABILITIES]
+       *test_design.CAPABILITIES, *materialization.CAPABILITIES,
+       *execution.CAPABILITIES]

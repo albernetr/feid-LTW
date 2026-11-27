@@ -5,6 +5,11 @@ import pytest
 from app import core, automation
 
 
+def _pid():
+    """E6.3a: an execution, like a case, always belongs to a project."""
+    return next((p['id'] for p in core.list_projects()), None) or core.create_project('Pruebas')['id']
+
+
 @pytest.fixture
 def modules(sample_app, second_app):
     project = core.create_project('Integración')
@@ -180,7 +185,7 @@ def test_add_cases_to_a_flow_keeps_its_steps(modules):
 def test_request_body_is_recorded_and_secrets_are_redacted(sample_app):
     core.secret_set('api-pass', 'qa-pass')
     env = core.save('environments', {'name': 'e', 'base_url': sample_app.url, 'auth': {'type': 'none'}})
-    case = {'id': 'c1', 'name': 'login', 'method': 'POST', 'path': '/api/login', 'body': {'user': 'qa', 'password': '{{secret:api-pass}}'},
+    case = {'id': 'c1', 'project_id': _pid(), 'name': 'login', 'method': 'POST', 'path': '/api/login', 'body': {'user': 'qa', 'password': '{{secret:api-pass}}'},
             'assertions': [{'type': 'status', 'expected': 200}]}
     run = core.execute_api(case, env)
     assert run['status'] == 'passed' and run['request']['body'] == {'user': 'qa', 'password': '[REDACTED]'}

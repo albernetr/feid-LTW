@@ -117,12 +117,11 @@ def storage_settings():
                     direction = ui.select(SYNC_DIRECTIONS, value='sqlite_to_azure', label='Sentido').props('outlined dense').classes('w-64').mark('storage-sync-direction')
                     strategy = ui.select({'merge': 'Fusionar (omite lo que ya existe)', 'replace': 'Reemplazar coincidencias'},
                                          value='merge', label='Estrategia').props('outlined dense').classes('w-72').mark('storage-sync-strategy')
-                include_runs = ui.checkbox('Incluir historial (ejecuciones)').mark('storage-sync-include-runs')
                 preview_box = ui.column().classes('w-full gap-1')
 
                 async def do_preview():
                     preview_box.clear()
-                    summary = await run.io_bound(storage_sync.preview_sync, direction.value, strategy.value, include_runs.value)
+                    summary = await run.io_bound(storage_sync.preview_sync, direction.value, strategy.value)
                     with preview_box:
                         rows = [(table, counts) for table, counts in summary.items() if counts['total']]
                         if not rows:
@@ -131,7 +130,7 @@ def storage_settings():
                             ui.label(f'{SYNC_TABLE_LABELS.get(table, table)}: {counts["total"]} ({counts["new"]} nuevo(s), {counts["existing"]} coincidente(s))')
 
                 async def do_sync():
-                    summary = await run.io_bound(storage_sync.sync, direction.value, strategy.value, include_runs.value)
+                    summary = await run.io_bound(storage_sync.sync, direction.value, strategy.value)
                     written = sum(summary.values())
                     ui.notify(f'Sincronizado: {written} registro(s) escritos.' if written else 'No había nada para sincronizar.', type='positive')
                     preview_box.clear()

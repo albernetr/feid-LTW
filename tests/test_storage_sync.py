@@ -46,12 +46,10 @@ def test_sync_azure_to_sqlite_writes_into_the_local_database(fake_azure_sql):
     assert core.get('environments', 'from-azure')['name'] == 'solo en Azure'
 
 
-def test_sync_only_touches_portable_tables_unless_include_runs_is_set(fake_azure_sql):
-    core.save('runs', {'id': 'r1', 'type': 'api', 'status': 'passed'})
-    counts = storage_sync.sync('sqlite_to_azure')
-    assert 'runs' not in counts
-    counts_with_runs = storage_sync.sync('sqlite_to_azure', include_runs=True)
-    assert counts_with_runs.get('runs') == 1
+def test_sync_never_copies_the_run_history_which_lives_in_the_new_database(fake_azure_sql):
+    """E6.3a: the history moved to the new database, which stays local until Q-020."""
+    counts = storage_sync.sync('sqlite_to_azure', include_runs=True)
+    assert 'runs' not in counts and 'runs' not in fake_azure_sql
 
 
 def test_sync_handles_an_empty_table_without_errors(fake_azure_sql):

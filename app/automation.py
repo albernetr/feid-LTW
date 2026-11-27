@@ -432,7 +432,7 @@ def _response_context(result):
     return {'http_status': result.get('http_status'), 'headers': response.get('headers', {}), 'body': body}
 
 
-def execute_suite(suite, cancel=None, on_progress=None, only_aliases=None, executed_by=None):
+def execute_suite(suite, cancel=None, on_progress=None, only_aliases=None, executed_by=None, parent_run_id=None):
     """Runs cases in order with shared variables, retries, failure policy and cooperative cancel. With
     `only_aliases` (a set/list of step aliases), every OTHER step is skipped instead of run — no request sent, no
     {{seq}}/Sorteo consumed — but its last recorded response (core.history_context, the same source the
@@ -459,6 +459,8 @@ def execute_suite(suite, cancel=None, on_progress=None, only_aliases=None, execu
     summary = {'id': core.uid(), 'type': 'suite', 'suite_id': suite['id'], 'suite_name': suite.get('name', ''),
                'project_id': suite.get('project_id'), 'started_at': core.now(), 'case_runs': [],
                'policy': {'on_failure': on_failure, 'retries': retries}, 'executed_by': executed_by}
+    if parent_run_id:   # a flow run inside a suite run (E6.3a)
+        summary['parent_run_id'] = parent_run_id
     halt = None  # None | 'stopped' | 'cancelled'
     context = {}  # alias -> response of that step; lets a later step (maybe in another module) use it
     for step in core.suite_steps(suite):
@@ -492,7 +494,7 @@ def execute_suite(suite, cancel=None, on_progress=None, only_aliases=None, execu
             attempts += 1
             result = _run_case(case, step_env, shared, context, step.get('enrich'),
                                {'suite_id': suite['id'], 'suite_name': suite.get('name', ''), 'alias': alias, 'step_index': len(summary['case_runs']) + 1,
-                                'executed_by': executed_by})
+                                'executed_by': executed_by, 'suite_run_id': summary['id']})
             if result['status'] == 'passed' or attempts > int(case.get('retries', retries)):
                 break
             if cancel is not None:
@@ -548,7 +550,7 @@ def execute_suite_group(group, cancel=None, on_progress=None, executed_by=None):
             if flow is None:
                 entry = {'type': 'flow', 'id': member['id'], 'status': 'error', 'error': 'Flujo inexistente'}
             else:
-                result = execute_suite(flow, cancel, on_progress, executed_by=executed_by)
+                result = execute_suite(flow, cancel, on_progress, executed_by=executed_by, parent_run_id=summary['id'])
                 entry = {'type': 'flow', 'id': member['id'], 'name': flow.get('name', ''), 'run_id': result['id'], 'status': result['status']}
         else:
             case = core.get('cases', member['id'])
@@ -556,7 +558,7 @@ def execute_suite_group(group, cancel=None, on_progress=None, executed_by=None):
                 reason = 'Caso inexistente' if case is None else 'Esta suite no tiene ambiente para casos sueltos'
                 entry = {'type': 'case', 'id': member['id'], 'status': 'error', 'error': reason}
             else:
-                result = _run_case(case, environment, {}, None, None, {'suite_group_id': group['id'], 'executed_by': executed_by})
+                result = _run_case(case, environment, {}, None, None, {'suite_group_id': group['id'], 'executed_by': executed_by, 'suite_group_run_id': summary['id']})
                 entry = {'type': 'case', 'id': member['id'], 'name': case.get('name', ''), 'run_id': result['id'], 'status': result['status']}
         summary['item_runs'].append(entry)
         if on_progress:

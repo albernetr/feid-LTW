@@ -1,0 +1,166 @@
+"""The HTTP engine: resolves one request (variables, secrets, authentication, enrichment), sends it and evaluates
+the answer. It stores nothing: what to keep, and where, is decided by whoever asked for the run (ADR B of E6.3:
+one engine, two destinations).
+
+Everything outside the request goes through ports, so the engine runs the same from the v1 bridge, a capability
+or a test: the HTTP transport, secrets, built-in and dynamic values ({{seq:name}}, {{random:set.column}}) and the
+token renewal of the environment's authentication."""
+from __future__ import annotations
+
+import copy
+import json
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+from urllib.parse import urlparse
+
+from ..domain.enrichment import apply_enrichment
+from ..domain.evaluation import check_assertions, run_extractions
+from ..domain.http import HttpRequest, HttpResponse, TransportFailure
+from ..domain.variables import find_unresolved, redact_headers, substitute
+
+__all__ = ['HttpSender', 'HttpTransport', 'HttpPorts', 'HttpOutcome', 'run_http']
+
+BODY_LIMIT = 50000
+
+
+class HttpSender(Protocol):
+    def send(self, request: HttpRequest) -> HttpResponse: ...
+
+
+class HttpTransport(Protocol):
+    def session(self, timeout: float) -> AbstractContextManager[HttpSender]:
+        """One client for a request and its possible retry. Raises TransportFailure when nothing answers."""
+
+
+@dataclass(frozen=True)
+class HttpPorts:
+    transport: HttpTransport
+    resolve_secret: Callable[[str], str | None]
+    builtin_variables: Callable[[], dict] = dict                       # now_*, uuid, seq: lowest precedence
+    resolve_dynamic: Callable[[str, str | None], Any] = lambda name, project_id: None
+    needs_refresh: Callable[[dict], bool] = lambda environment: False
+    refresh: Callable[[dict, dict], None] = lambda environment, variables: None
+
+
+@dataclass
+class HttpOutcome:
+    """What happened, in the shape the history has always used (status passed | failed | error)."""
+    fields: dict
+    secrets_used: set = field(default_factory=set)
+
+    @property
+    def status(self) -> str:
+        return self.fields['status']
+
+
+def _bounded(value, limit=BODY_LIMIT):
+    """JSON bodies are kept as sent (so the history shows what left); oversized ones are truncated."""
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return value if len(text) <= limit else text[:limit] + '…[truncado]'
+
+
+def _dynamic_names(technical: dict, environment: dict, enrich) -> Iterator[str]:
+    sources = [environment.get('base_url', ''), technical.get('path', ''), technical.get('headers', {}),
+               technical.get('body'), technical.get('query', {})]
+    sources += [op.get('source', {}).get('value') for op in (enrich or [])
+                if op.get('source', {}).get('type') in ('literal', 'template')]
+    return (name for name in find_unresolved(*sources) if name.startswith(('seq:', 'random:')))
+
+
+def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables: dict | None = None,
+             context: dict | None = None, enrich=None, project_id: str | None = None) -> HttpOutcome:
+    """Variable precedence (low -> high): built-in values, the environment, the request's own variables, the
+    caller's (a flow or a chained step). `context`/`enrich`: answers of earlier steps of a flow and the rules that
+    change THIS request, applied after substitution; a failing rule stops before anything is sent."""
+    values = {**ports.builtin_variables(), **(environment.get('variables') or {}), **(technical.get('variables') or {}),
+              **(variables or {})}
+    secrets: set = set()
+    try:
+        owner = project_id or environment.get('project_id')
+        for name in _dynamic_names(technical, environment, enrich):   # resolved once per request
+            value = ports.resolve_dynamic(name, owner)
+            if value is not None:
+                values.setdefault(name, value)
+        resolve = ports.resolve_secret
+        base = substitute(environment.get('base_url', ''), values, secrets, resolve).rstrip('/')
+        path = substitute(technical.get('path', ''), values, secrets, resolve)
+        headers = substitute(technical.get('headers') or {}, values, secrets, resolve)
+        body = substitute(technical.get('body'), values, secrets, resolve)
+        query = substitute(technical.get('query') or {}, values, secrets, resolve)
+        missing = find_unresolved(base, path, headers, body, query)
+        if missing:
+            raise ValueError('Variables sin resolver: ' + ', '.join(missing))
+        enriched = []
+        if enrich:
+            request = {'path': path, 'headers': dict(headers), 'query': dict(query or {}), 'body': copy.deepcopy(body)}
+            enriched, _ = apply_enrichment(request, enrich, context or {}, values, strict=True,
+                                           resolve_secret=resolve, secrets_used=secrets)
+            path, headers, query, body = request['path'], request['headers'], request['query'], request['body']
+        url = base + ('/' if not path.startswith('/') else '') + path
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError('URL de destino inválida.')
+        sent = dict(headers)   # authentication is added to it
+        response = _send(technical, environment, ports, values, secrets, url, sent, query, body)
+        duration_ms = round(response.elapsed_ms, 2)
+        assertions = check_assertions(response, technical.get('assertions') or [], duration_ms)
+        extracted, extract_errors = run_extractions(response, technical.get('extract'))
+        ok = bool(assertions) and all(x['passed'] for x in assertions) and not extract_errors
+        fields = {'status': 'passed' if ok else 'failed', 'http_status': response.status_code,
+                  'duration_ms': duration_ms, 'assertions': assertions, 'extracted': extracted,
+                  'request': {'method': technical['method'], 'url': url, 'headers': redact_headers(sent), 'query': query,
+                              'body': _bounded(body)},
+                  'enriched': enriched,
+                  'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT]}}
+        if extract_errors:
+            fields['error'] = '; '.join(extract_errors)[:500]
+    except Exception as exc:
+        fields = {'status': 'error', 'error': str(exc)[:500],
+                  'error_type': exc.kind if isinstance(exc, TransportFailure) else type(exc).__name__,
+                  'network_error': isinstance(exc, TransportFailure)}
+    return HttpOutcome(fields, secrets)
+
+
+def _send(technical, environment, ports, values, secrets, url, headers, query, body) -> HttpResponse:
+    auth = environment.get('auth') or {'type': 'none'}
+    kind = auth.get('type', 'none')
+    secret_name = auth.get('secret') or auth.get('env_var', '')
+    auto_refresh = False
+    if kind in ('bearer', 'api_key'):
+        auto_refresh = bool(auth.get('refresh')) and auth['refresh'].get('enabled', True)
+        if auto_refresh and ports.needs_refresh(environment):
+            try:
+                ports.refresh(environment, values)
+            except Exception as exc:
+                raise ValueError(f'No se pudo actualizar el token: {exc}')
+        token = ports.resolve_secret(secret_name) if secret_name else None
+        if not token:
+            raise ValueError('Falta el secreto/variable de entorno de autenticación.')
+        secrets.add(token)
+        _authenticate(headers, kind, auth, token)
+    elif kind != 'none':
+        raise ValueError('Autenticación no soportada en esta versión.')
+    with ports.transport.session(timeout=technical.get('timeout', 20)) as sender:
+        request = HttpRequest(technical['method'], url, headers, query or {}, body, technical.get('timeout', 20))
+        response = sender.send(request)
+        if response.status_code == 401 and kind in ('bearer', 'api_key') and auto_refresh:
+            try:
+                ports.refresh(environment, values)
+                retried = ports.resolve_secret(secret_name)
+            except Exception:
+                retried = None
+            if retried:
+                secrets.add(retried)
+                _authenticate(headers, kind, auth, retried)
+                response = sender.send(HttpRequest(technical['method'], url, headers, query or {}, body,
+                                                   technical.get('timeout', 20)))
+    return response
+
+
+def _authenticate(headers: dict, kind: str, auth: dict, token: str) -> None:
+    if kind == 'bearer':
+        headers['Authorization'] = f'Bearer {token}'
+    else:
+        headers[auth.get('header', 'X-API-Key')] = token

@@ -89,9 +89,13 @@ Esquemas incorporados (2026-11-27, E4.2): **«Requisito»** (base de todo tipo, 
 `id` R · `project_id` R · `name` R (único con el proyecto) · `base_url` · `ui_base_url` · `variables` JSON D `[]` (`Variable`: `{name, value}`) · `auth` JSON (`AuthProfile`: `{type, secret_ref, header, refresh}`; solo **nombres** de secreto) · `trusted_hosts` JSON D `[]` · `agent_execution_allowed` D `false` (política de ejecución de agentes) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
 
 ### test_runs
+*(E6.3a, además de lo de abajo)*: `parent_run_id` → `test_runs` (el flujo dentro de una suite) · `target_type` también CAPTURE (evidencia capturada a mano, sin implementación) · `attributes` JSON D `{}` (lo que la v1 guardaba sin nombre en el modelo) · `requested_by` puede faltar en el historial migrado de la v1.
+
 `id` R · `project_id` R · `trigger` R (MANUAL, SCHEDULED, API, AGENT, RETEST) · `requested_by` R → `actors` · `target_type` R (IMPLEMENTATION, WORKFLOW, SUITE, PLAN, SELECTION) · `target_id` · `environment_id` → `environments` · `execution_status` D `PENDING` · `outcome` (agregado) · `summary` JSON (conteos) · `correlation_id` R · `started_at` · `finished_at` · `duration_ms`.
 
 ### test_executions
+*(E6.3a, además de lo de abajo)*: `project_id` R (para leer el historial de un proyecto sin cruzar con la corrida) · `position` (orden en su corrida) · `attributes` JSON D `{}` · sin claves foráneas hacia lo ejecutado, porque el historial sobrevive a la implementación · `implementation_id` falta solo en una captura a mano, y `implementation_version` y `executed_by` pueden faltar en el historial migrado de la v1.
+
 `id` R · `test_run_id` R · `implementation_id` R · `implementation_version` R · `specification_id` · `specification_version` (copiados para conservar el historial) · `environment_id` · `executed_by` R → `actors` · `execution_status` R · `outcome` · `effective_configuration` JSON R (copia exacta de lo ejecutado, con secretos ocultos) · `error_message` · `metrics` JSON · `started_at` · `finished_at` · `duration_ms`. Inmutable una vez terminada.
 
 ### step_executions

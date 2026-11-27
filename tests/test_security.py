@@ -163,8 +163,8 @@ def test_logs_are_structured_and_redacted(tmp_path):
 
 
 def test_retention_and_safe_evidence_download():
-    old = core.save('runs', {'id': '33333333-3333-4333-8333-333333333333', 'started_at': '2020-01-01T00:00:00+00:00', 'status': 'passed', 'screenshot': '33333333-3333-4333-8333-333333333333.png'})
-    fresh = core.save('runs', {'id': '44444444-4444-4444-8444-444444444444', 'started_at': core.now(), 'status': 'passed', 'screenshot': '44444444-4444-4444-8444-444444444444.png'})
+    old = core.save('runs', {'id': '33333333-3333-4333-8333-333333333333', 'project_id': _pid(), 'started_at': '2020-01-01T00:00:00+00:00', 'status': 'passed', 'screenshot': '33333333-3333-4333-8333-333333333333.png'})
+    fresh = core.save('runs', {'id': '44444444-4444-4444-8444-444444444444', 'project_id': _pid(), 'started_at': core.now(), 'status': 'passed', 'screenshot': '44444444-4444-4444-8444-444444444444.png'})
     (core.ARTIFACTS / old['screenshot']).write_bytes(b'png')
     (core.ARTIFACTS / fresh['screenshot']).write_bytes(b'png')
     assert core.evidence_path(fresh['id'], fresh['screenshot']).name == fresh['screenshot']

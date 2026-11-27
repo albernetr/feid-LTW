@@ -68,8 +68,8 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | execution | `Variable` | VO | Variable con nombre de proyecto o ambiente | `environments.variables` | ✓ |
 | execution | `SecretRef` | VO | Nombre de un secreto; nunca su valor | nombres + keyring | ✓ |
 | execution | `Dataset` | AR | Datos de entrada | `datasets` | |
-| execution | `TestRun` | AR | Ejecución solicitada o programada | `runs` (suite, suite_group) | ✓ |
-| execution | `TestExecution` | E | Una implementación ejecutada; inmutable al terminar | `runs` (api, ui) | ✓ |
+| execution | `TestRun` | AR | Ejecución solicitada o programada de un destino (implementación, flujo, suite, plan, selección o captura a mano); una corrida de suite contiene las de sus flujos (E6.3a) | `runs` (suite, suite_group) | ✓ |
+| execution | `TestExecution` | E | Una implementación ejecutada dentro de una corrida (la suelta tiene la suya, con el mismo id); inmutable al terminar salvo anotaciones posteriores (veredicto). Lo que se prueba sin guardar no entra (decisión B de E6.3) | `runs` (api, ui, screenshot, video) | ✓ |
 | execution | `EffectiveConfiguration` | VO | Copia exacta de lo ejecutado (versiones, ambiente, variables) | `runs.case_snapshot` | ✓ |
 | execution | `StepExecution` | E | Resultado de cada paso o turno | `runs.steps[]`, `case_runs[]` | ✓ |
 | execution | `TestResult` | VO | Estado + resultado + métricas | `runs.status` | ✓ |

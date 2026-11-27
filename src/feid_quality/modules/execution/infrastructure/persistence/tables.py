@@ -1,0 +1,129 @@
+"""Execution tables (data-model.md: test_runs, test_executions, step_executions, evaluations, evidence)."""
+from sqlalchemy import Boolean, Column, Float, ForeignKey, Index, Table, Unicode, UnicodeText
+
+from feid_quality.platform.persistence.schema import (
+    METADATA, UUID, Json, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
+
+from ...domain.execution import EvaluationKind, EvidenceKind, ExecutionStatus, Outcome, RunTrigger, TargetType
+
+
+def _values(enum_type) -> list[str]:
+    return [v.value for v in enum_type]
+
+
+TRIGGERS, TARGETS, STATUSES, OUTCOMES = _values(RunTrigger), _values(TargetType), _values(ExecutionStatus), _values(Outcome)
+EVALUATION_KINDS, EVIDENCE_KINDS = _values(EvaluationKind), _values(EvidenceKind)
+
+TEST_RUNS = Table(
+    'test_runs', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('parent_run_id', UUID, ForeignKey('test_runs.id', ondelete='CASCADE')),   # a flow inside a suite
+    Column('trigger', enum_column_type(TRIGGERS), nullable=False),
+    Column('requested_by', UUID),
+    Column('target_type', enum_column_type(TARGETS), nullable=False),
+    Column('target_id', UUID),
+    Column('environment_id', UUID),           # `environments` still lives in the v1: no foreign key until it moves
+    Column('execution_status', enum_column_type(STATUSES), nullable=False),
+    Column('outcome', enum_column_type(OUTCOMES)),
+    Column('summary', Json, nullable=False, server_default='{}'),
+    Column('attributes', Json, nullable=False, server_default='{}'),
+    Column('correlation_id', UUID, nullable=False),
+    Column('started_at', UtcTimestamp, nullable=False),
+    Column('finished_at', UtcTimestamp),
+    Column('duration_ms', Float),
+    enum_check('trigger', TRIGGERS),
+    enum_check('target_type', TARGETS),
+    enum_check('execution_status', STATUSES),
+    enum_check('outcome', OUTCOMES),
+    *json_checks('summary', nullable=False),
+    *json_checks('attributes', nullable=False),
+    Index(None, 'project_id', 'started_at'),
+    Index(None, 'target_type', 'target_id'),
+    Index(None, 'parent_run_id'),
+)
+
+TEST_EXECUTIONS = Table(
+    'test_executions', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('test_run_id', UUID, ForeignKey('test_runs.id', ondelete='CASCADE'), nullable=False),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    # No foreign keys to what was executed: the history outlives an implementation that is later deleted.
+    Column('implementation_id', UUID),
+    Column('implementation_version', Number),
+    Column('specification_id', UUID),
+    Column('specification_version', Number),
+    Column('environment_id', UUID),
+    Column('executed_by', UUID),
+    Column('position', Number),
+    Column('execution_status', enum_column_type(STATUSES), nullable=False),
+    Column('outcome', enum_column_type(OUTCOMES)),
+    Column('effective_configuration', Json, nullable=False, server_default='{}'),
+    Column('error_message', UnicodeText, nullable=False, server_default=''),
+    Column('metrics', Json, nullable=False, server_default='{}'),
+    Column('attributes', Json, nullable=False, server_default='{}'),
+    Column('started_at', UtcTimestamp, nullable=False),
+    Column('finished_at', UtcTimestamp),
+    Column('duration_ms', Float),
+    enum_check('execution_status', STATUSES),
+    enum_check('outcome', OUTCOMES),
+    *json_checks('effective_configuration', nullable=False),
+    *json_checks('metrics', nullable=False),
+    *json_checks('attributes', nullable=False),
+    Index(None, 'test_run_id', 'position'),
+    Index(None, 'implementation_id', 'started_at'),
+    Index(None, 'project_id', 'started_at'),
+)
+
+STEP_EXECUTIONS = Table(
+    'step_executions', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('test_execution_id', UUID, ForeignKey('test_executions.id', ondelete='CASCADE'), nullable=False),
+    Column('implementation_step_id', UUID),
+    Column('position', Number, nullable=False),
+    Column('outcome', enum_column_type(OUTCOMES)),
+    Column('request', Json),
+    Column('response', Json),
+    Column('extracted', Json, nullable=False, server_default='{}'),
+    Column('duration_ms', Float),
+    Column('attributes', Json, nullable=False, server_default='{}'),
+    enum_check('outcome', OUTCOMES),
+    *json_checks('request'),
+    *json_checks('response'),
+    *json_checks('extracted', nullable=False),
+    *json_checks('attributes', nullable=False),
+    Index(None, 'test_execution_id', 'position'),
+)
+
+EVALUATIONS = Table(
+    'evaluations', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('test_execution_id', UUID, ForeignKey('test_executions.id', ondelete='CASCADE'), nullable=False),
+    Column('step_position', Number),
+    Column('position', Number, nullable=False),
+    Column('kind', enum_column_type(EVALUATION_KINDS), nullable=False),
+    Column('rule', Json, nullable=False),
+    Column('passed', Boolean, nullable=False),
+    Column('actual', Json),
+    Column('message', UnicodeText, nullable=False, server_default=''),
+    Column('evaluator', Unicode(255)),
+    enum_check('kind', EVALUATION_KINDS),
+    *json_checks('rule', nullable=False),
+    *json_checks('actual'),
+    Index(None, 'test_execution_id', 'position'),
+)
+
+EVIDENCE = Table(
+    'evidence', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('test_execution_id', UUID, ForeignKey('test_executions.id', ondelete='CASCADE'), nullable=False),
+    Column('step_position', Number),
+    Column('kind', enum_column_type(EVIDENCE_KINDS), nullable=False),
+    Column('media_type', Unicode(128), nullable=False),
+    Column('storage_path', Unicode(512), nullable=False),
+    Column('size_bytes', Number),
+    Column('sha256', Unicode(64)),
+    Column('created_at', UtcTimestamp),
+    enum_check('kind', EVIDENCE_KINDS),
+    Index(None, 'test_execution_id'),
+)

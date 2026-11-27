@@ -34,6 +34,8 @@ from feid_quality.entrypoints.web.representation.designer.nodes import (  # move
     _clean_template_body, _clean_template_node, _slugify_field_key, custom_field_type_catalog, iter_template_fields,
     normalize_template_body, template_field_keys)
 from feid_quality.platform.secrets.store import SecretStore
+from feid_quality.modules.execution import api as _execution   # the engine and its rules (E6.3a)
+from feid_quality.modules.materialization.api import ASSERTION_TYPES, assertion_problem
 import yaml
 from . import azure_sql_backend
 
@@ -65,7 +67,7 @@ ARTIFACTS = ROOT / 'evidence'
 
 SECRET_SERVICE = 'local-test-workspace'
 _SECRETS = SecretStore(SECRET_SERVICE)  # moved to feid_quality.platform.secrets (ADR-0004, M3)
-SENSITIVE_HEADERS = ('authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization')
+SENSITIVE_HEADERS = _execution.SENSITIVE_HEADERS
 SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|cookie', re.I)
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
@@ -173,7 +175,8 @@ def reset_workspace(remove_evidence=True):
 MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'user_stories': 'get_story / list_stories / create_user_story',
                 'test_case_specs': 'get_test_case_spec / list_test_case_specs / create_test_case_spec',
-                'cases': "get('cases') / save('cases') / delete('cases'), outside a v1 transaction"}
+                'cases': "get('cases') / save('cases') / delete('cases'), outside a v1 transaction",
+                'runs': "get('runs') / save('runs') / delete('runs'), outside a v1 transaction"}
 
 
 def _not_moved(table):
@@ -185,6 +188,8 @@ def _not_moved(table):
 def list_items(table):
     if table == 'cases':
         return _list_cases()
+    if table == 'runs':
+        return _list_runs()
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -202,6 +207,8 @@ def list_project_items(table, project_id):
         return list_test_case_specs(project_id)
     if table == 'cases':
         return _list_cases(project_id)
+    if table == 'runs':
+        return _list_runs(project_id)
     items = list_items(table)
     if project_id is None:
         return items
@@ -211,6 +218,8 @@ def list_project_items(table, project_id):
 def get(table, identifier):
     if table == 'cases':
         return _get_case(identifier)
+    if table == 'runs':
+        return _get_run(identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -226,6 +235,8 @@ def save(table, item, expected_updated_at=_UNSET):
     changed since it was loaded, so two people editing the same record cannot silently overwrite each other."""
     if table == 'cases':
         return _save_case(item, expected_updated_at)
+    if table == 'runs':
+        return _save_run(item)
     _not_moved(table)
     initialize()
     item = copy.deepcopy(item)
@@ -249,6 +260,8 @@ def save(table, item, expected_updated_at=_UNSET):
 def delete(table, identifier):
     if table == 'cases':
         return _delete_case(identifier)
+    if table == 'runs':
+        return _delete_run(identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -1147,6 +1160,279 @@ def _delete_case(case_id):
     if found is not None:
         _v2().invoke('materialization.implementations.delete', {'implementation_id': found.id},
                      project_id=found.project_id)
+
+
+# --------------------------------------------------------------------------- run history (E6.3a: execution)
+# A v1 record of type api/ui (and a hand capture: screenshot/video) is a TestExecution; a record of type
+# suite/suite_group is a TestRun of target WORKFLOW/SUITE. The v1 shape is rebuilt from both, with every key the
+# model does not name kept in `attributes`, so the history pages, reports and the agent read what they always did.
+
+RUN_RECORD_TYPES = ('suite', 'suite_group')
+_OUTCOMES = {'passed': 'PASSED', 'failed': 'FAILED', 'error': 'ERROR', 'skipped': 'SKIPPED', 'cancelled': 'CANCELLED'}
+_V1_STATUS = {v: k for k, v in _OUTCOMES.items()}
+_EVIDENCE_KINDS = {'screenshot': ('SCREENSHOT', 'image/png'), 'trace': ('TRACE', 'application/zip'),
+                   'video': ('VIDEO', 'video/webm')}
+_EXECUTION_KEYS = {'id', 'case_id', 'started_at', 'finished_at', 'environment_id', 'project_id', 'case_snapshot',
+                   'status', 'error', 'executed_by', 'step_index', 'assertions', 'request', 'response', 'extracted',
+                   'enriched', 'http_status', 'duration_ms', 'error_type', 'network_error', 'steps', 'screenshot',
+                   'trace', 'video'}
+_METRIC_KEYS = ('http_status', 'duration_ms', 'error_type', 'network_error')
+_RUN_KEYS = {'id', 'project_id', 'started_at', 'finished_at', 'status', 'executed_by', 'case_runs', 'item_runs',
+             'suite_id', 'group_id', 'parent_run_id'}
+
+
+def _execution_api():
+    from feid_quality.modules.execution import api as execution_api
+    return execution_api
+
+
+def _when(value):
+    if not value:
+        return None
+    if not isinstance(value, dt.datetime):
+        value = dt.datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+    return value if value.tzinfo else value.replace(tzinfo=dt.timezone.utc)   # the v1 sometimes wrote it naive
+
+
+def _trigger(executed_by):
+    return {'scheduler': 'SCHEDULED', 'agent': 'AGENT'}.get(executed_by or '', 'MANUAL')
+
+
+def _outcome_of(status):
+    return _OUTCOMES.get(status)
+
+
+def _evidence_entry(name, kind_key, step_position=None):
+    kind, media_type = _EVIDENCE_KINDS[kind_key]
+    path = ARTIFACTS / Path(name).name
+    return {'id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{name}:{step_position}')), 'kind': kind,
+            'storage_path': Path(name).name, 'media_type': media_type, 'step_position': step_position,
+            'size_bytes': path.stat().st_size if path.is_file() else None}
+
+
+def run_record_parts(item, implementation=None):
+    """A v1 record of type api/ui/screenshot/video as the payload of execution.executions.record (no run)."""
+    status = item.get('status')
+    execution_id = item['id']
+    steps, evaluations, evidence = [], [], []
+    if item.get('request') is not None or item.get('response') is not None:
+        steps.append({'id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{execution_id}:step:0')), 'position': 0,
+                      'outcome': _outcome_of(status), 'request': item.get('request'), 'response': item.get('response'),
+                      'extracted': item.get('extracted') or {}, 'duration_ms': item.get('duration_ms'),
+                      'attributes': {'enriched': item.get('enriched') or []}})
+    for index, result in enumerate(item.get('assertions') or []):
+        evaluations.append({'id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{execution_id}:evaluation:{index}')),
+                            'position': index, 'step_position': 0 if steps else None, 'rule': result.get('rule') or {},
+                            'passed': bool(result.get('passed')), 'actual': result.get('actual')})
+    for index, step in enumerate(item.get('steps') or []):   # a browser test: one entry per action
+        position = step.get('index', index) if isinstance(step.get('index'), int) else index
+        steps.append({'id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{execution_id}:step:{index}')), 'position': position,
+                      'outcome': 'PASSED' if step.get('passed') else 'FAILED', 'attributes': dict(step)})
+        if step.get('screenshot'):
+            evidence.append(_evidence_entry(step['screenshot'], 'screenshot', position))
+    for key in _EVIDENCE_KINDS:
+        if item.get(key):
+            evidence.append(_evidence_entry(item[key], key))
+    started = _when(item.get('started_at')) or dt.datetime.now(dt.timezone.utc)
+    finished = _when(item.get('finished_at'))
+    duration = item.get('duration_ms')
+    if duration is None and finished:
+        duration = round((finished - started).total_seconds() * 1000, 2)
+    return {
+        'id': execution_id, 'run_id': execution_id, 'execution_status': 'FINISHED' if status else 'RUNNING',
+        'outcome': _outcome_of(status), 'started_at': started, 'finished_at': finished, 'duration_ms': duration,
+        'implementation_id': item.get('case_id'),
+        'implementation_version': implementation.version if implementation else None,
+        'specification_id': implementation.specification_id if implementation else None,
+        'specification_version': implementation.specification_version if implementation else None,
+        'environment_id': item.get('environment_id'), 'executed_by': item.get('executed_by'),
+        'position': item.get('step_index') if isinstance(item.get('step_index'), int) else None,
+        'effective_configuration': item.get('case_snapshot') or {}, 'error_message': item.get('error') or '',
+        'metrics': {k: item[k] for k in _METRIC_KEYS if k in item},
+        'attributes': {k: v for k, v in item.items() if k not in _EXECUTION_KEYS},
+        'steps': steps, 'evaluations': evaluations, 'evidence': evidence}
+
+
+def run_parts(item, target_type=None):
+    """A v1 record of type suite/suite_group (or the placeholder of one still going) as execution.runs.record."""
+    kind = item.get('type')
+    target_type = target_type or ('SUITE' if kind == 'suite_group' else 'WORKFLOW')
+    status = item.get('status')
+    started = _when(item.get('started_at')) or dt.datetime.now(dt.timezone.utc)
+    finished = _when(item.get('finished_at'))
+    summary = {k: item[k] for k in ('case_runs', 'item_runs') if k in item}
+    return {'id': item['id'], 'trigger': _trigger(item.get('executed_by')), 'target_type': target_type,
+            'target_id': item.get('suite_id') or item.get('group_id'), 'parent_run_id': item.get('parent_run_id'),
+            'requested_by': item.get('executed_by'), 'execution_status': 'FINISHED' if status else 'RUNNING',
+            'outcome': _outcome_of(status), 'started_at': started, 'finished_at': finished,
+            'duration_ms': round((finished - started).total_seconds() * 1000, 2) if finished else None,
+            'correlation_id': item.get('parent_run_id') or item['id'], 'summary': summary,
+            'attributes': {k: v for k, v in item.items() if k not in _RUN_KEYS}}
+
+
+def _v1_time(value):
+    return value.isoformat() if value else None
+
+
+def _execution_record(e):
+    """A TestExecution in the v1 record shape."""
+    item = dict(e.attributes)
+    item.update({'id': e.id, 'project_id': e.project_id, 'started_at': _v1_time(e.started_at)})
+    if e.implementation_id is not None or 'case_name' in item:
+        item['case_id'] = e.implementation_id
+    if e.environment_id is not None:
+        item['environment_id'] = e.environment_id
+    if e.effective_configuration:
+        item['case_snapshot'] = e.effective_configuration
+    if e.outcome is not None:
+        item['status'] = _V1_STATUS[e.outcome.value]
+    if e.finished_at is not None:
+        item['finished_at'] = _v1_time(e.finished_at)
+    if e.executed_by is not None:
+        item['executed_by'] = e.executed_by
+    if e.position is not None:
+        item['step_index'] = e.position
+    if e.error_message:
+        item['error'] = e.error_message
+    item.update(e.metrics)
+    exchange = next((s for s in e.steps if 'enriched' in s.attributes), None)
+    if exchange is not None or e.evaluations:
+        item['assertions'] = [{'rule': v.rule, 'passed': v.passed, 'actual': v.actual} for v in e.evaluations
+                              if v.kind.value == 'DETERMINISTIC']
+    if exchange is not None:
+        item.update({'extracted': exchange.extracted, 'request': exchange.request,
+                     'enriched': exchange.attributes.get('enriched') or [], 'response': exchange.response})
+    browser = [s for s in e.steps if 'enriched' not in s.attributes]
+    if browser:
+        item['steps'] = [dict(s.attributes) for s in browser]
+    for evidence in e.evidence:
+        if evidence.step_position is None:
+            key = {'SCREENSHOT': 'screenshot', 'TRACE': 'trace', 'VIDEO': 'video'}.get(evidence.kind.value)
+            if key:
+                item[key] = evidence.storage_path
+    return item
+
+
+def _run_record(r):
+    item = dict(r.attributes)
+    item.update({'id': r.id, 'project_id': r.project_id, 'started_at': _v1_time(r.started_at),
+                 'executed_by': r.requested_by, **r.summary})
+    item['suite_id' if r.target_type.value == 'WORKFLOW' else 'group_id'] = r.target_id
+    if r.parent_run_id:
+        item['parent_run_id'] = r.parent_run_id
+    if r.outcome is not None:
+        item['status'] = _V1_STATUS[r.outcome.value]
+    if r.finished_at is not None:
+        item['finished_at'] = _v1_time(r.finished_at)
+    return item
+
+
+def _history_record(r):
+    return r.target_type.value in ('WORKFLOW', 'SUITE') and r.execution_status.value == 'FINISHED'
+
+
+def _list_runs(project_id=None):
+    """Executions and finished flow/suite runs, newest first (what the v1 table held)."""
+    execution_api = _execution_api()
+    with _v2().reading() as connection:
+        executions = execution_api.list_executions(connection, project_id)
+        runs = [r for r in execution_api.list_runs(connection, project_id) if _history_record(r)]
+    items = [_execution_record(e) for e in executions] + [_run_record(r) for r in runs]
+    items.sort(key=lambda i: i.get('started_at') or '', reverse=True)
+    return items
+
+
+def _get_run(run_id):
+    if not run_id:
+        return None
+    execution_api = _execution_api()
+    with _v2().reading() as connection:
+        found = execution_api.get_execution(connection, run_id)
+        if found is not None:
+            return _execution_record(found)
+        run = execution_api.get_run(connection, run_id)
+    return _run_record(run) if run is not None and _history_record(run) else None
+
+
+def _ensure_parent_run(connection, run_id, kind, item):
+    """The run a step belongs to is recorded when it finishes; until then it is kept as RUNNING."""
+    execution_api = _execution_api()
+    if execution_api.get_run(connection, run_id) is not None:
+        return None
+    placeholder = {'id': run_id, 'type': kind, 'project_id': item.get('project_id'), 'started_at': item.get('started_at'),
+                   'executed_by': item.get('executed_by'),
+                   ('suite_id' if kind == 'suite' else 'group_id'): item.get('suite_id' if kind == 'suite' else 'suite_group_id')}
+    return run_parts(placeholder)
+
+
+def _run_project(item):
+    """The project a v1 record belongs to: its own, or the one of what it ran (an explored request has no case
+    yet, but it has its environment)."""
+    if item.get('project_id'):
+        return item['project_id']
+    if (item.get('case_snapshot') or {}).get('project_id'):
+        return item['case_snapshot']['project_id']
+    for key, table in (('case_id', 'cases'), ('suite_id', 'suites'), ('group_id', 'suite_groups'),
+                       ('environment_id', 'environments')):
+        if item.get(key):
+            owner = (get(table, item[key]) or {}).get('project_id')
+            if owner:
+                return owner
+    return None
+
+
+def _save_run(item):
+    item = copy.deepcopy(item)
+    item.setdefault('id', uid())
+    item['updated_at'] = now()
+    project_id = _run_project(item)
+    if not project_id:
+        raise ValueError('La ejecución necesita un proyecto')
+    item['project_id'] = project_id
+    execution_api = _execution_api()
+    if item.get('type') in RUN_RECORD_TYPES:
+        parts = run_parts(item)
+        if item.get('parent_run_id'):
+            with _v2().reading() as connection:
+                parent = _ensure_parent_run(connection, item['parent_run_id'], 'suite_group',
+                                            {**item, 'suite_group_id': None})
+            if parent:
+                _v2().invoke('execution.runs.record', parent, project_id=project_id)
+        _v2().invoke('execution.runs.record', parts, project_id=project_id)
+        return item
+    with _v2().reading() as connection:
+        implementation = _materialization().get_implementation(connection, item['case_id']) if item.get('case_id') else None
+        parts = run_record_parts(item, implementation)
+        run = None
+        if item.get('suite_run_id'):
+            parts['run_id'] = item['suite_run_id']
+            run = _ensure_parent_run(connection, item['suite_run_id'], 'suite', item)
+        elif item.get('suite_group_run_id'):
+            parts['run_id'] = item['suite_group_run_id']
+            run = _ensure_parent_run(connection, item['suite_group_run_id'], 'suite_group', item)
+        else:
+            run = {'id': item['id'], 'trigger': _trigger(item.get('executed_by')),
+                   'target_type': 'CAPTURE' if item.get('type') in ('screenshot', 'video') else 'IMPLEMENTATION',
+                   'target_id': item.get('case_id'), 'requested_by': item.get('executed_by'),
+                   'environment_id': item.get('environment_id'), 'execution_status': parts['execution_status'],
+                   'outcome': parts['outcome'], 'started_at': parts['started_at'], 'finished_at': parts['finished_at'],
+                   'duration_ms': parts['duration_ms'], 'correlation_id': item['id']}
+    payload = {'execution': parts}
+    if run is not None:
+        payload['run'] = run
+    _v2().invoke('execution.executions.record', payload, project_id=project_id)
+    return item
+
+
+def _delete_run(run_id):
+    execution_api = _execution_api()
+    with _v2().reading() as connection:
+        found = execution_api.get_execution(connection, run_id)
+        run = None if found is not None else execution_api.get_run(connection, run_id)
+    if found is not None:
+        _v2().invoke('execution.executions.delete', {'execution_id': found.id}, project_id=found.project_id)
+    elif run is not None:
+        _v2().invoke('execution.runs.delete', {'run_id': run.id}, project_id=run.project_id)
 
 
 def get_spec_implementation(spec_id, project_id):
@@ -2954,7 +3240,7 @@ def user_display_name(value):
 
 # --------------------------------------------------------------------------- variables
 
-VAR_RE = re.compile(r'\{\{\s*([\w.:-]+)\s*\}\}')
+VAR_RE = _execution.VAR_RE
 SEQ_SETTING = 'variable_sequence'
 
 
@@ -3092,381 +3378,53 @@ def dataset_sample(name, project_id):
 
 
 def substitute(value, variables, secrets_used=None):
-    """Replaces {{name}} and {{secret:NAME}}; unknown names are left untouched."""
-    def replace(match):
-        name = match.group(1)
-        if name.startswith('secret:'):
-            secret = secret_get(name[7:])
-            if secret is None:
-                return match.group(0)
-            if secrets_used is not None:
-                secrets_used.add(secret)
-            return secret
-        return str(variables[name]) if name in variables else match.group(0)
-
-    if isinstance(value, str):
-        return VAR_RE.sub(replace, value)
-    if isinstance(value, list):
-        return [substitute(x, variables, secrets_used) for x in value]
-    if isinstance(value, dict):
-        return {k: substitute(v, variables, secrets_used) for k, v in value.items()}
-    return value
+    """Replaces {{name}} and {{secret:NAME}}; unknown names are left untouched (moved to execution, E6.3a)."""
+    return _execution.substitute(value, variables, secrets_used, lambda name: secret_get(name))
 
 
-def find_unresolved(*values):
-    """Names of {{variables}} still present after substitution."""
-    found = set()
+find_unresolved = _execution.find_unresolved
+scrub = _execution.scrub
+redact_headers = _execution.redact_headers
 
-    def walk(value):
-        if isinstance(value, str):
-            found.update(m.group(1) for m in VAR_RE.finditer(value))
-        elif isinstance(value, list):
-            for item in value:
-                walk(item)
-        elif isinstance(value, dict):
-            for item in value.values():
-                walk(item)
-    for value in values:
-        walk(value)
-    return sorted(found)
+# --------------------------------------------------------------------------- JSON paths (moved to execution, E6.3a)
 
+PathError = _execution.PathError
+extract_path = _execution.extract_path
+remove_path = _execution.remove_path
+json_diff = _execution.json_diff
+_tokens = _execution.tokens
+_prune_schema_path = _execution.prune_schema_path
+JSON_TYPES = _execution.JSON_TYPES
 
-def scrub(value, secrets):
-    """Removes known secret values from any nested structure before persisting."""
-    secrets = [s for s in secrets if s and len(s) >= 4]
-    if not secrets:
-        return value
-    if isinstance(value, str):
-        for secret in secrets:
-            value = value.replace(secret, '[REDACTED]')
-        return value
-    if isinstance(value, list):
-        return [scrub(x, secrets) for x in value]
-    if isinstance(value, dict):
-        return {k: scrub(v, secrets) for k, v in value.items()}
-    return value
+# ASSERTION_TYPES and their validation live in materialization (E6.2b), their evaluation in execution (E6.3a).
+validate_assertion_rule = assertion_problem
 
 
-def redact_headers(headers):
-    return {k: ('[REDACTED]' if k.lower() in SENSITIVE_HEADERS else v) for k, v in headers.items()}
+class _HttpxView:
+    """An httpx.Response seen as the engine's HttpResponse: `elapsed` is read only when a rule needs it."""
+
+    def __init__(self, response):
+        self._response = response
+        self.status_code, self.headers = response.status_code, response.headers
+
+    @property
+    def text(self):
+        return self._response.text
+
+    @property
+    def elapsed_ms(self):
+        return self._response.elapsed.total_seconds() * 1000
+
+    def json(self):
+        return self._response.json()
 
 
-# --------------------------------------------------------------------------- JSON paths
-
-class PathError(KeyError):
-    pass
-
-
-_TOKEN = re.compile(r"\[(\d+|\*)\]|\['([^']*)'\]|\[\"([^\"]*)\"\]|\.?([^.\[\]]+)")
-
-
-def extract_path(data, path):
-    """JSONPath subset: $.a.b[0]['k'][*] and legacy a.b.0. Raises PathError if missing."""
-    path = (path or '').strip()
-    if path.startswith('$'):
-        path = path[1:]
-    current = [data]
-    wildcard = False
-    for match in _TOKEN.finditer(path):
-        index, single, double, name = match.groups()
-        next_values = []
-        for node in current:
-            if index == '*':
-                if not isinstance(node, list):
-                    raise PathError(path)
-                next_values.extend(node)
-                wildcard = True
-            elif index is not None or (name is not None and name.isdigit() and isinstance(node, list)):
-                position = int(index if index is not None else name)
-                if not isinstance(node, list) or position >= len(node):
-                    raise PathError(path)
-                next_values.append(node[position])
-            else:
-                key = single if single is not None else double if double is not None else name
-                if not isinstance(node, dict) or key not in node:
-                    raise PathError(path)
-                next_values.append(node[key])
-        current = next_values
-    return current if wildcard else current[0]
-
-
-JSON_TYPES = ('string', 'number', 'integer', 'boolean', 'array', 'object', 'null')
-
-
-def _type_ok(value, name):
-    if name == 'number':
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if name == 'integer':
-        return isinstance(value, int) and not isinstance(value, bool)
-    expected = {'string': str, 'boolean': bool, 'array': list, 'object': dict, 'null': type(None)}[name]
-    return isinstance(value, expected)
-
-
-ASSERTION_TYPES = {
-    'status': {'label': 'Código HTTP igual a', 'fields': ['expected']},
-    'status_in': {'label': 'Código HTTP en lista (200,201)', 'fields': ['expected']},
-    'response_time_max': {'label': 'Tiempo máximo (ms)', 'fields': ['expected']},
-    'header_exists': {'label': 'Header existe', 'fields': ['name']},
-    'header_equals': {'label': 'Header igual a', 'fields': ['name', 'expected']},
-    'header_contains': {'label': 'Header contiene', 'fields': ['name', 'expected']},
-    'json_exists': {'label': 'JSONPath existe', 'fields': ['path']},
-    'json_not_exists': {'label': 'JSONPath no existe', 'fields': ['path']},
-    'json_equals': {'label': 'JSONPath igual a', 'fields': ['path', 'expected']},
-    'json_not_equals': {'label': 'JSONPath distinto de', 'fields': ['path', 'expected']},
-    'json_type': {'label': 'JSONPath es de tipo', 'fields': ['path', 'expected']},
-    'json_length': {'label': 'JSONPath longitud igual a', 'fields': ['path', 'expected']},
-    'json_regex': {'label': 'JSONPath cumple regex', 'fields': ['path', 'expected']},
-    'json_contains': {'label': 'JSONPath contiene', 'fields': ['path', 'expected']},
-    'numeric_greater': {'label': 'JSONPath mayor que', 'fields': ['path', 'expected']},
-    'numeric_greater_equal': {'label': 'JSONPath mayor o igual que', 'fields': ['path', 'expected']},
-    'numeric_less': {'label': 'JSONPath menor que', 'fields': ['path', 'expected']},
-    'numeric_less_equal': {'label': 'JSONPath menor o igual que', 'fields': ['path', 'expected']},
-    'json_schema': {'label': 'Cuerpo cumple JSON Schema', 'fields': ['schema']},
-    'json_matches': {'label': 'Cuerpo JSON idéntico al esperado (ignorando campos)', 'fields': ['expected']},
-    'body_equals': {'label': 'Cuerpo idéntico al texto esperado', 'fields': ['expected']},
-    'contains': {'label': 'Cuerpo contiene texto', 'fields': ['expected']},
-    'not_contains': {'label': 'Cuerpo no contiene texto', 'fields': ['expected']},
-    'regex': {'label': 'Cuerpo cumple regex', 'fields': ['expected']},
-    'non_empty': {'label': 'Cuerpo no vacío', 'fields': []},
-    'empty': {'label': 'Cuerpo vacío', 'fields': []},
-}
-
-
-def validate_assertion_rule(rule):
-    """Static validation used by the visual editor. Returns an error message or None."""
-    if not isinstance(rule, dict):
-        return 'La aserción debe ser un objeto'
-    kind = rule.get('type')
-    spec = ASSERTION_TYPES.get(kind)
-    if spec is None:
-        return f'Tipo de aserción no soportado: {kind}'
-    for field in spec['fields']:
-        if rule.get(field) in (None, ''):
-            return f'Falta el campo «{field}» en {kind}'
-    if kind == 'json_schema' and not isinstance(rule.get('schema'), dict):
-        return 'json_schema requiere un schema (objeto)'
-    if kind == 'json_type' and rule.get('expected') not in JSON_TYPES:
-        return 'Tipo JSON inválido'
-    if kind in ('json_matches', 'json_schema') and (not isinstance(rule.get('ignore', []), list) or not all(isinstance(x, str) for x in rule.get('ignore', []))):
-        return '«ignore» debe ser una lista de rutas JSONPath'
-    if kind in ('regex', 'json_regex'):
-        try:
-            re.compile(str(rule.get('expected', '')))
-        except re.error as exc:
-            return f'Expresión regular inválida: {exc}'
-    if kind in ('status', 'response_time_max', 'json_length', 'numeric_greater', 'numeric_greater_equal', 'numeric_less', 'numeric_less_equal'):
-        try:
-            float(rule['expected'])
-        except (TypeError, ValueError):
-            return 'El valor esperado debe ser numérico'
-    return None
+def _response_view(response):
+    return _HttpxView(response) if isinstance(response, httpx.Response) else response
 
 
 def check_assertions(response, assertions, duration_ms=None):
-    results = []
-    for rule in assertions:
-        kind = rule.get('type')
-        try:
-            actual, passed = _evaluate(response, rule, kind, duration_ms)
-        except PathError:
-            actual, passed = 'missing', kind == 'json_not_exists'
-        except json.JSONDecodeError:
-            actual, passed = 'missing/invalid JSON', False
-        except Exception as exc:  # malformed rule must fail the assertion, never crash the run
-            actual, passed = f'invalid: {exc}', False
-        results.append({'rule': rule, 'passed': passed, 'actual': actual})
-    return results
-
-
-def _json_at(response, rule):
-    return extract_path(response.json(), rule.get('path', ''))
-
-
-def _evaluate(response, rule, kind, duration_ms):
-    expected = rule.get('expected')
-    if kind == 'status':
-        return response.status_code, response.status_code == int(expected)
-    if kind == 'status_in':
-        options = [int(x) for x in (expected if isinstance(expected, list) else str(expected).split(','))]
-        return response.status_code, response.status_code in options
-    if kind == 'response_time_max':
-        actual = duration_ms if duration_ms is not None else response.elapsed.total_seconds() * 1000
-        return actual, actual <= float(expected)
-    if kind == 'header_exists':
-        actual = response.headers.get(rule.get('name', ''))
-        return actual, actual is not None
-    if kind == 'header_equals':
-        actual = response.headers.get(rule.get('name', ''))
-        return actual, actual == str(expected if expected is not None else '')
-    if kind == 'header_contains':
-        actual = response.headers.get(rule.get('name', ''))
-        return actual, actual is not None and str(expected) in actual
-    if kind == 'json_equals':
-        actual = _json_at(response, rule)
-        return actual, actual == expected
-    if kind == 'json_not_equals':
-        actual = _json_at(response, rule)
-        return actual, actual != expected
-    if kind == 'json_exists':
-        return _json_at(response, rule), True
-    if kind == 'json_not_exists':
-        try:
-            _json_at(response, rule)
-        except PathError:
-            return 'missing', True
-        return 'present', False
-    if kind == 'json_type':
-        actual = _json_at(response, rule)
-        if expected not in JSON_TYPES:
-            raise TypeError('tipo JSON inválido')
-        return type(actual).__name__, _type_ok(actual, expected)
-    if kind == 'json_length':
-        actual = _json_at(response, rule)
-        return len(actual), len(actual) == int(expected)
-    if kind == 'json_regex':
-        actual = _json_at(response, rule)
-        return actual, re.search(str(expected), str(actual)) is not None
-    if kind == 'json_contains':
-        actual = _json_at(response, rule)
-        return actual, (expected in actual if isinstance(actual, (list, dict)) else str(expected) in str(actual))
-    if kind in ('numeric_greater', 'numeric_greater_equal', 'numeric_less', 'numeric_less_equal'):
-        actual = _json_at(response, rule)
-        if isinstance(actual, bool) or not isinstance(actual, (int, float)):
-            return 'missing/invalid number', False
-        limit = float(expected)
-        return actual, {'numeric_greater': actual > limit, 'numeric_greater_equal': actual >= limit,
-                        'numeric_less': actual < limit, 'numeric_less_equal': actual <= limit}[kind]
-    if kind == 'json_schema':
-        import jsonschema
-        schema = rule.get('schema')
-        if not isinstance(schema, dict):
-            raise TypeError('schema debe ser un objeto')
-        schema, body = copy.deepcopy(schema), response.json()
-        for path in rule.get('ignore', []):
-            remove_path(body, path)
-            _prune_schema_path(schema, _tokens(path))
-        jsonschema.Draft202012Validator.check_schema(schema)
-        errors = sorted(jsonschema.Draft202012Validator(schema).iter_errors(body), key=lambda e: list(map(str, e.path)))
-        if errors:
-            return [f'{"/".join(map(str, e.path)) or "(raíz)"}: {e.message}' for e in errors[:5]], False
-        return 'válido', True
-    if kind == 'json_matches':
-        actual_body, wanted = response.json(), copy.deepcopy(expected)
-        for path in rule.get('ignore', []):
-            remove_path(actual_body, path); remove_path(wanted, path)
-        differences = json_diff(wanted, actual_body)
-        return (differences or 'idéntico'), not differences
-    if kind == 'body_equals':
-        return response.text[:1000], response.text == str(expected if expected is not None else '')
-    if kind == 'contains':
-        return response.text[:1000], str(expected if expected is not None else '') in response.text
-    if kind == 'not_contains':
-        return response.text[:1000], str(expected if expected is not None else '') not in response.text
-    if kind == 'regex':
-        return response.text[:1000], re.search(str(expected), response.text) is not None
-    if kind == 'non_empty':
-        return response.text, bool(response.text)
-    if kind == 'empty':
-        return response.text, not response.text
-    return 'unsupported', False
-
-
-
-def _tokens(path):
-    path = (path or '').strip()
-    if path.startswith('$'):
-        path = path[1:]
-    tokens = []
-    for match in _TOKEN.finditer(path):
-        index, single, double, name = match.groups()
-        if index == '*':
-            tokens.append(('*', None))
-        elif index is not None:
-            tokens.append(('i', int(index)))
-        else:
-            tokens.append(('k', single if single is not None else double if double is not None else name))
-    return tokens
-
-
-def _prune_schema_path(schema, tokens):
-    """Descends a JSON Schema through `properties`/`items` following a JSONPath's tokens, and drops the leaf
-    property from both `properties` and `required` — the schema counterpart of removing that same path from the
-    response body, so an ignored field is optional and unchecked instead of having to be absent."""
-    if not tokens or not isinstance(schema, dict):
-        return
-    kind, value = tokens[0]
-    if kind in ('i', '*'):
-        _prune_schema_path(schema.get('items') or {}, tokens[1:])
-        return
-    props = schema.get('properties')
-    if not isinstance(props, dict) or value not in props:
-        return
-    if len(tokens) == 1:
-        props.pop(value, None)
-        if isinstance(schema.get('required'), list):
-            schema['required'] = [r for r in schema['required'] if r != value]
-    else:
-        _prune_schema_path(props[value], tokens[1:])
-
-
-def remove_path(data, path):
-    """Deletes the value(s) at a JSONPath-subset path (supports [*]); missing paths are ignored."""
-    tokens = _tokens(path)
-
-    def walk(node, i):
-        kind, value = tokens[i]
-        last = i == len(tokens) - 1
-        if kind == '*':
-            if isinstance(node, list):
-                if last:
-                    node.clear()
-                else:
-                    for item in node:
-                        walk(item, i + 1)
-            return
-        if isinstance(node, list) and (kind == 'i' or (kind == 'k' and str(value).isdigit())):
-            position = int(value)
-            if position < len(node):
-                if last:
-                    del node[position]
-                else:
-                    walk(node[position], i + 1)
-            return
-        if kind == 'k' and isinstance(node, dict) and value in node:
-            if last:
-                del node[value]
-            else:
-                walk(node[value], i + 1)
-    if tokens:
-        walk(data, 0)
-    return data
-
-
-def json_diff(expected, actual, path='$', limit=10):
-    """Human-readable differences between two JSON values (first `limit`)."""
-    found = []
-
-    def walk(a, b, where):
-        if len(found) >= limit:
-            return
-        if isinstance(a, dict) and isinstance(b, dict):
-            for key in a:
-                if key not in b:
-                    found.append(f'{where}.{key}: falta en la respuesta')
-                else:
-                    walk(a[key], b[key], f'{where}.{key}')
-            for key in b:
-                if key not in a:
-                    found.append(f'{where}.{key}: campo nuevo en la respuesta')
-        elif isinstance(a, list) and isinstance(b, list):
-            if len(a) != len(b):
-                found.append(f'{where}: longitud {len(b)} (esperada {len(a)})')
-            for index, (x, y) in enumerate(zip(a, b)):
-                walk(x, y, f'{where}[{index}]')
-        elif a != b or type(a) is not type(b):
-            found.append(f'{where}: obtenido {json.dumps(b, ensure_ascii=False)[:80]} (esperado {json.dumps(a, ensure_ascii=False)[:80]})')
-    walk(expected, actual, path)
-    return found[:limit]
+    return _execution.check_assertions(_response_view(response), assertions, duration_ms)
 
 
 _VOLATILE_KEY = re.compile(r'created|updated|modified|timestamp|expires|date|time|nonce|trace|request_?id|session|token|uuid|etag', re.I)
@@ -3833,15 +3791,14 @@ def dataset_cases(template, rows, project_id, mode='exact', ignore=()):
 
 # --------------------------------------------------------------------------- enrichment between steps
 
-class EnrichmentError(ValueError):
-    pass
+EnrichmentError = _execution.EnrichmentError
 
 
 ALIAS_RE = re.compile(r'^[A-Za-z_][\w-]{0,40}$')
 ENRICH_TARGETS = {'body': 'Body', 'headers': 'Header', 'query': 'Query', 'path': 'Ruta'}
 ENRICH_ACTIONS = {'set': 'Asignar / agregar', 'remove': 'Quitar', 'merge': 'Combinar objeto'}
 SOURCE_TYPES = {'literal': 'Valor fijo', 'step': 'Respuesta de un paso anterior', 'var': 'Variable', 'template': 'Texto con referencias'}
-STEP_REF = re.compile(r'\{\{@([A-Za-z_][\w-]*):([^}]*)\}\}')
+STEP_REF = _execution.STEP_REF
 
 
 def slugify_alias(name, taken=()):
@@ -3855,155 +3812,17 @@ def slugify_alias(name, taken=()):
     return alias
 
 
-def set_path(data, path, value):
-    """Sets (creating intermediate objects) the value at a JSONPath-subset path: $.a.b, $.a[0].c."""
-    tokens = _tokens(path)
-    if not tokens:
-        raise ValueError('La ruta no puede estar vacía')
-    node = data
-    for position, (kind, key) in enumerate(tokens):
-        last = position == len(tokens) - 1
-        following = None if last else tokens[position + 1][0]
-        if kind == '*':
-            raise ValueError('«[*]» no se puede usar para asignar')
-        if kind == 'k' and isinstance(node, list) and str(key).isdigit():
-            kind, key = 'i', int(key)
-        if kind == 'k':
-            if not isinstance(node, dict):
-                raise ValueError(f'No se puede asignar «{key}» porque el valor anterior no es un objeto')
-            if last:
-                node[key] = value
-            else:
-                if key not in node or node[key] is None:
-                    node[key] = [] if following == 'i' else {}
-                elif not isinstance(node[key], (dict, list)):
-                    raise ValueError(f'«{key}» ya tiene un valor que no es un objeto ni una lista; no se sobrescribe')
-                node = node[key]
-        else:
-            if not isinstance(node, list):
-                raise ValueError(f'No se puede usar el índice [{key}] porque el valor anterior no es una lista')
-            if key > len(node):
-                raise ValueError(f'Índice [{key}] fuera de rango (la lista tiene {len(node)} elementos)')
-            if key == len(node):
-                node.append(value if last else ([] if following == 'i' else {}))
-            elif last:
-                node[key] = value
-            if not last:
-                node = node[key]
-                if not isinstance(node, (dict, list)):
-                    raise ValueError(f'El elemento [{key}] no es un objeto ni una lista')
-    return data
+set_path = _execution.set_path
+describe_enrichment = _execution.describe_enrichment
 
 
 def resolve_source(source, context, variables):
-    kind = source.get('type')
-    if kind == 'literal':
-        return copy.deepcopy(source.get('value'))
-    if kind == 'var':
-        name = source.get('name', '')
-        if name not in variables:
-            raise EnrichmentError(f'la variable «{name}» no está definida')
-        return variables[name]
-    if kind == 'step':
-        alias, path = source.get('step', ''), (source.get('path') or '').strip()
-        step = context.get(alias)
-        if step is None:
-            raise EnrichmentError(f'el paso «{alias}» aún no se ejecutó o no devolvió respuesta')
-        if path in ('', '$'):
-            return copy.deepcopy(step['body'])
-        try:
-            return copy.deepcopy(extract_path(step['body'], path))
-        except PathError:
-            raise EnrichmentError(f'«{path}» no existe en la respuesta del paso «{alias}»')
-    if kind == 'template':
-        def inject(match):
-            value = resolve_source({'type': 'step', 'step': match.group(1), 'path': match.group(2)}, context, variables)
-            return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-        return substitute(STEP_REF.sub(inject, str(source.get('value', ''))), variables)
-    raise EnrichmentError(f'origen no soportado «{kind}»')
-
-
-def _as_text(value):
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-
-
-def describe_enrichment(op):
-    source = op.get('source') or {}
-    kind = source.get('type')
-    origin = {'literal': lambda: json.dumps(source.get('value'), ensure_ascii=False)[:40],
-              'step': lambda: f'paso {source.get("step")} {source.get("path") or "(respuesta completa)"}',
-              'var': lambda: f'variable {source.get("name")}',
-              'template': lambda: f'texto «{str(source.get("value", ""))[:40]}»'}.get(kind, lambda: '?')()
-    where = {'body': 'body', 'headers': 'header', 'query': 'query', 'path': 'ruta'}.get(op.get('target'), '?')
-    key = op.get('path') or ''
-    if op.get('action') == 'remove':
-        return f'Quitar {where} {key}'.strip()
-    verb = 'Combinar en' if op.get('action') == 'merge' else 'Asignar'
-    return f'{verb} {where} {key} ← {origin}'.replace('  ', ' ')
+    return _execution.resolve_source(source, context, variables, lambda name: secret_get(name))
 
 
 def apply_enrichment(request, ops, context, variables=None, strict=True):
-    """Modifies request {'path','headers','query','body'} in place. Returns (descriptions of applied ops, problems).
-
-    strict=True raises EnrichmentError at the first problem (real runs: nothing is sent);
-    strict=False collects the problems and keeps going (previews)."""
-    applied, problems = [], []
-    for number, op in enumerate(ops or [], 1):
-        try:
-            action, target, key = op.get('action'), op.get('target'), (op.get('path') or '').strip()
-            value = resolve_source(op.get('source') or {}, context, variables or {}) if action in ('set', 'merge') else None
-            if target == 'path':
-                if action != 'set':
-                    raise EnrichmentError('la ruta solo admite «Asignar»')
-                request['path'] = _as_text(value)
-            elif target in ('headers', 'query'):
-                store = request[target]
-                if action == 'remove':
-                    store.pop(key, None)
-                elif action == 'set':
-                    store[key] = _as_text(value)
-                elif isinstance(value, dict):
-                    store.update({k: _as_text(v) for k, v in value.items()})
-                else:
-                    raise EnrichmentError('«Combinar» necesita que el origen sea un objeto')
-            elif target == 'body':
-                if action == 'remove':
-                    if request['body'] is not None and key:
-                        remove_path(request['body'], key)
-                elif action == 'set':
-                    if key in ('', '$'):
-                        request['body'] = value
-                    else:
-                        if request['body'] is None:
-                            request['body'] = {}
-                        set_path(request['body'], key, value)
-                else:
-                    if not isinstance(value, dict):
-                        raise EnrichmentError('«Combinar» necesita que el origen sea un objeto')
-                    if request['body'] is None:
-                        request['body'] = {}
-                    if key in ('', '$'):
-                        if not isinstance(request['body'], dict):
-                            raise EnrichmentError('el body no es un objeto')
-                        request['body'].update(value)
-                    else:
-                        try:
-                            node = extract_path(request['body'], key)
-                        except PathError:
-                            node = None
-                        if not isinstance(node, dict):
-                            set_path(request['body'], key, {})
-                            node = extract_path(request['body'], key)
-                        node.update(value)
-            else:
-                raise EnrichmentError(f'destino no soportado «{target}»')
-            applied.append(describe_enrichment(op))
-        except (EnrichmentError, ValueError) as exc:
-            message = f'Enriquecimiento {number} ({describe_enrichment(op)}): {exc}'
-            if strict:
-                raise EnrichmentError(message)
-            problems.append(message)
-    return applied, problems
+    """Modifies request {'path','headers','query','body'} in place. Returns (applied, problems). Moved to execution."""
+    return _execution.apply_enrichment(request, ops, context, variables, strict, lambda name: secret_get(name))
 
 
 def validate_enrichment(ops, previous_aliases):
@@ -4082,143 +3901,50 @@ def preview_step(suite_or_steps, index, extra_context=None):
 
 
 def run_extractions(response, rules):
-    """Pulls named values out of a response for chaining. Returns (values, errors)."""
-    values, errors = {}, []
-    for rule in rules or []:
-        name = rule.get('name')
-        source = rule.get('source', 'json')
-        try:
-            if not name or not re.fullmatch(r'[\w.-]+', name):
-                raise ValueError('nombre de variable inválido')
-            if source == 'json':
-                values[name] = extract_path(response.json(), rule.get('path', ''))
-            elif source == 'header':
-                header = response.headers.get(rule.get('path', ''))
-                if header is None:
-                    raise PathError(rule.get('path', ''))
-                values[name] = header
-            elif source == 'status':
-                values[name] = response.status_code
-            elif source == 'regex':
-                match = re.search(rule.get('path', ''), response.text)
-                if not match:
-                    raise PathError(rule.get('path', ''))
-                values[name] = match.group(1) if match.groups() else match.group(0)
-            else:
-                raise ValueError(f'origen no soportado: {source}')
-        except (PathError, ValueError, re.error, TypeError) as exc:
-            errors.append(f'{name or "?"}: no se pudo extraer ({exc})')
-    return values, errors
+    """Pulls named values out of a response for chaining. Returns (values, errors). Moved to execution."""
+    return _execution.run_extractions(_response_view(response), rules)
 
 
 # --------------------------------------------------------------------------- API execution
 
-def _bounded(value, limit=50000):
-    """JSON bodies are kept as sent (so the history shows what left); oversized ones are truncated."""
-    text = json.dumps(value, ensure_ascii=False, default=str)
-    return value if len(text) <= limit else text[:limit] + '…[truncado]'
+def _resolve_dynamic(name, project_id):
+    """{{seq:name}} and {{random:set.column}}: the v1 stores sequences and datasets until they move."""
+    if name.startswith('seq:'):
+        return str(next_named_sequence(name[4:].strip()))
+    dataset_name, _, column = name[len('random:'):].strip().partition('.')
+    row = dataset_sample(dataset_name, project_id)
+    if row is None:
+        return None
+    column = column.strip()
+    if column:
+        return row.get(column)
+    return next(iter(row.values())) if len(row) == 1 else None
+
+
+def http_ports():
+    """The engine's ports over the v1: looked up on every call, so tests can patch any of these names."""
+    return _execution.HttpPorts(
+        transport=_execution.HttpxTransport(lambda **kwargs: _httpx_client(**kwargs)),
+        resolve_secret=lambda name: secret_get(name), builtin_variables=lambda: dynamic_variables(),
+        resolve_dynamic=_resolve_dynamic, needs_refresh=lambda environment: token_needs_refresh(environment),
+        refresh=lambda environment, variables: refresh_token(environment, variables))
 
 
 def execute_api(case, environment, variables=None, persist=True, context=None, enrich=None, meta=None):
-    """Runs only explicitly selected cases; callers must control allowed target hosts.
+    """Runs only explicitly selected cases; callers must control allowed target hosts. The engine is
+    execution.run_http (E6.3a); this keeps the v1 record and decides whether it enters the history.
 
     Variable precedence (low -> high): environment, case.variables, values passed by the caller (suite / chaining).
     persist=False is used by the Laboratory for ad-hoc requests that must not enter the history.
     context/enrich: responses of earlier steps of a flow and the rules that add or modify fields of THIS request
     (applied after variable substitution; a failing rule aborts before anything is sent).
     """
-    variables = {**dynamic_variables(), **environment.get('variables', {}), **(case.get('variables') or {}), **(variables or {})}
-    secrets_used = set()
     run = {'id': uid(), 'case_id': case.get('id'), 'case_name': case.get('name', ''), 'type': 'api', 'started_at': now(),
            'environment_id': environment['id'], 'project_id': case.get('project_id'), 'case_snapshot': case, **(meta or {})}
-    try:
-        seq_sources = [environment.get('base_url', ''), case.get('path', ''), case.get('headers', {}), case.get('body'), case.get('query', {})]
-        seq_sources += [op.get('source', {}).get('value') for op in (enrich or []) if op.get('source', {}).get('type') in ('literal', 'template')]
-        for name in find_unresolved(*seq_sources):
-            if name.startswith('seq:'):
-                variables.setdefault(name, str(next_named_sequence(name[4:].strip())))   # resolved once per request, like {{seq}}
-            elif name.startswith('random:'):
-                # {{random:conjunto}} o {{random:conjunto.columna}}: una fila al azar de ese conjunto, resuelta una
-                # sola vez por request (como {{seq}}) — si aparece dos veces en el mismo request, las dos veces dan
-                # el mismo valor, pero cada request nuevo vuelve a sortear. Sin fila (conjunto inexistente o vacío)
-                # o sin esa columna, queda sin resolver: el chequeo de "Variables sin resolver" de más abajo lo
-                # reporta igual que cualquier otra variable faltante, con el mismo nombre exacto para ubicarlo.
-                dataset_name, _, column = name[len('random:'):].strip().partition('.')
-                row = dataset_sample(dataset_name, case.get('project_id') or environment.get('project_id'))
-                if row is None:
-                    continue
-                column = column.strip()
-                if column:
-                    if column in row:
-                        variables.setdefault(name, row[column])
-                elif len(row) == 1:
-                    variables.setdefault(name, next(iter(row.values())))
-        base = substitute(environment.get('base_url', ''), variables, secrets_used).rstrip('/')
-        path = substitute(case.get('path', ''), variables, secrets_used)
-        headers = substitute(case.get('headers', {}), variables, secrets_used)
-        body = substitute(case.get('body'), variables, secrets_used)
-        query = substitute(case.get('query', {}), variables, secrets_used)
-        missing = find_unresolved(base, path, headers, body, query)
-        if missing:
-            raise ValueError('Variables sin resolver: ' + ', '.join(missing))
-        enriched = []
-        if enrich:
-            request = {'path': path, 'headers': dict(headers), 'query': dict(query or {}), 'body': copy.deepcopy(body)}
-            enriched, _ = apply_enrichment(request, enrich, context or {}, variables, strict=True)
-            path, headers, query, body = request['path'], request['headers'], request['query'], request['body']
-        url = base + ('/' if not path.startswith('/') else '') + path
-        parsed = urlparse(url)
-        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
-            raise ValueError('URL de destino inválida.')
-        auth = environment.get('auth', {'type': 'none'})
-        kind = auth.get('type', 'none')
-        if kind in ('bearer', 'api_key'):
-            secret_name = auth.get('secret') or auth.get('env_var', '')
-            auto_refresh = bool(auth.get('refresh')) and auth['refresh'].get('enabled', True)
-            if auto_refresh and token_needs_refresh(environment):
-                try:
-                    refresh_token(environment, variables)
-                except Exception as exc:
-                    raise ValueError(f'No se pudo actualizar el token: {exc}')
-            token = secret_get(secret_name) if secret_name else None
-            if not token:
-                raise ValueError('Falta el secreto/variable de entorno de autenticación.')
-            secrets_used.add(token)
-            if kind == 'bearer':
-                headers['Authorization'] = f'Bearer {token}'
-            else:
-                headers[auth.get('header', 'X-API-Key')] = token
-        elif kind != 'none':
-            raise ValueError('Autenticación no soportada en esta versión.')
-        with _httpx_client(timeout=case.get('timeout', 20), follow_redirects=False, trust_env=False) as client:
-            response = client.request(case['method'], url, headers=headers, json=body if body is not None else None, params=query)
-            if response.status_code == 401 and kind in ('bearer', 'api_key') and auto_refresh:
-                try:
-                    refresh_token(environment, variables)
-                    retried_token = secret_get(secret_name)
-                except Exception:
-                    retried_token = None
-                if retried_token:
-                    secrets_used.add(retried_token)
-                    headers[('Authorization' if kind == 'bearer' else auth.get('header', 'X-API-Key'))] = (
-                        f'Bearer {retried_token}' if kind == 'bearer' else retried_token)
-                    response = client.request(case['method'], url, headers=headers, json=body if body is not None else None, params=query)
-        duration_ms = round(response.elapsed.total_seconds() * 1000, 2)
-        assertions = check_assertions(response, case.get('assertions', []), duration_ms)
-        extracted, extract_errors = run_extractions(response, case.get('extract'))
-        ok = bool(assertions) and all(x['passed'] for x in assertions) and not extract_errors
-        run.update({'status': 'passed' if ok else 'failed', 'http_status': response.status_code, 'duration_ms': duration_ms,
-                    'assertions': assertions, 'extracted': extracted,
-                    'request': {'method': case['method'], 'url': url, 'headers': redact_headers(headers), 'query': query,
-                                'body': _bounded(body)},
-                    'enriched': enriched,
-                    'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:50000]}})
-        if extract_errors:
-            run['error'] = '; '.join(extract_errors)[:500]
-    except Exception as exc:
-        run.update({'status': 'error', 'error': str(exc)[:500], 'error_type': type(exc).__name__,
-                    'network_error': isinstance(exc, httpx.TransportError)})   # language-independent: OS messages are localized
-    run = scrub(run, secrets_used)
+    outcome = _execution.run_http(case, environment, http_ports(), variables=variables, context=context, enrich=enrich,
+                                  project_id=case.get('project_id'))
+    run.update(outcome.fields)
+    run = scrub(run, outcome.secrets_used)
     run['finished_at'] = now()
     from . import logs
     logs.event('run.finished', run_id=run['id'], case=run['case_name'], status=run['status'], type='api', persisted=persist)
