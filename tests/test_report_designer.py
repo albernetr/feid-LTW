@@ -122,18 +122,19 @@ def test_layout_export_html_and_markdown_render_text_list_and_checks():
 # --------------------------------------------------------------------------- Fase 3: 'field' dinámico
 # (catálogo fijo + campos propios de la Plantilla de entrada asociada al diseño) y `table` en modo 'field'.
 
-@pytest.fixture
-def input_template(project):
-    return core.create_spec_template('HU con presupuesto', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'text'},
-        {'kind': 'field', 'label': 'Matriz de riesgos', 'field_key': 'matriz_riesgos', 'field_type': 'table'},
-    ])
+def _custom_schema(project):
+    """A story schema with the two custom fields these designs read (E5.5: custom fields live in the schema)."""
+    from conftest import story_schema
+    key = 'hu_con_presupuesto'
+    if not any(t['id'] == key for t in core.visible_input_templates('user_story', project['id'])):
+        story_schema(project['id'], key, {'presupuesto': 'STRING', 'matriz_riesgos': 'JSON'})
+    return key
 
 
 @pytest.fixture
 def story(project):
     return core.create_user_story('Mi historia', project['id'], 'Como tester', 'quiero probar', 'para validar',
-                                  custom_fields={'presupuesto': '5000 USD',
+                                  input_template_id=_custom_schema(project), custom_fields={'presupuesto': '5000 USD',
                                                  'matriz_riesgos': {'headers': ['Riesgo', 'Impacto'], 'rows': [['Caida del server', 'Alto']]}})
 
 
@@ -145,18 +146,10 @@ def story(project):
 
 
 
-def test_field_catalog_adds_the_associated_templates_custom_fields(input_template):
-    catalog = design._field_catalog('user_story', [input_template])
-    assert 'as_a' in catalog and catalog['presupuesto'] == 'Presupuesto'
-    # sin plantilla asociada, solo quedan los fijos
-    assert 'presupuesto' not in design._field_catalog('user_story', [])
 
 
 
 
-def test_table_field_catalog_only_lists_table_type_custom_fields(input_template):
-    assert design._table_field_catalog([input_template]) == {'matriz_riesgos': 'Matriz de riesgos'}
-    assert design._table_field_catalog([]) == {}
 
 
 def testlayout_to_blocks_field_uses_lorem_ipsum_without_a_preview_record():
@@ -204,7 +197,8 @@ def test_layout_to_blocks_repeat_renders_one_placeholder_pass_without_real_rows(
 
 
 def test_layout_to_blocks_repeat_with_several_rows_separates_them_with_a_divider(project):
-    story_with_two_rows = core.create_user_story('Otra', project['id'], 'Como x', 'quiero y', 'para z', custom_fields={
+    story_with_two_rows = core.create_user_story('Otra', project['id'], 'Como x', 'quiero y', 'para z',
+                                                 input_template_id=_custom_schema(project), custom_fields={
         'matriz_riesgos': {'headers': ['Riesgo', 'Impacto'], 'rows': [['A', 'B'], ['C', 'D']]}})
     blocks = design.layout_to_blocks(_repeat_body(), record=story_with_two_rows)
     assert len(blocks) == 1 and blocks[0]['kind'] == 'group'
@@ -312,3 +306,23 @@ def test_layout_to_blocks_related_is_a_single_placeholder_pass_for_test_case_app
     body = [{'kind': 'related', 'children': [{'kind': 'field', 'source': 'related', 'field_key': 'title', 'label': 'Título'}]}]
     blocks = design.layout_to_blocks(body, record=story_with_cases, applies_to='test_case')
     assert blocks == [{'kind': 'group', 'children': [{'kind': 'text', 'text': design._LOREM}], 'indent': False, 'background': None, 'border': False}]
+
+
+def _template_with_custom_fields():
+    from app import core as _core
+    return {'id': 'hu_con_presupuesto', 'body': _core.normalize_template_body([
+        {'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'text'},
+        {'kind': 'field', 'label': 'Matriz de riesgos', 'field_key': 'matriz_riesgos', 'field_type': 'table'}], 'user_story')}
+
+
+def test_field_catalog_adds_the_associated_templates_custom_fields():
+    from feid_quality.entrypoints.web.representation.designer import editor
+    catalog = editor._field_catalog('user_story', [_template_with_custom_fields()])
+    assert 'as_a' in catalog and catalog['presupuesto'] == 'Presupuesto'
+    assert 'presupuesto' not in editor._field_catalog('user_story', [])   # sin plantilla asociada, solo los fijos
+
+
+def test_table_field_catalog_only_lists_table_type_custom_fields():
+    from feid_quality.entrypoints.web.representation.designer import editor
+    assert editor._table_field_catalog([_template_with_custom_fields()]) == {'matriz_riesgos': 'Matriz de riesgos'}
+    assert editor._table_field_catalog([]) == {}

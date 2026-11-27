@@ -434,9 +434,6 @@ def _purge_project_history(project_id):
     for interface in list_items('interfaces'):
         if interface.get('project_id') == project_id:
             delete('interfaces', interface['id'])
-    for template in list_items('spec_templates'):
-        if template.get('project_id') == project_id:
-            delete('spec_templates', template['id'])
     for tree in list_items('exploration_trees'):
         if tree.get('project_id') == project_id:
             delete('exploration_trees', tree['id'])
@@ -672,7 +669,7 @@ def _story_dict(r):
              'input_template_id': r['schema_ref'], 'custom_fields': custom,
              'definition_of_ready': process['definition_of_ready'] or [], 'definition_of_done': process['definition_of_done'] or [],
              'story_points': process['story_points'], 'depends_on': list(r['depends_on']),
-             'feature_id': r['feature_id'], 'assigned_to': process['assigned_to'],
+             'feature_id': r['feature_id'], 'assigned_to': process['assigned_to'] or None,
              'created_at': str(r['created_at']), 'updated_at': str(r['updated_at'])}
     for key in ('as_a', 'i_want', 'so_that', 'business_rules', 'assumptions', 'risks', 'out_of_scope'):
         story[key] = attributes.get(key) or ''
@@ -1378,10 +1375,7 @@ def visible_templates(kind, applies_to, project_id):
         return _schema_templates(project_id, applies_to)
     if kind == 'output':
         return _output_templates(project_id)
-    all_templates = [t for t in list_items('spec_templates') if t.get('kind') == kind and t.get('applies_to') == applies_to]
-    adopted_from = {t['cloned_from'] for t in all_templates if t.get('project_id') == project_id and t.get('cloned_from')}
-    return [_with_story_schema_keys(t) for t in all_templates
-            if t.get('project_id') == project_id or (t.get('project_id') is None and t['id'] not in adopted_from)]
+    return []   # every template is a schema or a document since E5.4: nothing else to offer
 
 
 

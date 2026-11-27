@@ -830,8 +830,10 @@ def test_user_story_criteria_accept_gherkin_and_keep_old_flat_text_working():
 
 
 def test_user_story_definition_of_ready_and_done_are_checklists():
+    from conftest import CHECKLIST_FIELD, story_schema
     project = core.create_project('DoR DoD')
-    story = core.create_user_story('Pagar', project['id'],
+    key = story_schema(project['id'], 'hu_dor_dod', {'definition_of_ready': CHECKLIST_FIELD, 'definition_of_done': CHECKLIST_FIELD})
+    story = core.create_user_story('Pagar', project['id'], input_template_id=key,
                                    definition_of_ready=[{'text': 'Mockups aprobados', 'done': True}, {'text': '  '}, 'Dependencias resueltas'],
                                    definition_of_done=[{'text': 'Pruebas automatizadas pasando'}])
     assert story['definition_of_ready'] == [{'text': 'Mockups aprobados', 'done': True}, {'text': 'Dependencias resueltas', 'done': False}]
@@ -860,22 +862,28 @@ def test_delete_user_story_blocks_while_another_story_depends_on_it():
 
 
 def test_user_story_story_points_must_be_a_non_negative_integer():
+    from conftest import story_schema
     project = core.create_project('Story points')
-    story = core.create_user_story('Pagar', project['id'], story_points=5)
+    key = story_schema(project['id'], 'hu_puntos', {'story_points': 'INTEGER'})
+    story = core.create_user_story('Pagar', project['id'], story_points=5, input_template_id=key)
     assert story['story_points'] == 5
-    assert core.create_user_story('Sin estimar', project['id'])['story_points'] is None
+    assert core.create_user_story('Sin estimar', project['id'], input_template_id=key)['story_points'] is None
     with pytest.raises(ValueError):
-        core.create_user_story('x', project['id'], story_points=-1)
+        core.create_user_story('x', project['id'], story_points=-1, input_template_id=key)
     with pytest.raises(ValueError):
-        core.create_user_story('x', project['id'], story_points='no-es-un-número')
+        core.create_user_story('x', project['id'], story_points='no-es-un-número', input_template_id=key)
+    with pytest.raises(ValueError):   # a schema without the field refuses it instead of dropping it silently
+        core.create_user_story('x', project['id'], story_points=3)
 
 
 def test_user_story_assigned_to_must_be_an_existing_user():
+    from conftest import story_schema
     project = core.create_project('Asignado')
+    key = story_schema(project['id'], 'hu_asignada', {'assigned_to': 'STRING'})
     with pytest.raises(ValueError):
-        core.create_user_story('Pagar', project['id'], assigned_to='no-existe')
+        core.create_user_story('Pagar', project['id'], assigned_to='no-existe', input_template_id=key)
     user = core.create_user('Ana', 'QA', 'ana@ltw.local', 'password', password='x' * 12)
-    story = core.create_user_story('Pagar', project['id'], assigned_to=user['id'])
+    story = core.create_user_story('Pagar', project['id'], assigned_to=user['id'], input_template_id=key)
     assert story['assigned_to'] == user['id']
     cleared = core.update_user_story(story['id'], 'Pagar', assigned_to=None)
     assert cleared['assigned_to'] is None
@@ -890,20 +898,21 @@ def test_user_story_business_context_fields_round_trip():
 
 
 def test_user_story_custom_fields_round_trip_through_create_update_and_list_items():
-    """custom_fields no pide ninguna migración de esquema — core.save()/list_items() son agnósticos (json.dumps
-    del dict completo), así que un dict arbitrario (texto, lista, tabla, referencia de archivo) va y vuelve
-    intacto por create/update/get/list_items, sin tocar core.py más allá de limpiar claves vacías."""
+    """Since E5.2 a custom field is a field of the story's schema: text, checklist and table values go and
+    come back intact through create/update/get/list, and an empty key is dropped."""
+    from conftest import CHECKLIST_FIELD, story_schema
     project = core.create_project('Custom fields')
+    key = story_schema(project['id'], 'hu_custom', {'presupuesto': 'STRING', 'riesgos_extra': CHECKLIST_FIELD, 'matriz': 'JSON'})
     custom = {'presupuesto': '5000 USD', 'riesgos_extra': [{'text': 'Proveedor único', 'done': False}],
              'matriz': {'headers': ['A', 'B'], 'rows': [['1', '2']]}, '': 'se descarta (clave vacía)'}
-    story = core.create_user_story('Con campos custom', project['id'], custom_fields=custom)
+    story = core.create_user_story('Con campos custom', project['id'], custom_fields=custom, input_template_id=key)
     assert story['custom_fields'] == {'presupuesto': '5000 USD', 'riesgos_extra': [{'text': 'Proveedor único', 'done': False}],
                                       'matriz': {'headers': ['A', 'B'], 'rows': [['1', '2']]}}
     assert core.get_story(story['id'])['custom_fields'] == story['custom_fields']
     assert next(s for s in core.list_stories() if s['id'] == story['id'])['custom_fields'] == story['custom_fields']
 
     updated = core.update_user_story(story['id'], 'Con campos custom', custom_fields={'presupuesto': '7000 USD'})
-    assert updated['custom_fields'] == {'presupuesto': '7000 USD'}   # reemplaza entero, igual que criteria/dor/dod
+    assert {k: v for k, v in updated['custom_fields'].items() if v} == {'presupuesto': '7000 USD'}   # reemplaza entero
 
 
 def test_test_case_spec_custom_fields_round_trip():

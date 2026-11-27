@@ -33,16 +33,17 @@ def _require(repository: RequirementRepository, requirement_id: str) -> Requirem
     return requirement
 
 
-def _criteria(entries: list[dict], current: tuple[AcceptanceCriterion, ...], next_code: NextCode
-              ) -> tuple[AcceptanceCriterion, ...]:
+def _criteria(repository: RequirementRepository, entries: list[dict], current: tuple[AcceptanceCriterion, ...],
+              next_code: NextCode) -> tuple[AcceptanceCriterion, ...]:
     """The criteria as given, in order. An existing one (by id) keeps its code; a code is never taken from the
-    caller. One without a code gets the next, if the project numbers criteria."""
+    caller. One without a code gets the next, if the project numbers criteria. An id that belongs to another
+    requirement (criteria copied from one) is not this criterion's identity: it gets a new one."""
     known = {c.id: c for c in current}
+    entries = [e if isinstance(e, dict) else {'text': str(e)} for e in entries]
+    taken = repository.criteria_in_use([e['id'] for e in entries if e.get('id') and e['id'] not in known])
     result = []
     for entry in entries:
-        if not isinstance(entry, dict):
-            entry = {'text': str(entry)}
-        criterion_id = entry.get('id') or str(uuid.uuid4())
+        criterion_id = entry.get('id') if entry.get('id') and entry['id'] not in taken else str(uuid.uuid4())
         code = known[criterion_id].code if criterion_id in known else None
         extra = {'legacy': entry['legacy']} if entry.get('legacy') else None
         built = AcceptanceCriterion.build(id=criterion_id, position=len(result), text=entry.get('text', ''),
@@ -90,7 +91,7 @@ def create(repository: RequirementRepository, next_code: NextCode, *, project_id
         schema_ref=schema.key, schema_version=schema.version, attributes=schema.clean(attributes),
         tags=tuple(_tags(tags)), external_refs=tuple(external_refs or ()),
         code=next_code(ArtifactType.REQUIREMENT))
-    requirement = dataclasses.replace(requirement, criteria=_criteria(criteria or [], (), next_code))
+    requirement = dataclasses.replace(requirement, criteria=_criteria(repository, criteria or [], (), next_code))
     repository.add(requirement)
     return requirement
 
@@ -140,7 +141,7 @@ def update(repository: RequirementRepository, next_code: NextCode, requirement_i
     if external_refs is not None:
         fields['external_refs'] = tuple(external_refs)
     if criteria is not None:
-        fields['criteria'] = _criteria(criteria, current.criteria, next_code)
+        fields['criteria'] = _criteria(repository, criteria, current.criteria, next_code)
     changed = current.changed(by=by, at=at, may_change_approved=may_change_approved, **fields)
     if changed is not current:
         repository.update(changed)

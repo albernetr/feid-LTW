@@ -20,8 +20,12 @@ def world():
     return {'pid': pid, 'story': story, 'manual_spec': manual_spec, 'automated_spec': automated_spec}
 
 
-def _template(name):
-    return next(t for t in core.list_items('spec_templates') if t['name'] == name)
+def _template(name, pid=None):
+    """A template by name, from where templates live since E5.4: documents (output) and schemas (input)."""
+    pid = pid or core.create_project(f'Plantillas {name}')['id']
+    found = (core.visible_templates('output', 'report', pid) + core.visible_input_templates('user_story', pid)
+             + core.visible_input_templates('test_case', pid))
+    return next(t for t in found if t['name'] == name)
 
 
 def _flatten(sections):
@@ -94,7 +98,7 @@ def test_build_template_preview_for_a_test_case_template_uses_placeholder_steps(
 
 
 def test_build_template_preview_for_a_user_story_template(world):
-    tpl = _template('Historia de usuario (INVEST)')
+    tpl = _template('Historia de usuario', world['pid'])
     sample = spec_report.build_template_preview(tpl)
     assert sample['sample'] is True
     real = spec_report.build_template_preview(tpl, story=world['story'])
@@ -104,7 +108,7 @@ def test_build_template_preview_for_a_user_story_template(world):
 
 
 def test_build_template_preview_for_a_free_format_template_hides_the_empty_content_field():
-    tpl = _template('Formato libre')
+    tpl = _template('Requisito (formato libre)')
     data = spec_report.build_template_preview(tpl)
     # El placeholder de ejemplo no define 'content' (es el campo propio de "Formato libre") — queda vacío, y
     # una sección vacía se omite por defecto (ver _is_empty_content), no aparece como "No aplica…".
@@ -152,7 +156,24 @@ def test_render_spec_pdf_uses_reporting_render_pdf(tmp_path, monkeypatch):
 # _build_tree_sections/_render_sections_*/_write_sections_docx).
 
 def _output_template_with_custom_fields(pid):
-    return core.create_spec_template('Con campos custom', 'output', 'report', project_id=pid, body=[
+    """An output template in memory: what is tested here is how the report builds and renders typed custom
+    fields, not where the template is stored."""
+    return {'id': 'con-campos-custom', 'name': 'Con campos custom', 'kind': 'output', 'applies_to': 'report',
+            'project_id': pid, 'body': core.normalize_template_body(_CUSTOM_BODY, 'report')}
+
+
+def _story_with_custom_fields(world, custom_fields):
+    """The world's story again, captured with a schema that declares the custom fields (E5.5)."""
+    from conftest import CHECKLIST_FIELD, story_schema
+    key = story_schema(world['pid'], f'hu_custom_{len(core.list_stories())}', {
+        'presupuesto': 'JSON', 'riesgo_extra': 'STRING', 'checklist': CHECKLIST_FIELD, 'matriz_propia': 'JSON',
+        'captura': 'FILE', 'anexo': 'FILE'})
+    s0 = world['story']
+    return core.create_user_story(s0['title'], world['pid'], s0['as_a'], s0['i_want'], s0['so_that'],
+                                  criteria=s0['criteria'], custom_fields=custom_fields, input_template_id=key)
+
+
+_CUSTOM_BODY = [
         {'kind': 'field', 'label': 'Historia de usuario', 'field_key': 'story'},
         {'kind': 'group', 'label': 'Contexto adicional', 'as_tab': True, 'children': [
             {'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'text', 'width': 'half'},
@@ -161,7 +182,7 @@ def _output_template_with_custom_fields(pid):
             {'kind': 'field', 'label': 'Matriz propia', 'field_key': 'matriz_propia', 'field_type': 'table'},
             {'kind': 'field', 'label': 'Captura', 'field_key': 'captura', 'field_type': 'image'},
             {'kind': 'field', 'label': 'Anexo', 'field_key': 'anexo', 'field_type': 'attachment'}]},
-    ])
+]
 
 
 def _custom_fields_sample():
@@ -173,9 +194,7 @@ def _custom_fields_sample():
 
 def test_custom_field_types_resolve_and_render_in_html_markdown_and_docx(world):
     tpl = _output_template_with_custom_fields(world['pid'])
-    s0 = world['story']
-    story = core.update_user_story(s0['id'], s0['title'], s0['as_a'], s0['i_want'], s0['so_that'], criteria=s0['criteria'],
-                                   custom_fields=_custom_fields_sample())
+    story = _story_with_custom_fields(world, _custom_fields_sample())
     data = spec_report.build_story_report_data(story, tpl)
 
     group = next(s for s in data['sections'] if s['kind'] == 'group')
@@ -204,9 +223,7 @@ def test_custom_field_value_shape_mismatch_is_treated_as_empty_not_a_crash(world
     """Si una plantilla distinta guardó otro tipo bajo la misma field_key, el valor existente no matchea la
     forma que este field_type espera — se trata como vacío, nunca revienta (ver _validate_custom_value)."""
     tpl = _output_template_with_custom_fields(world['pid'])
-    s0 = world['story']
-    story = core.update_user_story(s0['id'], s0['title'], s0['as_a'], s0['i_want'], s0['so_that'], criteria=s0['criteria'],
-                                   custom_fields={'presupuesto': {'headers': [], 'rows': []}, 'matriz_propia': 'no es una tabla'})
+    story = _story_with_custom_fields(world, {'presupuesto': {'headers': [], 'rows': []}, 'matriz_propia': 'no es una tabla'})
     data = spec_report.build_story_report_data(story, tpl)
     # Los dos campos custom con forma incorrecta (dict donde se esperaba texto, string donde se esperaba
     # tabla) quedan vacíos — y como son los únicos hijos del grupo, el grupo entero se omite (sin título sin
@@ -228,9 +245,7 @@ def test_width_half_pairs_consecutive_siblings_into_a_two_column_row_in_html():
 
 def test_as_tab_group_metadata_survives_into_the_built_report_tree(world):
     tpl = _output_template_with_custom_fields(world['pid'])
-    s0 = world['story']
-    story = core.update_user_story(s0['id'], s0['title'], s0['as_a'], s0['i_want'], s0['so_that'], criteria=s0['criteria'],
-                                   custom_fields=_custom_fields_sample())   # con contenido real: el grupo no se omite
+    story = _story_with_custom_fields(world, _custom_fields_sample())   # con contenido real: el grupo no se omite
     data = spec_report.build_story_report_data(story, tpl)
     group = next(s for s in data['sections'] if s['kind'] == 'group')
     assert group['as_tab'] is True

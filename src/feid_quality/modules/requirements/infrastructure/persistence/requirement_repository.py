@@ -44,6 +44,11 @@ class SqlRequirementRepository:
     def count_children(self, requirement_id: str) -> int:
         return self._connection.execute(select(func.count()).where(R.parent_id == requirement_id)).scalar() or 0
 
+    def criteria_in_use(self, criterion_ids: list[str]) -> set[str]:
+        if not criterion_ids:
+            return set()
+        return set(self._connection.execute(select(C.id).where(C.id.in_(criterion_ids))).scalars())
+
     def add(self, requirement: Requirement) -> None:
         self._connection.execute(insert(REQUIREMENTS).values(**_row(requirement)))
         self._write_criteria(requirement)

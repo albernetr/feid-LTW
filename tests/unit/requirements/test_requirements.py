@@ -78,3 +78,9 @@ def test_the_history_lists_every_version_newest_first_with_what_changed(rt):
     versions = call(rt, 'requirements.history', {'requirement_id': r['id']})['versions']
     assert [v['version'] for v in versions] == [3, 2, 1]
     assert versions[0]['change_summary'] == 'Estado: IN_REVIEW' and versions[0]['created_by'] == HUMAN.id
+
+
+def test_criteria_copied_from_another_requirement_get_their_own_identity(rt):
+    original = call(rt, 'requirements.create', {'title': 'A', 'criteria': [{'text': 'uno'}]})
+    copied = call(rt, 'requirements.create', {'title': 'B', 'criteria': [{'id': original['criteria'][0]['id'], 'text': 'uno'}]})
+    assert copied['criteria'][0]['id'] != original['criteria'][0]['id']

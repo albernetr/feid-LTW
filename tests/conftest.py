@@ -172,3 +172,22 @@ def chat_app():
     from sample_app.chat_server import ChatApp
     with ChatApp() as app:
         yield app
+
+
+CHECKLIST_FIELD = {'type': 'ARRAY', 'item_type': 'DICTIONARY', 'properties': [
+    {'key': 'text', 'label': 'Texto'}, {'key': 'done', 'label': 'Hecho', 'type': 'BOOLEAN'}]}
+
+
+def story_schema(project_id, key, extra_fields):
+    """A project schema for stories (E5.5): the built-in «Historia de usuario» fields plus `extra_fields`
+    ({key: type} or {key: full field dict}), so a test can capture team-process or custom fields, which the
+    built-in schema does not declare. Answers the schema key, to pass as `input_template_id`."""
+    from app import v2_bridge
+    base = v2_bridge.invoke('representation.schemas.get', {'key': 'user_story'}, project_id=project_id)['field_schema']['fields']
+    fields = [{k: v for k, v in f.items() if v is not None} for f in base]
+    for name, spec in extra_fields.items():
+        spec = {'type': spec} if isinstance(spec, str) else dict(spec)
+        fields.append({'key': name, 'label': spec.pop('label', name), **spec})
+    v2_bridge.invoke('representation.schemas.create', {'artifact_type': 'REQUIREMENT', 'name': key, 'key': key,
+                                                       'fields': fields}, project_id=project_id)
+    return key

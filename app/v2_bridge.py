@@ -29,12 +29,23 @@ _lock = threading.RLock()
 _runtimes: dict[str, Runtime] = {}
 
 
+def _backend() -> str:
+    """The new database cannot run on Azure SQL yet (Q-020): while the v1 runs there, the new one stays in
+    SQLite in the same data folder instead of taking the whole application down."""
+    backend = storage_config.active_backend()
+    return 'sqlite' if backend == 'azure_sql' else backend
+
+
 def runtime() -> Runtime:
-    key = f'{core.ROOT}|{storage_config.active_backend()}'
+    backend = _backend()
+    key = f'{core.ROOT}|{backend}'
     with _lock:
         current = _runtimes.get(key)
         if current is None:
-            current = build_runtime(default_database_url(core.ROOT, storage_config.active_backend()))
+            if storage_config.active_backend() != backend:
+                import logging
+                logging.getLogger(__name__).warning('La base nueva sigue en SQLite local: Azure SQL espera la prueba Q-020')
+            current = build_runtime(default_database_url(core.ROOT, backend))
             _runtimes[key] = current
             _migrate_once(current)
         return current
