@@ -5,17 +5,25 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from typing import Callable
+from typing import Callable, Protocol
 
 from feid_quality.shared_kernel.artifacts import ArtifactType, LifecycleStatus, Priority
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
 
-from ..domain import schemas
 from ..domain.requirement import (
     FREE_STATUSES, AcceptanceCriterion, Requirement, RequirementType, clean_title)
 from .ports import RequirementRepository
 
 NextCode = Callable[[ArtifactType], 'str | None']
+
+
+class Schema(Protocol):
+    """The format a requirement is captured with: `representation` supplies it through the capability, so
+    this module knows nothing about the schema catalog."""
+    key: str
+    version: int
+
+    def clean(self, attributes: dict | None) -> dict: ...
 
 
 def _require(repository: RequirementRepository, requirement_id: str) -> Requirement:
@@ -68,10 +76,9 @@ def _parent(repository: RequirementRepository, project_id: str, parent_id: str |
 def create(repository: RequirementRepository, next_code: NextCode, *, project_id: str, title: str, by: str,
            at: dt.datetime, description: str = '', priority: Priority = Priority.MEDIUM,
            requirement_type: RequirementType = RequirementType.FUNCTIONAL, parent_id: str | None = None,
-           level: str | None = None, feature_id: str | None = None, schema_ref: str = schemas.DEFAULT_SCHEMA,
+           level: str | None = None, feature_id: str | None = None, schema: Schema,
            attributes: dict | None = None, tags: list[str] | None = None, external_refs: list[dict] | None = None,
            criteria: list[dict] | None = None, requirement_id: str | None = None, version: int = 1) -> Requirement:
-    schema = schemas.schema(schema_ref)
     requirement_id = requirement_id or str(uuid.uuid4())
     if repository.get(requirement_id) is not None:
         raise InvalidValue('Ya existe un requisito con ese id')
@@ -101,10 +108,11 @@ _UNSET = object()
 
 
 def update(repository: RequirementRepository, next_code: NextCode, requirement_id: str, *, by: str,
-           at: dt.datetime, may_change_approved: bool, title=None, description=None, priority=None,
+           at: dt.datetime, may_change_approved: bool, schema: Schema | None = None, title=None, description=None, priority=None,
            requirement_type=None, parent_id=_UNSET, level=_UNSET, feature_id=_UNSET, attributes=None, tags=None,
            external_refs=None, criteria=None) -> Requirement:
-    """Only the given fields change. `attributes` is the whole set of the schema's fields."""
+    """Only the given fields change. `attributes` is the whole set of the schema's fields, validated with the
+    schema version the requirement was captured with (`schema`)."""
     current = _require(repository, requirement_id)
     if current.lifecycle_status is LifecycleStatus.ARCHIVED:
         raise PreconditionFailed('El requisito está archivado: vuélvelo a borrador para editarlo')
@@ -124,7 +132,9 @@ def update(repository: RequirementRepository, next_code: NextCode, requirement_i
     if feature_id is not _UNSET:
         fields['feature_id'] = feature_id
     if attributes is not None:
-        fields['attributes'] = schemas.schema(current.schema_ref).clean(attributes)
+        if schema is None or (schema.key, schema.version) != (current.schema_ref, current.schema_version):
+            raise InvalidValue('Los atributos se validan con el esquema con el que se capturó el requisito')
+        fields['attributes'] = schema.clean(attributes)
     if tags is not None:
         fields['tags'] = tuple(_tags(tags))
     if external_refs is not None:

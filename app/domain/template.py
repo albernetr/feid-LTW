@@ -10,7 +10,7 @@ from typing import List, Optional
 from .attribute import Attribute, ExternalAttribute
 from .category import Category
 from .entity import Entity
-from .region import Region
+from feid_quality.modules.representation.domain.region import Region
 
 
 class TemplateType(str, Enum):

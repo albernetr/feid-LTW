@@ -9,8 +9,8 @@ from __future__ import annotations
 from typing import Any, List, Optional, Protocol
 
 from .category import Category
-from .element_schema import FieldType
-from .region import Region
+from feid_quality.modules.representation.domain.element_schema import FieldType
+from feid_quality.modules.representation.domain.region import Region
 from .template import Template
 
 

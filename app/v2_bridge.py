@@ -101,7 +101,7 @@ def _migrate_once(current: Runtime) -> None:
     for context, migrate in v2_migration.CONTEXTS:
         if context in done:
             continue
-        report = migrate(current, apply=True)
+        report = migrate(current, apply=True, previous=done)
         done[context] = report
         core.ROOT.mkdir(parents=True, exist_ok=True)
         _ledger_path().write_text(json.dumps(done, indent=2, ensure_ascii=False), encoding='utf-8')

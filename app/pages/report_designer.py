@@ -656,6 +656,11 @@ def report_designer_edit(id: str = ''):
         # db_bootstrap.legacy_nodes_from_attributes (adaptador sin pérdida, mismo patrón que
         # legacy_nodes_from_region) para poder reusar el editor de spec_templates.py sin cambiarle una línea.
         d['attrs'] = db_bootstrap.legacy_nodes_from_attributes(synced_template.list_attributes if synced_template else [])
+        # E5.2: the fields of a story input template live in its schema (representation); read them from there.
+        if current and current.get('kind') == 'input' and current.get('applies_to') == 'user_story':
+            from_schema = core.designer_story_schema_nodes(current['id'])
+            if from_schema is not None:
+                d['attrs'] = from_schema
         # linked_story_fields: {parent_spec_template_id: [field_key, ...]} -- mismo formato en memoria que
         # spec_templates.py, reconstruido de Template.list_external_attributes (cada ExternalAttribute ya
         # guarda sus Attribute reales, field_key incluido).
@@ -1684,6 +1689,15 @@ def report_designer_edit(id: str = ''):
             es la MISMA función que limpia `spec_templates.body` al guardar (auto-completa field_key desde la
             etiqueta, valida field_type, descarta nodos vacíos) -- reusada acá tal cual, nunca reimplementada,
             para garantizar la misma limpieza/comportamiento."""
+            if kind.value == 'input' and applies_to.value == 'user_story':
+                # E5.2: a story input template's fields are a schema of the catalog, versioned there.
+                answer = core.save_designer_story_schema(layout_id, name.value, description.value or '', d['attrs'])
+                if answer and answer.get('new_version'):
+                    lost = ', '.join(answer['removed'] + [r['key'] for r in answer['retyped']])
+                    ui.notify(f'Versión {answer["field_schema"]["version"]} del esquema: las {answer["records_on_previous"]} '
+                              'historia(s) existentes conservan la anterior' + (f' (cambia: {lost})' if lost else ''),
+                              type='info', multi_line=True)
+                return
             template = template_repo.get(f"report_layouts:{layout_id}")
             clean_attrs = core.normalize_template_body(d['attrs'], applies_to.value)
             template.list_attributes = db_bootstrap.attributes_from_legacy_nodes(clean_attrs)

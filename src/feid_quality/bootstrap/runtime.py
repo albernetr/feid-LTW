@@ -22,6 +22,7 @@ def schema() -> MetaData:
     import feid_quality.capabilities.idempotency  # noqa: F401
     import feid_quality.modules.governance.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.modules.projects.infrastructure.persistence.tables  # noqa: F401
+    import feid_quality.modules.representation.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.modules.requirements.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.modules.traceability.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.platform.messaging.outbox  # noqa: F401
@@ -44,6 +45,14 @@ def default_database_url(folder: Path | None = None, backend: str = SQLITE) -> s
     return database_url(folder, backend)
 
 
+def seed_reference_data(engine: Engine) -> None:
+    """Data every installation needs and the code defines (built-in schemas). Idempotent; runs right after the
+    schema upgrade, so a shared database gets it with its explicit migration command too."""
+    from feid_quality.modules.representation import api as representation
+    with engine.begin() as connection:
+        representation.ensure_builtin_schemas(connection)
+
+
 def build_runtime(database_url: str | None = None, *, migrate: bool | None = None) -> Runtime:
     """`migrate`: defaults to True on SQLite (local, upgraded at startup) and False elsewhere (a shared database
     is only migrated by an explicit command, persistence-model.md section 7)."""
@@ -51,6 +60,7 @@ def build_runtime(database_url: str | None = None, *, migrate: bool | None = Non
     metadata = schema()
     if migrate if migrate is not None else engine.dialect.name == 'sqlite':
         upgrade_to_head(engine, metadata)
+        seed_reference_data(engine)
     registry = CapabilityRegistry(catalog.ALL)
     events = EventBus()
     return Runtime(engine=engine, registry=registry, pipeline=CapabilityPipeline(registry, engine, events=events),

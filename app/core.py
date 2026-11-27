@@ -391,7 +391,8 @@ def create_project(name, description='', *, project_id=None, actor=None):
     if get_active_project_id() is None:
         set_active_project(project['id'])
     for template in list_items('spec_templates'):
-        if template.get('project_id') is None and template.get('is_builtin'):
+        if template.get('project_id') is None and template.get('is_builtin') and \
+                not (template.get('kind') == 'input' and template.get('applies_to') == 'user_story'):
             adopt_template(template['id'], project['id'])
     return project
 
@@ -667,16 +668,19 @@ def _story_dict(r):
                 connection, 'REQUIREMENT', r.id, traceability.LinkType.DEPENDS_ON)]
         r = {'id': r.id, 'project_id': r.project_id, 'code': r.code, 'title': r.title, 'description': r.description,
              'lifecycle_status': r.lifecycle_status.value, 'version': r.version, 'priority': r.priority.value,
-             'feature_id': r.feature_id, 'attributes': r.attributes, 'depends_on': depends,
+             'feature_id': r.feature_id, 'attributes': r.attributes, 'depends_on': depends, 'schema_ref': r.schema_ref,
              'criteria': [{'id': c.id, 'code': c.code, 'text': c.text, 'attributes': c.attributes} for c in r.criteria],
              'created_at': r.created_at.isoformat(), 'updated_at': r.updated_at.isoformat()}
+    # Since E5.2 every value is a flat field of the story's schema; the v1 screens still expect the built-in ones
+    # by name and the rest in `custom_fields`, and the schema key as the story's input template.
     attributes = dict(r['attributes'])
-    custom = dict(attributes.get('custom_fields') or {})
-    process = {key: custom.pop(key, None) for key in STORY_PROCESS_FIELDS}
+    attributes.pop('legacy', None)
+    process = {key: attributes.get(key) for key in STORY_PROCESS_FIELDS}
+    custom = {k: v for k, v in attributes.items() if k not in _STORY_BUILTIN_KEYS}
     story = {'id': r['id'], 'project_id': r['project_id'], 'title': r['title'], 'content': r['description'],
              'priority': r['priority'].lower(), 'status': _STATUS_TO_V1.get(r['lifecycle_status'], r['lifecycle_status'].lower()),
              'version': r['version'], 'source': attributes.get('source') or 'manual',
-             'input_template_id': attributes.get('input_template_id'), 'custom_fields': custom,
+             'input_template_id': r['schema_ref'], 'custom_fields': custom,
              'definition_of_ready': process['definition_of_ready'] or [], 'definition_of_done': process['definition_of_done'] or [],
              'story_points': process['story_points'], 'depends_on': list(r['depends_on']),
              'feature_id': r['feature_id'], 'assigned_to': process['assigned_to'],
@@ -733,17 +737,32 @@ def _story_criteria(criteria):
     return result
 
 
-def _story_attributes(as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope, source, custom_fields,
-                      input_template_id, definition_of_ready, definition_of_done, story_points, assigned_to, legacy=None):
-    custom = _clean_custom_fields(custom_fields)
-    process = {'definition_of_ready': _clean_checklist(definition_of_ready),
-               'definition_of_done': _clean_checklist(definition_of_done),
-               'story_points': _clean_story_points(story_points), 'assigned_to': assigned_to or None}
-    custom.update({k: v for k, v in process.items() if v not in (None, [], '')})
-    attributes = {'as_a': as_a or '', 'i_want': i_want or '', 'so_that': so_that or '',
-                  'business_rules': business_rules or '', 'assumptions': assumptions or '', 'risks': risks or '',
-                  'out_of_scope': out_of_scope or '', 'source': source if source in STORY_SOURCES else 'manual',
-                  'input_template_id': input_template_id or None, 'custom_fields': custom}
+_STORY_BUILTIN_KEYS = ('as_a', 'i_want', 'so_that', 'business_rules', 'assumptions', 'risks', 'out_of_scope', 'source',
+                       *STORY_PROCESS_FIELDS)
+
+
+def _story_schema(project_id, key, version=None):
+    from feid_quality.modules.representation import api as representation
+    with _v2().reading() as connection:
+        try:
+            return representation.resolve_schema(connection, project_id, key, version)
+        except Exception:
+            raise ValueError(f'Plantilla de entrada inexistente: {key}')
+
+
+def _story_attributes(schema, as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope, source, custom_fields,
+                      definition_of_ready, definition_of_done, story_points, assigned_to, legacy=None):
+    """The v1 arguments as the flat attributes of `schema`. An empty value the schema does not declare is just not
+    sent (the v1 always passes every argument); a non-empty one is, so validation names it."""
+    values = {'as_a': as_a or '', 'i_want': i_want or '', 'so_that': so_that or '', 'business_rules': business_rules or '',
+              'assumptions': assumptions or '', 'risks': risks or '', 'out_of_scope': out_of_scope or '',
+              'source': source if source in STORY_SOURCES else 'manual',
+              'definition_of_ready': _clean_checklist(definition_of_ready),
+              'definition_of_done': _clean_checklist(definition_of_done),
+              'story_points': _clean_story_points(story_points), 'assigned_to': assigned_to or None}
+    values.update(_clean_custom_fields(custom_fields))
+    declared = {f.key for f in schema.fields}
+    attributes = {k: v for k, v in values.items() if k in declared or v not in (None, '', [], {})}
     if legacy:
         attributes['legacy'] = legacy
     return attributes
@@ -763,12 +782,14 @@ def create_user_story(title, project_id, as_a='', i_want='', so_that='', feature
     if not (title or '').strip():
         raise ValueError('El título de la historia de usuario es obligatorio')
     _check_story_refs(feature_id, assigned_to)
+    key = input_template_id or get_default_template_id(project_id, 'user_story') or 'user_story'
+    schema = _story_schema(project_id, key)
     payload = {'title': title.strip(), 'description': (content or '').strip(),
                'priority': (priority if priority in PRIORITIES else 'medium').upper(), 'feature_id': feature_id or None,
-               'attributes': _story_attributes(as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope, source,
-                                               custom_fields, input_template_id, definition_of_ready, definition_of_done,
+               'attributes': _story_attributes(schema, as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope,
+                                               source, custom_fields, definition_of_ready, definition_of_done,
                                                story_points, assigned_to),
-               'criteria': _story_criteria(criteria), 'depends_on': list(depends_on or []), 'schema_ref': 'user_story'}
+               'criteria': _story_criteria(criteria), 'depends_on': list(depends_on or []), 'schema_ref': schema.key}
     if story_id:
         payload['id'] = story_id
     return _story_dict(_v2().invoke('requirements.create', payload, project_id=project_id, actor=actor))
@@ -785,12 +806,14 @@ def update_user_story(story_id, title, as_a='', i_want='', so_that='', feature_i
     _check_story_refs(feature_id, assigned_to)
     from feid_quality.modules.requirements import api as requirements
     with _v2().reading() as connection:
-        legacy = requirements.get_requirement(connection, story_id).attributes.get('legacy')
+        stored = requirements.get_requirement(connection, story_id)
+    # a story keeps the schema version it was captured with (its v1 screen cannot switch templates either)
+    schema = _story_schema(stored.project_id, stored.schema_ref, stored.schema_version)
     payload = {'requirement_id': story_id, 'title': title.strip(), 'description': (content or '').strip(),
                'priority': (priority if priority in PRIORITIES else 'medium').upper(), 'feature_id': feature_id or None,
-               'attributes': _story_attributes(as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope,
-                                               story['source'], custom_fields, input_template_id, definition_of_ready,
-                                               definition_of_done, story_points, assigned_to, legacy),
+               'attributes': _story_attributes(schema, as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope,
+                                               story['source'], custom_fields, definition_of_ready,
+                                               definition_of_done, story_points, assigned_to, stored.attributes.get('legacy')),
                'criteria': _story_criteria(criteria), 'depends_on': list(depends_on or [])}
     pid = story['project_id']
     updated = _v2().invoke('requirements.update', payload, project_id=pid)
@@ -1570,14 +1593,42 @@ def _field_impact(template_id, old_body, new_body):
     return {'id': uid(), 'at': now(), 'removed': removed, 'retyped': retyped}
 
 
+def _story_schema_templates(project_id):
+    """Story input templates (E5.2): the requirement schemas the project sees, in the v1 template shape."""
+    from feid_quality.modules.representation import api as representation
+    from feid_quality.shared_kernel.artifacts import ArtifactType
+    from . import v2_templates
+    with _v2().reading() as connection:
+        found = representation.list_schemas(connection, project_id, ArtifactType.REQUIREMENT)
+    return [v2_templates.template_from_schema(s) for s in found if s.status.value != 'ARCHIVED']
+
+
+def _with_story_schema_keys(template):
+    """A test case template names, in `linked_story_fields`, the story templates whose fields it echoes; since E5.2
+    stories record their schema key, so a v1 template id there is translated with the migration map."""
+    linked = (template or {}).get('linked_story_fields')
+    if not linked:
+        return template
+    mapping = ((_v2().ledger().get('schemas') or {}).get('template_map') or {})
+    return dict(template, linked_story_fields={mapping.get(k, k): v for k, v in linked.items()})
+
+
+def _is_schema_key(template_id):
+    """Schema keys are snake_case; v1 template ids are UUIDs (always with dashes)."""
+    return bool(template_id) and '-' not in template_id
+
+
 def visible_templates(kind, applies_to, project_id):
     """Plantillas que un selector (de entrada o de salida) debe ofrecer para ESTE proyecto: las propias del
     proyecto, más las globales que todavía no adoptó (ver adopt_template) — create_project() adopta de entrada
     cada plantilla global `is_builtin`, así que sin este filtro cada una aparecería DOS veces (la global y la
     copia propia recién clonada, con el mismo nombre) apenas se crea un proyecto."""
+    if kind == 'input' and applies_to == 'user_story':
+        return _story_schema_templates(project_id)
     all_templates = [t for t in list_items('spec_templates') if t.get('kind') == kind and t.get('applies_to') == applies_to]
     adopted_from = {t['cloned_from'] for t in all_templates if t.get('project_id') == project_id and t.get('cloned_from')}
-    return [t for t in all_templates if t.get('project_id') == project_id or (t.get('project_id') is None and t['id'] not in adopted_from)]
+    return [_with_story_schema_keys(t) for t in all_templates
+            if t.get('project_id') == project_id or (t.get('project_id') is None and t['id'] not in adopted_from)]
 
 
 def _domain_input_templates(applies_to, project_id):
@@ -1591,7 +1642,7 @@ def _domain_input_templates(applies_to, project_id):
     from .domain import TemplateType
     from .infrastructure import SqliteTemplateRepository
     category_code = db_bootstrap.LEGACY_APPLIES_TO_TO_CATEGORY.get(applies_to)
-    if not category_code:
+    if not category_code or applies_to == 'user_story':   # story input templates are schemas now (E5.2)
         return []
     db_bootstrap.sync_legacy_templates()
     category_repo = db_bootstrap.ensure_builtin_categories()
@@ -1626,9 +1677,17 @@ def get_input_template(template_id):
     guardado (`input_template_id`, que puede apuntar a cualquiera de los dos orígenes)."""
     if not template_id:
         return None
+    if _is_schema_key(template_id):   # a story input template is a schema since E5.2: its id is the schema key
+        from feid_quality.modules.representation import api as representation
+        from . import v2_templates
+        with _v2().reading() as connection:
+            found = representation.list_schemas(connection, None) + [
+                s for p in list_projects() for s in representation.list_schemas(connection, p['id']) if s.project_id]
+        match = next((s for s in found if s.key == template_id), None)
+        return v2_templates.template_from_schema(match) if match else None
     classic = get('spec_templates', template_id)
     if classic is not None:
-        return classic
+        return _with_story_schema_keys(classic)
     from . import domain_bootstrap as db_bootstrap
     from .infrastructure import SqliteTemplateRepository
     template_repo = SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories())
@@ -1959,6 +2018,50 @@ def update_report_layout(layout_id, name, applies_to, header=None, body=None, fo
                    'input_template_ids': _clean_layout_input_template_ids(input_template_ids, applies_to, layout['project_id']),
                    'header': _clean_layout_region(header), 'body': _clean_layout_region(body), 'footer': _clean_layout_region(footer)})
     return save('report_layouts', layout)
+
+
+def designer_story_schema_key(layout_id):
+    """The schema a Designer input template for stories became (E5.2): recorded on the layout once it is saved
+    through the catalog, or found in the one-time migration record."""
+    layout = get('report_layouts', layout_id) or {}
+    if layout.get('schema_key'):
+        return layout['schema_key']
+    return ((_v2().ledger().get('schemas') or {}).get('template_map') or {}).get(layout_id)
+
+
+def designer_story_schema_nodes(layout_id):
+    """The fields tree («Secciones y campos») of a Designer story input template, read from its schema."""
+    key = designer_story_schema_key(layout_id)
+    layout = get('report_layouts', layout_id) or {}
+    if not key:
+        return None
+    from feid_quality.modules.representation import api as representation
+    from . import v2_templates
+    with _v2().reading() as connection:
+        try:
+            schema = representation.get_schema(connection, layout.get('project_id'), key)
+        except Exception:
+            return None
+    return v2_templates.nodes_from_layout(schema.capture_layout)
+
+
+def save_designer_story_schema(layout_id, name, description, nodes):
+    """Saves the fields tree of a Designer story input template into its schema (created on the first save):
+    in place while no story uses its current version, as a new version otherwise. Returns the capability's
+    answer for an update (with what the edit removed or retyped), or None for a creation."""
+    from . import v2_templates
+    layout = get('report_layouts', layout_id)
+    nodes = normalize_template_body(nodes, 'user_story')
+    payload = {'name': name, 'description': description or '', 'fields': v2_templates.fields_from_nodes(nodes),
+               'capture_layout': v2_templates.layout_from_nodes(nodes)}
+    key = designer_story_schema_key(layout_id)
+    if key:
+        return _v2().invoke('representation.schemas.update', dict(payload, key=key), project_id=layout['project_id'])
+    created = _v2().invoke('representation.schemas.create', dict(payload, artifact_type='REQUIREMENT'),
+                           project_id=layout['project_id'])
+    layout['schema_key'] = created['key']
+    save('report_layouts', layout)
+    return None
 
 
 def delete_report_layout(layout_id):

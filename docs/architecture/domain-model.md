@@ -93,7 +93,7 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | exploration | `DriftEvent` | E | Cambio detectado frente a la línea base | `interfaces.drift[]` | |
 | representation | `ArtifactType` | C | Tipo de artefacto que admite esquemas | `categories` | ✓ |
 | representation | `FieldSchema` | AR | Formato versionado (campos propios) | `Template.list_attributes`, `Attribute` | ✓ |
-| representation | `CaptureLayout` | AR o parte del esquema | Disposición del formulario (Q-013) | cuerpo INPUT | |
+| representation | `CaptureLayout` | parte del esquema | Disposición del formulario, dentro de `FieldSchema` (Q-013, 2026-11-27) | cuerpo INPUT | ✓ |
 | representation | `DocumentTemplate` | AR | Plantilla documental (`Region`/`Element`) | `templates`, `report_layouts` | |
 | representation | `ReportType` | C | Tipos de reporte disponibles | `report_catalog` | |
 | representation | `Report` | AR | Documento generado y conservado como evidencia | exportaciones | |

@@ -14,6 +14,7 @@ import sys
 
 from feid_quality.bootstrap.runtime import Runtime
 from feid_quality.modules.projects import api as projects
+from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
 from feid_quality.modules.traceability.api import (
     LinkOrigin, LinkType, VersionOrigin, record_artifact_version, set_outgoing_links)
@@ -78,7 +79,7 @@ def _project(item: dict) -> tuple[projects.Project, list[projects.CodeCounter], 
     return project, counters, notes
 
 
-def migrate_projects(current: Runtime, *, apply: bool) -> dict:
+def migrate_projects(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
     report = {'context': 'projects', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0,
               'new': 0, 'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
     rows = _v1_rows('projects')
@@ -108,6 +109,96 @@ def migrate_projects(current: Runtime, *, apply: bool) -> dict:
     return report
 
 
+# --------------------------------------------------------------------------- schemas (v1 story input templates)
+
+# The v1 global built-in story templates and the built-in schema each one became (E5.2).
+V1_BUILTIN_SCHEMA = {'Historia de usuario (INVEST)': 'user_story', 'Formato libre': 'requirement',
+                     'Criterios de aceptación (Gherkin)': 'gherkin'}
+
+
+def _v1_story_templates() -> list[dict]:
+    """Every v1 input template for stories, in the v1 shape: classic ones (`spec_templates`) and the ones authored
+    in the Designer (`report_layouts` kind input, fields in `templates.list_attributes`)."""
+    from .domain_bootstrap import legacy_nodes_from_attributes
+    from .infrastructure.sqlite_repositories import _dict_to_attribute
+    found = [t for t in _v1_rows('spec_templates') if t.get('kind') == 'input' and t.get('applies_to') == 'user_story']
+    derived = {}
+    if core.DB.is_file():
+        with contextlib.closing(sqlite3.connect(f'file:{core.DB.as_posix()}?mode=ro', uri=True, timeout=30)) as con:
+            try:
+                for entity_type, attrs in con.execute('SELECT entity_type, list_attributes FROM templates'):
+                    derived[entity_type] = [_dict_to_attribute(a) for a in json.loads(attrs or '[]')]
+            except sqlite3.OperationalError:
+                pass
+    for layout in _v1_rows('report_layouts'):
+        if layout.get('kind') == 'input' and layout.get('applies_to') == 'user_story':
+            found.append({'id': layout['id'], 'name': layout.get('name') or 'Plantilla', 'kind': 'input',
+                          'applies_to': 'user_story', 'project_id': layout.get('project_id'),
+                          'description': layout.get('description') or '', 'is_builtin': False, 'cloned_from': None,
+                          'body': legacy_nodes_from_attributes(derived.get(f"report_layouts:{layout['id']}", []))})
+    return found
+
+
+def migrate_schemas(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """Unchanged per-project copies of a built-in merge into the built-in schema (2026-11-27, option A); every
+    template someone really customized becomes a schema of its project (or of the global library)."""
+    from . import v2_templates
+    report = {'context': 'schemas', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'merged': 0,
+              'new': 0, 'template_map': {}, 'rejected': [], 'notes': []}
+    templates = _v1_story_templates()
+    report['total'] = len(templates)
+    by_id = {t['id']: t for t in templates}
+    mapping = report['template_map']
+    for t in templates:   # global built-ins first: copies point at them
+        if t.get('project_id') is None and t.get('is_builtin') and t.get('name') in V1_BUILTIN_SCHEMA:
+            mapping[t['id']] = V1_BUILTIN_SCHEMA[t['name']]
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for t in templates:
+                if t['id'] in mapping:
+                    continue
+                original = by_id.get(t.get('cloned_from'))
+                if original is not None and original['id'] in mapping and \
+                        v2_templates.signature(original.get('body')) == v2_templates.signature(t.get('body')):
+                    mapping[t['id']] = mapping[original['id']]
+                    report['merged'] += 1
+                    continue
+                try:
+                    with connection.begin_nested():
+                        if t.get('project_id') and projects.get_project(connection, t['project_id']) is None:
+                            raise ValueError('El proyecto de la plantilla no existe en la base nueva')
+                        schema = representation.create_schema(
+                            connection, project_id=t.get('project_id'), artifact_type=ArtifactType.REQUIREMENT,
+                            name=t.get('name') or 'Plantilla', description=t.get('description') or '',
+                            fields=v2_templates.fields_from_nodes(t.get('body')),
+                            capture_layout=v2_templates.layout_from_nodes(t.get('body')),
+                            by=MIGRATION_ACTOR, at=utc_now())
+                        record_artifact_version(connection, artifact_type='FIELD_SCHEMA', artifact_id=schema.id,
+                                                version=1, snapshot=schema.content(), origin=VersionOrigin.MIGRATION,
+                                                created_by=MIGRATION_ACTOR, created_at=utc_now(),
+                                                change_summary='Migrado desde la plantilla de entrada de la v1')
+                except Exception as exc:
+                    report['rejected'].append({'id': t['id'], 'name': t.get('name'), 'reason': str(exc)})
+                    continue
+                mapping[t['id']] = schema.key
+                report['new'] += 1
+            # each project's default story template now names a schema
+            for project in projects.list_projects(connection):
+                default = (project.settings.get('default_templates') or {}).get('user_story')
+                if default and default in mapping:
+                    templates_ = dict(project.settings['default_templates'], user_story=mapping[default])
+                    projects.update_project(connection, project.id, by=MIGRATION_ACTOR, at=utc_now(),
+                                            settings={'default_templates': templates_})
+                elif default:
+                    report['notes'].append(f'{project.name}: su plantilla por defecto {default} no se encontró')
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 # --------------------------------------------------------------------------- requirements (user_stories)
 
 V1_STATUS = {'draft': LifecycleStatus.DRAFT, 'ready': LifecycleStatus.APPROVED, 'done': LifecycleStatus.ACTIVE}
@@ -124,20 +215,24 @@ def _empty(value) -> bool:
     return value in (None, '', [], {})
 
 
-def _requirement(item: dict, created: dt.datetime) -> tuple[requirements.Requirement, list[str]]:
+def _requirement(item: dict, created: dt.datetime, schema) -> tuple[requirements.Requirement, list[str]]:
+    """Since E5.2 every value is a first-class field of the story's schema (the one its v1 input template became):
+    story, base and process fields and the template's custom fields. A non-empty value the schema does not declare
+    goes to legacy (D5)."""
     notes = []
     legacy = {k: v for k, v in item.items() if k not in MAPPED}
-    custom = dict(item.get('custom_fields') or {})
-    for key in PROCESS_FIELDS:
-        if _empty(item.get(key)):
-            continue
-        if key in custom:   # a custom field with the same name already exists: the v1 value is not lost
-            legacy[key] = item[key]
+    values = {key: item.get(key) for key in (*STORY_FIELDS, *PROCESS_FIELDS)}
+    values['source'] = item.get('source') or 'manual'
+    for key, value in (item.get('custom_fields') or {}).items():
+        if key in values and not _empty(values[key]):
+            legacy[f'custom_fields.{key}'] = value   # a custom field named like a built-in one: both kept
         else:
-            custom[key] = item[key]
-    attributes = {key: item.get(key) or '' for key in STORY_FIELDS}
-    attributes.update(source=item.get('source') or 'manual', input_template_id=item.get('input_template_id') or None,
-                      custom_fields=custom)
+            values[key] = value
+    declared = {f.key for f in schema.fields}
+    attributes = {k: v for k, v in values.items() if k in declared}
+    for key, value in values.items():
+        if key not in declared and not _empty(value):
+            legacy[key] = value
     status = V1_STATUS.get(item.get('status'), LifecycleStatus.DRAFT)
     if item.get('status') not in (None, *V1_STATUS):
         legacy['status'] = item['status']     # an unknown value is kept; a missing one is just the default
@@ -147,7 +242,6 @@ def _requirement(item: dict, created: dt.datetime) -> tuple[requirements.Require
     if legacy:
         attributes['legacy'] = legacy
         notes.append(f'campos sin destino guardados en attributes.legacy: {sorted(legacy)}')
-    schema = requirements.schemas.schema('user_story')
     criteria = []
     for entry in item.get('criteria') or []:
         if not isinstance(entry, dict):
@@ -173,10 +267,11 @@ def _requirement(item: dict, created: dt.datetime) -> tuple[requirements.Require
     return requirement, notes
 
 
-def migrate_requirements(current: Runtime, *, apply: bool) -> dict:
+def migrate_requirements(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
     report = {'context': 'requirements', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
               'updated': 0, 'unchanged': 0, 'criteria': 0, 'dependencies': 0, 'rejected': [], 'notes': []}
     rows = _v1_rows('user_stories')   # by rowid: the order the v1 created them
+    template_map = ((previous or {}).get('schemas') or {}).get('template_map') or {}
     report['total'] = len(rows)
     migrated = {}
     previous = None
@@ -193,7 +288,9 @@ def migrate_requirements(current: Runtime, *, apply: bool) -> dict:
                     with connection.begin_nested():
                         if projects.get_project(connection, item.get('project_id') or '') is None:
                             raise ValueError('El proyecto de la historia no existe en la base nueva')
-                        requirement, notes = _requirement(item, created)
+                        key = template_map.get(item.get('input_template_id')) or representation.DEFAULT_REQUIREMENT_SCHEMA
+                        schema = representation.resolve_schema(connection, item.get('project_id'), key)
+                        requirement, notes = _requirement(item, created, schema)
                         outcome = requirements.migrate_requirement(connection, requirement)
                         if outcome == 'new':
                             record_artifact_version(connection, artifact_type=ArtifactType.REQUIREMENT.value,
@@ -226,7 +323,7 @@ def migrate_requirements(current: Runtime, *, apply: bool) -> dict:
     return report
 
 
-CONTEXTS = [('projects', migrate_projects), ('requirements', migrate_requirements)]
+CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('requirements', migrate_requirements)]
 
 
 if __name__ == '__main__':
@@ -234,9 +331,10 @@ if __name__ == '__main__':
     from feid_quality.platform.persistence.engine import memory_url
     wanted = sys.argv[1:] or [name for name, _ in CONTEXTS]
     preview = build_runtime(memory_url())   # simulating never touches the real new database
+    done = {}
     for name, migrate in CONTEXTS:
         # Every context is applied to the in-memory preview, so the later ones find what they reference.
-        report = migrate(preview, apply=True)
+        report = done[name] = migrate(preview, apply=True, previous=done)
         if name in wanted:
             report['applied'] = False   # nothing reached the real new database
             print(json.dumps(report, indent=2, ensure_ascii=False))

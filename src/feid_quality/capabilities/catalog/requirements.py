@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from feid_quality.modules.projects import api as projects
+from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
 from feid_quality.modules.traceability import api as traceability
 from feid_quality.platform.persistence.schema import utc_now
@@ -157,7 +158,8 @@ class _Content(_Input):
 
 class CreateInput(_Content):
     title: str = Field(..., max_length=250)
-    schema_ref: str = Field(requirements.schemas.DEFAULT_SCHEMA, max_length=128)
+    schema_ref: str = Field(representation.DEFAULT_REQUIREMENT_SCHEMA, max_length=128,
+                            description='Clave del esquema; se usa su versión más reciente')
     id: str | None = Field(None, max_length=36, description='Solo al importar: conserva el id de origen')
 
 
@@ -169,7 +171,8 @@ def _create(ctx: CapabilityContext, data: CreateInput) -> RequirementOut:
         ctx.connection, _next_code(ctx), project_id=ctx.project_id, title=data.title, by=ctx.actor.id,
         at=utc_now(), description=data.description or '', priority=data.priority or Priority.MEDIUM,
         requirement_type=data.requirement_type or requirements.RequirementType.FUNCTIONAL,
-        parent_id=data.parent_id, level=data.level, feature_id=data.feature_id, schema_ref=data.schema_ref,
+        parent_id=data.parent_id, level=data.level, feature_id=data.feature_id,
+        schema=representation.resolve_schema(ctx.connection, ctx.project_id, data.schema_ref),
         attributes=data.attributes, tags=data.tags, external_refs=data.external_refs,
         criteria=[c.model_dump() for c in data.criteria or []], requirement_id=data.id,
         version=history[-1].version + 1 if history else 1)   # an id that comes back continues its history
@@ -190,8 +193,10 @@ def _update(ctx: CapabilityContext, data: UpdateInput) -> RequirementOut:
     given = data.model_dump(exclude_unset=True, exclude={'requirement_id', 'depends_on'})
     if 'criteria' in given:
         given['criteria'] = [c.model_dump() for c in data.criteria or []]
+    schema = representation.resolve_schema(ctx.connection, ctx.project_id, before.schema_ref, before.schema_version)
     after = requirements.update_requirement(ctx.connection, _next_code(ctx), before.id, by=ctx.actor.id,
-                                            at=utc_now(), may_change_approved=ctx.may_change_approved, **given)
+                                            at=utc_now(), may_change_approved=ctx.may_change_approved,
+                                            schema=schema, **given)
     if data.depends_on is not None:
         _set_depends_on(ctx, after, data.depends_on)
     _versioned(ctx, before, after, 'Requisito actualizado')

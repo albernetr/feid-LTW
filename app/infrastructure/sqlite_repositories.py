@@ -39,9 +39,9 @@ from typing import List, Optional
 from .. import core
 from ..domain.attribute import Attribute, AttributeType, ExternalAttribute, Metadata
 from ..domain.category import Category, CategoryStatus
-from ..domain.element import Element, ElementKind, ElementSlot
+from feid_quality.modules.representation.domain.element import Element, ElementKind, ElementSlot
 from ..domain.ports import CategoryRepository, RegionRepository
-from ..domain.region import Region, RegionName
+from feid_quality.modules.representation.domain.region import Region, RegionName
 from ..domain.template import Template, TemplateStatus, TemplateType
 
 _SCHEMA_READY = set()   # str(core.DB) ya inicializadas en este proceso -- mismo patrón que core._SEEDED_TEMPLATES_FOR

@@ -6,16 +6,15 @@ from sqlalchemy import Connection
 
 from .application import requirements as _requirements
 from .application.requirements import NextCode
-from .domain import schemas
 from .domain.requirement import (
     FREE_STATUSES, AcceptanceCriterion, CriterionFormat, Requirement, RequirementType)
 from .infrastructure.persistence.requirement_repository import SqlRequirementRepository
 
 __all__ = [
     'Requirement', 'AcceptanceCriterion', 'CriterionFormat', 'RequirementType', 'FREE_STATUSES', 'NextCode',
-    'schemas', 'get_requirement', 'list_requirements', 'code_owner', 'create_requirement', 'update_requirement',
+    'get_requirement', 'list_requirements', 'code_owner', 'create_requirement', 'update_requirement',
     'transition_requirement', 'approve_requirement', 'archive_requirement', 'delete_requirement',
-    'number_uncoded', 'migrate_requirement',
+    'number_uncoded', 'migrate_requirement', 'count_with_schema',
 ]
 
 
@@ -30,6 +29,11 @@ def list_requirements(connection: Connection, project_id: str) -> list[Requireme
 
 def code_owner(connection: Connection, project_id: str, code: str) -> str | None:
     return SqlRequirementRepository(connection).code_owner(project_id, code)
+
+
+def count_with_schema(connection: Connection, schema_ref: str, schema_version: int) -> int:
+    """How many requirements were captured with that schema version."""
+    return SqlRequirementRepository(connection).count_with_schema(schema_ref, schema_version)
 
 
 def create_requirement(connection: Connection, next_code: NextCode, **fields) -> Requirement:

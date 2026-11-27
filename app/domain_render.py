@@ -33,8 +33,8 @@ import dataclasses
 from typing import List, Optional
 
 from . import core, domain_resolve, report_doc as rd, report_tree
-from .domain.element import Element, ElementKind, ElementSlot
-from .domain.region import Region
+from feid_quality.modules.representation.domain.element import Element, ElementKind, ElementSlot
+from feid_quality.modules.representation.domain.region import Region
 
 _LOREM = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'
 

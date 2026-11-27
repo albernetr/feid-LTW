@@ -10,7 +10,6 @@ import enum
 from feid_quality.shared_kernel.artifacts import LifecycleStatus, Priority
 from feid_quality.shared_kernel.errors import ApprovalRequired, InvalidValue, PreconditionFailed
 
-from . import schemas
 
 TITLE_MAX = 250
 
@@ -92,7 +91,7 @@ class Requirement:
     parent_id: str | None = None
     level: str | None = None
     feature_id: str | None = None
-    schema_ref: str = schemas.DEFAULT_SCHEMA
+    schema_ref: str = 'user_story'
     schema_version: int = 1
     attributes: dict = dataclasses.field(default_factory=dict)
     tags: tuple[str, ...] = ()

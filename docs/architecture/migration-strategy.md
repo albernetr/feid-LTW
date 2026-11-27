@@ -49,6 +49,7 @@ Flujo: **base v1 (solo lectura) → simular (informe de conciliación) → aplic
 |---|---|
 | `user_stories` con `as_a`/`i_want`/`so_that`/… como claves | `Requirement` + esquema «Historia INVEST»; valores en `attributes` |
 | `custom_fields{}` | `attributes` validados contra el `FieldSchema`; lo inválido a `legacy` |
+| Plantillas de entrada de historias (`spec_templates`, Diseñador) | `FieldSchema`. Copia por proyecto idéntica a su original → el incorporado global; personalizada → esquema del proyecto (2026-11-27). La historia guarda `schema_ref` + `schema_version` |
 | Historia draft / ready / done | `LifecycleStatus` DRAFT / APPROVED / ACTIVE |
 | Criterio pending / met | Derivado de las pruebas; valor anterior en `legacy` |
 | Caso draft / ready / automated | DRAFT / APPROVED; «automatizado» pasa a ser derivado |

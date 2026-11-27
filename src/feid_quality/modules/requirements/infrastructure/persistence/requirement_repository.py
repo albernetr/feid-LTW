@@ -37,6 +37,10 @@ class SqlRequirementRepository:
         return self._connection.execute(select(C.id).join(REQUIREMENTS, R.id == C.requirement_id)
                                         .where(R.project_id == project_id, C.code == code)).scalar()
 
+    def count_with_schema(self, schema_ref: str, schema_version: int) -> int:
+        return self._connection.execute(select(func.count()).where(
+            R.schema_ref == schema_ref, R.schema_version == schema_version)).scalar() or 0
+
     def count_children(self, requirement_id: str) -> int:
         return self._connection.execute(select(func.count()).where(R.parent_id == requirement_id)).scalar() or 0
 
