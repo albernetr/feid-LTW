@@ -49,19 +49,19 @@ def custom_list_editor(values, key, on_change, with_done=True):
                     items[i] = item
                 with ui.row().classes('items-center gap-2 w-full no-wrap'):
                     ui.checkbox(value=bool(item.get('done'))).on_value_change(lambda e, item=item: (item.__setitem__('done', e.value), on_change()))
-                    ui.input(value=item.get('text', '')).props('outlined dense').classes('grow') \
+                    ui.input(value=item.get('text', '')).props('outlined dense').classes('grow').mark(f'list-item-{key}') \
                         .on_value_change(lambda e, item=item: (item.__setitem__('text', e.value), on_change()))
                     ui.button(icon='delete', on_click=lambda _, item=item: (items.remove(item) if item in items else None, rows.refresh(), on_change())) \
                         .props('flat round dense color=negative')
             else:
                 with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                    ui.input(value=str(item)).props('outlined dense').classes('grow') \
+                    ui.input(value=str(item)).props('outlined dense').classes('grow').mark(f'list-item-{key}') \
                         .on_value_change(lambda e, i=i: (items.__setitem__(i, e.value), on_change()))
                     ui.button(icon='delete', on_click=lambda _, i=i: (items.pop(i) if i < len(items) else None, rows.refresh(), on_change())) \
                         .props('flat round dense color=negative')
     rows()
     ui.button('Agregar', icon='add', on_click=lambda: (items.append({'text': '', 'done': False} if with_done else ''), rows.refresh(), on_change())) \
-        .props('outline dense color=primary')
+        .props('outline dense color=primary').mark(f'list-add-{key}')
 
 
 def custom_table_editor(values, key, on_change):

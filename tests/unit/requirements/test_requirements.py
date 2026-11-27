@@ -25,9 +25,8 @@ def call(rt, capability, payload=None, actor=HUMAN, **kwargs):
 
 
 def test_the_story_schema_has_no_planning_fields_and_refuses_unknown_ones(rt):
-    story = call(rt, 'requirements.create', {'title': 'Login', 'attributes': {
-        'as_a': 'usuario', 'risks': 'bloqueo', 'custom_fields': {'story_points': 3}}})
-    assert story['attributes']['as_a'] == 'usuario' and story['attributes']['custom_fields'] == {'story_points': 3}
+    story = call(rt, 'requirements.create', {'title': 'Login', 'attributes': {'as_a': 'usuario', 'risks': 'bloqueo'}})
+    assert story['attributes']['as_a'] == 'usuario' and story['attributes']['risks'] == 'bloqueo'
     with pytest.raises(CapabilityError) as unknown:
         call(rt, 'requirements.create', {'title': 'x', 'attributes': {'story_points': 3}})   # not built in
     assert unknown.value.code is ErrorCode.VALIDATION_ERROR
@@ -70,3 +69,12 @@ def test_deleting_a_project_needs_its_requirements_gone_or_explicitly_included(r
         call(rt, 'projects.delete', {})
     assert refused.value.code is ErrorCode.PRECONDITION_FAILED
     assert call(rt, 'projects.delete', {'include_requirements': True})['name'] == 'P'
+
+
+def test_the_history_lists_every_version_newest_first_with_what_changed(rt):
+    r = call(rt, 'requirements.create', {'title': 'R'})
+    call(rt, 'requirements.update', {'requirement_id': r['id'], 'title': 'R2'})
+    call(rt, 'requirements.transition', {'requirement_id': r['id'], 'to': 'IN_REVIEW'})
+    versions = call(rt, 'requirements.history', {'requirement_id': r['id']})['versions']
+    assert [v['version'] for v in versions] == [3, 2, 1]
+    assert versions[0]['change_summary'] == 'Estado: IN_REVIEW' and versions[0]['created_by'] == HUMAN.id

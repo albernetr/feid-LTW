@@ -140,6 +140,29 @@ def _get(ctx: CapabilityContext, data: RequirementRef) -> RequirementOut:
     return _out(ctx, found)
 
 
+class VersionOut(BaseModel):
+    version: int
+    change_summary: str | None
+    origin: str
+    created_by: str
+    created_at: dt.datetime
+
+
+class HistoryOutput(BaseModel):
+    versions: list[VersionOut]
+
+
+def _history(ctx: CapabilityContext, data: RequirementRef) -> HistoryOutput:
+    """Every recorded version, newest first (what changed, who, when, and whether a person, an agent or a
+    migration did it)."""
+    found = _own(ctx, data.requirement_id)
+    ctx.touch(REQUIREMENT, found.id, found.version)
+    versions = traceability.artifact_history(ctx.connection, REQUIREMENT, found.id)
+    return HistoryOutput(versions=[VersionOut(version=v.version, change_summary=v.change_summary, origin=v.origin.value,
+                                              created_by=v.created_by, created_at=v.created_at)
+                                   for v in sorted(versions, key=lambda v: -v.version)])
+
+
 # --------------------------------------------------------------------------- writes
 
 class _Content(_Input):
@@ -278,6 +301,8 @@ CAPABILITIES = [
                EffectClass.READ, _Input, ListOutput, _list, **_REF),
     Capability('requirements.get', 'Devuelve un requisito con sus criterios y dependencias.', EffectClass.READ,
                RequirementRef, RequirementOut, _get, **_REF),
+    Capability('requirements.history', 'Devuelve las versiones de un requisito, de la más reciente a la primera.',
+               EffectClass.READ, RequirementRef, HistoryOutput, _history, **_REF),
     Capability('requirements.create', 'Crea un requisito con su esquema (solo el título es obligatorio).',
                EffectClass.WRITE, CreateInput, RequirementOut, _create, events=('requirement.created',), **_REF),
     Capability('requirements.update', 'Cambia el contenido, criterios incluidos (agregar, editar, quitar, '

@@ -1232,13 +1232,14 @@ async def test_home_shows_the_maturity_disclaimer(user: User):
 
 async def test_doc_typography_control_changes_the_shared_preference_and_survives_reopening(user: User):
     """El control de tipografía (tamaño/tipo de letra/espaciado) es UNA sola preferencia compartida entre las
-    4 vistas de documento en vivo — cambiarla desde Historias de usuario debe reflejarse también al reabrir
-    Casos de prueba, sin volver a elegirla ahí."""
+    vistas de documento en vivo: cambiarla desde Casos de prueba debe reflejarse también al abrir el visor de
+    un requisito, sin volver a elegirla ahí."""
     project = core.create_project('Tipografía compartida')
     core.set_active_project(project['id'])
+    story = core.create_user_story('Requisito cualquiera', project['id'])
     spec = core.create_test_case_spec('Caso cualquiera', project['id'])
 
-    await user.open('/stories/edit')
+    await user.open(f'/test-specs/edit?id={spec["id"]}')
     await user.should_see(marker='doc-typography-button')
     user.find(marker='doc-typography-button').click()
     await user.should_see(marker='doc-typography-size')
@@ -1246,7 +1247,7 @@ async def test_doc_typography_control_changes_the_shared_preference_and_survives
     _by_id(user.find(marker='doc-typography-font'))[0].set_value('serif')
     _by_id(user.find(marker='doc-typography-spacing'))[0].set_value('relaxed')
 
-    await user.open(f'/test-specs/edit?id={spec["id"]}')
+    await user.open(f'/stories/view?id={story["id"]}')
     user.find(marker='doc-typography-button').click()
     size_select = _by_id(user.find(marker='doc-typography-size'))[0]
     assert size_select.value == 'large'
@@ -1258,27 +1259,28 @@ async def test_user_story_can_be_created_linked_to_a_feature_and_deleted(user: U
     core.create_feature('Checkout', project['id'])
 
     await user.open('/stories')
-    user.find('Nueva historia').click()
-    await user.should_see(marker='story-title')
-    user.find(marker='story-title').type('Pagar con tarjeta')
-    user.find(marker='story-feature').click()
+    user.find(marker='requirements-new').click()
+    await user.should_see(marker='requirement-title')
+    user.find(marker='requirement-title').type('Pagar con tarjeta')
+    user.find(marker='requirement-feature').click()
     await user.should_see('Checkout')
     user.find('Checkout').click()
-    user.find(marker='story-add-criterion').click()
-    await user.should_see(marker='story-criterion-text')
-    user.find(marker='story-criterion-text').type('Veo la confirmación del pago')
-    user.find(marker='story-save').click()
-    await user.should_see('Historia creada')
+    user.find(marker='requirement-add-criterion').click()
+    await user.should_see(marker='requirement-criterion-text')
+    user.find(marker='requirement-criterion-text').type('Veo la confirmación del pago')
+    user.find(marker='requirement-save').click()
+    await user.should_see('Requisito creado')
     [story] = core.list_stories()
     assert story['title'] == 'Pagar con tarjeta' and story.get('feature_id')
     assert len(story['criteria']) == 1
 
     await user.open('/stories')
-    user.find(marker='stories-table').trigger('rowClick', [None, {'id': story['id']}, 0])
-    await user.should_see(marker='story-delete')
-    user.find(marker='story-delete').click()
+    user.find(marker='requirements-table').trigger('rowClick', [None, {'id': story['id']}, 0])
+    await user.should_see(marker='requirement-delete')
+    user.find(marker='requirement-delete').click()
+    await user.should_see(marker='confirm-dialog-accept')
     user.find(marker='confirm-dialog-accept').click()
-    await user.should_see('Historia eliminada')
+    await user.should_see('Requisito eliminado')
     assert core.list_stories() == []
 
 
@@ -1291,7 +1293,7 @@ async def test_stories_and_test_specs_lists_show_the_code_column_when_the_projec
     core.create_test_case_spec('Con código', project['id'], story_id=story['id'])
 
     await user.open('/stories')
-    stories_table = next(iter(user.find(marker='stories-table').elements))
+    stories_table = next(iter(user.find(marker='requirements-table').elements))
     assert any(row['code'] == 'HU-001' for row in stories_table.rows)
     await user.open('/test-specs')
     specs_table = next(iter(user.find(marker='test-specs-table').elements))
@@ -1495,78 +1497,92 @@ def _by_label(user, label):
 
 
 async def test_user_story_professional_fields_round_trip_through_save(user: User):
-    """Story points, Gherkin, Definición de Listo/Hecho y contexto de negocio — no solo el esqueleto Como/Quiero/Para."""
+    """Los campos los pone el esquema del proyecto (E5.5): uno con story points y Definición de Listo/Hecho
+    dibuja esos editores, y lo capturado vuelve igual; los criterios Gherkin y el contexto de negocio también."""
+    from app import v2_bridge
     project = core.create_project('HU profesional')
     core.set_active_project(project['id'])
+    checklist = {'type': 'ARRAY', 'item_type': 'DICTIONARY', 'properties': [
+        {'key': 'text', 'label': 'Texto'}, {'key': 'done', 'label': 'Hecho', 'type': 'BOOLEAN'}]}
 
-    await user.open('/stories')
-    user.find('Nueva historia').click()
-    await user.should_see(marker='story-title')
-    user.find(marker='story-title').type('Pagar con tarjeta')
-    user.find(marker='story-points').type('5')
-    user.find(marker='story-add-criterion').click()
-    await user.should_see(marker='story-criterion-given')
-    user.find(marker='story-criterion-text').type('Pago válido')
-    user.find(marker='story-criterion-given').type('una tarjeta válida')
-    user.find(marker='story-criterion-when').type('el cliente confirma el pago')
-    user.find(marker='story-criterion-then').type('se aprueba la compra')
-    user.find(marker='story-dor-add').click()
-    await user.should_see(marker='story-dor-text')
-    user.find(marker='story-dor-text').type('Mockups aprobados')
-    user.find(marker='story-dod-add').click()
-    await user.should_see(marker='story-dod-text')
-    user.find(marker='story-dod-text').type('Pruebas automatizadas pasando')
-    user.find(marker='story-business-rules').type('Solo tarjetas propias')
-    user.find(marker='story-assumptions').type('El banco responde en menos de 2 segundos')
-    user.find(marker='story-risks').type('Picos de tráfico en campañas')
-    user.find(marker='story-out-of-scope').type('No cubre pagos en cuotas')
-    user.find(marker='story-save').click()
-    await user.should_see('Historia creada')
+    def field(key, label):
+        return {'id': f'f-{key}', 'kind': 'FIELD', 'children': [], 'attributes': {'label': label, 'field_key': key}}
+    layout = {'body': [
+        {'id': 'g', 'kind': 'CONTAINER', 'attributes': {'label': 'General'}, 'children': [field('title', 'Título'), field('criteria', 'Criterios')]},
+        {'id': 'p', 'kind': 'CONTAINER', 'attributes': {'label': 'Planificación'}, 'children': [
+            field('story_points', 'Story points'), field('definition_of_ready', 'Definición de Listo'),
+            field('definition_of_done', 'Definición de Hecho'), field('business_rules', 'Reglas de negocio')]}]}
+    v2_bridge.invoke('representation.schemas.create', {
+        'artifact_type': 'REQUIREMENT', 'name': 'HU profesional', 'key': 'hu_profesional', 'capture_layout': layout,
+        'fields': [{'key': 'story_points', 'label': 'Story points', 'type': 'INTEGER'},
+                   {'key': 'definition_of_ready', 'label': 'Definición de Listo', **checklist},
+                   {'key': 'definition_of_done', 'label': 'Definición de Hecho', **checklist},
+                   {'key': 'business_rules', 'label': 'Reglas de negocio'}]}, project_id=project['id'])
+    v2_bridge.invoke('projects.update', {'settings': {'default_templates': {'user_story': 'hu_profesional'}}},
+                     project_id=project['id'])
+
+    await user.open('/stories/edit')
+    await user.should_see(marker='requirement-title')
+    user.find(marker='requirement-title').type('Pagar con tarjeta')
+    _by_id(user.find(marker='schema-field-story_points'))[0].set_value(5)
+    user.find(marker='requirement-add-criterion').click()
+    await user.should_see(marker='requirement-criterion-gherkin')
+    _by_id(user.find(marker='requirement-criterion-gherkin'))[0].set_value(True)
+    await user.should_see(marker='requirement-criterion-given')
+    user.find(marker='requirement-criterion-given').type('una tarjeta válida')
+    user.find(marker='requirement-criterion-when').type('el cliente confirma el pago')
+    user.find(marker='requirement-criterion-then').type('se aprueba la compra')
+    user.find(marker='list-add-definition_of_ready').click()
+    await user.should_see(marker='list-item-definition_of_ready')
+    user.find(marker='list-item-definition_of_ready').type('Mockups aprobados')
+    user.find(marker='list-add-definition_of_done').click()
+    await user.should_see(marker='list-item-definition_of_done')
+    user.find(marker='list-item-definition_of_done').type('Pruebas automatizadas pasando')
+    user.find(marker='schema-field-business_rules').type('Solo tarjetas propias')
+    user.find(marker='requirement-save').click()
+    await user.should_see('Requisito creado')
 
     [story] = core.list_stories()
-    assert story['story_points'] == 5
+    assert story['input_template_id'] == 'hu_profesional' and story['story_points'] == 5
     assert story['criteria'][0]['given'] == 'una tarjeta válida' and story['criteria'][0]['then'] == 'se aprueba la compra'
     assert story['definition_of_ready'] == [{'text': 'Mockups aprobados', 'done': False}]
     assert story['definition_of_done'] == [{'text': 'Pruebas automatizadas pasando', 'done': False}]
-    assert story['business_rules'] == 'Solo tarjetas propias' and story['risks'] == 'Picos de tráfico en campañas'
+    assert story['business_rules'] == 'Solo tarjetas propias'
 
-    # el documento (vista de lectura) refleja todo lo guardado, no solo el formulario
+    # reabrir: el formulario vuelve con lo guardado
     await user.open(f'/stories/edit?id={story["id"]}')
-    await user.should_see('una tarjeta válida')
-    await user.should_see('Mockups aprobados')
-    await user.should_see('Solo tarjetas propias')
+    await user.should_see(marker='list-item-definition_of_ready')
+    assert _by_id(user.find(marker='list-item-definition_of_ready'))[0].value == 'Mockups aprobados'
+    assert _by_id(user.find(marker='requirement-criterion-given'))[0].value == 'una tarjeta válida'
+    assert _by_id(user.find(marker='schema-field-business_rules'))[0].value == 'Solo tarjetas propias'
 
 
 async def test_user_story_switching_the_input_template_reshapes_the_form(user: User):
-    """Elegir la plantilla de entrada "Formato libre" cambia de verdad el formulario: oculta Como/Quiero/Para
-    y muestra un único campo de texto — no es solo una biblioteca/previsualizador."""
+    """Elegir el esquema «Requisito (formato libre)» cambia de verdad el formulario: desaparecen Como/Quiero/Para
+    y aparece el contenido libre; reabrirlo conserva el esquema con el que se capturó."""
     project = core.create_project('Plantilla reshapea')
     core.set_active_project(project['id'])
 
-    await user.open('/stories')
-    user.find('Nueva historia').click()
-    await user.should_see(marker='story-as-a')   # modo estructurado por defecto (Historia de usuario INVEST)
-    user.find(marker='story-title').type('HU heredada de un documento externo')
+    await user.open('/stories/edit')
+    await user.should_see(marker='schema-field-as_a')   # «Historia de usuario» por defecto
+    user.find(marker='requirement-title').type('HU heredada de un documento externo')
 
-    user.find(marker='story-input-template').click()
-    await user.should_see('Formato libre')
-    user.find('Formato libre').click()
-    await user.should_see(marker='story-content', retries=30)
+    _by_id(user.find(marker='requirement-schema'))[0].set_value('requirement')
+    await user.should_see(marker='requirement-description', retries=30)
     with pytest.raises(AssertionError):
-        user.find(marker='story-as-a')   # Como/Quiero/Para ya no está: el formulario cambió de forma, no solo de etiqueta
-    user.find(marker='story-content').type('Historia completa pegada tal cual vino del documento del cliente.')
-    user.find(marker='story-save').click()
-    await user.should_see('Historia creada')
+        user.find(marker='schema-field-as_a')   # el formulario cambió de forma, no solo de etiqueta
+    user.find(marker='requirement-description').type('Historia completa pegada tal cual vino del documento del cliente.')
+    user.find(marker='requirement-save').click()
+    await user.should_see('Requisito creado')
 
     [story] = core.list_stories()
     assert story['content'] == 'Historia completa pegada tal cual vino del documento del cliente.'
-    assert story['as_a'] == '' and story['i_want'] == '' and story['so_that'] == ''
+    assert story['as_a'] == '' and story['input_template_id'] == 'requirement'
 
-    # reabrir infiere el modo correcto a partir de los datos: ya tiene 'content', vuelve en modo Formato libre
     await user.open(f'/stories/edit?id={story["id"]}')
-    await user.should_see('Historia completa pegada tal cual')
+    await user.should_see(marker='requirement-description')
     with pytest.raises(AssertionError):
-        user.find(marker='story-as-a')
+        user.find(marker='schema-field-as_a')
 
 
 
@@ -1587,8 +1603,8 @@ def _by_id(interaction):
 # --------------------------------------------------------------------------- Asistente de IA en Especificación (Fase 2)
 
 async def test_story_assistant_generates_a_draft_from_a_description(user: User):
-    """Un mensaje con «generá»/«creá» (y el formulario vacío) dispara generate_user_story — el resultado llena
-    el formulario, pero nada se guarda hasta que se hace clic en Crear historia."""
+    """Un mensaje con «generá»/«creá» (y el formulario vacío) dispara generate_user_story: el resultado llena
+    el formulario, pero nada se guarda hasta «Crear requisito»."""
     from app import llm
     from sample_app.fake_llm import FakeLLM
     project = core.create_project('Asistente HU')
@@ -1601,10 +1617,10 @@ async def test_story_assistant_generates_a_draft_from_a_description(user: User):
         user.find(marker='story-assistant-input').type('Generá una historia para pagar con tarjeta de crédito')
         user.find(marker='story-assistant-send').click()
         await user.should_see('Generé una propuesta', retries=30)
-        assert user.find(marker='story-title').elements.pop().value == 'Pagar con tarjeta'
+        assert _by_id(user.find(marker='requirement-title'))[-1].value == 'Pagar con tarjeta'
         assert core.list_stories() == []   # todavía no se guardó nada
-        user.find(marker='story-save').click()
-        await user.should_see('Historia creada')
+        user.find(marker='requirement-save').click()
+        await user.should_see('Requisito creado')
         [story] = core.list_stories()
         assert story['as_a'] == 'cliente' and story['criteria'][0]['text'] == 'Veo la confirmación del pago'
 
@@ -1623,10 +1639,10 @@ async def test_story_assistant_refine_keyword_updates_the_open_form(user: User):
         await user.open(f'/stories/edit?id={story["id"]}')
         user.find(marker='story-assistant-input').type('Enriquecé los criterios de aceptación')
         user.find(marker='story-assistant-send').click()
-        await user.should_see('Refiné la historia', retries=30)
-        assert user.find(marker='story-title').elements.pop().value == 'Pagar'
-        inputs = user.find(marker='story-criterion-text').elements
-        assert len(inputs) == 2 and {i.value for i in inputs} == {'veo confirmación', 'recibo un email de confirmación'}
+        await user.should_see('Refiné el requisito', retries=30)
+        assert _by_id(user.find(marker='requirement-title'))[-1].value == 'Pagar'
+        inputs = _by_id(user.find(marker='requirement-criterion-text'))[-2:]
+        assert {i.value for i in inputs} == {'veo confirmación', 'recibo un email de confirmación'}
         assert core.get_story(story['id'])['as_a'] == 'cliente'   # no se guardó solo
 
 
@@ -1711,7 +1727,7 @@ async def test_story_detail_shows_the_coverage_matrix_with_last_run_status(user:
     core.save('runs', {'type': 'api', 'case_id': api_case['id'], 'status': 'passed', 'started_at': core.now()})
 
     await user.open(f'/stories/edit?id={story["id"]}')
-    await user.should_see('Matriz de pruebas')
+    await user.should_see('1 caso(s) ligado(s)')
     await user.should_see('1/1 automatizados pasan')
     await user.should_see('Pago válido')
 
@@ -1756,7 +1772,7 @@ async def test_story_import_from_pasted_text_previews_then_confirms(user: User):
         await user.should_see('Pagar con tarjeta')
         assert core.list_stories() == []   # todavía no se guardó nada
         user.find(marker='story-import-confirm').click()
-        await user.should_see('Importado: 1 historia + 1 caso(s) de prueba', retries=30)
+        await user.should_see('Importado: 1 requisito y 1 caso(s) de prueba', retries=30)
         [story] = core.list_stories()
         assert story['source'] == 'import' and story['criteria'][0]['text'] == 'veo confirmación'
         [spec] = core.list_items('test_case_specs')
