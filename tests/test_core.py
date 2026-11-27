@@ -916,8 +916,12 @@ def test_user_story_custom_fields_round_trip_through_create_update_and_list_item
 
 
 def test_test_case_spec_custom_fields_round_trip():
+    from app import v2_bridge
     project = core.create_project('CP custom')
-    spec = core.create_test_case_spec('x', project['id'], custom_fields={'severidad': 'alta'})
+    # since E6.1 a test case's custom field is a field of its schema
+    v2_bridge.invoke('representation.schemas.create', {'artifact_type': 'TEST_SPECIFICATION', 'name': 'CP con severidad',
+                     'key': 'cp_severidad', 'fields': [{'key': 'severidad', 'label': 'Severidad'}]}, project_id=project['id'])
+    spec = core.create_test_case_spec('x', project['id'], custom_fields={'severidad': 'alta'}, input_template_id='cp_severidad')
     assert spec['custom_fields'] == {'severidad': 'alta'}
     updated = core.update_test_case_spec(spec['id'], 'x', custom_fields={'severidad': 'baja'})
     assert updated['custom_fields'] == {'severidad': 'baja'}

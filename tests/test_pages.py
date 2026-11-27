@@ -1232,14 +1232,13 @@ async def test_home_shows_the_maturity_disclaimer(user: User):
 
 async def test_doc_typography_control_changes_the_shared_preference_and_survives_reopening(user: User):
     """El control de tipografía (tamaño/tipo de letra/espaciado) es UNA sola preferencia compartida entre las
-    vistas de documento en vivo: cambiarla desde Casos de prueba debe reflejarse también al abrir el visor de
-    un requisito, sin volver a elegirla ahí."""
+    vistas de documento: cambiarla en el visor de un caso de prueba se refleja al abrir el de un requisito."""
     project = core.create_project('Tipografía compartida')
     core.set_active_project(project['id'])
     story = core.create_user_story('Requisito cualquiera', project['id'])
     spec = core.create_test_case_spec('Caso cualquiera', project['id'])
 
-    await user.open(f'/test-specs/edit?id={spec["id"]}')
+    await user.open(f'/test-specs/view?id={spec["id"]}')
     await user.should_see(marker='doc-typography-button')
     user.find(marker='doc-typography-button').click()
     await user.should_see(marker='doc-typography-size')
@@ -1314,9 +1313,9 @@ async def test_test_case_spec_step_config_dialog_sets_api_technical_fields(user:
     user.find(marker='spec-step-path').type('/pay')
     user.find(marker='spec-step-config-save').click()
     user.find(marker='spec-save').click()
-    await user.should_see('Caso de prueba actualizado')
+    await user.should_see('Caso de prueba guardado')
 
-    updated = core.get('test_case_specs', spec['id'])
+    updated = core.get_test_case_spec(spec['id'])
     [step] = updated['steps']
     assert step['type'] == 'api'
     assert step['technical']['method'] == 'POST' and step['technical']['path'] == '/pay'
@@ -1334,9 +1333,9 @@ async def test_test_case_spec_step_config_dialog_sets_ui_technical_action(user: 
     await user.should_see(marker='spec-step-ui-action')
     user.find(marker='spec-step-config-save').click()
     user.find(marker='spec-save').click()
-    await user.should_see('Caso de prueba actualizado')
+    await user.should_see('Caso de prueba guardado')
 
-    updated = core.get('test_case_specs', spec['id'])
+    updated = core.get_test_case_spec(spec['id'])
     [step] = updated['steps']
     assert step['type'] == 'ui' and step['technical']['action'] == 'click'   # default
 
@@ -1353,9 +1352,9 @@ async def test_test_case_spec_step_config_dialog_preserves_type_manual_drops_tec
     _by_id(user.find(marker='spec-step-type'))[0].set_value('manual')
     user.find(marker='spec-step-config-save').click()
     user.find(marker='spec-save').click()
-    await user.should_see('Caso de prueba actualizado')
+    await user.should_see('Caso de prueba guardado')
 
-    updated = core.get('test_case_specs', spec['id'])
+    updated = core.get_test_case_spec(spec['id'])
     [step] = updated['steps']
     assert step['type'] == 'manual' and step['technical'] == {}
 
@@ -1403,9 +1402,9 @@ async def test_test_case_spec_save_materializes_a_flow_from_a_successfully_execu
     # más abajo. should_see('Caso de prueba actualizado', retries=...) sí espera la condición real: ese texto
     # no existe en pantalla hasta que save() (con la materialización adentro) termina — a diferencia de
     # buscar solo "Flujo", que matchea el link "Flujos" del menú desde el primer intento, sin esperar nada.
-    await user.should_see('Caso de prueba actualizado', retries=30)
+    await user.should_see('Caso de prueba guardado', retries=30)
 
-    updated = core.get('test_case_specs', spec['id'])
+    updated = core.get_test_case_spec(spec['id'])
     [flow] = [s for s in core.list_items('suites') if s['project_id'] == project['id']]
     assert flow['name'] == f'{updated["code"]} · TC'
     [case] = [c for c in core.list_items('cases') if c['project_id'] == project['id']]
@@ -1413,7 +1412,7 @@ async def test_test_case_spec_save_materializes_a_flow_from_a_successfully_execu
 
     # Guardar de nuevo sin cambiar nada no duplica ni el Caso ni el Flujo
     user.find(marker='spec-save').click()
-    await user.should_see('Caso de prueba actualizado', retries=30)
+    await user.should_see('Caso de prueba guardado', retries=30)
     assert len([s for s in core.list_items('suites') if s['project_id'] == project['id']]) == 1
     assert len([c for c in core.list_items('cases') if c['project_id'] == project['id']]) == 1
 
@@ -1439,7 +1438,7 @@ async def test_test_case_spec_can_be_created_from_a_story_and_linked_to_an_autom
     user.find(marker='spec-step-expected').type('Veo el formulario')
     user.find(marker='spec-save').click()
     await user.should_see('Caso de prueba creado')
-    [spec] = core.list_items('test_case_specs')
+    [spec] = core.list_test_case_specs()
     assert spec['title'] == 'Pagar con tarjeta válida' and spec['story_id'] == story['id']
     assert spec['linked_case_id'] == api_case['id'] and spec['status'] == 'automated'
 
@@ -1459,21 +1458,19 @@ async def test_test_case_spec_links_criteria_shows_their_detail_and_clears_them_
     await user.should_see(marker=f'spec-criterion-check-{c1}')
     await user.should_see(marker=f'spec-criterion-check-{c2}')
 
-    user.find(marker=f'spec-criterion-detail-{c1}').click()
-    await user.should_see('una cuenta activa')
-    user.find('Cerrar').click()
+    await user.should_see('una cuenta activa')   # the criterion's Gherkin is shown next to its box
 
     user.find(marker=f'spec-criterion-check-{c1}').click()
     user.find(marker='spec-save').click()
     await user.should_see('Caso de prueba creado')
-    [spec] = core.list_items('test_case_specs')
+    [spec] = core.list_test_case_specs()
     assert spec['criteria_ids'] == [c1]
 
     await user.open(f'/test-specs/edit?id={spec["id"]}')
     _by_id(user.find(marker='spec-story'))[0].set_value(other_story['id'])
     user.find(marker='spec-save').click()
-    await user.should_see('Caso de prueba actualizado')
-    updated = core.get('test_case_specs', spec['id'])
+    await user.should_see('Caso de prueba guardado')
+    updated = core.get_test_case_spec(spec['id'])
     assert updated['story_id'] == other_story['id'] and updated['criteria_ids'] == []
 
 
@@ -1662,10 +1659,10 @@ async def test_story_assistant_generates_test_cases_and_creates_the_selected_one
         user.find(marker='story-assistant-input').type('Generá los casos de prueba para esta historia')
         user.find(marker='story-assistant-send').click()
         await user.should_see('2 caso(s) de prueba candidatos', retries=30)
-        assert core.list_items('test_case_specs') == []
+        assert core.list_test_case_specs() == []
         user.find(marker='story-create-draft-cases').click()
         await user.should_see('2 caso(s) de prueba creado(s)', retries=30)
-        specs = core.list_items('test_case_specs')
+        specs = core.list_test_case_specs()
         assert len(specs) == 2 and all(s['source'] == 'ai' and s['story_id'] == story['id'] for s in specs)
 
 
@@ -1686,8 +1683,8 @@ async def test_spec_assistant_generates_candidates_from_the_linked_story_and_loa
         await user.should_see('1 candidato(s)', retries=30)
         assert user.find(marker='spec-title').elements.pop().value == ''   # nada cargado todavía
         user.find(marker='spec-use-candidate').click()
-        await eventually(lambda: user.find(marker='spec-title').elements.pop().value == 'Pago válido')
-        assert core.list_items('test_case_specs') == []   # cargar un candidato no guarda nada
+        await eventually(lambda: _by_id(user.find(marker='spec-title'))[-1].value == 'Pago válido')
+        assert core.list_test_case_specs() == []   # cargar un candidato no guarda nada
 
 
 async def test_spec_assistant_coherence_blocks_without_linked_criteria_and_checks_coverage_when_linked(user: User):
@@ -1703,7 +1700,7 @@ async def test_spec_assistant_coherence_blocks_without_linked_criteria_and_check
     await user.open(f'/test-specs/edit?id={spec["id"]}')
     user.find(marker='spec-assistant-input').type('¿Está cubierta la coherencia de este caso?')
     user.find(marker='spec-assistant-send').click()
-    await user.should_see('ligá una Historia y marcá al menos un criterio', retries=30)
+    await user.should_see('elige el requisito que verifica y marca al menos un criterio', retries=30)
 
     user.find(marker=f'spec-criterion-check-{c1}').click()
     with FakeLLM() as fake:
@@ -1747,8 +1744,8 @@ async def test_spec_assistant_refine_keyword_updates_the_open_form(user: User):
         user.find(marker='spec-assistant-input').type('Refiná la precondición, sé más específico')
         user.find(marker='spec-assistant-send').click()
         await user.should_see('Refiné el caso de prueba', retries=30)
-        await user.should_see('sesión iniciada con saldo suficiente')
-        assert core.get('test_case_specs', spec['id'])['preconditions'] == 'sesión iniciada'   # no se guardó solo
+        await eventually(lambda: _by_id(user.find(marker='spec-preconditions'))[-1].value == 'sesión iniciada con saldo suficiente')
+        assert core.get_test_case_spec(spec['id'])['preconditions'] == 'sesión iniciada'   # no se guardó solo
 
 
 # --------------------------------------------------------------------------- Importar texto/archivo/imagen/URL (Fase 3)
@@ -1775,7 +1772,7 @@ async def test_story_import_from_pasted_text_previews_then_confirms(user: User):
         await user.should_see('Importado: 1 requisito y 1 caso(s) de prueba', retries=30)
         [story] = core.list_stories()
         assert story['source'] == 'import' and story['criteria'][0]['text'] == 'veo confirmación'
-        [spec] = core.list_items('test_case_specs')
+        [spec] = core.list_test_case_specs()
         assert spec['source'] == 'import' and spec['story_id'] == story['id']
 
 

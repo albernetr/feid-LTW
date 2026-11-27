@@ -11,11 +11,13 @@ import datetime as dt
 import json
 import sqlite3
 import sys
+import uuid
 
 from feid_quality.bootstrap.runtime import Runtime
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
+from feid_quality.modules.test_design import api as test_design
 from feid_quality.modules.traceability.api import (
     LinkOrigin, LinkType, VersionOrigin, record_artifact_version, set_outgoing_links)
 from feid_quality.platform.persistence.schema import utc_now
@@ -418,8 +420,150 @@ def migrate_requirements(current: Runtime, *, apply: bool, previous: dict | None
     return report
 
 
+V1_SPEC_STATUS = {'draft': LifecycleStatus.DRAFT, 'ready': LifecycleStatus.APPROVED,
+                  'automated': LifecycleStatus.APPROVED}   # «automated» is derived now; it was ready before
+V1_TEST_TYPE = {t.value.lower(): t for t in test_design.TestType}
+SPEC_MAPPED = {'id', 'project_id', 'code', 'title', 'preconditions', 'steps', 'priority', 'type', 'status', 'source',
+               'project_id', 'story_id', 'feature_id', 'linked_case_id', 'custom_fields', 'input_template_id',
+               'criteria_ids', 'created_at', 'updated_at'}
+
+
+def _step_id(spec_id: str, index: int) -> str:
+    """Stable, so simulating and applying (or applying twice) give each v1 step the same identity."""
+    return str(uuid.uuid5(uuid.UUID(spec_id) if _is_uuid(spec_id) else uuid.NAMESPACE_URL, f'{spec_id}:step:{index}'))
+
+
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+        return True
+    except ValueError:
+        return False
+
+
+def _specification(item: dict, created: dt.datetime, schema) -> tuple[test_design.TestSpecification, dict, list[str]]:
+    """The specification (the what) and its v1 automation record (the how: step types and technical parts, the
+    linked case), which stays in the v1 until E6.2."""
+    notes = []
+    legacy = {k: v for k, v in item.items() if k not in SPEC_MAPPED}
+    declared = {f.key for f in schema.fields}
+    attributes = {}
+    for key, value in (item.get('custom_fields') or {}).items():
+        if key in declared:
+            attributes[key] = value
+        elif not _empty(value):
+            legacy[f'custom_fields.{key}'] = value
+    status = V1_SPEC_STATUS.get(item.get('status'), LifecycleStatus.DRAFT)
+    if item.get('status') not in (None, *V1_SPEC_STATUS):
+        legacy['status'] = item['status']
+    priority = V1_PRIORITY.get(item.get('priority'), Priority.MEDIUM)
+    if item.get('priority') not in (None, *V1_PRIORITY):
+        legacy['priority'] = item['priority']
+    test_type = V1_TEST_TYPE.get(item.get('type'), test_design.TestType.FUNCTIONAL)
+    if item.get('type') not in (None, *V1_TEST_TYPE):
+        legacy['type'] = item['type']
+    if legacy:
+        attributes['legacy'] = legacy
+        notes.append(f'campos sin destino guardados en attributes.legacy: {sorted(legacy)}')
+    steps, how = [], {}
+    for index, entry in enumerate(item.get('steps') or []):
+        if not isinstance(entry, dict):
+            continue
+        step = test_design.TestStep.build(id=entry.get('id') or _step_id(item['id'], index), position=len(steps),
+                                          action=entry.get('action') or '', expected=entry.get('expected') or '',
+                                          data=entry.get('data'), mapping=entry.get('mapping'))
+        if step is None:
+            if entry.get('technical'):
+                notes.append(f'paso {index + 1} sin acción ni resultado: su parte técnica no se migró')
+            continue
+        steps.append(step)
+        if (entry.get('type') or 'manual') != 'manual' or entry.get('technical'):
+            how[step.id] = {'type': entry.get('type') or 'manual', 'technical': entry.get('technical') or {}}
+    title = (item.get('title') or '').strip()
+    if not title:
+        raise ValueError('El caso de prueba no tiene título')
+    at = _timestamp(item.get('updated_at')) or utc_now()
+    specification = test_design.TestSpecification(
+        id=item['id'], project_id=item.get('project_id'), title=title, lifecycle_status=status, version=1,
+        created_by=MIGRATION_ACTOR, created_at=created, updated_by=MIGRATION_ACTOR, updated_at=max(at, created),
+        code=item.get('code') or None, preconditions=(item.get('preconditions') or '').strip(), priority=priority,
+        test_type=test_type, feature_id=item.get('feature_id') or None, schema_ref=schema.key,
+        schema_version=schema.version, attributes=schema.clean(attributes), steps=tuple(steps))
+    automation = {'id': item['id'], 'project_id': item.get('project_id'), 'linked_case_id': item.get('linked_case_id') or None,
+                  'source': item.get('source') or 'manual', 'steps': how}
+    return specification, automation, notes
+
+
+def migrate_specifications(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 test_case_specs -> test_design (E6.1). story_id and criteria_ids become VERIFIES links; the how of each
+    step and the linked case go to the v1 table test_spec_automation (written only when applying)."""
+    report = {'context': 'specifications', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'steps': 0, 'links': 0, 'automated_steps': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('test_case_specs')
+    template_map = ((previous or {}).get('schemas') or {}).get('template_map') or {}
+    report['total'] = len(rows)
+    automations = []
+    last = None
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for item in rows:
+                created = _timestamp(item.get('created_at')) or _timestamp(item.get('updated_at')) or utc_now()
+                if last is not None and created <= last:
+                    created = last + dt.timedelta(microseconds=1)
+                try:
+                    with connection.begin_nested():
+                        if projects.get_project(connection, item.get('project_id') or '') is None:
+                            raise ValueError('El proyecto del caso de prueba no existe en la base nueva')
+                        key = template_map.get(item.get('input_template_id')) or item.get('input_template_id') \
+                            or 'test_case_istqb'
+                        try:
+                            schema = representation.resolve_schema(connection, item.get('project_id'), key)
+                        except Exception:
+                            schema = representation.resolve_schema(connection, item.get('project_id'), 'test_case_istqb')
+                        specification, automation, notes = _specification(item, created, schema)
+                        outcome = test_design.migrate_specification(connection, specification)
+                        if outcome == 'new':
+                            record_artifact_version(connection, artifact_type=ArtifactType.TEST_SPECIFICATION.value,
+                                                    artifact_id=specification.id, version=1,
+                                                    snapshot=specification.snapshot(), origin=VersionOrigin.MIGRATION,
+                                                    created_by=MIGRATION_ACTOR, created_at=utc_now(),
+                                                    change_summary='Migrado desde la v1')
+                        requirement = requirements.get_requirement(connection, item.get('story_id') or '')
+                        targets = []
+                        if requirement is not None and requirement.project_id == specification.project_id:
+                            targets.append((ArtifactType.REQUIREMENT.value, requirement.id, requirement.version))
+                            own = {c.id for c in requirement.criteria}
+                            targets += [(ArtifactType.ACCEPTANCE_CRITERION.value, cid, requirement.version)
+                                        for cid in dict.fromkeys(item.get('criteria_ids') or []) if cid in own]
+                        elif item.get('story_id'):
+                            notes.append('su historia ya no existe: queda sin requisito verificado')
+                        set_outgoing_links(connection, project_id=specification.project_id, link_type=LinkType.VERIFIES,
+                                           source_type=ArtifactType.TEST_SPECIFICATION.value,
+                                           source_id=specification.id, source_version=specification.version,
+                                           targets=targets, by=MIGRATION_ACTOR, at=utc_now(), origin=LinkOrigin.MIGRATED)
+                except Exception as exc:   # D3: reported, never silently dropped
+                    report['rejected'].append({'id': item.get('id'), 'title': item.get('title'), 'reason': str(exc)})
+                    continue
+                last = created
+                automations.append(automation)
+                report[outcome] += 1
+                report['steps'] += len(specification.steps)
+                report['links'] += len(targets)
+                report['automated_steps'] += len(automation['steps'])
+                report['notes'].extend(f'{specification.code or specification.title}: {note}' for note in notes)
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    if apply:
+        for automation in automations:   # the how stays in the v1 (option A, E6.1)
+            core.save(core.SPEC_AUTOMATION_TABLE, automation)
+    return report
+
+
 CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
-            ('requirements', migrate_requirements)]
+            ('requirements', migrate_requirements), ('specifications', migrate_specifications)]
 
 
 if __name__ == '__main__':

@@ -70,10 +70,10 @@ SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|coo
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
 # 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
-TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations',
-          'test_case_specs')
-PORTABLE_TABLES = ('projects',) + TABLES + ('user_stories',)
-ALL_TABLES = TABLES + ('settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
+TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations')
+# 'test_case_specs' moved too (E6.1): its how (step technical parts, linked case) stays in 'test_spec_automation'.
+PORTABLE_TABLES = ('projects',) + TABLES + ('user_stories', 'test_case_specs')
+ALL_TABLES = TABLES + ('test_spec_automation', 'settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
 
 
@@ -170,7 +170,8 @@ def reset_workspace(remove_evidence=True):
 
 
 MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
-                'user_stories': 'get_story / list_stories / create_user_story'}
+                'user_stories': 'get_story / list_stories / create_user_story',
+                'test_case_specs': 'get_test_case_spec / list_test_case_specs / create_test_case_spec'}
 
 
 def _not_moved(table):
@@ -193,6 +194,8 @@ def list_project_items(table, project_id):
     table by artifact type, so the moved user stories are answered here from the new database."""
     if table == 'user_stories':
         return list_stories(project_id)
+    if table == 'test_case_specs':
+        return list_test_case_specs(project_id)
     items = list_items(table)
     if project_id is None:
         return items
@@ -403,10 +406,10 @@ def project_stats(project_id):
         raise ValueError('Proyecto inexistente')
     stats = {
         table: sum(item.get('project_id') == project_id for item in list_items(table))
-        for table in ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations',
-                       'test_case_specs')
+        for table in ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations')
     }
     stats['user_stories'] = len(list_stories(project_id))
+    stats['test_case_specs'] = len(list_test_case_specs(project_id))
     return stats
 
 
@@ -454,7 +457,7 @@ def delete_project(project_id):
 
 
 CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations',
-                  'test_case_specs')   # user stories live in the new database: projects.delete removes them
+                  'test_spec_automation')   # stories and specifications live in the new database: projects.delete removes them
 
 
 def delete_project_cascade(project_id):
@@ -816,9 +819,6 @@ def delete_user_story(story_id):
     story = get_story(story_id)
     if story is None:
         raise ValueError('Historia de usuario inexistente')
-    linked = [t for t in list_items('test_case_specs') if t.get('story_id') == story_id]
-    if linked:
-        raise ValueError(f'No se puede eliminar: tiene {len(linked)} caso(s) de prueba ligado(s). Desvincúlalos primero.')
     _v2().invoke('requirements.delete', {'requirement_id': story_id}, project_id=story['project_id'])
 
 
@@ -871,68 +871,193 @@ def _clean_criteria_ids(criteria_ids, story):
     return [cid for cid in (criteria_ids or []) if cid in valid]
 
 
-def create_test_case_spec(title, project_id, story_id=None, feature_id=None, preconditions='', steps=None,
-                          priority='medium', type='functional', linked_case_id=None, source='manual', custom_fields=None,
-                          input_template_id=None, criteria_ids=None):
-    title = (title or '').strip()
-    if not title:
-        raise ValueError('El título del caso de prueba es obligatorio')
+# Test case specifications moved to feid_quality.modules.test_design (E6.1, ADR-0004 M3). These functions keep
+# the v1 names and the v1 dict shape for their callers; writes go through capabilities, reads through the facade.
+# The *how* of each step (its type and technical part) and the link to an automated API/UI case still belong to
+# the v1 (option A, until `materialization` arrives in E6.2): they live in `test_spec_automation`, by spec id and
+# step id.
+
+SPEC_AUTOMATION_TABLE = 'test_spec_automation'
+_SPEC_STATUS_TO_V1 = {'DRAFT': 'draft', 'IN_REVIEW': 'draft', 'APPROVED': 'ready', 'ACTIVE': 'ready',
+                      'DEPRECATED': 'draft', 'ARCHIVED': 'draft'}
+
+
+def _spec_automation(spec_id):
+    return get(SPEC_AUTOMATION_TABLE, spec_id) or {'id': spec_id, 'linked_case_id': None, 'source': 'manual', 'steps': {}}
+
+
+def _spec_dict(s, automation=None):
+    """A test_design.TestSpecification (or a capability's output dict) in the shape the v1 always used."""
+    if not isinstance(s, dict):
+        from feid_quality.modules.traceability import api as traceability
+        with _v2().reading() as connection:
+            links = traceability.outgoing_links(connection, 'TEST_SPECIFICATION', s.id, traceability.LinkType.VERIFIES)
+        s = {'id': s.id, 'project_id': s.project_id, 'code': s.code, 'title': s.title, 'preconditions': s.preconditions,
+             'lifecycle_status': s.lifecycle_status.value, 'version': s.version, 'priority': s.priority.value,
+             'test_type': s.test_type.value, 'feature_id': s.feature_id, 'schema_ref': s.schema_ref,
+             'attributes': s.attributes, 'steps': [st.snapshot() for st in s.steps],
+             'requirement_id': next((l.target_id for l in links if l.target_type == 'REQUIREMENT'), None),
+             'criterion_ids': [l.target_id for l in links if l.target_type == 'ACCEPTANCE_CRITERION'],
+             'created_at': s.created_at.isoformat(), 'updated_at': s.updated_at.isoformat()}
+    automation = automation or _spec_automation(s['id'])
+    attributes = dict(s['attributes'])
+    attributes.pop('legacy', None)
+    linked = automation.get('linked_case_id')
+    steps = []
+    for step in s['steps']:
+        how = (automation.get('steps') or {}).get(step['id']) or {}
+        steps.append({'id': step['id'], 'action': step['action'], 'expected': step['expected'],
+                      'type': how.get('type') or 'manual', 'data': dict(step['data']), 'mapping': dict(step['mapping']),
+                      'technical': copy.deepcopy(how.get('technical') or {})})
+    spec = {'id': s['id'], 'project_id': s['project_id'], 'title': s['title'], 'preconditions': s['preconditions'],
+            'steps': steps, 'priority': s['priority'].lower(), 'type': s['test_type'].lower(),
+            'status': 'automated' if linked else _SPEC_STATUS_TO_V1.get(s['lifecycle_status'], 'draft'),
+            'lifecycle_status': s['lifecycle_status'], 'version': s['version'],
+            'source': automation.get('source') or 'manual', 'custom_fields': attributes,
+            'input_template_id': s['schema_ref'], 'criteria_ids': list(s['criterion_ids']),
+            'story_id': s['requirement_id'], 'feature_id': s['feature_id'], 'linked_case_id': linked,
+            'created_at': str(s['created_at']), 'updated_at': str(s['updated_at'])}
+    if s.get('code'):
+        spec['code'] = s['code']
+    return spec
+
+
+def get_test_case_spec(spec_id):
+    """The test case specification as a v1 dict, or None."""
+    if not spec_id:
+        return None
+    from feid_quality.modules.test_design import api as test_design
+    with _v2().reading() as connection:
+        found = test_design.get_specification(connection, spec_id)
+    return _spec_dict(found) if found else None
+
+
+def list_test_case_specs(project_id=None):
+    """The specifications of a project (every project without one), newest first, as v1 dicts."""
+    from feid_quality.modules.test_design import api as test_design
+    with _v2().reading() as connection:
+        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
+        found = [s for pid in project_ids for s in test_design.list_specifications(connection, pid)]
+    found.sort(key=lambda s: s.created_at, reverse=True)
+    automations = {a['id']: a for a in list_items(SPEC_AUTOMATION_TABLE)}
+    return [_spec_dict(s, automations.get(s.id)) for s in found]
+
+
+def _spec_schema_key(project_id, input_template_id):
+    if input_template_id:
+        template = get_input_template(input_template_id)
+        if template is None:
+            raise ValueError('Plantilla de entrada inexistente')
+        return template['id']
+    return get_default_template_id(project_id, 'test_case') or 'test_case_istqb'
+
+
+def _spec_steps(steps):
+    """v1 steps -> (the capability's steps, the how of each one, in the same order)."""
+    content, how = [], []
+    for entry in _clean_test_steps(steps):
+        if not (entry['action'] or entry['expected'] or entry['data'] or entry['mapping']):
+            continue   # only a technical part: there is no step to verify yet
+        item = {'action': entry['action'], 'expected': entry['expected'], 'data': entry['data'], 'mapping': entry['mapping']}
+        if entry.get('id'):
+            item['id'] = entry['id']
+        content.append(item)
+        how.append({'type': entry['type'], 'technical': entry['technical']})
+    return content, how
+
+
+def _save_spec_automation(saved, how, linked_case_id, source):
+    automation = _spec_automation(saved['id'])
+    automation.update({'project_id': saved['project_id'], 'linked_case_id': linked_case_id or None,
+                       'source': source or automation.get('source') or 'manual',
+                       'steps': {step['id']: h for step, h in zip(saved['steps'], how)
+                                 if h['type'] != 'manual' or h['technical']}})
+    save(SPEC_AUTOMATION_TABLE, automation)
+    return automation
+
+
+def _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids, schema_key,
+                  project_id):
     story = get_story(story_id)
     if story_id and story is None:
         raise ValueError('Historia de usuario inexistente')
     if feature_id and get('features', feature_id) is None:
         raise ValueError('Funcionalidad inexistente')
+    from feid_quality.modules.representation import api as representation
+    with _v2().reading() as connection:
+        schema = representation.resolve_schema(connection, project_id, schema_key)
+    declared = {f.key for f in schema.fields}
+    custom = _clean_custom_fields(custom_fields)
+    return {'title': title, 'preconditions': (preconditions or '').strip(),
+            'priority': (priority if priority in PRIORITIES else 'medium').upper(),
+            'test_type': (type if type in TEST_CASE_TYPES else 'functional').upper(), 'feature_id': feature_id or None,
+            'attributes': {k: v for k, v in custom.items() if k in declared or v not in (None, '', [], {})},
+            'verifies': {'requirement_id': story_id or None,
+                         'criterion_ids': _clean_criteria_ids(criteria_ids, story)}}
+
+
+def create_test_case_spec(title, project_id, story_id=None, feature_id=None, preconditions='', steps=None,
+                          priority='medium', type='functional', linked_case_id=None, source='manual', custom_fields=None,
+                          input_template_id=None, criteria_ids=None, *, spec_id=None, actor=None):
+    title = (title or '').strip()
+    if not title:
+        raise ValueError('El título del caso de prueba es obligatorio')
     if linked_case_id and get('cases', linked_case_id) is None:
         raise ValueError('Caso API/UI inexistente')
-    item = {'title': title, 'preconditions': (preconditions or '').strip(), 'steps': _clean_test_steps(steps),
-            'priority': priority if priority in PRIORITIES else 'medium', 'type': type if type in TEST_CASE_TYPES else 'functional',
-            'status': 'automated' if linked_case_id else 'draft', 'source': source if source in STORY_SOURCES else 'manual', 'project_id': project_id,
-            'custom_fields': _clean_custom_fields(custom_fields), 'criteria_ids': _clean_criteria_ids(criteria_ids, story)}
-    for key, value in (('story_id', story_id), ('feature_id', feature_id), ('linked_case_id', linked_case_id), ('input_template_id', input_template_id)):
-        if value:
-            item[key] = value
-    code = next_record_code(project_id, 'test_case')
-    if code:
-        item['code'] = code
-    return save('test_case_specs', item)
+    schema_key = _spec_schema_key(project_id, input_template_id)
+    payload = _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids,
+                            schema_key, project_id)
+    content, how = _spec_steps(steps)
+    payload.update(steps=content, schema_ref=schema_key)
+    if spec_id:
+        payload['id'] = spec_id
+    saved = _v2().invoke('test_design.specifications.create', payload, project_id=project_id, actor=actor)
+    automation = _save_spec_automation(saved, how, linked_case_id, source if source in STORY_SOURCES else 'manual')
+    return _spec_dict(saved, automation)
 
 
 def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, preconditions='', steps=None,
                           priority='medium', type='functional', linked_case_id=None, status=None, custom_fields=None,
                           input_template_id=None, criteria_ids=None):
-    spec = get('test_case_specs', spec_id)
+    spec = get_test_case_spec(spec_id)
     if spec is None:
         raise ValueError('Caso de prueba inexistente')
     title = (title or '').strip()
     if not title:
         raise ValueError('El título del caso de prueba es obligatorio')
-    story = get_story(story_id)
-    if story_id and story is None:
-        raise ValueError('Historia de usuario inexistente')
-    if feature_id and get('features', feature_id) is None:
-        raise ValueError('Funcionalidad inexistente')
     if linked_case_id and get('cases', linked_case_id) is None:
         raise ValueError('Caso API/UI inexistente')
-    spec.update({'title': title, 'preconditions': (preconditions or '').strip(), 'steps': _clean_test_steps(steps),
-                'priority': priority if priority in PRIORITIES else 'medium', 'type': type if type in TEST_CASE_TYPES else 'functional',
-                'custom_fields': _clean_custom_fields(custom_fields), 'criteria_ids': _clean_criteria_ids(criteria_ids, story)})
-    spec['story_id'] = story_id or None
-    spec['feature_id'] = feature_id or None
-    spec['linked_case_id'] = linked_case_id or None
-    spec['input_template_id'] = input_template_id or None
-    if status in TEST_CASE_STATUSES:
-        spec['status'] = status
-    elif linked_case_id:
-        spec['status'] = 'automated'
-    elif spec.get('status') == 'automated':
-        spec['status'] = 'draft'   # ya no está ligado a un Caso ejecutable: "automatizado" dejaría de ser cierto
-    return save('test_case_specs', spec)
+    pid = spec['project_id']
+    # a specification keeps the schema it was captured with (as stories do)
+    payload = _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids,
+                            spec['input_template_id'], pid)
+    stored_legacy = None
+    from feid_quality.modules.test_design import api as test_design
+    with _v2().reading() as connection:
+        stored = test_design.get_specification(connection, spec_id)
+        stored_legacy = stored.attributes.get('legacy')
+    if stored_legacy:
+        payload['attributes']['legacy'] = stored_legacy
+    content, how = _spec_steps(steps)
+    payload.update(specification_id=spec_id, steps=content)
+    saved = _v2().invoke('test_design.specifications.update', payload, project_id=pid)
+    if status in ('draft', 'ready') and status != spec['status']:
+        if status == 'ready' and saved['lifecycle_status'] != 'APPROVED':
+            saved = _v2().invoke('test_design.specifications.approve', {'specification_id': spec_id}, project_id=pid)
+        elif status == 'draft' and saved['lifecycle_status'] != 'DRAFT':
+            saved = _v2().invoke('test_design.specifications.transition', {'specification_id': spec_id, 'to': 'DRAFT'},
+                                 project_id=pid)
+    automation = _save_spec_automation(saved, how, linked_case_id, spec['source'])
+    return _spec_dict(saved, automation)
 
 
 def delete_test_case_spec(spec_id):
-    if get('test_case_specs', spec_id) is None:
+    spec = get_test_case_spec(spec_id)
+    if spec is None:
         raise ValueError('Caso de prueba inexistente')
-    delete('test_case_specs', spec_id)
+    _v2().invoke('test_design.specifications.delete', {'specification_id': spec_id}, project_id=spec['project_id'])
+    if get(SPEC_AUTOMATION_TABLE, spec_id):
+        delete(SPEC_AUTOMATION_TABLE, spec_id)
 
 
 def _last_run_for_test_case_spec(spec):
@@ -956,7 +1081,7 @@ def story_coverage(story_id):
     story = get_story(story_id)
     if story is None:
         raise ValueError('Historia de usuario inexistente')
-    specs = [s for s in list_items('test_case_specs') if s.get('story_id') == story_id]
+    specs = [s for s in list_test_case_specs(story['project_id']) if s.get('story_id') == story_id]
     rows = []
     for s in specs:
         last_run, automated = _last_run_for_test_case_spec(s)
@@ -1036,8 +1161,11 @@ def _clean_test_steps(steps):
         technical = _clean_step_technical(entry.get('technical'), step_type)
         if not (action or expected or data or mapping or technical):
             continue
-        result.append({'action': action, 'expected': expected, 'type': step_type, 'data': data,
-                       'mapping': mapping, 'technical': technical})
+        step = {'action': action, 'expected': expected, 'type': step_type, 'data': data, 'mapping': mapping,
+                'technical': technical}
+        if entry.get('id'):
+            step['id'] = entry['id']
+        result.append(step)
     return result
 
 
@@ -1277,14 +1405,7 @@ def set_id_prefix(project_id, applies_to, prefix):
         _v2().invoke('requirements.codes.configure', {'artifact_type': V1_CODE_TYPES[applies_to], 'prefix': prefix},
                      project_id=project_id)
         return
-    # The counter lives in the new database (projects.codes.configure); test cases are still v1 records.
-    table = CODE_APPLIES_TO_TABLE[applies_to]
-    pending = [item for item in reversed(list_project_items(table, project_id)) if not item.get('code')]
-    codes = iter(_v2().invoke('projects.codes.configure', {'artifact_type': V1_CODE_TYPES[applies_to], 'prefix': prefix,
-                                                           'reserve': len(pending)}, project_id=project_id)['codes'])
-    for item in pending:
-        item['code'] = next(codes)
-        save(table, item)
+    _v2().invoke('test_design.codes.configure', {'prefix': prefix}, project_id=project_id)   # so do test cases (E6.1)
 
 
 def next_record_code(project_id, applies_to):
@@ -4014,7 +4135,8 @@ MAX_ENTRY_BYTES = 10_000_000
 MAX_TOTAL_BYTES = 100_000_000
 MAX_ENTRIES = 5000
 REFERENCE_FIELDS = {'project_id': 'projects', 'module_id': 'modules', 'environment_id': 'environments',
-                    'case_id': 'cases', 'suite_id': 'suites', 'feature_id': 'features'}
+                    'case_id': 'cases', 'suite_id': 'suites', 'feature_id': 'features', 'story_id': 'user_stories',
+                    'linked_case_id': 'cases'}
 
 
 def _sanitize_for_export(table, obj):
@@ -4041,6 +4163,8 @@ def _record(table, identifier):
         return get_project(identifier)
     if table == 'user_stories':
         return get_story(identifier)
+    if table == 'test_case_specs':
+        return get_test_case_spec(identifier)
     return get(table, identifier)
 
 
@@ -4049,6 +4173,8 @@ def _records(table):
         return list_projects()
     if table == 'user_stories':
         return list_stories()
+    if table == 'test_case_specs':
+        return list_test_case_specs()
     return list_items(table)
 
 
@@ -4084,7 +4210,7 @@ def _closure(project_id=None, case_ids=None, suite_ids=None):
                     add('projects', get_project(item['project_id']))
     elif project_id:
         add('projects', get_project(project_id))
-        for table in TABLES:
+        for table in PORTABLE_TABLES[1:]:   # every portable table but projects, the moved ones included
             for item in list_project_items(table, project_id):
                 add(table, item)
     else:
@@ -4251,6 +4377,35 @@ def _import_story(obj, strategy):
     return True
 
 
+_SPEC_ARGS = ('story_id', 'feature_id', 'preconditions', 'steps', 'priority', 'type', 'linked_case_id', 'custom_fields',
+              'input_template_id', 'criteria_ids')
+
+
+def _import_spec(obj, strategy):
+    """True when the specification was written. References that do not exist here are dropped."""
+    if not obj.get('project_id') or get_project(obj['project_id']) is None:
+        return False
+    fields = {k: obj.get(k) for k in _SPEC_ARGS}
+    if fields['story_id'] and get_story(fields['story_id']) is None:
+        fields['story_id'] = None
+    if fields['feature_id'] and get('features', fields['feature_id']) is None:
+        fields['feature_id'] = None
+    if fields['linked_case_id'] and get('cases', fields['linked_case_id']) is None:
+        fields['linked_case_id'] = None
+    if fields['input_template_id'] and get_input_template(fields['input_template_id']) is None:
+        fields['input_template_id'] = None
+    if get_test_case_spec(obj['id']) is not None:
+        if strategy == 'merge':
+            return False
+        update_test_case_spec(obj['id'], obj.get('title') or '', status=obj.get('status'), **fields)
+        return True
+    create_test_case_spec(obj.get('title') or '', obj['project_id'], source=obj.get('source') or 'import',
+                          spec_id=obj['id'], **fields)
+    if obj.get('status') == 'ready':
+        update_test_case_spec(obj['id'], obj.get('title') or '', status='ready', **fields)
+    return True
+
+
 def import_workspace(source, strategy='merge'):
     """Validates everything first, then writes in a single transaction (all or nothing)."""
     if strategy not in ('merge', 'replace', 'new'):
@@ -4297,6 +4452,9 @@ def import_workspace(source, strategy='merge'):
             for criterion in obj.get('criteria') or []:
                 criterion['id'] = uid()
             obj['depends_on'] = [id_map.get(d, d) for d in obj.get('depends_on') or []]
+        if table == 'test_case_specs' and strategy == 'new':
+            for step in obj.get('steps') or []:   # step ids are global keys in the new database too
+                step.pop('id', None)
         prepared.append((table, obj))
     # Projects live in the new database: they are written first, through their capabilities; the v1 records
     # follow in one transaction. A failure in the second step leaves the projects, which an import retries.
@@ -4306,9 +4464,12 @@ def import_workspace(source, strategy='merge'):
     for table, obj in prepared:
         if table == 'user_stories' and _import_story(obj, strategy):
             imported['user_stories'] += 1
+    for table, obj in prepared:
+        if table == 'test_case_specs' and _import_spec(obj, strategy):
+            imported['test_case_specs'] += 1
     with transaction() as con:
         for table, obj in prepared:
-            if table in ('projects', 'user_stories'):
+            if table in ('projects', 'user_stories', 'test_case_specs'):
                 continue
             exists = con.execute(f'SELECT 1 FROM {table} WHERE id=?', (obj['id'],)).fetchone()
             if exists and strategy == 'merge':

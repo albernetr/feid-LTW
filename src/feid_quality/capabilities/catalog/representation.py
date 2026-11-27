@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
+from feid_quality.modules.test_design import api as test_design
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.artifacts import ArtifactType
 from feid_quality.shared_kernel.effects import EffectClass
@@ -57,7 +58,9 @@ class SchemaOut(BaseModel):
 def _records(ctx: CapabilityContext, schema: representation.FieldSchema) -> int:
     if schema.artifact_type is ArtifactType.REQUIREMENT:
         return requirements.count_with_schema(ctx.connection, schema.key, schema.version)
-    return 0   # test specifications and defects are still v1 records: they do not pin a version yet
+    if schema.artifact_type is ArtifactType.TEST_SPECIFICATION:
+        return test_design.count_with_schema(ctx.connection, schema.key, schema.version)
+    return 0   # defects are not captured with a schema yet
 
 
 def _out(ctx: CapabilityContext, s: representation.FieldSchema) -> SchemaOut:

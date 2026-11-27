@@ -97,7 +97,7 @@ def story_viewer(id: str = ''):
 
 @protected_page('/test-specs/view')
 def test_spec_viewer(id: str = ''):
-    spec = core.get('test_case_specs', id) if id else None
+    spec = core.get_test_case_spec(id)
     if not spec:
         with frame('Caso de prueba', '/test-specs', doc_style=True):
             ui.link('← Volver a Casos de prueba', '/test-specs').classes('text-sm')

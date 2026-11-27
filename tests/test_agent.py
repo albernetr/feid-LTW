@@ -299,7 +299,7 @@ def test_import_spec_bundle_creates_then_upserts_by_title_when_the_project_has_n
     assert again['stories']['Recuperar contraseña']['as_a'] == 'usuario registrado'
     assert again['test_cases']['Enviar email']['id'] == spec['id']
     assert again['test_cases']['Enviar email']['preconditions'] == 'cuenta activa y verificada'
-    assert len(core.list_stories()) == 1 and len(core.list_items('test_case_specs')) == 1
+    assert len(core.list_stories()) == 1 and len(core.list_test_case_specs()) == 1
 
 
 def test_import_spec_bundle_upserts_by_code_even_when_the_title_changes():
@@ -322,7 +322,7 @@ def test_import_spec_bundle_upserts_by_code_even_when_the_title_changes():
     updated_spec = again['test_cases']['Enviar email de recuperación']
     assert updated_story['id'] == story['id'] and updated_story['title'] == 'Recuperar contraseña por email'
     assert updated_spec['id'] == spec['id'] and updated_spec['title'] == 'Enviar email de recuperación'
-    assert len(core.list_stories()) == 1 and len(core.list_items('test_case_specs')) == 1
+    assert len(core.list_stories()) == 1 and len(core.list_test_case_specs()) == 1
 
 
 def test_import_spec_bundle_raises_spec_error_for_an_invalid_bundle():

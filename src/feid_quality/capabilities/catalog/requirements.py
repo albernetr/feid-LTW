@@ -268,6 +268,10 @@ def _delete(ctx: CapabilityContext, data: RequirementRef) -> DeleteOutput:
     if dependents:
         raise PreconditionFailed(f'No se puede eliminar: {len(dependents)} historia(s) dependen de esta. '
                                  'Quita la dependencia primero.')
+    verifying = traceability.incoming_links(ctx.connection, REQUIREMENT, found.id, traceability.LinkType.VERIFIES)
+    if verifying:
+        raise PreconditionFailed(f'No se puede eliminar: tiene {len(verifying)} caso(s) de prueba ligado(s). '
+                                 'Desvincúlalos primero.')
     requirements.delete_requirement(ctx.connection, found.id)
     traceability.remove_links_of(ctx.connection, REQUIREMENT, found.id)
     ctx.touch(REQUIREMENT, found.id, found.version)

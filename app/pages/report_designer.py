@@ -41,7 +41,7 @@ class V1DesignerHost:
         if target == 'user_story':
             return core.get_story(record_id)
         if target == 'test_case':
-            return core.get('test_case_specs', record_id)
+            return core.get_test_case_spec(record_id)
         return None
 
     def snapshot(self, record, target, project_id):

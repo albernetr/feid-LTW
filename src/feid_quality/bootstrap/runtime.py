@@ -24,6 +24,7 @@ def schema() -> MetaData:
     import feid_quality.modules.projects.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.modules.representation.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.modules.requirements.infrastructure.persistence.tables  # noqa: F401
+    import feid_quality.modules.test_design.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.modules.traceability.infrastructure.persistence.tables  # noqa: F401
     import feid_quality.platform.messaging.outbox  # noqa: F401
     return METADATA

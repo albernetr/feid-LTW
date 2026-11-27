@@ -16,7 +16,7 @@ from feid_quality.entrypoints.web.requirements.host import Extension, ListAction
 from .. import assistant_memory, core, llm, spec_report, v2_bridge
 from .common import (fmt_time, frame, guard, open_evidence_in_new_tab, protected_page, read_upload, render_spec_download,
                      require_project, status_badge)
-from .test_case_specs import STATUS_LABELS as SPEC_STATUS_LABELS, TYPE_LABELS as SPEC_TYPE_LABELS
+from .test_design_host import STATUS_LABELS as SPEC_STATUS_LABELS, TYPE_LABELS as SPEC_TYPE_LABELS
 
 IMPORT_TEXT_EXTENSIONS = ('.md', '.txt', '.csv', '.json')
 
@@ -376,10 +376,7 @@ class V1RequirementsHost:
                 .on_value_change(lambda e: context.form.set_attribute('assigned_to', e.value))
 
     def delete_blocker(self, requirement_id):
-        linked = [t for t in core.list_items('test_case_specs') if t.get('story_id') == requirement_id]
-        if linked:
-            return f'No se puede eliminar: tiene {len(linked)} caso(s) de prueba ligado(s). Desvincúlalos primero.'
-        return None
+        return None   # since E6.1 the capability itself refuses while test cases verify the requirement
 
     def extensions(self, project_id):
         return [Extension('tests', 'Casos de prueba', 'science', _render_test_cases, unless_placed='linked_test_cases'),

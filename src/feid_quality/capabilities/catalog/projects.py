@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.requirements import api as requirements
+from feid_quality.modules.test_design import api as test_design
 from feid_quality.modules.traceability import api as traceability
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.artifacts import ArtifactType
@@ -142,14 +143,19 @@ class DeleteOutput(BaseModel):
 
 
 class DeleteInput(_Input):
-    include_requirements: bool = Field(False, description='Borrar también sus requisitos (borrado en cascada)')
+    include_requirements: bool = Field(False, description='Borrar también sus requisitos y casos de prueba '
+                                                          '(borrado en cascada)')
 
 
 def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     owned = requirements.list_requirements(ctx.connection, ctx.project_id)
-    if owned and not data.include_requirements:
-        raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s). '
-                                 'Bórralos o muévelos a otro proyecto primero.')
+    specifications = test_design.list_specifications(ctx.connection, ctx.project_id)
+    if (owned or specifications) and not data.include_requirements:
+        raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s) y {len(specifications)} '
+                                 'caso(s) de prueba. Bórralos o muévelos a otro proyecto primero.')
+    for specification in specifications:
+        test_design.delete_specification(ctx.connection, specification.id)
+        traceability.remove_links_of(ctx.connection, ArtifactType.TEST_SPECIFICATION.value, specification.id)
     remaining = {r.id: r for r in owned}
     while remaining:   # leaves first, so no parent is deleted before its children
         parents = {r.parent_id for r in remaining.values()}
