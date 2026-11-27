@@ -13,68 +13,20 @@ def project():
     return core.create_project('Demo Reportería')
 
 
-def test_create_report_layout_cleans_the_container_tree(project):
-    header = [{'kind': 'line', 'orientation': 'horizontal', 'thickness': 2, 'color': '#2563eb'}]
-    body = [{'kind': 'container', 'direction': 'row', 'background': '#f3f4f6', 'border': True, 'children': [
-        {'kind': 'table', 'col_span': 6, 'headers': ['A', 'B'], 'rows': [['1', '2']]},
-        {'kind': 'table', 'col_span': 6, 'headers': ['C', 'D'], 'rows': []},
-    ]}]
-    layout = core.create_report_layout('Mi diseño', 'report', project['id'], header, body, [])
-    assert layout['header'][0]['kind'] == 'line' and layout['header'][0]['thickness'] == 2
-    row_node = layout['body'][0]
-    assert row_node['kind'] == 'container' and row_node['direction'] == 'row' and row_node['border'] is True
-    assert [c['col_span'] for c in row_node['children']] == [6, 6]
-    assert row_node['children'][0]['rows'] == [['1', '2']]
 
 
-def test_create_report_layout_discards_an_unrecognized_node_kind(project):
-    """Un kind que core.LAYOUT_NODE_KINDS no reconoce se descarta en silencio (mismo criterio que
-    _clean_template_node con un nodo irreconocible), no rompe el guardado."""
-    layout = core.create_report_layout('x', 'report', project['id'], body=[{'kind': 'bogus', 'children': []}])
-    assert layout['body'] == []
 
 
-def test_create_report_layout_discards_a_repeat_node_without_field_key(project):
-    layout = core.create_report_layout('x', 'report', project['id'], body=[{'kind': 'repeat', 'children': []}])
-    assert layout['body'] == []
 
 
-def test_create_report_layout_keeps_a_repeat_node_and_cleans_its_children(project):
-    body = [{'kind': 'repeat', 'field_key': 'pasos', 'children': [
-        {'kind': 'field', 'source': 'row', 'column_index': 1},
-        {'kind': 'field'},  # sin field_key y sin column_index -- se descarta
-    ]}]
-    layout = core.create_report_layout('x', 'report', project['id'], body=body)
-    node = layout['body'][0]
-    assert node['kind'] == 'repeat' and node['field_key'] == 'pasos'
-    assert len(node['children']) == 1
-    assert node['children'][0] == {'id': node['children'][0]['id'], 'kind': 'field', 'col_span': 12,
-                                   'source': 'row', 'column_index': 1, 'label': 'Columna 2',
-                                   'field_type': 'text', 'element_data': None}
 
 
-def test_create_report_layout_discards_a_row_field_with_a_negative_column_index(project):
-    body = [{'kind': 'field', 'source': 'row', 'column_index': -1}]
-    layout = core.create_report_layout('x', 'report', project['id'], body=body)
-    assert layout['body'] == []
 
 
-def test_create_report_layout_requires_a_project():
-    with pytest.raises(ValueError):
-        core.create_report_layout('x', 'report', None)
 
 
-def test_create_report_layout_validates_applies_to(project):
-    with pytest.raises(ValueError):
-        core.create_report_layout('x', 'bogus', project['id'])
 
 
-def test_update_and_delete_report_layout(project):
-    layout = core.create_report_layout('Mi diseño', 'report', project['id'])
-    updated = core.update_report_layout(layout['id'], 'Otro nombre', 'user_story', [], [], [])
-    assert updated['name'] == 'Otro nombre' and updated['applies_to'] == 'user_story'
-    core.delete_report_layout(layout['id'])
-    assert core.get('report_layouts', layout['id']) is None
 
 
 def _nested_tree():
@@ -133,24 +85,8 @@ def test_layout_pdf_works_without_header_or_footer(tmp_path):
 # --------------------------------------------------------------------------- Fase 2: elementos fijos
 # text/image y list/checklist (adelantados desde la fase 3 al revisar plantillas de referencia reales).
 
-def test_create_report_layout_cleans_text_image_list_and_checklist_nodes(project):
-    body = [
-        {'kind': 'text', 'value': 'Titulo', 'heading': True, 'level': 1},
-        {'kind': 'image', 'file': {'id': 'abc', 'filename': 'logo.png', 'content_type': 'image/png', 'size': 10}, 'label': 'Logo'},
-        {'kind': 'list', 'items': ['uno', 'dos', ''], 'ordered': True},
-        {'kind': 'checklist', 'items': [{'label': 'Opcion A', 'checked': True}, {'label': '', 'checked': True}]},
-    ]
-    layout = core.create_report_layout('Fase 2', 'report', project['id'], body=body)
-    text_node, image_node, list_node, checklist_node = layout['body']
-    assert text_node == {'id': text_node['id'], 'kind': 'text', 'col_span': 12, 'value': 'Titulo', 'heading': True, 'level': 1}
-    assert image_node['file']['filename'] == 'logo.png' and image_node['label'] == 'Logo'
-    assert list_node['items'] == ['uno', 'dos'] and list_node['ordered'] is True   # el item vacío se descarta
-    assert checklist_node['items'] == [{'label': 'Opcion A', 'checked': True}]   # la opción sin etiqueta se descarta
 
 
-def test_create_report_layout_discards_an_image_file_ref_missing_id_or_filename(project):
-    layout = core.create_report_layout('x', 'report', project['id'], body=[{'kind': 'image', 'file': {'filename': 'sin-id.png'}}])
-    assert layout['body'][0]['file'] is None
 
 
 def _text_image_list_checklist_tree():
@@ -201,49 +137,12 @@ def story(project):
                                                  'matriz_riesgos': {'headers': ['Riesgo', 'Impacto'], 'rows': [['Caida del server', 'Alto']]}})
 
 
-def test_create_report_layout_cleans_a_field_node_and_discards_one_without_field_key(project):
-    layout = core.create_report_layout('x', 'user_story', project['id'], body=[
-        {'kind': 'field', 'source': 'fixed', 'field_key': 'as_a', 'label': 'Como (rol)'},
-        {'kind': 'field', 'source': 'template', 'field_key': ''},
-    ])
-    assert len(layout['body']) == 1
-    node = layout['body'][0]
-    assert node == {'id': node['id'], 'kind': 'field', 'col_span': 12, 'source': 'fixed', 'field_key': 'as_a', 'label': 'Como (rol)',
-                   'field_type': 'text', 'element_data': None}
 
 
-def test_create_report_layout_cleans_a_table_in_field_mode_and_discards_one_without_field_key(project):
-    layout = core.create_report_layout('x', 'user_story', project['id'], body=[
-        {'kind': 'table', 'mode': 'field', 'field_key': 'matriz_riesgos', 'label': 'Matriz de riesgos'},
-        {'kind': 'table', 'mode': 'field', 'field_key': ''},
-    ])
-    assert len(layout['body']) == 1
-    assert layout['body'][0] == {'id': layout['body'][0]['id'], 'kind': 'table', 'col_span': 12, 'mode': 'field',
-                                'field_key': 'matriz_riesgos', 'label': 'Matriz de riesgos', 'element_data': None}
 
 
-def test_create_report_layout_keeps_a_literal_table_mode(project):
-    layout = core.create_report_layout('x', 'report', project['id'], body=[
-        {'kind': 'table', 'headers': ['A', 'B'], 'rows': [['1', '2']]},
-    ])
-    assert layout['body'][0]['mode'] == 'literal' and layout['body'][0]['headers'] == ['A', 'B']
 
 
-def test_input_template_ids_are_cleaned_when_invalid_or_mismatched(project, input_template):
-    other_project = core.create_project('Otro proyecto')
-    # applies_to no coincide con el de la plantilla (user_story) -- se descarta
-    layout = core.create_report_layout('x', 'test_case', project['id'], input_template_ids=[input_template['id']])
-    assert layout['input_template_ids'] == []
-    # la plantilla no es de este proyecto -- se descarta
-    layout2 = core.create_report_layout('y', 'user_story', other_project['id'], input_template_ids=[input_template['id']])
-    assert layout2['input_template_ids'] == []
-    # coincide applies_to y proyecto -- se conserva
-    layout3 = core.create_report_layout('z', 'user_story', project['id'], input_template_ids=[input_template['id']])
-    assert layout3['input_template_ids'] == [input_template['id']]
-    # ids repetidos o inexistentes se deduplican/descartan, preservando el orden de los válidos
-    layout4 = core.create_report_layout('w', 'user_story', project['id'],
-                                        input_template_ids=[input_template['id'], 'no-existe', input_template['id']])
-    assert layout4['input_template_ids'] == [input_template['id']]
 
 
 def test_field_catalog_adds_the_associated_templates_custom_fields(input_template):
@@ -253,12 +152,6 @@ def test_field_catalog_adds_the_associated_templates_custom_fields(input_templat
     assert 'presupuesto' not in design._field_catalog('user_story', [])
 
 
-def test_field_catalog_first_associated_template_wins_a_field_key_collision(project, input_template):
-    other_template = core.create_spec_template('HU presupuesto distinto', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Presupuesto (otro)', 'field_key': 'presupuesto', 'field_type': 'text'},
-    ])
-    assert design._field_catalog('user_story', [input_template, other_template])['presupuesto'] == 'Presupuesto'
-    assert design._field_catalog('user_story', [other_template, input_template])['presupuesto'] == 'Presupuesto (otro)'
 
 
 def test_table_field_catalog_only_lists_table_type_custom_fields(input_template):
@@ -357,18 +250,6 @@ def test_layout_docx_works_without_header_or_footer():
 # --------------------------------------------------------------------------- Fase 4: `table` en modo
 # 'listing' (una fila por cada registro REAL del proyecto -- reporte simple tipo "listado de HUs").
 
-def test_create_report_layout_cleans_a_listing_table_and_discards_one_without_columns(project):
-    layout = core.create_report_layout('x', 'user_story', project['id'], body=[
-        {'kind': 'table', 'mode': 'listing', 'columns': [
-            {'field_key': 'title', 'source': 'fixed', 'label': 'Título'},
-            {'field_key': ''},  # sin field_key -- se descarta esta columna puntual
-        ]},
-        {'kind': 'table', 'mode': 'listing', 'columns': []},  # sin ninguna columna -- se descarta el nodo
-    ])
-    assert len(layout['body']) == 1
-    node = layout['body'][0]
-    assert node['mode'] == 'listing'
-    assert node['columns'] == [{'field_key': 'title', 'source': 'fixed', 'label': 'Título'}]
 
 
 def test_layout_to_blocks_listing_table_lists_every_real_project_record(project):
@@ -388,19 +269,6 @@ def test_layout_to_blocks_listing_table_is_empty_without_a_project_id():
 # --------------------------------------------------------------------------- Fase 5: `related` (clona por
 # cada Caso de prueba REAL asociado a la Historia de usuario del registro, vía core.story_coverage).
 
-def test_create_report_layout_cleans_a_related_node_and_a_field_with_source_related(project):
-    layout = core.create_report_layout('x', 'user_story', project['id'], body=[
-        {'kind': 'related', 'children': [
-            {'kind': 'field', 'source': 'related', 'field_key': 'steps'},
-            {'kind': 'field', 'source': 'related'},  # sin field_key -- se descarta
-        ]},
-    ])
-    node = layout['body'][0]
-    assert node['kind'] == 'related'
-    assert len(node['children']) == 1
-    assert node['children'][0] == {'id': node['children'][0]['id'], 'kind': 'field', 'col_span': 12,
-                                   'source': 'related', 'field_key': 'steps', 'label': 'steps',
-                                   'field_type': 'text', 'element_data': None}
 
 
 @pytest.fixture

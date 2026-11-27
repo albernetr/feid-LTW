@@ -18,6 +18,8 @@ import dataclasses
 import json
 from typing import Any, Callable, Protocol
 
+from feid_quality.shared_kernel.widget_values import validate_custom_value  # noqa: F401  (re-exported)
+
 from ..domain import document_blocks as rd
 
 LOREM = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit.'
@@ -80,19 +82,6 @@ def pack_grid_rows(nodes, columns: int = 12) -> list[list]:
 
 def file_url(value: dict) -> str:
     return f'/evidence/{value["id"]}/{value["id"]}-{value["filename"]}'
-
-
-def validate_custom_value(value, field_type):
-    """A custom value only counts when its shape matches the widget; otherwise it is empty (never an error)."""
-    if field_type in ('text', 'textarea', 'radio'):
-        return value if isinstance(value, str) and value else None
-    if field_type in ('list', 'checklist', 'bullet_list'):
-        return value if isinstance(value, list) and value else None
-    if field_type == 'table':
-        return value if isinstance(value, dict) and isinstance(value.get('headers'), list) and value['headers'] else None
-    if field_type in ('image', 'attachment'):
-        return value if isinstance(value, dict) and value.get('id') and value.get('filename') else None
-    return None
 
 
 def content_to_blocks(content, field_type=None, file_path: Callable[[dict], str | None] = lambda ref: None) -> list:
@@ -366,3 +355,84 @@ def _field_block(attrs: dict, ctx: RenderContext) -> dict:
     if attrs.get('element_data') is not None:
         return rd.group(content_to_blocks(attrs['element_data'], field_type, ctx.resolver.file_path))
     return rd.text(LOREM)
+
+
+# --------------------------------------------------------------------------- data photo (E5.4, option A)
+
+class SnapshotResolver:
+    """Resolves fields from a photo of the data the host supplies (moved from the v1 `domain_resolve.py`):
+
+    - `record`: the chosen record as a flat dict (custom values under `custom_fields`);
+    - `related`: its related rows, each `{'spec': {...}, 'last_run': {...} | None}` (a story's test cases);
+    - `records`: every record of the project for a listing table.
+
+    `representation` never learns where the photo came from."""
+
+    def __init__(self, record: dict | None = None, related: list | None = None, records: list | None = None,
+                 file_path: Callable[[dict], str | None] | None = None) -> None:
+        self.record, self.related, self.records = record, related, records
+        self._file_path = file_path
+
+    def field(self, field_key, source, record, row=None, column_index=None):
+        if source == 'row':
+            if row is None or column_index is None or column_index >= len(row):
+                return None
+            value = row[column_index]
+            return str(value) if value not in (None, '') else None
+        if record is None or not field_key:
+            return None
+        value = (record.get('custom_fields') or {}).get(field_key) if source == 'template' else record.get(field_key)
+        if isinstance(value, (list, dict)) or value in (None, ''):
+            return None
+        return str(value)
+
+    def related_field(self, field_key, related):
+        if related is None or not field_key:
+            return None
+        if field_key in ('_last_run_status', '_last_run_at'):
+            last_run = related.get('last_run')
+            if not last_run:
+                return 'Sin corridas'
+            if field_key == '_last_run_status':
+                return {'passed': 'Aprobado', 'failed': 'Fallido', 'error': 'Error'}.get(last_run.get('status'),
+                                                                                         last_run.get('status'))
+            return last_run.get('started_at') or 'Sin corridas'
+        value = (related.get('spec') or {}).get(field_key)
+        if isinstance(value, (list, dict)) or value in (None, ''):
+            return None
+        return str(value)
+
+    def custom_value(self, record, field_key):
+        return (record.get('custom_fields') or {}).get(field_key) if record else None
+
+    def table_field(self, field_key, record):
+        if record is None or not field_key:
+            return None
+        value = (record.get('custom_fields') or {}).get(field_key)
+        if isinstance(value, dict) and isinstance(value.get('headers'), list) and value['headers']:
+            return value
+        return None
+
+    def repeat_rows(self, field_key, record):
+        table = self.table_field(field_key, record)
+        return table.get('rows') if table else None
+
+    def related_rows(self, target, record):
+        return self.related or None
+
+    def listing_cell(self, column: dict, record: dict):
+        if column.get('source') == 'manual':
+            field_type = column.get('field_type') or 'text'
+            value = validate_custom_value((record.get('custom_fields') or {}).get(column.get('field_key')), field_type)
+            if value is None:
+                value = column.get('example')
+            if value is None:
+                return None
+            return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        return self.field(column.get('field_key'), column.get('source'), record)
+
+    def listing_rows(self, columns, target, project_id):
+        return [[self.listing_cell(c, r) or '—' for c in columns] for r in self.records or []]
+
+    def file_path(self, file_ref):
+        return self._file_path(file_ref) if self._file_path else None

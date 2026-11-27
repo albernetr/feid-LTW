@@ -113,29 +113,37 @@ def migrate_projects(current: Runtime, *, apply: bool, previous: dict | None = N
 
 # The v1 global built-in story templates and the built-in schema each one became (E5.2).
 V1_BUILTIN_SCHEMA = {'Historia de usuario (INVEST)': 'user_story', 'Formato libre': 'requirement',
-                     'Criterios de aceptación (Gherkin)': 'gherkin'}
+                     'Criterios de aceptación (Gherkin)': 'gherkin', 'Caso de prueba (ISTQB)': 'test_case_istqb'}
+
+
+def _node_from_attribute(attr: dict) -> dict:
+    """A v1 Designer attribute (`templates.list_attributes`, the retired domain bridge) back to its template node:
+    the node lives whole in its 'legacy_node' metadata."""
+    extra = next((m.get('value') for m in attr.get('metadata') or [] if m.get('name') == 'legacy_node'), None) or {}
+    node = dict(extra, id=attr['id'], label=attr.get('name') or '', field_key=attr.get('field_key') or '')
+    if node.get('kind') == 'group':
+        node['children'] = [_node_from_attribute(c) for c in attr.get('properties') or []]
+    return node
 
 
 def _v1_story_templates() -> list[dict]:
     """Every v1 input template for stories, in the v1 shape: classic ones (`spec_templates`) and the ones authored
     in the Designer (`report_layouts` kind input, fields in `templates.list_attributes`)."""
-    from .domain_bootstrap import legacy_nodes_from_attributes
-    from .infrastructure.sqlite_repositories import _dict_to_attribute
-    found = [t for t in _v1_rows('spec_templates') if t.get('kind') == 'input' and t.get('applies_to') == 'user_story']
+    found = [t for t in _v1_rows('spec_templates') if t.get('kind') == 'input' and t.get('applies_to') in ('user_story', 'test_case')]
     derived = {}
     if core.DB.is_file():
         with contextlib.closing(sqlite3.connect(f'file:{core.DB.as_posix()}?mode=ro', uri=True, timeout=30)) as con:
             try:
                 for entity_type, attrs in con.execute('SELECT entity_type, list_attributes FROM templates'):
-                    derived[entity_type] = [_dict_to_attribute(a) for a in json.loads(attrs or '[]')]
+                    derived[entity_type] = json.loads(attrs or '[]')
             except sqlite3.OperationalError:
                 pass
     for layout in _v1_rows('report_layouts'):
-        if layout.get('kind') == 'input' and layout.get('applies_to') == 'user_story':
+        if layout.get('kind') == 'input' and layout.get('applies_to') in ('user_story', 'test_case'):
             found.append({'id': layout['id'], 'name': layout.get('name') or 'Plantilla', 'kind': 'input',
-                          'applies_to': 'user_story', 'project_id': layout.get('project_id'),
+                          'applies_to': layout['applies_to'], 'project_id': layout.get('project_id'),
                           'description': layout.get('description') or '', 'is_builtin': False, 'cloned_from': None,
-                          'body': legacy_nodes_from_attributes(derived.get(f"report_layouts:{layout['id']}", []))})
+                          'body': [_node_from_attribute(a) for a in derived.get(f"report_layouts:{layout['id']}", [])]})
     return found
 
 
@@ -145,7 +153,8 @@ def migrate_schemas(current: Runtime, *, apply: bool, previous: dict | None = No
     from . import v2_templates
     report = {'context': 'schemas', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'merged': 0,
               'new': 0, 'template_map': {}, 'rejected': [], 'notes': []}
-    templates = _v1_story_templates()
+    # story templates first: a test case template may echo fields of one of them (linked_story_fields)
+    templates = sorted(_v1_story_templates(), key=lambda t: t.get('applies_to') != 'user_story')
     report['total'] = len(templates)
     by_id = {t['id']: t for t in templates}
     mapping = report['template_map']
@@ -168,11 +177,15 @@ def migrate_schemas(current: Runtime, *, apply: bool, previous: dict | None = No
                     with connection.begin_nested():
                         if t.get('project_id') and projects.get_project(connection, t['project_id']) is None:
                             raise ValueError('El proyecto de la plantilla no existe en la base nueva')
+                        test_case = t.get('applies_to') == 'test_case'
+                        body = core.normalize_template_body(t.get('body'), t.get('applies_to'))
+                        linked = {mapping.get(k, k): v for k, v in (t.get('linked_story_fields') or {}).items()}
                         schema = representation.create_schema(
-                            connection, project_id=t.get('project_id'), artifact_type=ArtifactType.REQUIREMENT,
+                            connection, project_id=t.get('project_id'),
+                            artifact_type=ArtifactType.TEST_SPECIFICATION if test_case else ArtifactType.REQUIREMENT,
                             name=t.get('name') or 'Plantilla', description=t.get('description') or '',
-                            fields=v2_templates.fields_from_nodes(t.get('body')),
-                            capture_layout=v2_templates.layout_from_nodes(t.get('body')),
+                            fields=v2_templates.fields_from_nodes(body, t.get('applies_to')),
+                            capture_layout=v2_templates.layout_from_nodes(body, linked if test_case else None),
                             by=MIGRATION_ACTOR, at=utc_now())
                         record_artifact_version(connection, artifact_type='FIELD_SCHEMA', artifact_id=schema.id,
                                                 version=1, snapshot=schema.content(), origin=VersionOrigin.MIGRATION,
@@ -183,15 +196,17 @@ def migrate_schemas(current: Runtime, *, apply: bool, previous: dict | None = No
                     continue
                 mapping[t['id']] = schema.key
                 report['new'] += 1
-            # each project's default story template now names a schema
+            # each project's default story and test case templates now name a schema
             for project in projects.list_projects(connection):
-                default = (project.settings.get('default_templates') or {}).get('user_story')
-                if default and default in mapping:
-                    templates_ = dict(project.settings['default_templates'], user_story=mapping[default])
+                defaults = dict(project.settings.get('default_templates') or {})
+                for applies_to, default in list(defaults.items()):
+                    if default in mapping:
+                        defaults[applies_to] = mapping[default]
+                    elif default:
+                        report['notes'].append(f'{project.name}: su plantilla por defecto {default} no se encontró')
+                if defaults != (project.settings.get('default_templates') or {}):
                     projects.update_project(connection, project.id, by=MIGRATION_ACTOR, at=utc_now(),
-                                            settings={'default_templates': templates_})
-                elif default:
-                    report['notes'].append(f'{project.name}: su plantilla por defecto {default} no se encontró')
+                                            settings={'default_templates': defaults})
             transaction.commit() if apply else transaction.rollback()
         except Exception:
             transaction.rollback()
@@ -203,6 +218,11 @@ def migrate_schemas(current: Runtime, *, apply: bool, previous: dict | None = No
 
 V1_BUILTIN_DOCUMENT = {'Reporte ejecutivo': 'executive_report', 'Especificación detallada': 'detailed_specification',
                        'Matriz de trazabilidad': 'traceability_matrix'}
+
+
+V1_LAYOUT_TARGET = {'user_story': 'USER_STORY', 'test_case': 'TEST_CASE', 'report': 'SPECIFICATION', 'suite': 'SUITE',
+                    'executable_case': 'EXECUTABLE_CASE', 'evidence': 'EVIDENCE',
+                    'traceability_matrix': 'TRACEABILITY_MATRIX'}
 
 
 def migrate_documents(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
@@ -238,6 +258,34 @@ def migrate_documents(current: Runtime, *, apply: bool, previous: dict | None = 
                     report['rejected'].append({'id': t['id'], 'name': t.get('name'), 'reason': str(exc)})
                     continue
                 report['template_map'][t['id']] = document.key
+                report['new'] += 1
+            # the Designer's own layouts (E5.4): header/body/footer as Element trees, the input templates it
+            # offers as the schemas they became
+            from . import v2_render
+            schema_map = ((previous or {}).get('schemas') or {}).get('template_map') or {}
+            for layout in _v1_rows('report_layouts'):
+                if layout.get('kind') == 'input':
+                    continue   # an input template: its fields became a schema (E5.2/E5.4)
+                report['total'] += 1
+                try:
+                    with connection.begin_nested():
+                        if projects.get_project(connection, layout.get('project_id') or '') is None:
+                            raise ValueError('El proyecto del diseño no existe en la base nueva')
+                        regions = {r: [v2_render.element_from_node(n) for n in layout.get(r) or []] or None
+                                   for r in ('header', 'footer')}
+                        refs = [schema_map[i] for i in (layout.get('input_template_ids') or
+                                                        ([layout['input_template_id']] if layout.get('input_template_id') else []))
+                                if i in schema_map]
+                        document = representation.create_document(
+                            connection, project_id=layout['project_id'],
+                            target=representation.DocumentTarget(V1_LAYOUT_TARGET.get(layout.get('applies_to'), 'SPECIFICATION')),
+                            name=layout.get('name') or 'Diseño', description=layout.get('description') or '',
+                            body=[v2_render.element_from_node(n) for n in layout.get('body') or []],
+                            schema_refs=refs, by=MIGRATION_ACTOR, at=utc_now(), **regions)
+                except Exception as exc:
+                    report['rejected'].append({'id': layout['id'], 'name': layout.get('name'), 'reason': str(exc)})
+                    continue
+                report['template_map'][layout['id']] = document.key
                 report['new'] += 1
             transaction.commit() if apply else transaction.rollback()
         except Exception:

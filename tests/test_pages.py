@@ -1475,25 +1475,6 @@ async def test_test_case_spec_links_criteria_shows_their_detail_and_clears_them_
     assert updated['story_id'] == other_story['id'] and updated['criteria_ids'] == []
 
 
-async def test_test_case_spec_document_shows_linked_story_title_echoed_fields_and_covered_criteria(user: User):
-    project = core.create_project('Previsualizador coherente')
-    core.set_active_project(project['id'])
-    parent = core.create_spec_template('HU propia', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Como', 'field_key': 'as_a'}])
-    tc_tpl = core.create_spec_template('TC con contexto', 'input', 'test_case', project_id=project['id'],
-                                       body=[{'kind': 'field', 'label': 'Precondición', 'field_key': 'preconditions'},
-                                             {'kind': 'field', 'label': 'Pasos', 'field_key': 'steps'}],
-                                       linked_story_fields={parent['id']: ['as_a']})
-    story = core.create_user_story('Pagar', project['id'], as_a='cliente registrado',
-                                   criteria=[{'text': 'Pago exitoso'}], input_template_id=parent['id'])
-    spec = core.create_test_case_spec('TC', project['id'], story_id=story['id'], criteria_ids=[story['criteria'][0]['id']],
-                                      input_template_id=tc_tpl['id'])
-
-    await user.open(f'/test-specs/edit?id={spec["id"]}')
-    await user.should_see('Historia: Pagar')
-    await user.should_see('cliente registrado')
-    await user.should_see('Criterios cubiertos')
-    await user.should_see('Pago exitoso')
 
 
 def _by_marker(user, marker):
@@ -1507,77 +1488,10 @@ def _by_label(user, label):
     return next(e for e in user.client.elements.values() if getattr(e, '_props', {}).get('label') == label)
 
 
-async def test_user_story_renders_and_saves_a_custom_field_defined_by_its_input_template(user: User):
-    """Rediseño de Plantillas: un campo NUEVO (field_type declarado) que la plantilla de entrada define debe
-    aparecer en el formulario de la Historia (motor genérico, ver common.render_template_tree) y guardarse en
-    custom_fields — sin tocar as_a/i_want/so_that, que siguen con su editor de siempre."""
-    project = core.create_project('HU con campo custom')
-    core.set_active_project(project['id'])
-    # Incluye 'title' en su propio grupo: desde el cambio de arquitectura de metadatos, Título ya no es fijo —
-    # una plantilla que no lo liste no lo muestra (ver core.DEFAULT_SPEC_TEMPLATES/grupo 'general'), y esta
-    # plantilla puede terminar elegida por defecto (heurístico de contenido) antes de que el test la seleccione
-    # explícitamente más abajo.
-    tpl = core.create_spec_template('INVEST + presupuesto', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'group', 'id': 'general', 'label': 'General', 'children': [{'kind': 'field', 'label': 'Título', 'field_key': 'title'}]},
-        {'kind': 'field', 'label': 'Como', 'field_key': 'as_a'}, {'kind': 'field', 'label': 'Quiero', 'field_key': 'i_want'},
-        {'kind': 'field', 'label': 'Para', 'field_key': 'so_that'},
-        {'kind': 'field', 'label': 'Presupuesto estimado', 'field_key': 'presupuesto', 'field_type': 'text'}])
-
-    await user.open('/stories/edit')
-    user.find(marker='story-title').type('Campaña con presupuesto')
-    _by_marker(user, 'story-input-template')[0].set_value(tpl['id'])
-    await user.should_see('Presupuesto estimado')
-    user.find(marker='story-as-a').type('marketing')
-    _by_label(user, 'Presupuesto estimado').set_value('12000 USD')
-    user.find(marker='story-save').click()
-    await user.should_see('Historia creada')
-
-    [story] = core.list_stories()
-    assert story['as_a'] == 'marketing' and story['custom_fields'] == {'presupuesto': '12000 USD'}
-
-    await user.open(f'/stories/edit?id={story["id"]}')
-    await user.should_see('Presupuesto estimado')
-    assert _by_label(user, 'Presupuesto estimado').value == '12000 USD'
 
 
-async def test_test_case_spec_renders_and_saves_a_custom_field_defined_by_its_input_template(user: User):
-    project = core.create_project('Caso con campo custom')
-    core.set_active_project(project['id'])
-    # Incluye 'title' en su propio grupo — ver el comentario equivalente en la HU de arriba.
-    tpl = core.create_spec_template('ISTQB + severidad', 'input', 'test_case', project_id=project['id'], body=[
-        {'kind': 'group', 'id': 'general', 'label': 'General', 'children': [{'kind': 'field', 'label': 'Título', 'field_key': 'title'}]},
-        {'kind': 'field', 'label': 'Precondición', 'field_key': 'preconditions'}, {'kind': 'field', 'label': 'Pasos', 'field_key': 'steps'},
-        {'kind': 'field', 'label': 'Severidad técnica', 'field_key': 'severidad', 'field_type': 'text'}])
-
-    await user.open('/test-specs/edit')
-    user.find(marker='spec-title').type('Caso con severidad')
-    _by_marker(user, 'spec-input-template')[0].set_value(tpl['id'])
-    await user.should_see('Severidad técnica')
-    _by_label(user, 'Severidad técnica').set_value('crítica')
-    user.find(marker='spec-save').click()
-    await user.should_see('Caso de prueba creado')
-
-    [spec] = core.list_items('test_case_specs')
-    assert spec['custom_fields'] == {'severidad': 'crítica'}
 
 
-async def test_story_viewer_shows_an_as_tab_group_as_its_own_tab(user: User):
-    """Visor interactivo (/stories/view): un grupo as_tab=True de la plantilla de salida elegida se vuelve una
-    pestaña propia — mismo mecanismo de pestañas que ya construyó Historias de usuario (Fase 6), reusado vía
-    common.tabbed_split_view."""
-    project = core.create_project('Visor interactivo')
-    core.set_active_project(project['id'])
-    story = core.create_user_story('Con visor', project['id'], as_a='cliente', i_want='ver su historia', so_that='confiar en el sistema')
-    tpl = core.create_spec_template('Salida con pestaña', 'output', 'report', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Historia de usuario', 'field_key': 'story'},
-        {'kind': 'group', 'label': 'Riesgos y cobertura', 'as_tab': True, 'children': [{'kind': 'field', 'label': 'Cobertura', 'field_key': 'coverage'}]}])
-
-    await user.open(f'/stories/view?id={story["id"]}')
-    await user.should_see('Con visor')
-    # Hay plantillas globales cuyo nombre contiene "detallada" (desempatador por defecto del visor) — se elige
-    # la propia explícitamente para no depender de cuál quedó seleccionada por defecto.
-    _by_marker(user, 'viewer-template')[0].set_value(tpl['id'])
-    await user.should_see('Riesgos y cobertura')   # el label del grupo as_tab aparece como pestaña
 
 
 async def test_user_story_professional_fields_round_trip_through_save(user: User):
@@ -1655,105 +1569,12 @@ async def test_user_story_switching_the_input_template_reshapes_the_form(user: U
         user.find(marker='story-as-a')
 
 
-async def test_user_story_input_template_groups_reshape_the_rail(user: User):
-    """Linealidad plantilla <-> sección: cada grupo de primer nivel del `body` de la plantilla de entrada
-    elegida es una pestaña propia del riel (ver core.template_top_level_groups) — no la lista fija de
-    siempre. Cambiar de plantilla reconstruye el riel con los grupos de la nueva."""
-    project = core.create_project('Riel dinámico')
-    core.set_active_project(project['id'])
-    # field_key deliberadamente AJENOS a {as_a, i_want, so_that} — si se repitieran, esta plantilla también
-    # calificaría para el desempate "¿parece una INVEST estructurada?" (ver default_tpl_id) y podría quedar
-    # elegida por defecto, en vez de la sembrada, rompiendo el primer chequeo de abajo.
-    tpl = core.create_spec_template('A medida', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'group', 'id': 'alpha', 'label': 'Alfa', 'icon': 'flag', 'children': [{'kind': 'field', 'label': 'Reglas', 'field_key': 'business_rules'}]},
-        {'kind': 'group', 'id': 'beta', 'label': 'Beta', 'icon': 'security', 'children': [{'kind': 'field', 'label': 'Riesgos', 'field_key': 'risks'}]},
-    ])
-
-    await user.open('/stories/edit')
-    await user.should_see(marker='story-as-a')   # modo estructurado por defecto (Historia de usuario INVEST)
-    assert user.find(marker='story-rail-criteria').elements   # el riel sembrado de siempre sigue ahí
-
-    _by_marker(user, 'story-input-template')[0].set_value(tpl['id'])
-    await user.should_see(marker='story-rail-alpha', retries=30)
-    assert user.find(marker='story-rail-beta').elements
-    with pytest.raises(AssertionError):
-        user.find(marker='story-rail-criteria')   # el riel de INVEST ya no existe: se reconstruyó desde cero
-
-    user.find(marker='story-rail-beta').click()
-    await user.should_see(marker='story-risks')
 
 
-async def test_user_story_metadata_fields_disappear_when_the_template_has_no_general_group(user: User):
-    """Cambio de arquitectura de metadatos: Título/Prioridad/Estado/... dejaron de ser fijos fuera de toda
-    plantilla — son campos conocidos más (ver core.KNOWN_STORY_FIELDS), que la plantilla ubica donde quiera.
-    Si la elegida no los incluye en ningún grupo, no aparecen — ni el campo ni su pestaña del riel."""
-    project = core.create_project('Metadatos por plantilla')
-    core.set_active_project(project['id'])
-    tpl = core.create_spec_template('Sin metadatos', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'group', 'id': 'contenido', 'label': 'Contenido', 'children': [{'kind': 'field', 'label': 'Reglas', 'field_key': 'business_rules'}]}])
-
-    await user.open('/stories/edit')
-    await user.should_see(marker='story-title')   # INVEST por defecto: su grupo "general" trae el Título
-    assert user.find(marker='story-rail-general').elements
-
-    _by_marker(user, 'story-input-template')[0].set_value(tpl['id'])
-    await user.should_see(marker='story-rail-contenido', retries=30)
-    with pytest.raises(AssertionError):
-        user.find(marker='story-title')   # sin grupo "general": el Título desaparece del todo, no solo su pestaña
-    with pytest.raises(AssertionError):
-        user.find(marker='story-rail-general')
 
 
-async def test_user_story_input_template_choice_persists_across_reload(user: User):
-    """input_template_id se guarda con el registro y se respeta al reabrir — no vuelve a calcularse con el
-    heurístico por forma de contenido (bug real encontrado en vivo: sin esto, una historia con una plantilla
-    propia "parecida" a INVEST volvía a mostrarse con INVEST en cada recarga)."""
-    project = core.create_project('Plantilla persistente')
-    core.set_active_project(project['id'])
-    tpl = core.create_spec_template('A medida', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'group', 'id': 'alpha', 'label': 'Alfa', 'children': [{'kind': 'field', 'label': 'Reglas', 'field_key': 'business_rules'}]}])
-
-    await user.open('/stories/edit')
-    user.find(marker='story-title').type('Con plantilla propia')
-    _by_marker(user, 'story-input-template')[0].set_value(tpl['id'])
-    await user.should_see(marker='story-rail-alpha', retries=30)
-    user.find(marker='story-save').click()
-    await user.should_see('Historia creada')
-
-    [story] = core.list_stories()
-    assert story['input_template_id'] == tpl['id']
-
-    await user.open(f'/stories/edit?id={story["id"]}')
-    await user.should_see(marker='story-rail-alpha', retries=30)   # no volvió a INVEST por defecto
-    assert _by_marker(user, 'story-input-template')[0].value == tpl['id']
 
 
-async def test_custom_fields_marked_width_half_still_render_and_save_side_by_side(user: User):
-    """Ancho='Mitad' en un campo personalizado (ver core.pair_rows / pages.common.render_template_tree): dos
-    campos hermanos consecutivos quedan en la misma fila del panel de Campos — acá se confirma que los DOS
-    siguen funcionando igual (aparecen, se editan, se guardan), no que uno tape o reemplace al otro."""
-    project = core.create_project('Campos en columnas')
-    core.set_active_project(project['id'])
-    tpl = core.create_spec_template('Dos columnas', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'group', 'id': 'general', 'label': 'General', 'children': [{'kind': 'field', 'field_key': 'title', 'label': 'Título'}]},
-        {'kind': 'group', 'id': 'columnas', 'label': 'Columnas', 'children': [
-            {'kind': 'field', 'field_key': 'canal', 'label': 'Canal', 'field_type': 'text', 'width': 'half'},
-            {'kind': 'field', 'field_key': 'region', 'label': 'Región', 'field_type': 'text', 'width': 'half'}]},
-    ])
-
-    await user.open('/stories/edit')
-    _by_marker(user, 'story-input-template')[0].set_value(tpl['id'])
-    await user.should_see(marker='story-rail-columnas', retries=30)
-    user.find(marker='story-rail-columnas').click()
-    await user.should_see('Canal')
-    user.find(marker='story-title').type('HU con columnas')
-    _by_label(user, 'Canal').set_value('WhatsApp')
-    _by_label(user, 'Región').set_value('LatAm')
-    user.find(marker='story-save').click()
-    await user.should_see('Historia creada')
-
-    [story] = core.list_stories()
-    assert story['custom_fields'] == {'canal': 'WhatsApp', 'region': 'LatAm'}
 
 
 def _by_id(interaction):

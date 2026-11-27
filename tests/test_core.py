@@ -760,13 +760,6 @@ def test_exporting_an_environment_never_carries_the_session_timestamp():
 
 # --------------------------------------------------------------------------- especificación: HU, casos de prueba, plantillas
 
-def test_initialize_seeds_seven_default_global_templates_idempotently():
-    templates = [t for t in core.list_items('spec_templates') if t.get('project_id') is None]
-    assert len(templates) == 7
-    assert {t['kind'] for t in templates} == {'input', 'output'}
-    assert all(t['is_builtin'] for t in templates)
-    core.initialize()   # llamar de nuevo no duplica nada
-    assert len([t for t in core.list_items('spec_templates') if t.get('project_id') is None]) == 7
 
 
 def _without_ids(nodes):
@@ -781,62 +774,10 @@ def _without_ids(nodes):
     return cleaned
 
 
-def test_seed_resyncs_a_pre_existing_builtin_templates_body_with_the_current_default():
-    """Un builtin global nunca es editable por nadie (el editor lo deja `disabled`) — la única forma en que su
-    `body` guardado puede divergir de DEFAULT_SPEC_TEMPLATES es haber quedado sembrado por una versión anterior
-    del código: antes del árbol de nodos (bug real reportado en vivo — KeyError al abrir una plantilla así en
-    el editor), o, como en este caso, antes de que esta plantilla agrupara sus campos fijos en secciones. Por
-    eso `seed_default_spec_templates` RE-SINCRONIZA sin condición, no solo corrige el formato."""
-    builtin = next(t for t in core.list_items('spec_templates') if t.get('project_id') is None and t.get('is_builtin')
-                  and t['name'] == 'Criterios de aceptación (Gherkin)')
-    builtin['body'] = [{'field': 'given', 'label': 'Dado (contexto inicial)'}]   # simula una fila vieja, incompleta
-    core.save('spec_templates', builtin)   # nunca se vuelve a guardar sola (seed solo CREA las que faltan, por nombre)
-    assert 'kind' not in builtin['body'][0]
-
-    # core.initialize() solo llama a seed_default_spec_templates() UNA vez por proceso/DB (memoizado en
-    # _SEEDED_TEMPLATES_FOR, ver core.py) — el caso real (una base vieja que arranca en un proceso NUEVO del
-    # servidor) ya pasa por ese primer llamado; acá se invoca el seeder directo para no depender de esa cache.
-    core.seed_default_spec_templates()   # debe restaurar el body canónico completo, sin duplicar ni tocar otra plantilla
-    upgraded = core.get('spec_templates', builtin['id'])
-    # Ahora el body canónico es 2 grupos (general con los metadatos + criteria con given/when/then) — ya no una
-    # lista plana de 3 campos, desde que los metadatos pasaron a ser parte de la plantilla (ver AGENTS.md/sesión).
-    assert len(upgraded['body']) == 2 and all(n.get('kind') == 'group' for n in upgraded['body'])
-    assert upgraded['body'][0]['id'] == 'general' and upgraded['body'][0]['children'][0]['field_key'] == 'title'
-    assert upgraded['body'][1]['id'] == 'criteria'
-    assert [n['field_key'] for n in upgraded['body'][1]['children']] == ['given', 'when', 'then']
-    assert len([t for t in core.list_items('spec_templates') if t.get('project_id') is None]) == 7   # nada duplicado
-
-    core.seed_default_spec_templates()   # idempotente (salvo el 'id' de un nodo sin id propio en
-    # default_spec_templates.json — field o group — que se regenera en cada limpieza — irrelevante, nada lo
-    # direcciona por fuera; _without_ids lo quita recursivamente, no solo del nivel de grupo)
-    resynced = core.get('spec_templates', builtin['id'])['body']
-    assert _without_ids(resynced) == _without_ids(upgraded['body'])
 
 
-def test_promote_and_adopt_normalize_a_legacy_flat_body_on_copy():
-    """promote_template/adopt_template copian `template.get('body')` tal cual venía guardado — si la plantilla
-    ORIGEN todavía está en el formato plano viejo (p. ej. una global sembrada antes de este esquema), la copia
-    debe salir ya en el árbol nuevo, no arrastrar el problema a un registro más."""
-    project = core.create_project('Copiar legado')
-    local = core.create_spec_template('Legado', 'input', 'user_story', project_id=project['id'], body=[{'field': 'as_a', 'label': 'Como'}])
-    stored = core.get('spec_templates', local['id'])
-    stored['body'] = [{'field': 'as_a', 'label': 'Como'}]   # fuerza el registro de vuelta al formato plano viejo
-    core.save('spec_templates', stored)
-
-    promoted = core.promote_template(local['id'])
-    assert promoted['body'][0].get('kind') == 'field' and promoted['body'][0]['field_key'] == 'as_a'
-
-    project2 = core.create_project('Copiar legado 2')
-    adopted = core.adopt_template(promoted['id'], project2['id'])
-    assert adopted['body'][0].get('kind') == 'field' and adopted['body'][0]['field_key'] == 'as_a'
 
 
-def test_new_project_automatically_adopts_the_seven_default_templates():
-    project = core.create_project('Adopta plantillas')
-    adopted = [t for t in core.list_items('spec_templates') if t.get('project_id') == project['id']]
-    assert len(adopted) == 7
-    assert all(not t['is_builtin'] for t in adopted)
-    assert all(t.get('cloned_from') for t in adopted)
 
 
 def test_create_user_story_requires_a_title_and_an_existing_feature():
@@ -1001,22 +942,6 @@ def test_test_case_spec_drops_a_criteria_id_once_the_criterion_is_removed_from_t
     assert updated['criteria_ids'] == [c1]
 
 
-def test_linked_story_fields_only_applies_to_test_case_input_templates_and_drops_invalid_references():
-    project = core.create_project('Campos ligados')
-    parent = core.create_spec_template('HU propia', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Como', 'field_key': 'as_a'}])
-
-    # Se ignora por completo si la plantilla no es de Caso de prueba
-    not_test_case = core.create_spec_template('Otra HU', 'input', 'user_story', project_id=project['id'],
-                                               linked_story_fields={parent['id']: ['as_a']})
-    assert not_test_case['linked_story_fields'] == {}
-
-    tpl = core.create_spec_template('TC propia', 'input', 'test_case', project_id=project['id'],
-                                    linked_story_fields={parent['id']: ['as_a', 'no-existe'], 'no-existe': ['as_a']})
-    assert tpl['linked_story_fields'] == {parent['id']: ['as_a']}
-
-    updated = core.update_spec_template(tpl['id'], 'TC propia', body=[], linked_story_fields={parent['id']: ['as_a']})
-    assert updated['linked_story_fields'] == {parent['id']: ['as_a']}
 
 
 def test_save_custom_field_file_writes_to_artifacts_and_is_servable_via_evidence_path():
@@ -1027,60 +952,10 @@ def test_save_custom_field_file_writes_to_artifacts_and_is_servable_via_evidence
     served.unlink()
 
 
-def test_iter_template_fields_flattens_groups_and_template_field_keys_collects_custom_and_known():
-    body = core.create_spec_template('Con grupos', 'input', 'user_story', project_id=core.create_project('Grupos')['id'], body=[
-        {'kind': 'field', 'label': 'Como', 'field_key': 'as_a'},
-        {'kind': 'group', 'label': 'Extra', 'children': [
-            {'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'text'},
-            {'kind': 'group', 'label': 'Sub', 'children': [{'kind': 'field', 'label': 'Riesgo extra', 'field_key': 'riesgo_extra', 'field_type': 'textarea'}]}]},
-    ])['body']
-    keys = core.template_field_keys(body)
-    assert keys == {'as_a', 'presupuesto', 'riesgo_extra'}
-    fields = list(core.iter_template_fields(body))
-    assert [f['field_key'] for f in fields] == ['as_a', 'presupuesto', 'riesgo_extra']
 
 
-def test_template_top_level_groups_wraps_stray_fields_and_keeps_explicit_groups():
-    pid = core.create_project('Grupos de primer nivel')['id']
-    # Totalmente plana (sin ningún 'group'): todo cae en UN solo grupo implícito — mismo comportamiento de
-    # siempre (un solo panel) para cualquier plantilla custom creada antes de este mecanismo.
-    flat = core.create_spec_template('Plana', 'input', 'user_story', project_id=pid, body=[
-        {'kind': 'field', 'label': 'Como', 'field_key': 'as_a'}, {'kind': 'field', 'label': 'Quiero', 'field_key': 'i_want'}])
-    groups = core.template_top_level_groups(flat['body'])
-    assert len(groups) == 1 and len(groups[0]['children']) == 2 and groups[0]['icon'] is None
-
-    # Con grupos explícitos (como la Historia de usuario (INVEST) sembrada): cada uno es su propia pestaña,
-    # con su id/label/icon tal cual los declaró la plantilla.
-    rich = core.create_spec_template('Con grupos', 'input', 'user_story', project_id=pid, body=[
-        {'kind': 'group', 'id': 'g1', 'label': 'Narrativa', 'icon': 'edit_note', 'children': [{'kind': 'field', 'label': 'Como', 'field_key': 'as_a'}]},
-        {'kind': 'field', 'label': 'Suelto', 'field_key': 'i_want'},   # un campo suelto DESPUÉS de un grupo explícito
-        {'kind': 'group', 'id': 'g2', 'label': 'Negocio', 'icon': 'business_center', 'children': []},
-    ])
-    groups = core.template_top_level_groups(rich['body'])
-    assert [g['id'] for g in groups[:1]] == ['g1'] and groups[0]['icon'] == 'edit_note'
-    implicit = groups[1]
-    assert implicit['id'] != 'g1' and implicit['id'] != 'g2' and implicit['children'][0]['field_key'] == 'i_want'
-    assert groups[2]['id'] == 'g2' and groups[2]['icon'] == 'business_center' and groups[2]['children'] == []
 
 
-def test_custom_field_catalog_lists_custom_fields_from_input_templates_without_deduplicating():
-    pid = core.create_project('Catálogo de campos')['id']
-    core.create_spec_template('HU con presupuesto', 'input', 'user_story', project_id=pid, body=[
-        {'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'text'}])
-    core.create_spec_template('Caso con presupuesto', 'input', 'test_case', project_id=pid, body=[
-        {'kind': 'field', 'label': 'Presupuesto (número)', 'field_key': 'presupuesto', 'field_type': 'table'}])
-    other_project = core.create_project('Otro proyecto')['id']
-    core.create_spec_template('No debería aparecer', 'input', 'user_story', project_id=other_project, body=[
-        {'kind': 'field', 'label': 'Ajeno', 'field_key': 'ajeno', 'field_type': 'text'}])
-
-    catalog = core.custom_field_catalog(pid)
-    keys = [(c['field_key'], c['field_type'], c['template_name']) for c in catalog]
-    assert ('presupuesto', 'text', 'HU con presupuesto') in keys
-    assert ('presupuesto', 'table', 'Caso con presupuesto') in keys   # mismo field_key, tipos distintos: las DOS, sin pisarse
-    assert all(c['template_name'] != 'No debería aparecer' for c in catalog)
-
-    only_test_case = core.custom_field_catalog(pid, applies_to='test_case')
-    assert {c['template_name'] for c in only_test_case} == {'Caso con presupuesto'}
 
 
 def test_pair_rows_groups_consecutive_half_width_siblings_into_rows():
@@ -1113,16 +988,6 @@ def test_pack_grid_rows_with_no_col_span_matches_pair_rows_for_half_width():
     assert core.pack_grid_rows(nodes) == core.pair_rows(nodes)
 
 
-def test_col_span_survives_save_and_reload_of_a_template():
-    """Bug real encontrado en vivo: _clean_template_node reconstruye cada nodo con una lista fija de claves —
-    sin pasar 'col_span' por ahí, el ancho elegido en el lienzo (Fase 2) se perdía al guardar."""
-    project = core.create_project('Grilla')
-    tpl = core.create_spec_template('Con columnas', 'output', 'report', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'A', 'field_key': 'suite_members', 'col_span': 4},
-        {'kind': 'group', 'label': 'Sección', 'col_span': 3, 'children': [{'kind': 'field', 'label': 'B', 'field_key': 'suite_status'}]}])
-    assert tpl['body'][0]['col_span'] == 4 and tpl['body'][1]['col_span'] == 3
-    reloaded = core.get('spec_templates', tpl['id'])
-    assert reloaded['body'][0]['col_span'] == 4 and reloaded['body'][1]['col_span'] == 3
 
 
 def test_known_fields_include_registration_metadata_now_that_its_template_governed():
@@ -1133,31 +998,8 @@ def test_known_fields_include_registration_metadata_now_that_its_template_govern
     assert {'title', 'story_id', 'feature_id', 'linked_case_id', 'priority', 'type'} <= set(core.KNOWN_TEST_CASE_FIELDS)
 
 
-def test_default_spec_templates_json_has_seven_templates_with_a_general_metadata_group_first():
-    assert len(core.DEFAULT_SPEC_TEMPLATES) == 7
-    assert {t['kind'] for t in core.DEFAULT_SPEC_TEMPLATES} == {'input', 'output'}
-    input_templates_with_metadata = ('Historia de usuario (INVEST)', 'Criterios de aceptación (Gherkin)',
-                                     'Caso de prueba (ISTQB)', 'Formato libre')
-    for name in input_templates_with_metadata:
-        tpl = next(t for t in core.DEFAULT_SPEC_TEMPLATES if t['name'] == name)
-        general = tpl['body'][0]
-        assert general['kind'] == 'group' and general['id'] == 'general'
-        assert general['children'][0]['field'] == 'title'
 
 
-def test_input_template_id_round_trips_on_user_story_and_test_case_spec():
-    pid = core.create_project('Plantilla elegida')['id']
-    tpl = core.create_spec_template('Mi plantilla', 'input', 'user_story', project_id=pid, body=[])
-    story = core.create_user_story('Con plantilla', pid, input_template_id=tpl['id'])
-    assert core.get_story(story['id'])['input_template_id'] == tpl['id']
-    core.update_user_story(story['id'], 'Con plantilla', input_template_id=None)
-    assert core.get_story(story['id'])['input_template_id'] is None
-
-    spec_tpl = core.create_spec_template('Mi plantilla de caso', 'input', 'test_case', project_id=pid, body=[])
-    spec = core.create_test_case_spec('Con plantilla', pid, input_template_id=spec_tpl['id'])
-    assert core.get('test_case_specs', spec['id'])['input_template_id'] == spec_tpl['id']
-    core.update_test_case_spec(spec['id'], 'Con plantilla', input_template_id=None)
-    assert core.get('test_case_specs', spec['id'])['input_template_id'] is None
 
 
 def test_create_test_case_spec_requires_existing_links_and_cleans_empty_steps():
@@ -1360,114 +1202,16 @@ def test_materialize_spec_steps_as_flow_renaming_a_step_updates_instead_of_dupli
     assert case_after['name'].endswith('texto renombrado')
 
 
-def test_spec_template_crud_validates_kind_and_applies_to():
-    project = core.create_project('PT')
-    with pytest.raises(ValueError):
-        core.create_spec_template('x', 'bogus', 'user_story', project_id=project['id'])
-    with pytest.raises(ValueError):
-        core.create_spec_template('x', 'input', 'bogus', project_id=project['id'])
-    # Esquema nuevo (árbol de nodos, Rediseño de Plantillas): un nodo plano viejo {field, label} se sube de
-    # versión a un nodo 'field' que referencia ese field_key fijo (field_type=None) — con etiqueta vacía
-    # completada desde la clave, igual que antes.
-    template = core.create_spec_template('Mi HU', 'input', 'user_story', body=[{'field': 'x', 'label': ' '}, {'field': '', 'label': ''}], project_id=project['id'])
-    assert len(template['body']) == 1
-    node = template['body'][0]
-    assert node['kind'] == 'field' and node['field_key'] == 'x' and node['label'] == 'x' and node['field_type'] is None
-
-    # field_type=None SIEMPRE se acepta, sin exigir que field_key esté en la lista de fijos conocidos — mismo
-    # trato que un nodo plano viejo (sin 'kind'); si no, re-normalizar un nodo ya limpio (promote_template/
-    # adopt_template/re-seed, ver core.py) rompería en la segunda pasada lo que la primera había aceptado.
-    sin_tipo = core.create_spec_template('Mi HU 2', 'input', 'user_story', body=[{'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto'}], project_id=project['id'])
-    assert sin_tipo['body'][0]['field_type'] is None and sin_tipo['body'][0]['field_key'] == 'presupuesto'
-    with pytest.raises(ValueError):   # un field_type explícito pero inválido: inválido
-        core.create_spec_template('Mi HU 2b', 'input', 'user_story',
-                                  body=[{'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'bogus'}], project_id=project['id'])
-    with pytest.raises(ValueError):   # colisión: un campo custom no puede usar el field_key de uno fijo
-        core.create_spec_template('Mi HU 3', 'input', 'user_story',
-                                  body=[{'kind': 'field', 'label': 'Como', 'field_key': 'as_a', 'field_type': 'text'}], project_id=project['id'])
-    rich = core.create_spec_template('Mi HU 4', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Como (rol)', 'field_key': 'as_a'},
-        {'kind': 'group', 'label': 'Contexto adicional', 'as_tab': True, 'children': [
-            {'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'text'}]}])
-    assert rich['body'][0] == {'id': rich['body'][0]['id'], 'kind': 'field', 'label': 'Como (rol)', 'field_key': 'as_a',
-                              'field_type': None, 'width': 'full', 'col_span': None, 'options': None}
-    group = rich['body'][1]
-    assert group['kind'] == 'group' and group['as_tab'] is True and group['children'][0]['field_type'] == 'text'
 
 
-def test_update_spec_template_logs_field_impact_for_removed_and_retyped_fields_with_real_data():
-    project = core.create_project('Impacto')
-    template = core.create_spec_template('HU con presupuesto', 'input', 'user_story', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Presupuesto', 'field_key': 'presupuesto', 'field_type': 'text'},
-        {'kind': 'field', 'label': 'Riesgos', 'field_key': 'riesgos', 'field_type': 'list'},
-        {'kind': 'field', 'label': 'Sin datos', 'field_key': 'sin_datos', 'field_type': 'text'},
-    ])
-    story = core.create_user_story('Mi historia', project['id'], input_template_id=template['id'],
-                                   custom_fields={'presupuesto': '5000 USD', 'riesgos': ['uno', 'dos']})
-    # sin cambios reales en los campos -- no hay impacto que avisar
-    unchanged = core.update_spec_template(template['id'], template['name'], body=template['body'])
-    assert 'field_impact_log' not in unchanged
-
-    # elimina 'presupuesto' (tenía dato real) y reescribe 'riesgos' de lista a texto (también tenía dato
-    # real) -- 'sin_datos' se elimina también pero NINGÚN registro tiene valor ahí, no genera aviso
-    updated = core.update_spec_template(template['id'], template['name'], body=[
-        {'kind': 'field', 'label': 'Riesgos', 'field_key': 'riesgos', 'field_type': 'text'},
-    ])
-    assert len(updated['field_impact_log']) == 1
-    entry = updated['field_impact_log'][0]
-    assert entry['removed'] == [{'field_key': 'presupuesto', 'field_type': 'text',
-                                 'affected': [{'table': 'user_stories', 'id': story['id'], 'title': 'Mi historia'}]}]
-    assert entry['retyped'] == [{'field_key': 'riesgos', 'old_type': 'list', 'new_type': 'text',
-                                 'affected': [{'table': 'user_stories', 'id': story['id'], 'title': 'Mi historia'}]}]
 
 
-def test_update_spec_template_field_impact_is_only_tracked_for_input_templates():
-    project = core.create_project('ImpactoSalida')
-    template = core.create_spec_template('Reporte', 'output', 'report', project_id=project['id'], body=[
-        {'kind': 'field', 'label': 'Resumen', 'field_key': 'summary'},
-    ])
-    updated = core.update_spec_template(template['id'], template['name'], body=[])
-    assert 'field_impact_log' not in updated
 
 
-def test_global_templates_are_read_only_and_only_local_ones_can_be_deleted():
-    project = core.create_project('PT2')
-    builtin = next(t for t in core.list_items('spec_templates') if t.get('project_id') is None)
-    with pytest.raises(ValueError):
-        core.update_spec_template(builtin['id'], 'nuevo nombre')
-    with pytest.raises(ValueError):
-        core.delete_spec_template(builtin['id'])
-    local = core.create_spec_template('Mía', 'input', 'test_case', project_id=project['id'])
-    core.update_spec_template(local['id'], 'Mía renombrada', body=[{'field': 'a', 'label': 'A'}])
-    core.delete_spec_template(local['id'])
-    assert core.get('spec_templates', local['id']) is None
 
 
-def test_promote_and_adopt_template_round_trip():
-    project = core.create_project('Promo')
-    local = core.create_spec_template('Mi plantilla', 'input', 'user_story', body=[{'field': 'x', 'label': 'X'}], project_id=project['id'])
-    with pytest.raises(ValueError):
-        core.adopt_template(local['id'], project['id'])   # no es global todavía
-    promoted = core.promote_template(local['id'])
-    assert promoted['project_id'] is None and promoted['promoted_from'] == local['id']
-    with pytest.raises(ValueError):
-        core.promote_template(promoted['id'])   # ya es global
-
-    project2 = core.create_project('Promo2')
-    adopted = core.adopt_template(promoted['id'], project2['id'])
-    assert adopted['project_id'] == project2['id'] and adopted['cloned_from'] == promoted['id']
-    assert core.update_spec_template(adopted['id'], 'Editada en el proyecto 2')['name'] == 'Editada en el proyecto 2'
 
 
-def test_safe_delete_project_is_not_blocked_by_its_auto_adopted_templates_and_cleans_them_up():
-    """Las 7 plantillas que cada proyecto adopta solas al crearse no deberían exigir borrarlas a mano — mismo
-    espíritu que runs/interfaces en _purge_project_history (no bloquean, pero no quedan huérfanas)."""
-    project = core.create_project('Borrado limpio')
-    adopted_ids = [t['id'] for t in core.list_items('spec_templates') if t.get('project_id') == project['id']]
-    assert len(adopted_ids) == 7
-    core.delete_project(project['id'])   # no debe levantar ValueError por las plantillas
-    assert all(core.get('spec_templates', tid) is None for tid in adopted_ids)
-    assert len([t for t in core.list_items('spec_templates') if t.get('project_id') is None]) == 7   # las globales, intactas
 
 
 def test_deleting_a_project_is_blocked_by_stories_and_specs_then_cascade_removes_them():

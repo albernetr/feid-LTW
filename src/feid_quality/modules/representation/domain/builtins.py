@@ -118,5 +118,20 @@ USER_STORY = _builtin('5c4e0000-0000-4000-8000-000000000002', 'user_story', 'His
 GHERKIN = _builtin('5c4e0000-0000-4000-8000-000000000003', 'gherkin', 'Criterios de aceptación (Gherkin)', BASE_FIELDS,
                    'Dado / Cuando / Entonces, para criterios de aceptación ejecutables', GHERKIN_LAYOUT)
 
-BUILTINS = (REQUIREMENT, USER_STORY, GHERKIN)
+# The ISTQB test case (moved in E5.4): its fields are all core fields of a test specification.
+TEST_CASE_LAYOUT = {'body': [
+    _container('tc-general', 'General', 'edit_note',
+               _field('tc-title', 'title', 'Título'), _field('tc-story', 'story_id', 'Historia de usuario'),
+               _field('tc-feature', 'feature_id', 'Funcionalidad'), _field('tc-priority', 'priority', 'Prioridad', 'half'),
+               _field('tc-type', 'type', 'Tipo', 'half'), _field('tc-linked', 'linked_case_id', 'Caso API/UI automatizado')),
+    _container('tc-content', 'Contenido', 'science',
+               _field('tc-pre', 'preconditions', 'Precondición'), _field('tc-steps', 'steps', 'Pasos de ejecución')),
+]}
+TEST_CASE = FieldSchema(id='5c4e0000-0000-4000-8000-000000000101', key='test_case_istqb', version=1,
+                        name='Caso de prueba (ISTQB)', artifact_type=ArtifactType.TEST_SPECIFICATION,
+                        status=SchemaStatus.ACTIVE, fields=(), created_by=BUILTIN_ACTOR, created_at=_EPOCH,
+                        updated_by=BUILTIN_ACTOR, updated_at=_EPOCH, is_builtin=True, capture_layout=TEST_CASE_LAYOUT,
+                        description='Precondición, pasos y resultado esperado, con prioridad.')
+
+BUILTINS = (REQUIREMENT, USER_STORY, GHERKIN, TEST_CASE)
 DEFAULT_REQUIREMENT_SCHEMA = USER_STORY.key   # what the v1 always captured

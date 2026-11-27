@@ -27,6 +27,12 @@ from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
 from feid_quality.platform.persistence.location import on_network_drive as _platform_on_network_drive
 from feid_quality.modules.representation.application import rendering
+from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved: the Designer's editing format (E5.4)
+    CUSTOM_FIELD_TYPE_LABELS, CUSTOM_FIELD_TYPES, CUSTOM_FIELD_TYPES_WITH_OPTIONS, KNOWN_FIELDS_BY_APPLIES_TO,
+    LAYOUT_NODE_KINDS, _clean_layout_node, _clean_layout_region, _clean_manual_example, _clean_table_example,
+    KNOWN_REPORT_FIELDS, KNOWN_STORY_FIELDS, KNOWN_TEST_CASE_FIELDS, REPORT_LAYOUT_APPLIES_TO, REPORT_LAYOUT_KINDS,
+    _clean_template_body, _clean_template_node, _slugify_field_key, custom_field_type_catalog, iter_template_fields,
+    normalize_template_body, template_field_keys)
 from feid_quality.platform.secrets.store import SecretStore
 import yaml
 from . import azure_sql_backend
@@ -65,7 +71,7 @@ SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|coo
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
 # 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
 TABLES = ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations',
-          'test_case_specs', 'spec_templates', 'report_layouts')
+          'test_case_specs')
 PORTABLE_TABLES = ('projects',) + TABLES + ('user_stories',)
 ALL_TABLES = TABLES + ('settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
@@ -117,8 +123,6 @@ def _open(**kwargs):
         con.close()
 
 
-_SEEDED_TEMPLATES_FOR = set()   # str(DB), or 'azure' — which backends already got their default spec_templates this process
-_seed_lock = threading.Lock()
 
 
 def initialize():
@@ -133,17 +137,6 @@ def initialize():
             for table in ALL_TABLES:
                 con.execute(f'CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
         key = str(DB)
-    # initialize() runs at the top of EVERY list_items/get/save/delete call — seed_default_spec_templates()
-    # itself goes through those same calls, so re-checking "are the defaults there" on every single one of them
-    # would mean an extra query per operation, forever. This cache (keyed by backend/DB, since tests swap DB
-    # paths via monkeypatch) makes the check — and the reentrant initialize() calls from inside the seed
-    # itself — a no-op after the first time for that database. reset_workspace() clears the sqlite key since
-    # it deletes and recreates the file.
-    if key not in _SEEDED_TEMPLATES_FOR:
-        with _seed_lock:
-            if key not in _SEEDED_TEMPLATES_FOR:
-                _SEEDED_TEMPLATES_FOR.add(key)
-                seed_default_spec_templates()
 
 
 def reset_workspace(remove_evidence=True):
@@ -173,7 +166,6 @@ def reset_workspace(remove_evidence=True):
                                  'proceso de la aplicación, y vuelve a intentar.') from exc
     if remove_evidence and ARTIFACTS.exists():
         shutil.rmtree(ARTIFACTS, ignore_errors=True)
-    _SEEDED_TEMPLATES_FOR.discard(str(DB))   # the file is gone — the fresh one needs the defaults seeded again
     initialize()
 
 
@@ -391,11 +383,7 @@ def create_project(name, description='', *, project_id=None, actor=None):
                                                              'id': project_id}, actor=actor))
     if get_active_project_id() is None:
         set_active_project(project['id'])
-    for template in list_items('spec_templates'):
-        if template.get('project_id') is None and template.get('is_builtin') and \
-                template.get('kind') == 'input' and template.get('applies_to') == 'test_case':
-            adopt_template(template['id'], project['id'])
-    return project
+    return project   # built-in templates are shared schemas and documents now: nothing is copied (E5.4)
 
 
 def update_project(project_id, name, description=''):
@@ -1182,82 +1170,21 @@ def materialize_spec_steps_as_flow(tc):
 
 TEMPLATE_KINDS = ('input', 'output')
 TEMPLATE_APPLIES_TO = ('user_story', 'test_case', 'report')
-# Eje PROPIO de `report_layouts` -- spec_templates.py (Plantillas) NO SE TOCA, así que no amplía
-# TEMPLATE_APPLIES_TO/TEMPLATE_KINDS (create_spec_template/update_spec_template los validan contra esos dos,
-# y Plantillas comparte este módulo -- ensancharlos le cambiaría la validación sin tocar su archivo). Los 7
-# son el mismo eje que las 7 Category del sistema (ver domain_bootstrap.CATEGORY_SEEDS/
-# LEGACY_APPLIES_TO_TO_CATEGORY); 'report' se mantiene por compatibilidad con datos ya guardados (antes de
-# que Suite/Caso ejecutable/Evidencia/Matriz de trazabilidad tuvieran su propio valor).
-REPORT_LAYOUT_APPLIES_TO = ('user_story', 'test_case', 'report', 'suite', 'executable_case', 'evidence', 'traceability_matrix')
-REPORT_LAYOUT_KINDS = ('input', 'output', 'mixed')
 
-CUSTOM_FIELD_TYPES = ('text', 'textarea', 'list', 'bullet_list', 'checklist', 'table', 'image', 'attachment', 'radio')
-# 'list' se mantiene en CUSTOM_FIELD_TYPES (compatibilidad: valida/renderiza igual que siempre para datos YA
-# guardados) pero se retira de CUSTOM_FIELD_TYPE_LABELS -- deja de ofrecerse en el selector "Tipo" para campos
-# NUEVOS. 'checklist' es su reemplazo (misma forma [{'text','done'}], mismo render con casillas); 'bullet_list'
-# ("Lista") es genuinamente nuevo: viñetas simples, sin casillas, forma [str, ...].
-CUSTOM_FIELD_TYPE_LABELS = {'text': 'Texto corto', 'textarea': 'Texto largo', 'bullet_list': 'Lista',
-                            'checklist': 'Check', 'table': 'Tabla', 'image': 'Imagen', 'attachment': 'Adjunto',
-                            'radio': 'Radio (opción única)'}
-# Tipos cuya declaración en la Plantilla necesita config extra más allá de field_key/field_type/label -- hoy
-# solo 'radio' (sus opciones fijas, ver _clean_template_node).
-CUSTOM_FIELD_TYPES_WITH_OPTIONS = ('radio',)
 
-# Campos FIJOS de cada `applies_to`: los que ya tienen su propio editor/renderer especializado, no un `field_type`
-# genérico. Una plantilla puede referenciar cualquiera de estos (field_type=None) además de definir los suyos.
-# Incluye los METADATOS de registro (title/feature_id/priority/status/story_points/assigned_to/depends_on para
-# HU; title/story_id/feature_id/priority/type/linked_case_id para Caso de prueba) — ya no están fuera de toda
-# plantilla: son campos conocidos más, que cada plantilla ubica donde quiera (las 4 por defecto los agrupan en
-# su propio grupo "General", ver DEFAULT_SPEC_TEMPLATES más abajo).
-KNOWN_STORY_FIELDS = ('title', 'feature_id', 'priority', 'status', 'as_a', 'i_want', 'so_that', 'content', 'criteria',
-                      'given', 'when', 'then', 'definition_of_ready', 'definition_of_done', 'business_rules',
-                      'assumptions', 'risks', 'out_of_scope', 'story_points', 'assigned_to', 'depends_on',
-                      'linked_test_cases')   # slot de solo-UI: gestión de Casos de prueba ligados — no es un
                                               # atributo de la Historia (la relación ya vive en test_case_specs.
                                               # story_id), solo una sección que una plantilla de entrada puede
                                               # ubicar en su árbol, igual que 'given'/'when'/'then' no aplican a
                                               # todas las plantillas de HU.
-KNOWN_TEST_CASE_FIELDS = ('title', 'story_id', 'feature_id', 'linked_case_id', 'preconditions', 'steps', 'expected', 'priority', 'type')
-KNOWN_REPORT_FIELDS = ('story', 'as_a', 'i_want', 'so_that', 'content', 'criteria', 'definition_of_ready', 'definition_of_done',
-                       'business_rules', 'assumptions', 'business_risks', 'out_of_scope', 'dependencies', 'test_cases',
-                       'traceability', 'matrix', 'summary', 'coverage', 'risks', 'story_points', 'assigned_to',
-                       'preconditions', 'steps', 'expected', 'priority', 'type',
-                       # Suite (reporting.build_suite_group_report_data), Caso ejecutable API/UI (reporting.
-                       # build_case_report_data) y Evidencia de una corrida (evidence_report.build_report_data) —
-                       # mismo pool compartido 'report' que HU/TC/Matriz, no uno nuevo por tipo (ver report_tree.py).
-                       'suite_status', 'suite_kpis', 'suite_trend', 'suite_members',
-                       'case_status', 'case_target', 'case_kpis', 'case_trend', 'case_recent_runs',
-                       'evidence_status', 'evidence_summary', 'evidence_verdict', 'evidence_steps')
-KNOWN_FIELDS_BY_APPLIES_TO = {'user_story': KNOWN_STORY_FIELDS, 'test_case': KNOWN_TEST_CASE_FIELDS, 'report': KNOWN_REPORT_FIELDS}
 
 # Las 7 plantillas globales por defecto viven en default_spec_templates.json (al lado de este archivo, NO en
 # ROOT/data — ese es el directorio de datos de runtime, gitignored) — versionado, legible y editable sin tocar
 # Python. seed_default_spec_templates() las sincroniza en SQLite sin condición en cada arranque (ver abajo); el
 # JSON es la fuente de verdad real, la fila en la base es solo una copia materializada para que las páginas la
 # consulten igual que a cualquier plantilla propia de un proyecto (mismo core.list_items/core.get).
-with open(Path(__file__).resolve().parent / 'default_spec_templates.json', encoding='utf-8') as _f:
-    DEFAULT_SPEC_TEMPLATES = json.load(_f)
+DEFAULT_SPEC_TEMPLATES = []   # every built-in template moved to feid_quality.modules.representation (E5.2-E5.4)
 
 
-def seed_default_spec_templates():
-    """Idempotente: CREA las que falten (por nombre, entre las globales `is_builtin`) y re-sincroniza el `body`
-    de las que ya existen con la definición ACTUAL de DEFAULT_SPEC_TEMPLATES — se puede llamar en cada
-    `initialize()` sin duplicar nada. Un builtin global nunca es editable por nadie (el editor las deja
-    `disabled`, ver spec_templates.py) — la ÚNICA forma en que su `body` guardado puede divergir de
-    DEFAULT_SPEC_TEMPLATES es que haya quedado sembrado por una versión anterior del código (antes del árbol de
-    nodos; o, como ahora, antes de que esta plantilla agrupara sus campos fijos en secciones de primer nivel)
-    — por eso re-sincronizar sin condición es seguro y, a diferencia de detectar "¿le falta 'kind'?", cubre
-    también los cambios de ESTRUCTURA (no solo de formato) de una ronda a la siguiente."""
-    existing = {t['name']: t for t in list_items('spec_templates') if t.get('project_id') is None and t.get('is_builtin')}
-    for tpl in DEFAULT_SPEC_TEMPLATES:
-        current = existing.get(tpl['name'])
-        cleaned_body = _clean_template_body(tpl['body'], tpl['applies_to'])
-        if current is None:
-            save('spec_templates', {'name': tpl['name'], 'description': tpl['description'], 'kind': tpl['kind'],
-                                    'applies_to': tpl['applies_to'], 'body': cleaned_body, 'is_builtin': True, 'project_id': None})
-        else:
-            current['body'] = cleaned_body
-            save('spec_templates', current)
 
 
 def _clean_linked_story_fields(value, applies_to, project_id):
@@ -1283,72 +1210,12 @@ def _clean_linked_story_fields(value, applies_to, project_id):
     return result
 
 
-def create_spec_template(name, kind, applies_to, body=None, project_id=None, description='', linked_story_fields=None):
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre de la plantilla es obligatorio')
-    if kind not in TEMPLATE_KINDS:
-        raise ValueError('Tipo de plantilla inválido')
-    if applies_to not in TEMPLATE_APPLIES_TO:
-        raise ValueError('«Aplica a» inválido')
-    item = {'name': name, 'description': (description or '').strip(), 'kind': kind, 'applies_to': applies_to,
-            'body': _clean_template_body(body, applies_to), 'is_builtin': False, 'project_id': project_id,
-            'linked_story_fields': _clean_linked_story_fields(linked_story_fields, applies_to, project_id)}
-    return save('spec_templates', item)
 
 
-def update_spec_template(template_id, name, description='', body=None, linked_story_fields=None):
-    template = get('spec_templates', template_id)
-    if template is None:
-        raise ValueError('Plantilla inexistente')
-    if template.get('project_id') is None:
-        raise ValueError('Las plantillas globales no se editan directamente — adoptala a tu proyecto para personalizarla')
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre de la plantilla es obligatorio')
-    new_body = _clean_template_body(body, template['applies_to'])
-    # Impacto sobre registros YA GUARDADOS (solo tiene sentido para una Plantilla de ENTRADA, la única que
-    # define custom_fields de verdad) -- nunca modifica esos registros, solo deja un aviso consultable
-    # después en la propia plantilla (ver core._field_impact y la pestaña "Impacto" del editor).
-    impact = _field_impact(template_id, template.get('body'), new_body) if template['kind'] == 'input' else None
-    template.update({'name': name, 'description': (description or '').strip(), 'body': new_body,
-                     'linked_story_fields': _clean_linked_story_fields(linked_story_fields, template['applies_to'], template['project_id'])})
-    if impact:
-        template.setdefault('field_impact_log', []).append(impact)
-    return save('spec_templates', template)
 
 
-def delete_spec_template(template_id):
-    """Elimina una plantilla PROPIA del proyecto — o, si es una adoptada (`cloned_from`), solo DESVINCULA la
-    copia local; el original de la biblioteca global nunca se toca acá (ver pages/spec_templates.py, que es
-    quien decide cuál palabra usar en la UI — la operación de datos es la misma en los dos casos). Para esta
-    primera versión, bloqueada por completo mientras haya Historias/Casos de prueba que la tengan asignada
-    (ver count_template_usage) — no hay todavía una forma de reasignarlos en bloque a otra plantilla."""
-    template = get('spec_templates', template_id)
-    if template is None:
-        raise ValueError('Plantilla inexistente')
-    if template.get('project_id') is None:
-        raise ValueError('Las plantillas globales no se eliminan desde un proyecto')
-    if count_template_usage(template_id) > 0:
-        raise ValueError('No se puede eliminar/desvincular: hay Historias o Casos de prueba que la tienen asignada ahora mismo')
-    # Si era la plantilla por defecto del proyecto para algún applies_to, ese puntero quedaría apuntando a un
-    # id inexistente — se limpia acá para no tener que validarlo cada vez que se lee (ver get_default_template_id).
-    project = get_project(template['project_id'])
-    if project is not None:
-        defaults = dict(project.get('default_templates') or {})
-        if any(tid == template_id for tid in defaults.values()):
-            _set_project_setting(project['id'], 'default_templates',
-                                 {k: v for k, v in defaults.items() if v != template_id} or None)
-    delete('spec_templates', template_id)
 
 
-def count_template_usage(template_id):
-    """Cuántas Historias de usuario y Casos de prueba tienen esta plantilla de ENTRADA asignada ahora mismo —
-    para avisar (no bloquear) antes de eliminarla, ver delete_spec_template/pages/spec_templates.py. Una
-    plantilla de SALIDA (reporte) nunca queda ligada a un registro, así que acá siempre da 0 para esas — no
-    hace falta distinguir el caso, el conteo ya resuelve a cero por su cuenta."""
-    return (sum(1 for s in list_stories() if s.get('input_template_id') == template_id)
-            + sum(1 for s in list_items('test_case_specs') if s.get('input_template_id') == template_id))
 
 
 def get_default_template_id(project_id, applies_to):
@@ -1433,175 +1300,40 @@ def next_record_code(project_id, applies_to):
     return codes[0] if codes else None
 
 
-def _slugify_field_key(label):
-    return re.sub(r'[^a-z0-9]+', '_', (label or '').strip().lower()).strip('_') or uid()
 
 
-def _clean_template_node(entry, known):
-    """Normaliza UN nodo del árbol — recursivo para 'group'. Devuelve None si el nodo queda vacío (se descarta).
-    Un nodo viejo (plano, sin 'kind') se sube de versión a un campo que referencia un field_key fijo conocido
-    (field_type=None) — nunca se le inventa un tipo, porque las plantillas de antes de este esquema solo
-    señalaban campos fijos, nunca definían uno propio."""
-    if not isinstance(entry, dict):
-        return None
-    label = (entry.get('label') or '').strip()
-    kind = entry.get('kind')
-    width = entry.get('width') if entry.get('width') in ('full', 'half') else 'full'
-    # col_span (1-12, Fase 2: diseñador visual): aditivo a `width` — ver core.node_col_span. Un valor fuera de
-    # rango o ausente se descarta acá (None), y node_col_span lo deriva de `width` al leerlo.
-    col_span = entry.get('col_span')
-    col_span = col_span if isinstance(col_span, int) and 1 <= col_span <= 12 else None
-    if kind not in ('field', 'group'):
-        field_key = (entry.get('field') or '').strip()
-        if not field_key and not label:
-            return None
-        return {'id': entry.get('id') or uid(), 'kind': 'field', 'label': label or field_key,
-               'field_key': field_key or _slugify_field_key(label), 'field_type': None, 'width': width, 'col_span': col_span,
-               'options': None}
-    node_id = entry.get('id') or uid()
-    if kind == 'group':
-        children = [n for n in (_clean_template_node(c, known) for c in (entry.get('children') or [])) if n]
-        if not label and not children:
-            return None
-        icon = (entry.get('icon') or '').strip() or None
-        return {'id': node_id, 'kind': 'group', 'label': label or 'Sección', 'width': width, 'col_span': col_span,
-               'icon': icon, 'as_tab': bool(entry.get('as_tab')), 'children': children}
-    # kind == 'field'
-    field_key = (entry.get('field_key') or entry.get('field') or '').strip()
-    if not field_key and not label:
-        return None
-    field_key = field_key or _slugify_field_key(label)
-    field_type = entry.get('field_type')
-    # field_type=None SIEMPRE se acepta sin validar field_key contra `known` — es la misma confianza que ya le
-    # da la rama de arriba a un nodo plano viejo (sin 'kind'): el resolvedor de siempre (_resolve_field/
-    # _resolve_test_case_field) ya tolera cualquier nombre, devolviendo None en silencio si no lo reconoce, así
-    # que no hace falta (ni conviene) que el validador sea más estricto que el resolvedor. Esto también es lo
-    # que mantiene idempotente volver a limpiar un nodo YA limpio (promote_template/adopt_template/re-seed) —
-    # si se exigiera que field_key esté en `known`, un campo fijo legítimo pero fuera de la lista (algo que la
-    # plantilla original ya traía antes de este esquema) se rompería recién en la SEGUNDA pasada, no en la
-    # primera. Solo cuando se declara un field_type CUSTOM de verdad hace falta la colisión: ahí sí define un
-    # campo nuevo, y ese nuevo campo no puede pisar la clave de uno fijo.
-    if field_type is not None:
-        if field_type not in CUSTOM_FIELD_TYPES:
-            raise ValueError(f'El campo «{field_key}» declara un field_type inválido — debe ser uno de: {", ".join(CUSTOM_FIELD_TYPES)}')
-        if field_key in known:
-            raise ValueError(f'«{field_key}» ya es un campo fijo — no puede declarar un tipo propio (field_type)')
-    # 'options' (lista fija de opciones): solo tiene sentido para field_type en CUSTOM_FIELD_TYPES_WITH_OPTIONS
-    # (hoy, 'radio') -- siempre presente en el nodo devuelto (None para cualquier otro tipo) para no obligar a
-    # cada caller a distinguir "no es radio" de "radio sin opciones todavía". Nunca descarta el nodo completo
-    # por quedar vacía (misma filosofía "nunca revienta" del resto de esta función).
-    options = None
-    if field_type in CUSTOM_FIELD_TYPES_WITH_OPTIONS:
-        seen, options = set(), []
-        for opt in (entry.get('options') or []):
-            opt = str(opt).strip() if isinstance(opt, (str, int, float)) else ''
-            if opt and opt not in seen:
-                seen.add(opt)
-                options.append(opt)
-    return {'id': node_id, 'kind': 'field', 'label': label or field_key, 'field_key': field_key, 'field_type': field_type,
-           'width': width, 'col_span': col_span, 'options': options}
 
 
-def _clean_template_body(body, applies_to='report'):
-    known = KNOWN_FIELDS_BY_APPLIES_TO.get(applies_to, ())
-    return [n for n in (_clean_template_node(entry, known) for entry in (body or [])) if n]
 
 
-def normalize_template_body(body, applies_to='report'):
-    """Versión pública de _clean_template_body — para un caller que lee el `body` de un registro DIRECTO de
-    almacenamiento (no a través de create/update_spec_template) y necesita garantizar la forma de árbol nueva,
-    aunque ese registro en particular nunca se haya vuelto a guardar desde antes de este esquema (p. ej. el
-    editor de plantillas, al cargar una plantilla existente para mostrarla)."""
-    return _clean_template_body(body, applies_to)
 
 
-def iter_template_fields(body):
-    """Recorre el árbol de una plantilla y devuelve, en orden, cada nodo 'field' (nunca los 'group', pero SÍ
-    entra a sus `children`) — para quien solo necesita "qué field_keys toca esta plantilla", sin la jerarquía."""
-    for node in (body or []):
-        if not isinstance(node, dict):
-            continue
-        if node.get('kind') == 'group':
-            yield from iter_template_fields(node.get('children') or [])
-        elif node.get('kind') == 'field':
-            yield node
-        elif 'field' in node:   # plantilla vieja, todavía sin pasar por _clean_template_body
-            yield {'id': node.get('id'), 'kind': 'field', 'label': node.get('label'),
-                  'field_key': node.get('field'), 'field_type': None, 'width': 'full'}
 
 
-def template_field_keys(body):
-    return {n['field_key'] for n in iter_template_fields(body) if n.get('field_key')}
 
 
-def custom_field_type_catalog(body):
-    """field_key -> field_type de cada campo propio (field_type declarado) de UNA Plantilla de ENTRADA (su
-    propio `body`) -- la metadata que define qué campos propios existen para esa categoría (HU, TC, etc.) y
-    de qué tipo es cada uno. Sin field_type (plantilla vieja, o un 'field' de los fijos) no cuenta, no es un
-    campo propio. No confundir con `custom_field_catalog(project_id, applies_to)` (de más abajo): ese junta
-    campos propios de TODAS las plantillas visibles de un proyecto, para sugerir reusar un field_key al editar
-    una plantilla de SALIDA -- este es el catálogo de UNA sola plantilla, para comparar antes/después al
-    editarla (ver _field_impact) o para resolver el tipo real de un campo en tiempo de render (ver
-    report_designer.py)."""
-    return {n['field_key']: n['field_type'] for n in iter_template_fields(body) if n.get('field_key') and n.get('field_type')}
 
 
-def _records_using_input_template(template_id):
-    """Historias de usuario y Casos de prueba que tienen ESTA Plantilla de entrada asignada -- las dos únicas
-    tablas con `custom_fields` hoy."""
-    for table in ('user_stories', 'test_case_specs'):
-        for item in (list_stories() if table == 'user_stories' else list_items(table)):
-            if item.get('input_template_id') == template_id:
-                yield table, item
 
 
-def _field_impact(template_id, old_body, new_body):
-    """Compara el catálogo de campos propios de una Plantilla de ENTRADA antes/después de editarla -- campos
-    ELIMINADOS (field_key que ya no está) o REESCRITOS (mismo field_key, field_type distinto; renombrar el
-    field_key en sí cuenta como eliminar uno + campo nuevo, dos entradas separadas, no una) -- y para cada
-    uno, qué registros YA GUARDADOS (que usan esta plantilla) tienen un valor real ahí. Nunca toca esos
-    registros: la decisión del usuario fue dejarlos tal cual para siempre, esto solo informa. None si no hay
-    ningún campo eliminado/reescrito con datos reales afectados (no hace falta un aviso vacío)."""
-    old_catalog = custom_field_type_catalog(old_body)
-    new_catalog = custom_field_type_catalog(new_body)
-    records = list(_records_using_input_template(template_id))
-
-    def _affected(field_key):
-        affected = []
-        for table, item in records:
-            value = (item.get('custom_fields') or {}).get(field_key)
-            if value not in (None, '', [], {}):
-                affected.append({'table': table, 'id': item['id'], 'title': item.get('title', '')})
-        return affected
-
-    removed = []
-    for field_key, field_type in old_catalog.items():
-        if field_key in new_catalog:
-            continue
-        affected = _affected(field_key)
-        if affected:
-            removed.append({'field_key': field_key, 'field_type': field_type, 'affected': affected})
-    retyped = []
-    for field_key, old_type in old_catalog.items():
-        new_type = new_catalog.get(field_key)
-        if new_type is None or new_type == old_type:
-            continue
-        affected = _affected(field_key)
-        if affected:
-            retyped.append({'field_key': field_key, 'old_type': old_type, 'new_type': new_type, 'affected': affected})
-    if not removed and not retyped:
-        return None
-    return {'id': uid(), 'at': now(), 'removed': removed, 'retyped': retyped}
 
 
-def _story_schema_templates(project_id):
-    """Story input templates (E5.2): the requirement schemas the project sees, in the v1 template shape."""
+_SCHEMA_TYPE_OF = {'user_story': 'REQUIREMENT', 'test_case': 'TEST_SPECIFICATION'}
+_APPLIES_TO_OF = {v: k for k, v in _SCHEMA_TYPE_OF.items()}
+
+
+def _schema_templates(project_id, applies_to):
+    """Input templates (stories E5.2, test cases E5.4): the schemas the project sees, in the v1 template shape."""
     from feid_quality.modules.representation import api as representation
     from feid_quality.shared_kernel.artifacts import ArtifactType
     from . import v2_templates
     with _v2().reading() as connection:
-        found = representation.list_schemas(connection, project_id, ArtifactType.REQUIREMENT)
-    return [v2_templates.template_from_schema(s) for s in found if s.status.value != 'ARCHIVED']
+        found = representation.list_schemas(connection, project_id, ArtifactType(_SCHEMA_TYPE_OF[applies_to]))
+    return [v2_templates.template_from_schema(s, applies_to) for s in found if s.status.value != 'ARCHIVED']
+
+
+def _story_schema_templates(project_id):
+    return _schema_templates(project_id, 'user_story')
 
 
 def _with_story_schema_keys(template):
@@ -1620,7 +1352,8 @@ def _output_templates(project_id):
     from . import v2_templates
     with _v2().reading() as connection:
         found = representation.list_documents(connection, project_id)
-    return [v2_templates.template_from_document(d) for d in found if d.status.value == 'ACTIVE']
+    return [v2_templates.template_from_document(d) for d in found
+            if d.status.value == 'ACTIVE' and d.target.value == 'SPECIFICATION']
 
 
 def get_output_template(template_id, project_id=None):
@@ -1641,8 +1374,8 @@ def visible_templates(kind, applies_to, project_id):
     proyecto, más las globales que todavía no adoptó (ver adopt_template) — create_project() adopta de entrada
     cada plantilla global `is_builtin`, así que sin este filtro cada una aparecería DOS veces (la global y la
     copia propia recién clonada, con el mismo nombre) apenas se crea un proyecto."""
-    if kind == 'input' and applies_to == 'user_story':
-        return _story_schema_templates(project_id)
+    if kind == 'input' and applies_to in _SCHEMA_TYPE_OF:
+        return _schema_templates(project_id, applies_to)
     if kind == 'output':
         return _output_templates(project_id)
     all_templates = [t for t in list_items('spec_templates') if t.get('kind') == kind and t.get('applies_to') == applies_to]
@@ -1651,36 +1384,6 @@ def visible_templates(kind, applies_to, project_id):
             if t.get('project_id') == project_id or (t.get('project_id') is None and t['id'] not in adopted_from)]
 
 
-def _domain_input_templates(applies_to, project_id):
-    """Plantillas de ENTRADA autoradas en el Diseñador (Secciones y campos, ver app/pages/report_designer.py)
-    -- `Template.list_attributes` del dominio nuevo, sobre una fila `report_layouts`. Se devuelven con el
-    MISMO shape legacy que una fila `spec_templates` ({'id','name','kind','applies_to','body',
-    'linked_story_fields',...}), vía domain_bootstrap.legacy_nodes_from_attributes (adaptador sin pérdida) --
-    así template_field_keys/iter_template_fields/template_top_level_groups/render_template_tree no necesitan
-    saber de dónde vino cada plantilla."""
-    from . import domain_bootstrap as db_bootstrap
-    from .domain import TemplateType
-    from .infrastructure import SqliteTemplateRepository
-    category_code = db_bootstrap.LEGACY_APPLIES_TO_TO_CATEGORY.get(applies_to)
-    if not category_code or applies_to == 'user_story':   # story input templates are schemas now (E5.2)
-        return []
-    db_bootstrap.sync_legacy_templates()
-    category_repo = db_bootstrap.ensure_builtin_categories()
-    template_repo = SqliteTemplateRepository(category_repo)
-    candidates = [t for t in template_repo.list()
-                 if t.type in (TemplateType.INPUT, TemplateType.MIXED) and t.category.code == category_code
-                 and t.entity_type.startswith('report_layouts:') and t.list_attributes]
-    adopted_from = {t.cloned_from for t in candidates if t.project_id == project_id and t.cloned_from}
-    visible = [t for t in candidates if t.project_id == project_id or (t.project_id is None and t.id not in adopted_from)]
-    result = []
-    for t in visible:
-        _, legacy_id = db_bootstrap.split_legacy_ref(t.entity_type)
-        linked_story_fields = {ext.template_id: [a.field_key for a in ext.attributes] for ext in t.list_external_attributes}
-        result.append({'id': legacy_id, 'name': t.name, 'kind': 'input', 'applies_to': applies_to,
-                       'body': db_bootstrap.legacy_nodes_from_attributes(t.list_attributes),
-                       'linked_story_fields': linked_story_fields,
-                       'project_id': t.project_id, 'is_builtin': t.is_builtin, 'cloned_from': t.cloned_from})
-    return result
 
 
 def visible_input_templates(applies_to, project_id):
@@ -1688,7 +1391,7 @@ def visible_input_templates(applies_to, project_id):
     kind='input' -- su editor dedicado ya no existe, quedan como dato de solo lectura) y las nuevas
     (Diseñador, ver _domain_input_templates). Mismo shape legacy en ambas, así el resto de user_stories.py/
     test_case_specs.py/common.render_template_tree no distingue el origen."""
-    return visible_templates('input', applies_to, project_id) + _domain_input_templates(applies_to, project_id)
+    return visible_templates('input', applies_to, project_id)
 
 
 def get_input_template(template_id):
@@ -1697,27 +1400,17 @@ def get_input_template(template_id):
     guardado (`input_template_id`, que puede apuntar a cualquiera de los dos orígenes)."""
     if not template_id:
         return None
-    if _is_schema_key(template_id):   # a story input template is a schema since E5.2: its id is the schema key
+    if not _is_schema_key(template_id):   # a v1 template id kept by a v1 record: the schema it became
+        template_id = ((_v2().ledger().get('schemas') or {}).get('template_map') or {}).get(template_id, template_id)
+    if _is_schema_key(template_id):   # input templates are schemas since E5.2/E5.4: the id is the schema key
         from feid_quality.modules.representation import api as representation
         from . import v2_templates
         with _v2().reading() as connection:
             found = representation.list_schemas(connection, None) + [
                 s for p in list_projects() for s in representation.list_schemas(connection, p['id']) if s.project_id]
         match = next((s for s in found if s.key == template_id), None)
-        return v2_templates.template_from_schema(match) if match else None
-    classic = get('spec_templates', template_id)
-    if classic is not None:
-        return _with_story_schema_keys(classic)
-    from . import domain_bootstrap as db_bootstrap
-    from .infrastructure import SqliteTemplateRepository
-    template_repo = SqliteTemplateRepository(db_bootstrap.ensure_builtin_categories())
-    t = template_repo.get(f"report_layouts:{template_id}")
-    if t is None:
-        return None
-    applies_to = db_bootstrap.CATEGORY_CODE_TO_APPLIES_TO.get(t.category.code)
-    linked_story_fields = {ext.template_id: [a.field_key for a in ext.attributes] for ext in t.list_external_attributes}
-    return {'id': template_id, 'name': t.name, 'kind': 'input', 'applies_to': applies_to,
-           'body': db_bootstrap.legacy_nodes_from_attributes(t.list_attributes), 'linked_story_fields': linked_story_fields}
+        return v2_templates.template_from_schema(match, _APPLIES_TO_OF[match.artifact_type.value]) if match else None
+    return None   # an unknown v1 template: the v1 template tables are no longer read (E5.4)
 
 
 def template_top_level_groups(body):
@@ -1780,315 +1473,30 @@ def pack_grid_rows(nodes, columns=12):
     return rendering.pack_grid_rows(nodes, columns)
 
 
-# --------------------------------------------------------------------------- report_layouts (Reportería,
-# diseñador visual tipo Dreamweaver/Webflow — pieza NUEVA y separada de spec_templates/`body`, que no se toca):
-# un árbol de CONTENEDORES (fila/columna, estilo CSS flex — nunca x/y de píxeles, ver docs/plan de la sesión)
-# dentro de tres regiones fijas Encabezado/Cuerpo/Pie. Cada diseño es propio de un proyecto (sin biblioteca
-# global todavía). Fase 1: 'container'/'line'/'table' (literal). Fase 2: 'text'/'image' (fijos) y 'list'/
-# 'checklist' (adelantados desde fase 3 al revisar plantillas de referencia reales -- ver el plan de la
-# sesión). Fase 3: 'field' (dinámico: catálogo fijo de core.KNOWN_FIELDS_BY_APPLIES_TO + los campos propios
-# de las Plantillas de entrada asociadas al diseño, `input_template_ids`) y `table` en modo 'field' (vinculada
-# a un campo propio tipo tabla de una de esas plantillas). Fase 4: 'repeat' -- clona sus `children` una vez por
-# fila real de un campo propio tipo Tabla, para darle a cada fila más libertad visual que una celda de tabla
-# (un 'field' hijo con source='row' saca su valor de esa fila en vez de resolverse contra todo el registro).
-# Fase 5: 'related' -- clona sus `children` una vez por cada Caso de prueba REAL asociado a la Historia de
-# usuario del registro (reusa story_coverage, el mismo resolvedor de la Matriz de pruebas); un 'field' hijo
-# con source='related' saca un dato de ESE Caso de prueba (o de su última corrida real) en vez del registro.
-LAYOUT_NODE_KINDS = ('container', 'line', 'table', 'text', 'image', 'list', 'checklist', 'field', 'repeat', 'related')
-LAYOUT_CONTAINER_DIRECTIONS = ('row', 'column')
-LAYOUT_REGIONS = ('header', 'body', 'footer')
 
 
-def _clean_layout_node(entry):
-    """Normaliza UN nodo del árbol de un diseño — recursivo para 'container'. Devuelve None si no es un nodo
-    reconocido. `col_span` (1-12, mismo significado que core.node_col_span) solo tiene efecto real cuando el
-    nodo es hijo directo de un contenedor 'row' — se guarda igual en cualquier nodo, por si cambia de padre."""
-    if not isinstance(entry, dict) or entry.get('kind') not in LAYOUT_NODE_KINDS:
-        return None
-    node_id = entry.get('id') or uid()
-    col_span = entry.get('col_span')
-    col_span = col_span if isinstance(col_span, int) and 1 <= col_span <= 12 else 12
-    if entry['kind'] == 'container':
-        direction = entry.get('direction') if entry.get('direction') in LAYOUT_CONTAINER_DIRECTIONS else 'column'
-        children = [n for n in (_clean_layout_node(c) for c in (entry.get('children') or [])) if n]
-        gap = entry.get('gap')
-        gap = gap if isinstance(gap, int) and 0 <= gap <= 64 else 16
-        background = (entry.get('background') or '').strip() or None
-        return {'id': node_id, 'kind': 'container', 'col_span': col_span, 'direction': direction, 'gap': gap,
-               'background': background, 'border': bool(entry.get('border')), 'children': children}
-    if entry['kind'] == 'line':
-        orientation = entry.get('orientation') if entry.get('orientation') in ('horizontal', 'vertical') else 'horizontal'
-        thickness = entry.get('thickness')
-        thickness = thickness if isinstance(thickness, int) and 1 <= thickness <= 20 else 1
-        color = (entry.get('color') or '').strip() or '#d1d5db'
-        return {'id': node_id, 'kind': 'line', 'col_span': col_span, 'orientation': orientation, 'thickness': thickness, 'color': color}
-    if entry['kind'] == 'table':
-        if entry.get('mode') == 'field':
-            field_key = (entry.get('field_key') or '').strip()
-            element_data = _clean_table_example(entry.get('element_data'))
-            if not field_key and element_data is None:
-                return None
-            return {'id': node_id, 'kind': 'table', 'col_span': col_span, 'mode': 'field', 'field_key': field_key,
-                   'label': str(entry.get('label') or field_key or 'Tabla'), 'element_data': element_data}
-        if entry.get('mode') == 'listing':
-            # Listado: una fila por cada registro REAL del proyecto (Historia de usuario/Caso de prueba) --
-            # a diferencia de 'field' (una tabla de UN registro), acá cada columna es un campo (fijo o propio
-            # de la Plantilla de entrada asociada) resuelto por registro al momento de renderizar, no al
-            # guardar el diseño -- ver report_designer._listing_table_block.
-            columns = []
-            for col in (entry.get('columns') or []):
-                if not isinstance(col, dict):
-                    continue
-                field_key = (col.get('field_key') or '').strip()
-                if not field_key:
-                    continue
-                source = col.get('source') if col.get('source') in ('fixed', 'template', 'manual') else 'fixed'
-                cleaned = {'field_key': field_key, 'source': source, 'label': str(col.get('label') or field_key)}
-                if source == 'manual':
-                    field_type = col.get('field_type') if col.get('field_type') in CUSTOM_FIELD_TYPES and col.get('field_type') != 'list' else 'text'
-                    cleaned['field_type'] = field_type
-                    cleaned['example'] = _clean_manual_example(col.get('example'), field_type)
-                columns.append(cleaned)
-            if not columns:
-                return None
-            return {'id': node_id, 'kind': 'table', 'col_span': col_span, 'mode': 'listing', 'columns': columns,
-                   'element_data': _clean_table_example(entry.get('element_data'))}
-        headers = [str(h) for h in (entry.get('headers') or []) if isinstance(h, (str, int, float))] or ['Columna 1', 'Columna 2']
-        rows = [[str(c) for c in r] for r in (entry.get('rows') or []) if isinstance(r, list)]
-        return {'id': node_id, 'kind': 'table', 'col_span': col_span, 'mode': 'literal', 'headers': headers, 'rows': rows}
-    if entry['kind'] == 'text':
-        level = entry.get('level')
-        level = level if isinstance(level, int) and 1 <= level <= 4 else 2
-        return {'id': node_id, 'kind': 'text', 'col_span': col_span, 'value': str(entry.get('value') or ''),
-               'heading': bool(entry.get('heading')), 'level': level}
-    if entry['kind'] == 'image':
-        file_ref = entry.get('file')
-        file_ref = file_ref if isinstance(file_ref, dict) and file_ref.get('id') and file_ref.get('filename') else None
-        return {'id': node_id, 'kind': 'image', 'col_span': col_span, 'file': file_ref, 'label': str(entry.get('label') or 'Imagen')}
-    if entry['kind'] == 'list':
-        items = [str(i) for i in (entry.get('items') or []) if isinstance(i, (str, int, float)) and str(i).strip()]
-        return {'id': node_id, 'kind': 'list', 'col_span': col_span, 'items': items, 'ordered': bool(entry.get('ordered'))}
-    if entry['kind'] == 'checklist':
-        # cada item {'label', 'checked'} -- una grilla de opciones fijas (ver plantillas de referencia:
-        # "Calibration / Equipment malfunction / ..."), no un campo que dependa de un registro.
-        items = []
-        for item in (entry.get('items') or []):
-            if isinstance(item, dict) and str(item.get('label') or '').strip():
-                items.append({'label': str(item['label']), 'checked': bool(item.get('checked'))})
-        return {'id': node_id, 'kind': 'checklist', 'col_span': col_span, 'items': items}
-    if entry['kind'] == 'repeat':
-        # Bloque que vive DENTRO de un 'repeat': sus 'field' hijos con source='row' no se resuelven contra el
-        # registro completo sino contra la fila actual (ver report_designer.layout_to_blocks/_node_to_block).
-        # `field_key` ya NO es obligatorio: `element_data` ("filas de ejemplo") permite adelantar el diseño
-        # sin una Plantilla de entrada asociada todavía -- se descarta solo si no queda nada útil (ni
-        # field_key, ni ejemplo, ni hijos).
-        field_key = (entry.get('field_key') or '').strip()
-        element_data = _clean_table_example(entry.get('element_data'))
-        children = [n for n in (_clean_layout_node(c) for c in (entry.get('children') or [])) if n]
-        if not field_key and element_data is None and not children:
-            return None
-        return {'id': node_id, 'kind': 'repeat', 'col_span': col_span, 'field_key': field_key,
-               'element_data': element_data, 'children': children}
-    if entry['kind'] == 'related':
-        # Bloque que vive DENTRO de un 'related': sus 'field' hijos con source='related' no se resuelven
-        # contra el registro (la Historia de usuario) sino contra el Caso de prueba que ese 'related' está
-        # clonando en este momento (ver report_designer.layout_to_blocks/_node_to_block). A diferencia de
-        # 'repeat', no necesita ningún field_key propio -- la relación (HU → sus Casos de prueba) es siempre
-        # la misma, no una elección del usuario. `element_data` ("Casos de ejemplo") simula filas reales.
-        children = [n for n in (_clean_layout_node(c) for c in (entry.get('children') or [])) if n]
-        return {'id': node_id, 'kind': 'related', 'col_span': col_span,
-               'element_data': _clean_table_example(entry.get('element_data')), 'children': children}
-    # 'field': dinámico -- 'source'='fixed' referencia core.KNOWN_FIELDS_BY_APPLIES_TO[layout.applies_to];
-    # 'source'='template' referencia un campo propio (field_type declarado) de alguna de las Plantillas de
-    # entrada asociadas al diseño (`report_layouts.input_template_ids`); 'source'='row' solo tiene sentido como hijo de
-    # un 'repeat' -- saca su valor de una columna (por posición, `column_index`) de la fila que ese 'repeat'
-    # está clonando en este momento, ver report_designer.py; 'source'='related' solo tiene sentido como hijo
-    # de un 'related' -- saca un dato (o la última corrida real) del Caso de prueba que ese 'related' está
-    # clonando. Sin field_key (o sin column_index válido en modo 'row') el nodo no sirve de nada todavía (el
-    # usuario lo soltó pero no eligió qué mostrar) -- se descarta, mismo criterio que un 'table' en modo
-    # 'field' sin field_key.
-    source = entry.get('source') if entry.get('source') in ('fixed', 'template', 'row', 'related', 'manual') else 'fixed'
-    # `field_type`/`element_data` ("valor de ejemplo") ya NO son exclusivos de `source == 'manual'` (Fase 8):
-    # cualquier 'field', sea cual sea su origen, puede tener uno -- útil para previsualizar sin conexión real
-    # todavía. Se limpian igual en todas las ramas de abajo, reusando `_clean_manual_example` (pese al
-    # nombre, ya no es solo para 'manual' -- valida CUALQUIER valor de ejemplo contra su field_type).
-    field_type = entry.get('field_type') if entry.get('field_type') in CUSTOM_FIELD_TYPES and entry.get('field_type') != 'list' else 'text'
-    element_data = _clean_manual_example(entry.get('element_data'), field_type)
-    if source == 'row':
-        column_index = entry.get('column_index')
-        if not isinstance(column_index, int) or column_index < 0:
-            return None
-        return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': 'row', 'column_index': column_index,
-               'field_type': field_type, 'element_data': element_data,
-               'label': str(entry.get('label') or f'Columna {column_index + 1}')}
-    if source == 'manual':
-        # Campo "manual" (Fase 6, incremento 2): field_key libre, tipeado a mano -- no referencia ningún
-        # field_key real de ninguna Plantilla. Útil para adelantar el diseño de un reporte ANTES de que la
-        # Plantilla de entrada exista/esté asociada. Si más adelante una Plantilla real declara este mismo
-        # field_key con un valor compatible, el dato real gana solo sobre `element_data` (ver
-        # domain_render._field_block) -- acá solo se limpia la forma, sin saber nada de eso.
-        field_key = (entry.get('field_key') or '').strip()
-        if not field_key:
-            return None
-        return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': 'manual', 'field_key': field_key,
-               'field_type': field_type, 'label': str(entry.get('label') or field_key), 'element_data': element_data}
-    field_key = (entry.get('field_key') or '').strip()
-    if not field_key:
-        return None
-    return {'id': node_id, 'kind': 'field', 'col_span': col_span, 'source': source, 'field_key': field_key,
-           'field_type': field_type, 'element_data': element_data, 'label': str(entry.get('label') or field_key)}
 
 
-def _clean_manual_example(value, field_type):
-    """Valor de ejemplo de un 'field' (cualquier origen desde Fase 8, no solo 'manual' -- el nombre quedó del
-    incremento anterior) -- misma forma que un valor REAL de ese field_type, validada con el mismo criterio
-    que report_tree.validate_custom_value usa para datos reales, para no mantener dos nociones paralelas de
-    "forma válida" de un field_type."""
-    return rendering.validate_custom_value(value, field_type)
 
 
-def _clean_table_example(value):
-    """`element_data` ("filas de ejemplo") de un REPEAT/RELATED/TABLE (modo field/listing) -- siempre
-    `{'headers': [str, ...], 'rows': [[str, ...], ...]}`, la misma forma que ya guarda `custom_table_editor`
-    (`app/pages/common.py`). `None` si no queda ni un encabezado (una tabla de ejemplo sin encabezados no
-    sirve de nada, aunque tenga filas)."""
-    if not isinstance(value, dict):
-        return None
-    headers = [str(h) for h in (value.get('headers') or []) if isinstance(h, (str, int, float))]
-    if not headers:
-        return None
-    rows = [[str(c) for c in r] for r in (value.get('rows') or []) if isinstance(r, list)]
-    return {'headers': headers, 'rows': rows}
 
 
-def _clean_layout_region(children):
-    return [n for n in (_clean_layout_node(c) for c in (children or [])) if n]
 
 
-def _clean_layout_input_template_ids(input_template_ids, applies_to, project_id):
-    """Las Plantillas de ENTRADA (spec_templates, kind='input') asociadas al diseño -- amplían el catálogo de
-    'field' con sus campos propios (ver _clean_layout_node). Se admite más de una (el usuario puede combinar
-    campos de varias Plantillas de entrada en un mismo diseño); se descarta cada id que ya no exista, sea de
-    otro `applies_to`, o no sea visible para este proyecto -- nunca deja un puntero colgado -- y se deduplica
-    preservando el orden elegido (ese orden decide quién gana un `field_key` repetido entre dos Plantillas,
-    ver report_designer._field_catalog)."""
-    visible_ids = {t['id'] for t in visible_templates('input', applies_to, project_id)}
-    cleaned = []
-    for input_template_id in (input_template_ids or []):
-        if not input_template_id or input_template_id in cleaned or input_template_id not in visible_ids:
-            continue
-        template = get('spec_templates', input_template_id)
-        if template is None or template.get('kind') != 'input' or template.get('applies_to') != applies_to:
-            continue
-        cleaned.append(input_template_id)
-    return cleaned
 
 
-def create_report_layout(name, applies_to, project_id, header=None, body=None, footer=None, description='', input_template_ids=None, kind='output'):
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre del diseño es obligatorio')
-    if applies_to not in REPORT_LAYOUT_APPLIES_TO:
-        raise ValueError('«Aplica a» inválido')
-    if project_id is None:
-        raise ValueError('Un diseño visual es siempre propio de un proyecto')
-    # `kind` ('input'/'output'/'mixed', mismo eje que spec_templates.TEMPLATE_KINDS -- ver docs/design/
-    # plantillas-dominio.md, fusión Plantillas/Diseñador): hoy es solo una etiqueta, nada en ElementKind
-    # distingue todavía un árbol de captura de uno de reporte -- se guarda desde ya para que
-    # domain_bootstrap.sync_legacy_templates() derive el Template.type real en vez de asumir OUTPUT siempre.
-    if kind not in REPORT_LAYOUT_KINDS:
-        raise ValueError('Tipo de diseño inválido')
-    item = {'name': name, 'description': (description or '').strip(), 'applies_to': applies_to, 'project_id': project_id,
-           'kind': kind, 'input_template_ids': _clean_layout_input_template_ids(input_template_ids, applies_to, project_id),
-           'header': _clean_layout_region(header), 'body': _clean_layout_region(body), 'footer': _clean_layout_region(footer)}
-    return save('report_layouts', item)
 
 
-def update_report_layout(layout_id, name, applies_to, header=None, body=None, footer=None, description='', input_template_ids=None, kind='output'):
-    layout = get('report_layouts', layout_id)
-    if layout is None:
-        raise ValueError('Diseño inexistente')
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre del diseño es obligatorio')
-    if applies_to not in REPORT_LAYOUT_APPLIES_TO:
-        raise ValueError('«Aplica a» inválido')
-    if kind not in REPORT_LAYOUT_KINDS:
-        raise ValueError('Tipo de diseño inválido')
-    layout.update({'name': name, 'description': (description or '').strip(), 'applies_to': applies_to, 'kind': kind,
-                   'input_template_ids': _clean_layout_input_template_ids(input_template_ids, applies_to, layout['project_id']),
-                   'header': _clean_layout_region(header), 'body': _clean_layout_region(body), 'footer': _clean_layout_region(footer)})
-    return save('report_layouts', layout)
 
 
-def designer_story_schema_key(layout_id):
-    """The schema a Designer input template for stories became (E5.2): recorded on the layout once it is saved
-    through the catalog, or found in the one-time migration record."""
-    layout = get('report_layouts', layout_id) or {}
-    if layout.get('schema_key'):
-        return layout['schema_key']
-    return ((_v2().ledger().get('schemas') or {}).get('template_map') or {}).get(layout_id)
 
 
-def designer_story_schema_nodes(layout_id):
-    """The fields tree («Secciones y campos») of a Designer story input template, read from its schema."""
-    key = designer_story_schema_key(layout_id)
-    layout = get('report_layouts', layout_id) or {}
-    if not key:
-        return None
-    from feid_quality.modules.representation import api as representation
-    from . import v2_templates
-    with _v2().reading() as connection:
-        try:
-            schema = representation.get_schema(connection, layout.get('project_id'), key)
-        except Exception:
-            return None
-    return v2_templates.nodes_from_layout(schema.capture_layout)
 
 
-def save_designer_story_schema(layout_id, name, description, nodes):
-    """Saves the fields tree of a Designer story input template into its schema (created on the first save):
-    in place while no story uses its current version, as a new version otherwise. Returns the capability's
-    answer for an update (with what the edit removed or retyped), or None for a creation."""
-    from . import v2_templates
-    layout = get('report_layouts', layout_id)
-    nodes = normalize_template_body(nodes, 'user_story')
-    payload = {'name': name, 'description': description or '', 'fields': v2_templates.fields_from_nodes(nodes),
-               'capture_layout': v2_templates.layout_from_nodes(nodes)}
-    key = designer_story_schema_key(layout_id)
-    if key:
-        return _v2().invoke('representation.schemas.update', dict(payload, key=key), project_id=layout['project_id'])
-    created = _v2().invoke('representation.schemas.create', dict(payload, artifact_type='REQUIREMENT'),
-                           project_id=layout['project_id'])
-    layout['schema_key'] = created['key']
-    save('report_layouts', layout)
-    return None
 
 
-def delete_report_layout(layout_id):
-    layout = get('report_layouts', layout_id)
-    if layout is None:
-        raise ValueError('Diseño inexistente')
-    delete('report_layouts', layout_id)
 
 
-def custom_field_catalog(project_id, applies_to=None):
-    """Campos CUSTOM (field_type declarado) ya definidos por las plantillas de ENTRADA visibles en este
-    proyecto (globales + propias) — para que el editor de una plantilla de SALIDA pueda sugerir reusar uno en
-    vez de que quien la edita tenga que escribir a mano un field_key y confiar en que coincida. No deduplica:
-    si dos plantillas definen el mismo field_key con tipos distintos, se listan las dos, cada una con el
-    nombre de su plantilla de origen, para que la elección sea informada en vez de que una pise a la otra."""
-    entries = []
-    for tpl in list_items('spec_templates'):
-        if tpl.get('kind') != 'input' or (tpl.get('project_id') is not None and tpl.get('project_id') != project_id):
-            continue
-        if applies_to and tpl.get('applies_to') != applies_to:
-            continue
-        for node in iter_template_fields(tpl.get('body')):
-            if node.get('field_type'):
-                entries.append({'field_key': node['field_key'], 'field_type': node['field_type'], 'label': node.get('label') or node['field_key'],
-                                'applies_to': tpl.get('applies_to'), 'template_name': tpl.get('name', '')})
-    return entries
 
 
 def save_custom_field_file(raw_bytes, filename, content_type=None):
@@ -2118,30 +1526,8 @@ def _clean_custom_fields(custom_fields):
     return result
 
 
-def promote_template(template_id):
-    """Copia una plantilla propia de un proyecto a la biblioteca global, para que otros proyectos la adopten."""
-    template = get('spec_templates', template_id)
-    if template is None:
-        raise ValueError('Plantilla inexistente')
-    if template.get('project_id') is None:
-        raise ValueError('Esta plantilla ya es global')
-    return save('spec_templates', {'name': template['name'], 'description': template.get('description', ''), 'kind': template['kind'],
-                                   'applies_to': template['applies_to'], 'body': _clean_template_body(template.get('body'), template['applies_to']),
-                                   'is_builtin': False, 'project_id': None, 'promoted_from': template_id})
 
 
-def adopt_template(template_id, project_id):
-    """Clona una plantilla global a un proyecto, para personalizarla ahí sin tocar el original."""
-    template = get('spec_templates', template_id)
-    if template is None:
-        raise ValueError('Plantilla inexistente')
-    if template.get('project_id') is not None:
-        raise ValueError('Solo se pueden adoptar plantillas globales')
-    if project_id is None:
-        raise ValueError('Proyecto inexistente')
-    return save('spec_templates', {'name': template['name'], 'description': template.get('description', ''), 'kind': template['kind'],
-                                   'applies_to': template['applies_to'], 'body': _clean_template_body(template.get('body'), template['applies_to']),
-                                   'is_builtin': False, 'project_id': project_id, 'cloned_from': template_id})
 
 
 def suite_steps(suite):

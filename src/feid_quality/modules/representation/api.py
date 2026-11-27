@@ -1,6 +1,8 @@
 """Public facade of `representation`: the only thing other modules and `capabilities` may import (R2)."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from sqlalchemy import Connection
 
 from feid_quality.shared_kernel.artifacts import ArtifactType
@@ -25,7 +27,8 @@ __all__ = [
     'ensure_builtin_schemas', 'resolve_schema', 'get_schema', 'schema_versions', 'list_schemas', 'create_schema',
     'clone_schema', 'update_schema', 'archive_schema',
     'DocumentTemplate', 'DocumentTarget', 'DocumentStatus', 'ensure_builtin_documents', 'get_document', 'list_documents',
-    'create_document', 'clone_document', 'update_document', 'delete_document',
+    'create_document', 'clone_document', 'update_document', 'delete_document', 'render_blocks', 'export_document',
+    'html_fragment',
 ]
 
 
@@ -96,3 +99,39 @@ def update_document(connection: Connection, **fields) -> tuple[DocumentTemplate,
 
 def delete_document(connection: Connection, **fields) -> DocumentTemplate:
     return _documents.delete(SqlDocumentRepository(connection), **fields)
+
+
+# --------------------------------------------------------------------------- rendering (E5.4)
+
+def render_blocks(*, header=None, body=(), footer=None, target: str | None = None, project_id: str | None = None,
+                  field_types: dict | None = None, snapshot: dict | None = None) -> dict:
+    """A document (or an unsaved draft) as blocks per region, with the data photo the caller supplies."""
+    from .application import rendering
+    data = snapshot or {}
+    resolver = rendering.SnapshotResolver(data.get('record'), data.get('related'), data.get('records'))
+    ctx = rendering.RenderContext(resolver=resolver, record=data.get('record'), project_id=project_id,
+                                  target=target, field_types=field_types)
+    return {region: rendering.elements_to_blocks(list(elements or []), ctx)
+            for region, elements in (('header', header), ('body', body), ('footer', footer))}
+
+
+def html_fragment(blocks: list) -> str:
+    """Blocks as an HTML fragment for an on-screen preview."""
+    from .infrastructure.renderers import render
+    return render.render_html_fragment(blocks)
+
+
+def export_document(title: str, regions: dict, kind: str) -> bytes:
+    """The blocks of `render_blocks` as a file: html, md, docx or pdf."""
+    import tempfile
+    from .domain import document_blocks as rd
+    from .infrastructure.renderers import render
+    header, body, footer = regions.get('header') or [], regions.get('body') or [], regions.get('footer') or []
+    if kind == 'pdf':
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / 'document.pdf'
+            render.render_layout_pdf(header, rd.doc(title, body), footer, target)
+            return target.read_bytes()
+    if kind == 'docx' and (header or footer):
+        return render.render_layout_docx(header, rd.doc(title, body), footer)
+    return render.render(rd.doc(title, header + body + footer), kind)

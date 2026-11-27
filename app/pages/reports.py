@@ -11,11 +11,11 @@ import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
-from .. import core, report_catalog
+from .. import core, report_catalog, v2_bridge, v2_render
 from feid_quality.modules.representation.domain import document_blocks as rd
 from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 from .common import frame, guard, empty_state, require_project, protected_page, open_evidence_in_new_tab, CONTENT_TYPES
-from .report_designer import layout_to_blocks, _field_types_for
+from feid_quality.entrypoints.web.representation.designer.nodes import custom_field_type_catalog
 
 FORMAT_OPTIONS = {'html': 'HTML', 'pdf': 'PDF', 'docx': 'Word', 'md': 'Markdown'}
 # Un Diseño visual (report_layouts) solo tiene sentido para un tipo de reporte con registros PROPIOS reales
@@ -65,9 +65,9 @@ def _source_select(pid, rt):
             options[f'tpl:{t["id"]}'] = f'Plantilla: {t["name"]}'
     layout_applies_to = LAYOUT_APPLIES_TO_BY_REPORT_KEY.get(rt.key)
     if layout_applies_to:
-        for layout in core.list_project_items('report_layouts', pid):
-            if layout['applies_to'] == layout_applies_to:
-                options[f'layout:{layout["id"]}'] = f'Diseño visual: {layout["name"]}'
+        target = {'user_story': 'USER_STORY', 'test_case': 'TEST_CASE'}[layout_applies_to]
+        for layout in v2_bridge.invoke('representation.documents.list', {'target': target}, project_id=pid)['documents']:
+            options[f'layout:{layout["key"]}'] = f'Diseño visual: {layout["name"]}'
     if not options:
         return None
     return ui.select(options, label='Plantilla de salida / Diseño visual').props('outlined dense').classes('w-full')
@@ -78,8 +78,9 @@ def _resolved_source(select):
     if not select or not select.value:
         return None, None
     kind, _, item_id = select.value.partition(':')
-    if kind == 'layout':
-        return None, core.get('report_layouts', item_id)
+    if kind == 'layout':   # a Designer document (E5.4)
+        return None, v2_bridge.invoke('representation.documents.get', {'key': item_id},
+                                      project_id=core.get_active_project_id())
     return core.get_output_template(item_id), None   # the active project's documents
 
 
@@ -101,14 +102,29 @@ def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):
       fijo (logo, título de la empresa) que no tiene sentido repetir por cada ítem."""
     # input_template_ids: lista (ver report_designer.py, Fase 8) -- _field_types_for ya agrega sobre varias
     # Plantillas de entrada, con el mismo criterio "la primera de la lista gana" un field_key repetido.
-    field_types = _field_types_for(layout.get('input_template_ids') or [])
+    applies_to = {'USER_STORY': 'user_story', 'TEST_CASE': 'test_case'}.get(layout['target'])
+    field_types = {}
+    for key in layout.get('schema_refs') or []:
+        template = core.get_input_template(key)
+        if template:
+            for field_key, field_type in custom_field_type_catalog(template.get('body')).items():
+                field_types.setdefault(field_key, field_type)
+    rendered = {}
+
+    def regions(record):
+        """The one engine, through its capability, with the data photo of `record` (E5.4)."""
+        if record['id'] not in rendered:
+            rendered[record['id']] = v2_bridge.invoke('representation.documents.render', {
+                'key': layout['key'], 'target': applies_to, 'field_types': field_types,
+                'snapshot': v2_render.snapshot(record, applies_to, pid, with_records=True)}, project_id=pid)
+        return rendered[record['id']]
 
     def header_for(record):
-        return layout_to_blocks(layout.get('header') or [], record, applies_to=layout['applies_to'], project_id=pid, field_types=field_types)
+        return regions(record)['header']
     def body_for(record):
-        return layout_to_blocks(layout.get('body') or [], record, applies_to=layout['applies_to'], project_id=pid, field_types=field_types)
+        return regions(record)['body']
     def footer_for(record):
-        return layout_to_blocks(layout.get('footer') or [], record, applies_to=layout['applies_to'], project_id=pid, field_types=field_types)
+        return regions(record)['footer']
 
     if len(items) == 1:
         return rd.doc(layout['name'], header_for(items[0]) + body_for(items[0]) + footer_for(items[0]))

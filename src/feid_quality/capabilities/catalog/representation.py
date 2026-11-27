@@ -315,3 +315,82 @@ CAPABILITIES += [
     Capability('representation.documents.delete', 'Elimina un documento propio. Irreversible.',
                EffectClass.DESTRUCTIVE, DocumentRef, DocumentOut, _delete_document),
 ]
+
+
+# --------------------------------------------------------------------------- render and export (E5.4)
+
+import base64  # noqa: E402
+
+
+class Snapshot(BaseModel):
+    """The photo of data a preview renders with; supplied by the caller (the screen's host)."""
+    record: dict | None = None
+    related: list[dict] | None = None
+    records: list[dict] | None = None
+
+
+class RenderInput(_Input):
+    key: str | None = Field(None, max_length=128, description='Un documento guardado, o vacío para un borrador')
+    header: list | None = None
+    body: list | None = None
+    footer: list | None = None
+    target: str | None = Field(None, max_length=64)
+    field_types: dict | None = None
+    snapshot: Snapshot | None = None
+
+
+class RenderOutput(BaseModel):
+    title: str
+    header: list
+    body: list
+    footer: list
+    html: dict = Field(description='Fragmento HTML de cada región, para una vista previa en pantalla')
+
+
+def _regions(ctx: CapabilityContext, data: RenderInput) -> tuple[str, dict]:
+    title, header, body, footer = 'Borrador', data.header, data.body or [], data.footer
+    if data.key:
+        saved = representation.get_document(ctx.connection, ctx.project_id, data.key)
+        title, header, body, footer = saved.name, saved.header, saved.body, saved.footer
+    regions = representation.render_blocks(header=header, body=body, footer=footer, target=data.target,
+                                           project_id=ctx.project_id, field_types=data.field_types,
+                                           snapshot=data.snapshot.model_dump() if data.snapshot else None)
+    return title, regions
+
+
+def _render(ctx: CapabilityContext, data: RenderInput) -> RenderOutput:
+    title, regions = _regions(ctx, data)
+    html = {region: representation.html_fragment(blocks) if blocks else '' for region, blocks in regions.items()}
+    return RenderOutput(title=title, html=html, **regions)
+
+
+class ExportInput(RenderInput):
+    format: str = Field('html', pattern='^(html|md|docx|pdf)$')
+    title: str | None = Field(None, max_length=255)
+
+
+class ExportOutput(BaseModel):
+    filename: str
+    media_type: str
+    content_base64: str
+
+
+_MEDIA = {'html': 'text/html', 'md': 'text/markdown',
+          'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'pdf': 'application/pdf'}
+
+
+def _export(ctx: CapabilityContext, data: ExportInput) -> ExportOutput:
+    title, regions = _regions(ctx, data)
+    title = data.title or title
+    content = representation.export_document(title, regions, data.format)
+    stem = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in title).strip('_') or 'documento'
+    return ExportOutput(filename=f'{stem}.{data.format}', media_type=_MEDIA[data.format],
+                        content_base64=base64.b64encode(content).decode('ascii'))
+
+
+CAPABILITIES += [
+    Capability('representation.documents.render', 'Dibuja un documento (o un borrador) con una foto de datos.',
+               EffectClass.READ, RenderInput, RenderOutput, _render),
+    Capability('representation.documents.export', 'Exporta un documento (o un borrador) a HTML, Markdown, Word o PDF.',
+               EffectClass.READ, ExportInput, ExportOutput, _export),
+]

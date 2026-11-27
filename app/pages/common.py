@@ -13,6 +13,17 @@ from .. import core, automation, evidence_report, integrations, llm, reporting, 
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
 from feid_quality.entrypoints.web.design_system.layouts import app_shell
 from feid_quality.entrypoints.web.shell.project_selector import project_selector
+from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved (E5.4)
+    CUSTOM_SENTINEL, GROUP_ICON_OPTIONS, ICON_SEP, KNOWN_FIELD_LABELS, new_field_node, new_group_node,
+    slugify_node_label)
+from feid_quality.entrypoints.web.design_system.components.editors import (  # moved (E5.4)
+    _custom_file_editor, custom_list_editor, custom_table_editor, radio_options_editor, read_upload, set_file_saver)
+from feid_quality.entrypoints.web.design_system.components.documents import (  # moved (E5.4)
+    DOC_FONT_LABELS, DOC_FONT_STACKS, DOC_SIZE_LABELS, DOC_SIZE_PX, DOC_SPACING_LABELS, DOC_SPACING_PX,
+    DOC_TYPOGRAPHY_DEFAULT, doc_typography, live_doc_html, typography_button)
+from feid_quality.entrypoints.web.design_system.components.preferences import remembered  # moved (E5.4)
+
+set_file_saver(core.save_custom_field_file)   # files live in the v1 evidence folder while it exists
 
 NAV = [
     ('Inicio', '/', 'home'), ('Resumen', '/resumen', 'monitor_heart'), ('Espacio de trabajo', '/workspace', 'space_dashboard'), ('Proyectos', '/projects', 'folder_open'),
@@ -100,54 +111,12 @@ body{background:#f3f4f6}
 # Tamaño de texto, tipo de letra y espaciado entre secciones — UNA sola preferencia compartida (remembered())
 # entre las 4 vistas de documento en vivo (HU, Caso de prueba, Plantillas, Visor interactivo), no una por
 # pantalla, para que ajustarla en cualquiera de ellas se sienta consistente en las demás.
-DOC_SIZE_PX = {'small': 13, 'normal': 15, 'large': 17}
-DOC_SIZE_LABELS = {'small': 'Pequeño', 'normal': 'Normal', 'large': 'Grande'}
-DOC_FONT_STACKS = {'default': "'Segoe UI',Calibri,Arial,sans-serif", 'serif': "Georgia,'Times New Roman',serif", 'mono': "'Cascadia Code',Consolas,monospace"}
-DOC_FONT_LABELS = {'default': 'Predeterminada', 'serif': 'Serif', 'mono': 'Monoespaciada'}
-DOC_SPACING_PX = {'compact': 12, 'normal': 20, 'relaxed': 32}
-DOC_SPACING_LABELS = {'compact': 'Compacto', 'normal': 'Normal', 'relaxed': 'Amplio'}
-DOC_TYPOGRAPHY_DEFAULT = {'size': 'normal', 'font': 'default', 'spacing': 'normal'}
 
 
-def doc_typography():
-    """Devuelve (dict con 'size'/'font'/'spacing', set_fn) — mismo patrón que remembered() para cualquier otra
-    preferencia de layout (compacto, modo de centro, ...), pero esta la comparten las 4 pantallas."""
-    prefs, set_prefs = remembered('doc_typography', default=DOC_TYPOGRAPHY_DEFAULT)
-    return (dict(prefs) if isinstance(prefs, dict) else dict(DOC_TYPOGRAPHY_DEFAULT)), set_prefs
 
 
-def live_doc_html(fragment, typography):
-    """Envuelve un fragmento HTML (de spec_report: render_sections_html/render_story_view_html/
-    render_test_case_view_html) en el contenedor que aplica la tipografía elegida — pasar a ui.html(sanitize=False)
-    tal cual (sanitize=False porque spec_report escapa con html.escape() cada valor dinámico que incrusta; con
-    sanitize=True, DOMPurify recorta en silencio el atributo target de los links de campos tipo URL, ver
-    spec_report._render_typed_content_html)."""
-    size = DOC_SIZE_PX.get(typography.get('size'), DOC_SIZE_PX['normal'])
-    font = DOC_FONT_STACKS.get(typography.get('font'), DOC_FONT_STACKS['default'])
-    gap = DOC_SPACING_PX.get(typography.get('spacing'), DOC_SPACING_PX['normal'])
-    return f'<div class="ltw-live-doc" style="--ltw-doc-size:{size}px;--ltw-doc-font:{font};--ltw-doc-gap:{gap}px">{fragment}</div>'
 
 
-def typography_button(on_change):
-    """Botón compacto (icono) + menú con 3 selects — tamaño de texto, tipo de letra, espaciado entre secciones.
-    `on_change()` se llama después de cada cambio para que el caller refresque su propia vista de documento
-    (el nuevo valor ya quedó guardado en remembered(), así que el próximo live_doc_html() ya lo usa)."""
-    typography, set_typography = doc_typography()
-
-    def pick(dimension, e):
-        typography[dimension] = e.value
-        set_typography(typography)
-        on_change()
-    with ui.button(icon='format_size').props('flat round dense').mark('doc-typography-button') \
-            .tooltip('Tamaño de texto, tipo de letra y espaciado del documento'):
-        with ui.menu().props('anchor="bottom right" self="top right" persistent'):
-            with ui.column().classes('p-3 gap-2').style('min-width:220px'):
-                ui.select(DOC_SIZE_LABELS, value=typography['size'], label='Tamaño de texto').props('outlined dense').classes('w-full') \
-                    .mark('doc-typography-size').on_value_change(lambda e: pick('size', e))
-                ui.select(DOC_FONT_LABELS, value=typography['font'], label='Tipo de letra').props('outlined dense').classes('w-full') \
-                    .mark('doc-typography-font').on_value_change(lambda e: pick('font', e))
-                ui.select(DOC_SPACING_LABELS, value=typography['spacing'], label='Espaciado entre secciones').props('outlined dense').classes('w-full') \
-                    .mark('doc-typography-spacing').on_value_change(lambda e: pick('spacing', e))
 
 # Captura de pantalla y video «slideshow» del propio Chat/Espacio de trabajo (Fase D) — nunca Playwright (no hay
 # navegador de prueba del lado del servidor para esas dos pantallas, es la UI misma de LTW), así que se hace en
@@ -181,24 +150,6 @@ def logout():
     ui.navigate.to('/login')
 
 
-def remembered(key, default=False):
-    """Preferencia (bool, str, lo que sea JSON-serializable) recordada por usuario (app.storage.user — a
-    diferencia de app.storage.browser, que NiceGUI solo deja escribir durante la petición inicial de la página;
-    después de esa respuesta queda de solo lectura, así que un botón clickeado ya con la página cargada nunca
-    lograría persistir nada con `.browser`). Mismo try/except defensivo que ya usa frame() para la expansión de
-    cada grupo de nav. Devuelve (valor, set_valor)."""
-    try:
-        layout = app.storage.user
-    except Exception:
-        layout = {}
-
-    def set_value(value):
-        try:
-            layout[key] = value
-        except Exception:
-            pass
-
-    return layout.get(key, default) if hasattr(layout, 'get') else default, set_value
 
 
 def protected_page(route, **kwargs):
@@ -387,9 +338,6 @@ def show_value(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
-async def read_upload(event):
-    """Reads an uploaded file with the NiceGUI 3 API."""
-    return await event.file.read()
 
 
 # --------------------------------------------------------------------------- key/value editor
@@ -401,170 +349,21 @@ kv_editor = dict_editor
 # genérico de ENTRADA (recorre el árbol `body` de una plantilla — ver core.py, sección «plantillas») y el
 # visor de pestañas/vista dividida reutilizable (mismo recipe que construyó Historias de usuario, Fase 6).
 
-def custom_list_editor(values, key, on_change, with_done=True):
-    """Lista editable genérica. `with_done=True` (Check/legacy Lista): shape [{text, done}], con casilla por
-    fila (mismo shape que ya usan Definición de Listo/Hecho). `with_done=False` (Lista, viñetas simples):
-    shape [str, ...], sin casilla. Si el valor guardado no matchea la forma esperada (p. ej. quedó de cuando
-    este field_key era otro field_type), se trata como vacío en vez de reventar — nunca se asume la forma de
-    un valor ya existente."""
-    items = values.get(key)
-    if not isinstance(items, list):
-        items = []
-        values[key] = items
-
-    @ui.refreshable
-    def rows():
-        if not items:
-            ui.label('Ninguno todavía.').classes('text-sm text-gray-400')
-        for i, item in enumerate(items):
-            if with_done:
-                if not isinstance(item, dict):
-                    item = {'text': str(item), 'done': False}
-                    items[i] = item
-                with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                    ui.checkbox(value=bool(item.get('done'))).on_value_change(lambda e, item=item: (item.__setitem__('done', e.value), on_change()))
-                    ui.input(value=item.get('text', '')).props('outlined dense').classes('grow') \
-                        .on_value_change(lambda e, item=item: (item.__setitem__('text', e.value), on_change()))
-                    ui.button(icon='delete', on_click=lambda _, item=item: (items.remove(item) if item in items else None, rows.refresh(), on_change())) \
-                        .props('flat round dense color=negative')
-            else:
-                with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                    ui.input(value=str(item)).props('outlined dense').classes('grow') \
-                        .on_value_change(lambda e, i=i: (items.__setitem__(i, e.value), on_change()))
-                    ui.button(icon='delete', on_click=lambda _, i=i: (items.pop(i) if i < len(items) else None, rows.refresh(), on_change())) \
-                        .props('flat round dense color=negative')
-    rows()
-    ui.button('Agregar', icon='add', on_click=lambda: (items.append({'text': '', 'done': False} if with_done else ''), rows.refresh(), on_change())) \
-        .props('outline dense color=primary')
 
 
-def custom_table_editor(values, key, on_change):
-    """Tabla genérica {headers: [str], rows: [[str]]} — filas y columnas editables. Mismo criterio que la lista:
-    un valor existente que no matchea esa forma se trata como una tabla nueva, vacía."""
-    raw = values.get(key)
-    if not isinstance(raw, dict) or not isinstance(raw.get('headers'), list):
-        raw = {'headers': ['Columna 1', 'Columna 2'], 'rows': []}
-        values[key] = raw
-
-    @ui.refreshable
-    def grid():
-        with ui.row().classes('items-center gap-2 w-full no-wrap'):
-            for i, h in enumerate(raw['headers']):
-                ui.input(value=h).props('outlined dense').classes('grow') \
-                    .on_value_change(lambda e, i=i: (raw['headers'].__setitem__(i, e.value), on_change()))
-            ui.button(icon='add', on_click=lambda: (raw['headers'].append(f'Columna {len(raw["headers"]) + 1}'),
-                      [r.append('') for r in raw['rows']], grid.refresh(), on_change())).props('flat round dense').tooltip('Agregar columna')
-        for row in raw['rows']:
-            while len(row) < len(raw['headers']):
-                row.append('')
-            with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                for c in range(len(raw['headers'])):
-                    ui.input(value=row[c]).props('outlined dense').classes('grow') \
-                        .on_value_change(lambda e, row=row, c=c: (row.__setitem__(c, e.value), on_change()))
-                ui.button(icon='delete', on_click=lambda _, row=row: (raw['rows'].remove(row) if row in raw['rows'] else None, grid.refresh(), on_change())) \
-                    .props('flat round dense color=negative')
-    grid()
-    ui.button('Agregar fila', icon='add', on_click=lambda: (raw['rows'].append([''] * len(raw['headers'])), grid.refresh(), on_change())) \
-        .props('outline dense color=primary')
 
 
-def _custom_file_editor(values, key, on_change, accept):
-    """Imagen/adjunto: sube el archivo a core.ARTIFACTS (core.save_custom_field_file) y guarda solo la
-    referencia {id, filename, content_type, size} en `values` — nunca el blob."""
-    label = ui.label('')
-
-    def refresh_label():
-        ref = values.get(key)
-        label.set_text(f'Archivo: {ref["filename"]} ({ref.get("size", 0)} bytes)' if isinstance(ref, dict) and ref.get('filename') else 'Ningún archivo todavía.')
-
-    async def on_upload(event):
-        try:
-            raw = await read_upload(event)
-            values[key] = core.save_custom_field_file(raw, event.file.name, event.file.content_type)
-            refresh_label()
-            on_change()
-        except Exception as exc:
-            ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
-    ui.upload(on_upload=on_upload, auto_upload=True).props(f'flat bordered accept="{accept}"').classes('w-full')
-    refresh_label()
-
-    def remove():
-        values[key] = None
-        refresh_label()
-        on_change()
-    ui.button('Quitar archivo', icon='close', on_click=remove).props('flat dense color=negative')
 
 
-# Nombres legibles de los campos FIJOS conocidos (core.KNOWN_FIELDS_BY_APPLIES_TO) — solo para el selector
-# "Campo existente" de un editor de árbol de plantilla; no es un contrato de datos, por eso vive acá y no en
-# core.py. Compartido entre el editor de Plantillas (ya retirado) y el Diseñador (Secciones y campos).
-KNOWN_FIELD_LABELS = {
-    'user_story': {'title': 'Título', 'feature_id': 'Funcionalidad', 'priority': 'Prioridad', 'status': 'Estado',
-                  'as_a': 'Como (rol)', 'i_want': 'Quiero (acción)', 'so_that': 'Para (beneficio)', 'content': 'Contenido (formato libre)',
-                  'criteria': 'Criterios de aceptación', 'given': 'Dado (contexto inicial)', 'when': 'Cuando (acción)', 'then': 'Entonces (resultado esperado)',
-                  'definition_of_ready': 'Definición de Listo', 'definition_of_done': 'Definición de Hecho',
-                  'business_rules': 'Reglas de negocio', 'assumptions': 'Supuestos', 'risks': 'Riesgos', 'out_of_scope': 'Fuera de alcance',
-                  'story_points': 'Story points', 'assigned_to': 'Asignado a', 'depends_on': 'Depende de'},
-    'test_case': {'title': 'Título', 'story_id': 'Historia de usuario', 'feature_id': 'Funcionalidad', 'linked_case_id': 'Caso API/UI automatizado',
-                  'preconditions': 'Precondición', 'steps': 'Pasos de ejecución', 'expected': 'Resultado esperado', 'priority': 'Prioridad', 'type': 'Tipo'},
-    'report': {'story': 'Historia de usuario', 'as_a': 'Como (rol)', 'i_want': 'Quiero (acción)', 'so_that': 'Para (beneficio)',
-              'content': 'Contenido (formato libre)', 'criteria': 'Criterios de aceptación', 'definition_of_ready': 'Definición de Listo',
-              'definition_of_done': 'Definición de Hecho', 'business_rules': 'Reglas de negocio', 'assumptions': 'Supuestos',
-              'business_risks': 'Riesgos (redactados)', 'out_of_scope': 'Fuera de alcance', 'dependencies': 'Depende de',
-              'test_cases': 'Casos de prueba', 'traceability': 'Trazabilidad', 'matrix': 'Matriz HU → Casos → Estado',
-              'summary': 'Resumen', 'coverage': 'Cobertura', 'risks': 'Riesgos (calculados)', 'story_points': 'Story points',
-              'assigned_to': 'Asignado a', 'preconditions': 'Precondición', 'steps': 'Pasos de ejecución', 'expected': 'Resultado esperado',
-              'priority': 'Prioridad', 'type': 'Tipo',
-              'suite_status': 'Suite: estado', 'suite_kpis': 'Suite: indicadores (tasa/variación/ejecuciones)',
-              'suite_trend': 'Suite: tendencia', 'suite_members': 'Suite: miembros',
-              'case_status': 'Caso ejecutable: estado', 'case_target': 'Caso ejecutable: método y ruta',
-              'case_kpis': 'Caso ejecutable: indicadores (tasa/variación/ejecuciones/respuesta media)',
-              'case_trend': 'Caso ejecutable: tendencia', 'case_recent_runs': 'Caso ejecutable: corridas recientes',
-              'evidence_status': 'Evidencia: estado', 'evidence_summary': 'Evidencia: resumen de pasos',
-              'evidence_verdict': 'Evidencia: veredicto del modelo (si se pidió)', 'evidence_steps': 'Evidencia: pasos de la corrida'},
-}
-CUSTOM_SENTINEL = '__custom__'
-
-# Íconos curados para una SECCIÓN (nodo 'group') — el riel dinámico de Historia de usuario/Caso de prueba
-# (ver core.template_top_level_groups) usa este ícono para su pestaña; sin elegir uno, cae a 'folder'.
-ICON_SEP = '@@'   # ver el comentario junto a icon_select en report_designer.py — nunca llega a pantalla
-GROUP_ICON_OPTIONS = {
-    'folder': 'Carpeta (general)', 'edit_note': 'Notas', 'description': 'Documento', 'checklist': 'Lista',
-    'fact_check': 'Validación', 'business_center': 'Negocio', 'science': 'Ciencia / pruebas',
-    'flag': 'Bandera', 'bookmark': 'Marcador', 'label': 'Etiqueta', 'build': 'Herramientas',
-    'security': 'Seguridad', 'insights': 'Métricas',
-}
 
 
-def slugify_node_label(label):
-    return re.sub(r'[^a-z0-9]+', '_', (label or '').strip().lower()).strip('_') or core.uid()
 
 
-def radio_options_editor(node):
-    """Opciones FIJAS de un campo 'radio' — mismo patrón visual que una lista editable, pero de strings
-    planos (sin casilla): cada registro que use esta plantilla elige UNA de estas opciones, nunca escribe
-    las suyas (ver core._clean_template_node, que las limpia/dedupe al guardar)."""
-    options = node.setdefault('options', [])
-
-    @ui.refreshable
-    def rows():
-        for i, opt in enumerate(options):
-            with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                ui.input(value=opt).props('outlined dense').classes('grow').mark('template-node-radio-option') \
-                    .on_value_change(lambda e, i=i: options.__setitem__(i, e.value))
-                ui.button(icon='delete', on_click=lambda _, i=i: (options.pop(i) if i < len(options) else None, rows.refresh())) \
-                    .props('flat round dense color=negative')
-    rows()
-    ui.button('Agregar opción', icon='add', on_click=lambda: (options.append(''), rows.refresh())) \
-        .props('outline dense color=primary').mark('template-node-radio-add')
 
 
-def new_field_node():
-    return {'id': core.uid(), 'kind': 'field', 'label': '', 'field_key': '', 'field_type': 'text', 'width': 'full'}
 
 
-def new_group_node():
-    return {'id': core.uid(), 'kind': 'group', 'label': 'Nueva sección', 'width': 'full', 'as_tab': False, 'children': []}
+
 
 
 def render_template_tree(body, values, known_renderers, on_change=None):
