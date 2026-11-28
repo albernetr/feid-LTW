@@ -38,7 +38,7 @@ def home():
                         ui.link(text, route).classes('text-gray-400 line-through' if done else '')
 
         ui.button('Ver el resumen ejecutivo (semáforo, tendencia y qué falla)', icon='monitor_heart', on_click=lambda: ui.navigate.to('/resumen')).props('outline color=primary')
-        ui.button('Abrir el Espacio de trabajo (probar peticiones, lotes, conectividad y navegador)', icon='space_dashboard', on_click=lambda: ui.navigate.to('/workspace')).props('outline color=primary')
+        ui.button('Abrir el Banco de trabajo (probar peticiones, lotes y conectividad, y guardar lo que sirve)', icon='space_dashboard', on_click=lambda: ui.navigate.to('/workbench')).props('outline color=primary')
         with ui.row().classes('gap-3 flex-wrap'):
             for label, key, route in (('Componentes', 'modules', '/modules'), ('Ambientes', 'environments', '/environments'),
                                       ('Casos', 'cases', '/cases'), ('Flujos', 'suites', '/suites'), ('Programaciones', 'schedules', '/schedules')):

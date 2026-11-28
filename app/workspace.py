@@ -6,6 +6,7 @@ from urllib.parse import parse_qsl, urlsplit
 from . import core
 from feid_quality.entrypoints.web.design_system.components.key_value import format_bulk, parse_bulk, row  # noqa: F401  (v1 callers use ws.row & co.)
 
+from feid_quality.entrypoints.web.materialization.workbench import drafts as _drafts
 from feid_quality.modules.exploration import api as _exploration
 from feid_quality.shared_kernel.errors import NotFound
 
@@ -24,17 +25,10 @@ def author():
 
 # --------------------------------------------------------------------------- draft
 
-def new_draft():
-    return {'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '', 'timeout': 20,
-            'headers': [], 'query': [], 'variables': [], 'assertions': [], 'extract': [], 'source': None, 'chat': None}
-
-
-def rows_to_dict(rows):
-    return {r['key'].strip(): str(r['value']) for r in rows if r.get('on', True) and (r.get('key') or '').strip()}
-
-
-def dict_to_rows(data):
-    return [row(str(k), v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)) for k, v in (data or {}).items()]
+# The draft itself is the workbench's (E6.2b-2b); these keep the v1 names.
+new_draft = _drafts.new_draft
+rows_to_dict = _drafts.rows_to_dict
+dict_to_rows = _drafts.dict_to_rows
 
 
 def current_url(draft):

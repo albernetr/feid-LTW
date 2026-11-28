@@ -130,7 +130,7 @@ def ui_cases_page(id: str = '', name: str = '', url: str = ''):
                             if is_ui:
                                 row.on('click', lambda _, c=case: load_case(c))
                             else:
-                                row.on('click', lambda _, c=case: ui.navigate.to(f'/workspace?case={c["id"]}'))
+                                row.on('click', lambda _, c=case: ui.navigate.to(f'/workbench?item={c["id"]}'))
                             with row:
                                 if is_ui:
                                     ui.icon('web', color='primary', size='sm')

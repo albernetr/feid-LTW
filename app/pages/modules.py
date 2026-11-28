@@ -146,7 +146,7 @@ def _operations_catalog_table(module, operations, marked=True, refreshers=None, 
     try_env = backend_envs[0]['id'] if backend_envs else ''
     op_table.on('createCase', lambda e: ui.navigate.to(f'/cases/edit?module={module["id"]}&op={e.args["index"]}'))
     op_table.on('tryOp', lambda e: ui.navigate.to(
-        f'/workspace?method={quote(e.args["method"])}&path={quote(e.args["path"], safe="")}&environment={try_env}&module={module["id"]}', new_tab=True))
+        f'/workbench?method={quote(e.args["method"])}&path={quote(e.args["path"], safe="")}&environment={try_env}&module={module["id"]}', new_tab=True))
 
     def edit_row(e):
         idx = e.args['index']

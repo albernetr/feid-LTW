@@ -1,0 +1,906 @@
+"""The workbench (E6.2b-2b): one screen to explore and to keep what is worth keeping, in three zones —
+the tree of the project's saved items (grouped by component) and the person's own history (exploration) | the open
+tabs, each with its request editor and its response | the inspector (details, links and the host's panels).
+
+A send is an exploration record, never a run; «Guardar» saves the tab directly (P13): it updates the item the tab
+came from, or creates a standalone implementation in the active project. Open tabs and their drafts are remembered
+per person in the browser session (not in the database). Browser tests, conversations and flows show in the tree
+but are still edited on their own screens. Talks only to capabilities (R4); the v1 engines come from the host."""
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import json
+import uuid
+
+from nicegui import run, ui
+
+from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
+from feid_quality.entrypoints.web.design_system.components.preferences import remembered
+
+from . import drafts
+from .host import WorkbenchContext, host
+
+ROUTE = '/workbench'
+HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+GENERATE_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
+                  'status': 'Solo código HTTP'}
+HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('+ Accept', 'Accept', 'application/json'),
+                      ('+ Bearer', 'Authorization', 'Bearer {{secret:TOKEN}}'))
+METHOD_TONE = {'GET': 'positive', 'POST': 'primary', 'PUT': 'attention', 'PATCH': 'accent', 'DELETE': 'negative'}
+KIND_ICONS = {'UI': 'web', 'CONVERSATION': 'forum'}
+NO_MODULE = 'Sin componente'
+
+
+def _method_badge(method):
+    return badge(method or '—', METHOD_TONE.get(method, 'neutral'), classes='w-14 justify-center text-xs')
+
+
+def _status_chip(http_status, error=False):
+    if error or not http_status:
+        return badge('error' if error else '—', 'negative' if error else 'neutral', classes='text-xs')
+    return badge(str(http_status), 'positive' if http_status < 300 else 'warning' if http_status < 400 else 'negative',
+                 classes='text-xs')
+
+
+def _pretty(text):
+    try:
+        return json.dumps(json.loads(text), indent=2, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return text or ''
+
+
+def _moment(value):
+    if isinstance(value, str):
+        value = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+    return value.astimezone()
+
+
+def _day_label(value):
+    moment, today = _moment(value), dt.datetime.now().astimezone().date()
+    if moment.date() == today:
+        return 'Hoy'
+    return 'Ayer' if (today - moment.date()).days == 1 else moment.strftime('%d/%m/%Y')
+
+
+def _short_target(key):
+    """'GET http://host:8765/api/users/1' -> ('/api/users/1', 'host:8765')"""
+    try:
+        _, url = (key or '').split(' ', 1)
+        parts = url.split('/', 3)
+        return '/' + (parts[3] if len(parts) > 3 else ''), parts[2] if len(parts) > 2 else ''
+    except ValueError:
+        return key or '', ''
+
+
+def workbench_page(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = ''):
+    with host().frame('Banco de trabajo', ROUTE, wide=True):
+        _Workbench().build(item, (method, path, environment, module) if method and not item else None)
+
+
+class _Workbench:
+    def __init__(self):
+        self.h = host()
+        self.pid = self.h.active_project_id()
+        self.projects = self.h.projects()
+        if self.pid not in self.projects:
+            self.pid = None
+        stored, self._store = remembered(f'workbench_tabs:{self.h.actor_id()}', {})
+        self.tabs = []
+        for saved in (stored or {}).get('tabs') or []:
+            if isinstance(saved, dict) and isinstance(saved.get('draft'), dict):
+                self.tabs.append(self._tab(saved['draft'], saved.get('clean'), saved.get('id')))
+        if not self.tabs:
+            self.tabs.append(self._tab(drafts.new_draft()))
+        active = (stored or {}).get('active')
+        self.active = active if any(t['id'] == active for t in self.tabs) else self.tabs[0]['id']
+        self.tree_mode, self._set_tree_mode = remembered('workbench_tree_mode', 'saved')
+        self.inspector_tab, self._set_inspector_tab = remembered('workbench_inspector_tab', 'details')
+        self.query = ''
+        self.extensions = self.h.extensions()
+        self._persisted = None
+        self._dirty_seen = None
+        self.W = {}
+
+    # ------------------------------------------------------------------ tabs
+
+    @staticmethod
+    def _tab(draft, clean=None, tab_id=None):
+        full = {**drafts.new_draft(), **draft}
+        return {'id': tab_id or str(uuid.uuid4()), 'draft': full,
+                'clean': clean if clean is not None else drafts.fingerprint(full),
+                'result': None, 'run': None, 'record_id': None, 'previous': None, 'conn': None, 'volatile': [],
+                'resp_tab': 'Cuerpo', 'view': 'Texto'}
+
+    @property
+    def tab(self):
+        return next(t for t in self.tabs if t['id'] == self.active)
+
+    @staticmethod
+    def _dirty(tab):
+        return drafts.fingerprint(tab['draft']) != tab['clean']
+
+    def persist(self):
+        state = {'tabs': [{'id': t['id'], 'draft': t['draft'], 'clean': t['clean']} for t in self.tabs],
+                 'active': self.active}
+        text = json.dumps(state, sort_keys=True, default=str)
+        if text != self._persisted:
+            self._persisted = text
+            self._store(json.loads(text))
+
+    def _tick(self):
+        """Every few seconds: remember the drafts and redraw the tab strip when a tab became (un)changed — never
+        on each keystroke, which would recreate the input being typed in."""
+        self.persist()
+        dirty = tuple(self._dirty(t) for t in self.tabs)
+        if dirty != self._dirty_seen:
+            self._dirty_seen = dirty
+            self.strip_view.refresh()
+
+    def _redraw(self):
+        self.persist()
+        self._dirty_seen = tuple(self._dirty(t) for t in self.tabs)
+        self.strip_view.refresh()
+        self.editor_view.refresh()
+        self.inspector_view.refresh()
+
+    def focus(self, tab_id):
+        self.active = tab_id
+        self._redraw()
+
+    def open_tab(self, draft, result=None, record_id=None, previous=None):
+        """Opens a draft in a new tab, or focuses the tab that already shows the same item or record."""
+        source = draft.get('source') or {}
+        if source.get('id'):
+            same = next((t for t in self.tabs if (t['draft'].get('source') or {}).get('type') == source['type']
+                         and (t['draft'].get('source') or {}).get('id') == source['id']), None)
+            if same is not None:
+                self.focus(same['id'])
+                return
+        tab = self._tab(draft)
+        tab.update(result=result, record_id=record_id, previous=previous)
+        current = self.tab
+        if not current['draft'].get('source') and not self._dirty(current) and current['result'] is None:
+            self.tabs[self.tabs.index(current)] = tab     # an untouched blank tab is reused
+        else:
+            self.tabs.append(tab)
+        self.focus(tab['id'])
+
+    def new_tab(self):
+        tab = self._tab(drafts.new_draft())
+        self.tabs.append(tab)
+        self.focus(tab['id'])
+
+    def close_tab(self, tab_id):
+        tab = next(t for t in self.tabs if t['id'] == tab_id)
+
+        def close():
+            index = self.tabs.index(tab)
+            self.tabs.remove(tab)
+            if not self.tabs:
+                self.tabs.append(self._tab(drafts.new_draft()))
+            if self.active == tab_id:
+                self.active = self.tabs[min(index, len(self.tabs) - 1)]['id']
+            self._redraw()
+        if (tab['draft'].get('source') or {}).get('type') == 'implementation' and self._dirty(tab):
+            confirm(f'«{drafts.title_of(tab["draft"])}» tiene cambios sin guardar. ¿Cerrar la pestaña y perderlos?',
+                    close, 'Cerrar')
+        else:
+            close()
+
+    def load_into_tab(self, draft):
+        """Replaces the open tab's draft in place (the editors keep their getters)."""
+        tab = self.tab
+        tab['draft'].clear()
+        tab['draft'].update({**drafts.new_draft(), **draft})
+        tab.update(result=None, run=None, record_id=None, previous=None, conn=None, volatile=[])
+        self._redraw()
+
+    def context(self):
+        return WorkbenchContext(project_id=self.pid, draft=lambda: self.tab['draft'], result=lambda: self.tab['result'],
+                                run=lambda: self.tab['run'], load=self.load_into_tab,
+                                refresh=lambda: self.tree_list.refresh())
+
+    # ------------------------------------------------------------------ opening
+
+    def open_implementation(self, implementation):
+        kind = implementation['kind']
+        if kind == 'UI':
+            ui.navigate.to(f'/ui-cases?id={implementation["id"]}')
+            return
+        if kind == 'CONVERSATION':
+            ui.navigate.to(f'/chat?case={implementation["id"]}')
+            return
+        env_id = self.h.environment_for(implementation)
+        self.open_tab(drafts.from_implementation(implementation, env_id))
+        if not env_id:
+            ui.notify('Elige el ambiente donde quieres ejecutar esta petición', type='info')
+
+    def open_implementation_id(self, implementation_id):
+        try:
+            found = self.h.invoke('materialization.implementations.get', {'implementation_id': implementation_id},
+                                  project_id=self.pid)['implementation']
+        except ValueError:
+            ui.notify('Lo que intentas abrir ya no existe en el proyecto activo.', type='warning')
+            return
+        self.open_implementation(found)
+
+    def open_record(self, record):
+        previous = self._previous(record['summary'].get('key'), record['project_id'], exclude=record['id'])
+        self.open_tab(drafts.from_record(record), drafts.result_of_record(record), record['id'], previous)
+
+    def _previous(self, key, project_id, exclude=None):
+        """The latest earlier response to the same method + URL, from the person's own history (for Diff)."""
+        if not key:
+            return None
+        found = self.h.invoke('exploration.records.list', {'query': key[:255], 'limit': 50},
+                              project_id=project_id)['records']
+        return next((r for r in found if r['summary'].get('key') == key and r['id'] != exclude
+                     and (r['response'] or {}).get('body')), None)
+
+    # ------------------------------------------------------------------ actions
+
+    async def send(self):
+        tab = self.tab
+        draft = tab['draft']
+        button = self.W.get('send')
+        if button is not None:
+            button.props('loading')
+        try:
+            sent = await run.io_bound(self.h.send, draft)
+        finally:
+            if button is not None:
+                button.props(remove='loading')
+        previous = self._previous(sent['key'], sent['project_id'])
+        result = sent['result']
+        summary = {'key': sent['key'], 'name': draft.get('name') or '', 'resolved_url': sent['resolved_url'],
+                   **{k: result.get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}}
+        response = {k: result.get(k) for k in ('headers', 'body', 'size', 'assertions')}
+        request = copy.deepcopy({k: v for k, v in draft.items() if k != 'source'})
+        record = self.h.invoke('exploration.records.add', {'request': request, 'response': response, 'summary': summary},
+                               project_id=sent['project_id'])['record']
+        tab.update(result=result, run=sent['run'], record_id=record['id'], previous=previous, conn=None,
+                   volatile=self.h.volatile_paths(result.get('body') or '') if result.get('status') != 'error' else [])
+        if self.W.get('gen_ignore') is not None and not self.W['gen_ignore'].value:
+            self.W['gen_ignore'].set_value(', '.join(tab['volatile']))
+        self.response_view.refresh()
+        self.request_view.refresh()        # each rule shows whether it passed
+        if self.tree_mode == 'history':
+            self.tree_list.refresh()
+        self.inspector_view.refresh()
+
+    async def probe(self):
+        tab = self.tab
+        tab['conn'] = await run.io_bound(self.h.connectivity, tab['draft'])
+        tab['resp_tab'] = 'Conectividad'
+        self.response_view.refresh()
+
+    def copy_curl(self):
+        ui.clipboard.write(self.h.curl(self.tab['draft']))
+        ui.notify('Comando curl copiado', type='positive')
+
+    def save(self, as_new=False):
+        """Direct save (P13): updates what the tab came from, or creates a standalone implementation in the active
+        project. Nothing is asked: the name, the component and the tests are the ones in the tab."""
+        tab = self.tab
+        draft = tab['draft']
+        source = draft.get('source') or {}
+        editing = source.get('type') == 'implementation' and not as_new
+        project_id = source.get('project_id') if editing else self.pid
+        if not project_id:
+            raise ValueError('Elige un proyecto activo para guardar')
+        parts = self.h.implementation_parts(project_id, draft)
+        attributes = copy.deepcopy(source.get('attributes') or {}) if editing else {}
+        attributes.pop('module_id', None)
+        if draft.get('module_id'):
+            attributes['module_id'] = draft['module_id']
+        if editing:
+            current = self.h.invoke('materialization.implementations.get', {'implementation_id': source['id']},
+                                    project_id=project_id)['implementation']
+            if str(current['updated_at']) != source.get('updated_at'):
+                raise ValueError('Otra persona cambió esta petición mientras la editabas: ábrela de nuevo desde el '
+                                 'árbol y vuelve a aplicar tus cambios (o guárdala como nueva).')
+            if source.get('step_id') and parts['steps']:
+                parts['steps'][0]['id'] = source['step_id']
+            saved = self.h.invoke('materialization.implementations.update',
+                                  {'implementation_id': source['id'], **parts, 'attributes': attributes},
+                                  project_id=project_id)['implementation']
+        else:
+            saved = self.h.invoke('materialization.implementations.create', {**parts, 'attributes': attributes},
+                                  project_id=project_id)['implementation']
+        draft['source'] = drafts.from_implementation(saved)['source']
+        if not draft.get('name'):
+            draft['name'] = saved['title']
+        tab['clean'] = drafts.fingerprint(draft)
+        ui.notify(f'«{saved["title"]}» {"guardada" if editing else "guardada en «" + self.projects.get(project_id, "") + "»"}'
+                  f' · v{saved["version"]}', type='positive')
+        self.tree_list.refresh()
+        self._redraw()
+
+    def delete(self):
+        source = self.tab['draft'].get('source') or {}
+
+        def remove():
+            self.h.invoke('materialization.implementations.delete', {'implementation_id': source['id']},
+                          project_id=source['project_id'])
+            self.tab['draft']['source'] = None
+            self.tab['clean'] = None
+            ui.notify('Eliminada: la pestaña queda abierta, sin guardar', type='positive')
+            self.tree_list.refresh()
+            self._redraw()
+        confirm(f'Se elimina «{drafts.title_of(self.tab["draft"])}» del proyecto. Su historial de ejecuciones se conserva.',
+                guard(remove), 'Eliminar')
+
+    def _key(self, event):
+        if event.action.keydown and event.key.enter and event.modifiers.ctrl:
+            return guard(self.send)()
+
+    # ------------------------------------------------------------------ build
+
+    def build(self, item='', prefill=None):
+        self.strip_view = ui.refreshable(self._draw_strip)
+        self.editor_view = ui.refreshable(self._draw_editor)
+        self.inspector_view = ui.refreshable(self._draw_inspector)
+        self.tree_list = ui.refreshable(self._draw_tree_list)
+        self.response_view = ui.refreshable(self._draw_response)
+        self.request_view = ui.refreshable(self._draw_request)
+        self.chips_view = ui.refreshable(self._draw_chips)
+        self.source_view = ui.refreshable(self._draw_source)
+        left, set_left = remembered('workbench_left', 20)
+        right, set_right = remembered('workbench_right', 72)
+        ui.keyboard(on_key=self._key, ignore=[])
+        with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
+            with ui.splitter(value=left, limits=(12, 35), on_change=lambda e: set_left(e.value)) \
+                    .classes('w-full').style('height:100%') as outer:
+                with outer.before:
+                    with ui.element('div').classes('layout-pane'):
+                        self._draw_tree()
+                with outer.after:
+                    with ui.splitter(value=right, limits=(45, 85), on_change=lambda e: set_right(e.value)) \
+                            .classes('w-full').style('height:100%') as inner:
+                        with inner.before:
+                            with ui.column().classes('w-full no-wrap gap-0 ltw-capture-pane').style('height:100%'):
+                                self.strip_view()
+                                with ui.column().classes('w-full grow no-wrap gap-0').style('min-height:0'):
+                                    self.editor_view()
+                        with inner.after:
+                            with ui.element('div').classes('layout-pane'):
+                                self.inspector_view()
+        ui.timer(2.0, self._tick)
+        if item:
+            self.open_implementation_id(item)
+        elif prefill:
+            self.open_tab(self.h.prefill_draft(*prefill))
+
+    # ------------------------------------------------------------------ left: tree and history
+
+    def _draw_tree(self):
+        def set_mode(value):
+            self.tree_mode = value
+            self._set_tree_mode(value)
+            self.tree_list.refresh()
+        with ui.column().classes('w-full gap-1 p-2 no-wrap'):
+            ui.toggle({'saved': 'Guardado', 'history': 'Historial'}, value=self.tree_mode,
+                      on_change=lambda e: set_mode(e.value)).props('dense no-caps spread').classes('w-full') \
+                .mark('wb-tree-mode')
+            ui.input(placeholder='Buscar').props('outlined dense clearable').classes('w-full').mark('wb-search') \
+                .on_value_change(lambda e: (setattr(self, 'query', e.value or ''), self.tree_list.refresh()))
+            self.tree_list()
+
+    def _draw_tree_list(self):
+        if self.tree_mode == 'history':
+            self._draw_history()
+        else:
+            self._draw_saved()
+
+    def _draw_saved(self):
+        if not self.pid:
+            ui.label('Sin proyecto activo: elige uno para ver lo guardado. Puedes enviar peticiones igual; quedan en '
+                     'tu historial.').classes('text-gray-500 text-sm')
+            return
+        query = self.query.strip().lower()
+        implementations = [i for i in self.h.invoke('materialization.implementations.list', {'standalone': True},
+                                                     project_id=self.pid)['implementations']
+                           if not query or query in i['title'].lower()]
+        flows = [w for w in self.h.invoke('materialization.workflows.list', {}, project_id=self.pid)['workflows']
+                 if not query or query in w['title'].lower()]
+        modules = self.h.modules(self.pid)
+        groups = {}
+        for implementation in implementations:
+            module_id = (implementation.get('attributes') or {}).get('module_id')
+            groups.setdefault(modules.get(module_id, NO_MODULE) if module_id else NO_MODULE, []).append(implementation)
+        open_ids = {(t['draft'].get('source') or {}).get('id') for t in self.tabs}
+        active_id = (self.tab['draft'].get('source') or {}).get('id')
+        for name in sorted(groups, key=lambda n: (n == NO_MODULE, n.lower())):
+            with ui.expansion(f'{name} ({len(groups[name])})', icon='folder', value=True) \
+                    .props('dense header-class="text-xs text-gray-600 px-1"').classes('w-full').mark('wb-tree-group'):
+                for implementation in sorted(groups[name], key=lambda i: i['title'].lower()):
+                    self._saved_row(implementation, implementation['id'] in open_ids, implementation['id'] == active_id)
+        if not implementations and not flows:
+            ui.label('Nada guardado todavía: envía una petición y pulsa «Guardar».').classes('text-gray-500 text-sm')
+        if flows:
+            with ui.expansion(f'Flujos ({len(flows)})', icon='account_tree', value=True) \
+                    .props('dense header-class="text-xs text-gray-600 px-1"').classes('w-full'):
+                for flow in flows:
+                    row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded '
+                                           'hover:bg-gray-100').mark('wb-tree-flow')
+                    row.on('click', lambda _, f=flow: ui.navigate.to(f'/suites/edit?id={f["id"]}'))
+                    with row:
+                        ui.icon('playlist_play', color='primary', size='sm')
+                        ui.label(flow['title']).classes('text-sm grow truncate')
+                        ui.icon('open_in_new', size='xs', color='grey').tooltip('Se edita en Flujos')
+
+    def _saved_row(self, implementation, is_open, is_active):
+        row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
+                               + (' bg-blue-50' if is_active else '')).mark(f'wb-saved-{implementation["id"]}')
+        row.on('click', lambda _, i=implementation: guard(lambda: self.open_implementation(i))())
+        kind = implementation['kind']
+        with row:
+            if kind in KIND_ICONS:
+                ui.icon(KIND_ICONS[kind], color='primary', size='sm')
+            else:
+                technical = (implementation.get('steps') or [{}])[0].get('technical') or {}
+                _method_badge(technical.get('method', 'GET'))
+            ui.label(implementation['title']).classes('text-sm grow truncate' + (' font-medium' if is_open else ''))
+            if implementation.get('specification_id'):
+                ui.icon('link', size='xs', color='grey').tooltip('Implementa un caso de prueba')
+            if kind in KIND_ICONS:
+                ui.icon('open_in_new', size='xs', color='grey') \
+                    .tooltip('Se edita en Casos UI' if kind == 'UI' else 'Se edita en Conversaciones')
+
+    def _draw_history(self):
+        records = self.h.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200},
+                                project_id=self.pid)['records']
+        if not records:
+            ui.label('Aquí aparecerán tus peticiones (solo las ves tú).').classes('text-gray-500 text-sm p-2')
+            return
+        selected = self.tab['record_id']
+        last = None
+        for record in records:
+            label = _day_label(record['occurred_at'])
+            if label != last:
+                ui.label(label).classes('text-xs text-gray-500 uppercase mt-2')
+                last = label
+            summary = record['summary'] or {}
+            path, target = _short_target(summary.get('key'))
+            row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
+                                   + (' bg-blue-50' if selected == record['id'] else '')).mark('wb-history-item')
+            row.on('click', lambda _, r=record: guard(lambda: self.open_record(r))())
+            with row:
+                _method_badge((record['request'] or {}).get('method'))
+                with ui.column().classes('gap-0 grow').style('min-width:0'):
+                    ui.label(summary.get('name') or path).classes('text-sm truncate').style('max-width:100%')
+                    ui.label((path if summary.get('name') else target) + ('' if record['project_id'] else ' · suelta')) \
+                        .classes('text-xs text-gray-500 truncate').style('max-width:100%')
+                _status_chip(summary.get('http_status'), summary.get('status') == 'error')
+                ui.button(icon='star' if record['starred'] else 'star_border',
+                          color='amber' if record['starred'] else 'grey').props('flat round dense size=sm') \
+                    .on('click.stop', lambda _, r=record: guard(lambda: self._star(r))())
+        ui.button('Limpiar historial', icon='delete_sweep', on_click=lambda: confirm(
+            'Se borran tus peticiones del historial de este proyecto y las sueltas (las marcadas con estrella se '
+            'conservan).', guard(self._clear), 'Limpiar')).props('flat dense size=sm color=grey')
+
+    def _star(self, record):
+        self.h.invoke('exploration.records.star', {'record_id': record['id'], 'starred': not record['starred']},
+                      project_id=record['project_id'])
+        self.tree_list.refresh()
+
+    def _clear(self):
+        removed = self.h.invoke('exploration.records.clear', {}, project_id=self.pid)['removed']
+        ui.notify(f'{removed} petición(es) quitadas del historial', type='positive')
+        self.tree_list.refresh()
+
+    # ------------------------------------------------------------------ center: tabs, request and response
+
+    def _draw_strip(self):
+        with ui.row().classes('w-full items-end gap-0 no-wrap px-1 pt-1').style(
+                'overflow-x:auto;border-bottom:1px solid #e5e7eb;min-height:38px'):
+            for tab in self.tabs:
+                draft, active = tab['draft'], tab['id'] == self.active
+                chip = ui.row().classes('items-center gap-1 no-wrap px-2 py-1 cursor-pointer rounded-t').style(
+                    'max-width:220px;' + ('background:#fff;border:1px solid #e5e7eb;border-bottom-color:#fff;'
+                                          'margin-bottom:-1px' if active else 'color:#6b7280')).mark('wb-tab')
+                chip.on('click', lambda _, i=tab['id']: self.focus(i))
+                with chip:
+                    method = draft.get('method') or 'GET'
+                    ui.label(method).classes('text-xs font-semibold').style(
+                        f'color:var(--q-{METHOD_TONE.get(method, "grey")}, #6b7280)')
+                    ui.label(drafts.title_of(draft)).classes('text-sm truncate')
+                    if self._dirty(tab) and (draft.get('source') or {}).get('type') == 'implementation':
+                        ui.label('●').classes('text-xs text-amber-600').tooltip('Cambios sin guardar')
+                    ui.button(icon='close').props('flat round dense size=xs color=grey') \
+                        .on('click.stop', lambda _, i=tab['id']: self.close_tab(i)).mark('wb-tab-close')
+            ui.button(icon='add', on_click=self.new_tab).props('flat round dense size=sm').classes('ml-1 mb-1') \
+                .tooltip('Nueva pestaña').mark('wb-new-tab')
+
+    def _draw_source(self):
+        source = self.tab['draft'].get('source') or {}
+        if source.get('type') == 'implementation':
+            badge(f'Guardada · v{source.get("version")}', 'primary', classes='text-xs') \
+                .tooltip('«Guardar» la actualiza')
+        elif source.get('type') == 'record':
+            badge('Del historial', 'neutral', classes='text-xs').tooltip('«Guardar» la crea en el proyecto activo')
+        else:
+            badge('Sin guardar', 'neutral', classes='text-xs')
+
+    def _draw_chips(self):
+        defined, missing = self.h.placeholders(self.tab['draft'])
+        if not defined and not missing:
+            return
+        with ui.row().classes('px-3 gap-1 items-center'):
+            ui.label('Variables:').classes('text-xs text-gray-500')
+            for name in defined:
+                badge('{{' + name + '}}', 'positive', classes='text-xs')
+            for name in missing:
+                badge('{{' + name + '}} sin valor', 'warning', classes='text-xs') \
+                    .tooltip('Defínela en la pestaña Variables o en el ambiente')
+
+    def _draw_editor(self):
+        tab = self.tab
+        draft = tab['draft']
+        context = self.context()
+        environments = self.h.environments()
+        with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-2'):
+            ui.input(placeholder='Petición sin nombre').props('borderless dense').classes('text-lg font-medium grow') \
+                .bind_value(draft, 'name').mark('wb-name')
+            self.source_view()
+            ui.button('Conectividad', icon='network_check', on_click=guard(self.probe)).props('flat dense no-caps') \
+                .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)')
+            ui.button(icon='terminal', on_click=guard(self.copy_curl)).props('flat round dense').tooltip('Copiar como curl')
+            for extension in self.extensions:
+                if extension.placement == 'toolbar':
+                    extension.render(context)
+            ui.button('Guardar', icon='save', on_click=guard(self.save)).props('outline dense no-caps color=primary') \
+                .mark('wb-save').tooltip('Actualiza lo abierto, o lo crea en el proyecto activo')
+        with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
+            options = {'': 'URL completa', **{e['id']: f'{self.projects.get(e.get("project_id"), "sin proyecto")} · '
+                                                        f'{e["name"]}' for e in environments}}
+            if draft.get('env_id') not in options:
+                draft['env_id'] = ''
+            ui.select(options, label='Ambiente').props('outlined dense options-dense').classes('w-40') \
+                .bind_value(draft, 'env_id').mark('wb-env')
+            ui.select(HTTP_METHODS, label='Método').props('outlined dense').classes('w-24').bind_value(draft, 'method')
+            ui.select(['https', 'http'], label='Proto.').props('outlined dense').classes('w-20') \
+                .bind_value(draft, 'scheme').bind_visibility_from(draft, 'env_id', backward=lambda v: not v)
+            url = ui.input(placeholder='ejemplo.com/api/recurso  ·  admite {{variables}}  ·  Ctrl+Enter para enviar') \
+                .props('outlined dense').classes('grow').bind_value(draft, 'url').mark('wb-url')
+
+            def follow(event):
+                value = (event.value or '').strip().lower()
+                for candidate in ('https', 'http'):
+                    if value.startswith(candidate + '://') and draft['scheme'] != candidate:
+                        draft['scheme'] = candidate
+                self.chips_view.refresh()
+            url.on_value_change(follow)
+            self.W['send'] = ui.button('Enviar', icon='send', on_click=guard(self.send)).props('color=primary') \
+                .mark('wb-send')
+        self.chips_view()
+        with ui.splitter(horizontal=True, value=42, limits=(15, 85)).classes('w-full grow').style('min-height:0') as split:
+            with split.before:
+                self.request_view()
+            with split.after:
+                with ui.column().classes('w-full no-wrap gap-0').style('height:100%;overflow:auto'):
+                    self.response_view()
+
+    def _draw_request(self):
+        tab = self.tab
+        draft = tab['draft']
+        names = ('Params', 'Headers', 'Body', 'Pruebas', 'Variables')
+        chosen = tab.get('req_tab') if tab.get('req_tab') in names else 'Params'
+        with ui.tabs(value=chosen, on_change=lambda e: tab.__setitem__('req_tab', e.value)) \
+                .props('dense align=left no-caps').classes('px-2') as tabs:
+            for name in names:
+                ui.tab(name).mark(f'wb-req-{name.lower()}')
+        with ui.tab_panels(tabs, value=chosen).classes('w-full').props('keep-alive'):
+            with ui.tab_panel('Params').classes('p-2'):
+                ui.label('Se combinan con los que escribas en la URL.').classes('text-xs text-gray-500')
+                key_value_rows(lambda: draft['query'], 'Parámetro', 'Valor', lambda: self.chips_view.refresh())
+            with ui.tab_panel('Headers').classes('p-2'):
+                ui.label('Las filas desactivadas se conservan pero no se envían. La autenticación del ambiente se '
+                         'agrega sola.').classes('text-xs text-gray-500')
+                key_value_rows(lambda: draft['headers'], 'Header', 'Valor', lambda: self.chips_view.refresh(),
+                               HEADER_SUGGESTIONS)
+            with ui.tab_panel('Body').classes('p-2'):
+                self._draw_body(tab)
+            with ui.tab_panel('Pruebas').classes('p-2'):
+                self._draw_tests(tab)
+            with ui.tab_panel('Variables').classes('p-2'):
+                self._draw_variables(tab)
+
+    def _draw_body(self, tab):
+        draft = tab['draft']
+
+        @ui.refreshable
+        def body_status():
+            text = (draft['body'] or '').strip()
+            if not text:
+                badge('vacío', 'neutral', classes='text-xs')
+                return
+            try:
+                json.loads(text)
+                badge('JSON válido', 'positive', classes='text-xs')
+            except ValueError as exc:
+                badge('JSON inválido', 'negative', classes='text-xs').tooltip(str(exc))
+
+        def reformat(indent):
+            try:
+                data = json.loads(draft['body'])
+            except ValueError as exc:
+                raise ValueError(f'No se puede formatear: {exc}')
+            draft['body'] = json.dumps(data, indent=indent, ensure_ascii=False) if indent \
+                else json.dumps(data, ensure_ascii=False, separators=(',', ':'))
+            editor.set_value(draft['body'])
+
+        def use_last():
+            draft['body'] = _pretty((tab['result'] or {}).get('body'))
+            editor.set_value(draft['body'])
+        with ui.row().classes('w-full items-center gap-1'):
+            ui.label('Body JSON').classes('font-medium')
+            body_status()
+            ui.space()
+            ui.button('Formatear', on_click=guard(lambda: reformat(2))).props('flat dense size=sm no-caps')
+            ui.button('Minificar', on_click=guard(lambda: reformat(None))).props('flat dense size=sm no-caps')
+            ui.button('Usar la última respuesta', on_click=guard(use_last)).props('flat dense size=sm no-caps') \
+                .tooltip('Copia el cuerpo de la respuesta como body de la petición')
+
+        def changed(event):
+            draft['body'] = event.value
+            body_status.refresh()
+            self.chips_view.refresh()
+        editor = ui.codemirror(draft['body'], language='JSON', line_wrapping=True, on_change=changed) \
+            .classes('w-full').style('height:260px').mark('wb-body')
+
+    def _response_paths(self):
+        result = self.tab['result']
+        if not result or result.get('status') == 'error':
+            return []
+        return self.h.json_paths(result.get('body') or '')
+
+    def _draw_tests(self, tab):
+        draft = tab['draft']
+        ui.label('El resultado de la última respuesta aparece junto a cada regla.').classes('text-xs text-gray-500')
+        self.W['tests_refresh'] = self.h.render_assertions(lambda: draft['assertions'],
+                                                           lambda: (self.tab['result'] or {}).get('assertions') or [],
+                                                           self._response_paths)
+        ui.separator()
+        ui.label('Generar desde la respuesta actual').classes('font-medium text-sm')
+        mode = ui.select(GENERATE_MODES, value='exact').props('outlined dense options-dense').classes('w-full')
+        ignore = ui.input('Ignorar campos (JSONPath, coma)', placeholder='$.requested_at',
+                          value=', '.join(tab['volatile'])).props('outlined dense').classes('w-full')
+        self.W['gen_ignore'] = ignore
+
+        def generate():
+            result = self.tab['result']
+            if not result or result.get('status') == 'error':
+                raise ValueError('Primero envía una petición que obtenga respuesta')
+            paths = [p.strip() for p in (ignore.value or '').split(',') if p.strip()]
+            draft['assertions'] = self.h.snapshot_assertions(result['http_status'], result['body'], mode.value, paths)
+            self.W['tests_refresh']()
+            ui.notify(f'{len(draft["assertions"])} prueba(s) generadas desde la respuesta', type='positive')
+        ui.button('Generar pruebas', icon='auto_fix_high', on_click=guard(generate)).props('outline dense no-caps') \
+            .mark('wb-generate-tests')
+        ui.label('Se reemplazan las pruebas actuales. Los campos que suelen cambiar se rellenan tras enviar.') \
+            .classes('text-xs text-gray-500')
+
+    def _draw_variables(self, tab):
+        draft = tab['draft']
+        ui.label('Usa {{nombre}} en URL, headers, query o body. {{secret:NOMBRE}} toma el valor del almacén seguro.') \
+            .classes('text-xs text-gray-500')
+        key_value_rows(lambda: draft['variables'], 'Variable', 'Valor', lambda: self.chips_view.refresh())
+        ui.separator()
+        ui.label('Extraer de la respuesta (para encadenar en un flujo)').classes('font-medium text-sm')
+
+        @ui.refreshable
+        def extract_view():
+            for rule in draft['extract']:
+                with ui.row().classes('w-full items-center gap-1 no-wrap'):
+                    ui.input('Guardar como', value=rule.get('name', '')).props('outlined dense').classes('w-1/3') \
+                        .on_value_change(lambda e, r=rule: r.__setitem__('name', e.value))
+                    ui.input('Ruta ($.token)', value=rule.get('path', '')).props('outlined dense').classes('grow') \
+                        .on_value_change(lambda e, r=rule: r.__setitem__('path', e.value))
+                    ui.button(icon='close', on_click=lambda _, r=rule: (draft['extract'].remove(r), extract_view.refresh())) \
+                        .props('flat round dense size=sm color=grey')
+            ui.button('Agregar extracción', icon='add', on_click=lambda: (
+                draft['extract'].append({'name': '', 'source': 'json', 'path': ''}), extract_view.refresh())) \
+                .props('flat dense size=sm color=primary')
+        extract_view()
+
+    def _draw_response(self):
+        tab = self.tab
+        result = tab['result']
+        with ui.row().classes('w-full items-center px-3 pt-2'):
+            ui.label('RESPUESTA').classes('text-xs font-semibold text-gray-400 tracking-wide')
+        if result is None and not tab['conn']:
+            with ui.column().classes('w-full items-center justify-center text-gray-400 gap-1').style('min-height:200px'):
+                ui.icon('send', size='xl')
+                ui.label('Escribe una URL y pulsa Enviar (Ctrl+Enter).')
+                ui.label('Lo que envías queda en tu historial; «Guardar» lo conserva en el proyecto.').classes('text-sm')
+            return
+        if result is not None:
+            with ui.row().classes('items-center gap-3 px-3 py-2'):
+                _status_chip(result.get('http_status'), result.get('status') == 'error').classes('text-base')
+                if result.get('status') == 'error':
+                    ui.label(result.get('error') or 'Error').classes('text-red-700 text-sm')
+                else:
+                    ui.label(f'{result.get("duration_ms")} ms · {result.get("size", 0)} caracteres') \
+                        .classes('text-sm text-gray-600')
+                rules = result.get('assertions') or []
+                if rules:
+                    ok = sum(1 for a in rules if a['passed'])
+                    badge(f'{ok}/{len(rules)} pruebas', 'positive' if ok == len(rules) else 'negative', classes='text-xs')
+                if tab['run']:   # only for a fresh send, not a response loaded from history
+                    ui.button('Ver detalle y evidencia', icon='fact_check', on_click=lambda: self.h.show_run(self.tab['run'])) \
+                        .props('flat dense size=sm no-caps color=grey-8').mark('wb-evidence')
+        available = ['Cuerpo', 'Headers', 'Pruebas', 'Diff'] if result is not None else []
+        if tab['conn']:
+            available.append('Conectividad')
+        if tab['resp_tab'] not in available:
+            tab['resp_tab'] = available[0]
+        with ui.tabs(value=tab['resp_tab'], on_change=lambda e: tab.__setitem__('resp_tab', e.value)) \
+                .props('dense align=left no-caps').classes('px-2') as tabs:
+            for name in available:
+                ui.tab(name).mark(f'wb-resp-{name.lower()}')
+        with ui.tab_panels(tabs, value=tab['resp_tab']).classes('w-full grow').props('keep-alive'):
+            if result is not None:
+                with ui.tab_panel('Cuerpo').classes('p-2'):
+                    body = result.get('body') or ''
+                    try:
+                        parsed = json.loads(body)
+                    except ValueError:
+                        parsed = None
+                    if parsed is not None:
+                        ui.toggle(['Texto', 'Árbol'], value=tab['view'], on_change=lambda e: (
+                            tab.__setitem__('view', e.value), self.response_view.refresh())).props('dense no-caps')
+                    if tab['view'] == 'Árbol' and parsed is not None:
+                        ui.json_editor({'content': {'json': parsed}, 'readOnly': True}).classes('w-full')
+                    else:
+                        ui.code((_pretty(body) if parsed is not None else body)[:200000] or '(vacío)',
+                                language='json' if parsed is not None else 'text').classes('w-full').mark('wb-resp-body')
+                    if tab['volatile']:
+                        ui.label('Campos que suelen cambiar: ' + ', '.join(tab['volatile'])).classes('text-xs text-amber-700')
+                with ui.tab_panel('Headers').classes('p-2'):
+                    for key, value in (result.get('headers') or {}).items():
+                        with ui.row().classes('gap-2 no-wrap'):
+                            ui.label(key).classes('font-mono text-sm font-medium')
+                            ui.label(str(value)).classes('font-mono text-sm text-gray-700')
+                with ui.tab_panel('Pruebas').classes('p-2'):
+                    rules = result.get('assertions') or []
+                    if not rules:
+                        ui.label('Esta petición no tiene pruebas. Agrégalas en «Pruebas» (arriba) o genéralas desde esta '
+                                 'respuesta.').classes('text-gray-500 text-sm')
+                    for item in rules:
+                        with ui.row().classes('items-start gap-2 no-wrap'):
+                            ui.icon('check_circle' if item['passed'] else 'cancel',
+                                    color='positive' if item['passed'] else 'negative', size='sm')
+                            ui.label(self.h.describe_rule(item['rule'])).classes('text-sm')
+                            if not item['passed']:
+                                actual = item['actual']
+                                text = '\n'.join(actual) if isinstance(actual, list) and all(isinstance(x, str) for x in actual) \
+                                    else json.dumps(actual, ensure_ascii=False)
+                                ui.label('→ ' + text[:400]).classes('text-sm text-red-700 whitespace-pre-wrap')
+                with ui.tab_panel('Diff').classes('p-2'):
+                    previous = tab['previous']
+                    if previous is None:
+                        ui.label('No hay una respuesta anterior de esta misma petición para comparar.') \
+                            .classes('text-gray-500 text-sm')
+                    else:
+                        differences = self.h.diff((previous['response'] or {}).get('body'), result.get('body'))
+                        ui.label(f'Comparada con la respuesta del {_moment(previous["occurred_at"]).strftime("%d/%m/%Y %H:%M")} '
+                                 f'(HTTP {previous["summary"].get("http_status")}):').classes('text-sm text-gray-600')
+                        if not differences:
+                            ui.label('Sin diferencias de estructura ni de valores.').classes('text-green-800 text-sm') \
+                                .mark('wb-diff-none')
+                        for line in differences:
+                            ui.label('• ' + line).classes('text-sm font-mono')
+            if tab['conn']:
+                with ui.tab_panel('Conectividad').classes('p-2'):
+                    conn = tab['conn']
+                    with ui.row().classes('items-center gap-2'):
+                        ui.icon('check_circle' if conn['ok'] else 'cancel', color='positive' if conn['ok'] else 'negative')
+                        ui.label(f'{conn["url"]} — {"alcanzable" if conn["ok"] else "con problemas"}').classes('font-semibold')
+                    for step in conn['steps']:
+                        with ui.row().classes('items-center gap-2 pl-6'):
+                            ui.icon('check' if step['ok'] else 'close', color='positive' if step['ok'] else 'negative', size='xs')
+                            ui.label(f'{step["name"]} · {step["ms"]} ms').classes('w-32')
+                            ui.label(step['detail']).classes('text-sm text-gray-600')
+
+    # ------------------------------------------------------------------ right: inspector
+
+    def _draw_inspector(self):
+        tabs = [('details', 'Detalles', 'info'), ('links', 'Vínculos', 'link')] + \
+               [(e.id, e.label, e.icon) for e in self.extensions if e.placement == 'inspector']
+        chosen = self.inspector_tab if any(t[0] == self.inspector_tab for t in tabs) else 'details'
+
+        def pick(value):
+            self.inspector_tab = value
+            self._set_inspector_tab(value)
+        with ui.tabs(value=chosen, on_change=lambda e: pick(e.value)).props('dense no-caps align=left') \
+                .classes('w-full') as strip:
+            for key, label, icon in tabs:
+                ui.tab(key, label, icon).mark(f'wb-inspector-{key}')
+        context = self.context()
+        with ui.tab_panels(strip, value=chosen).classes('w-full'):
+            with ui.tab_panel('details').classes('p-3 gap-2'):
+                self._draw_details()
+            with ui.tab_panel('links').classes('p-3 gap-2'):
+                self._draw_links()
+            for extension in self.extensions:
+                if extension.placement == 'inspector':
+                    with ui.tab_panel(extension.id).classes('p-3 gap-2'):
+                        extension.render(context)
+
+    def _draw_details(self):
+        draft = self.tab['draft']
+        source = draft.get('source') or {}
+        saved = source.get('type') == 'implementation'
+        project_id = source.get('project_id') if saved else self.pid
+        if saved:
+            ui.label(f'Guardada en «{self.projects.get(project_id, "?")}» · versión {source.get("version")}') \
+                .classes('text-sm').mark('wb-details-state')
+            ui.label('«Guardar» la actualiza con lo que ves en la pestaña.').classes('text-xs text-gray-500')
+        elif project_id:
+            ui.label(f'Sin guardar. «Guardar» la crea en «{self.projects.get(project_id, "?")}».') \
+                .classes('text-sm').mark('wb-details-state')
+        else:
+            ui.label('Sin guardar y sin proyecto activo: elige uno para poder guardarla.').classes('text-sm text-amber-700') \
+                .mark('wb-details-state')
+        if project_id:
+            modules = self.h.modules(project_id)
+            if draft.get('module_id') and draft['module_id'] not in modules:
+                draft['module_id'] = None
+            ui.select({None: NO_MODULE, **modules}, label='Componente').props('outlined dense options-dense') \
+                .classes('w-full').bind_value(draft, 'module_id').mark('wb-module')
+            ui.label('Agrupa la petición en el árbol, junto a las de su componente.').classes('text-xs text-gray-500')
+        with ui.row().classes('gap-1 mt-2'):
+            ui.button('Guardar', icon='save', on_click=guard(self.save)).props('color=primary dense no-caps') \
+                .mark('wb-details-save')
+            if saved:
+                ui.button('Guardar como nueva', icon='content_copy', on_click=guard(lambda: self.save(as_new=True))) \
+                    .props('outline dense no-caps').mark('wb-save-as-new')
+                ui.button(icon='delete', on_click=self.delete).props('flat dense color=negative') \
+                    .tooltip('Eliminar del proyecto').mark('wb-delete')
+
+    def _draw_links(self):
+        source = self.tab['draft'].get('source') or {}
+        if source.get('type') != 'implementation':
+            ui.label('Guarda la petición para vincularla a un caso de prueba o verla en sus flujos.') \
+                .classes('text-sm text-gray-500')
+            return
+        project_id = source['project_id']
+        found = self.h.invoke('materialization.implementations.get', {'implementation_id': source['id']},
+                              project_id=project_id)
+        implementation = found['implementation']
+        specifications = self.h.invoke('test_design.specifications.list', {}, project_id=project_id)['specifications']
+        options = {s['id']: f'{s.get("code") or ""} {s["title"]}'.strip() for s in specifications}
+        ui.label('Implementa el caso de prueba').classes('text-sm font-medium')
+
+        def link(event):
+            if event.value == implementation['specification_id']:
+                return
+            try:
+                saved = self.h.invoke('materialization.implementations.update',
+                                      {'implementation_id': source['id'], 'specification_id': event.value or None},
+                                      project_id=project_id)['implementation']
+            except ValueError as exc:
+                ui.notify(str(exc), type='negative', multi_line=True)
+                return
+            self.tab['draft']['source'].update(updated_at=str(saved['updated_at']), version=saved['version'])
+            ui.notify('Vínculo guardado' if event.value else 'Ya no implementa ningún caso de prueba', type='positive')
+            self.tree_list.refresh()
+            self.inspector_view.refresh()
+            self.source_view.refresh()
+        ui.select(options, value=implementation['specification_id'] if implementation['specification_id'] in options
+                  else None, clearable=True, label='Caso de prueba', with_input=True) \
+            .props('outlined dense options-dense').classes('w-full').mark('wb-implements').on_value_change(link)
+        if found.get('outdated'):
+            ui.label('Implementa una versión anterior del caso de prueba: revisa que siga ejecutándose así y guarda '
+                     'para ponerla al día.').classes('text-xs text-amber-700')
+        elif not options:
+            ui.label('Este proyecto no tiene casos de prueba todavía.').classes('text-xs text-gray-500')
+        flows = [w for w in self.h.invoke('materialization.workflows.list', {}, project_id=project_id)['workflows']
+                 if any(s['implementation_id'] == source['id'] for s in w['steps'])]
+        ui.label('Flujos que la usan').classes('text-sm font-medium mt-3')
+        if not flows:
+            ui.label('Ninguno.').classes('text-xs text-gray-500')
+        for flow in flows:
+            ui.link(flow['title'], f'/suites/edit?id={flow["id"]}').classes('text-sm').mark('wb-flow-link')

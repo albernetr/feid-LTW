@@ -26,7 +26,7 @@ from feid_quality.entrypoints.web.design_system.components.preferences import re
 set_file_saver(core.save_custom_field_file)   # files live in the v1 evidence folder while it exists
 
 NAV = [
-    ('Inicio', '/', 'home'), ('Resumen', '/resumen', 'monitor_heart'), ('Espacio de trabajo', '/workspace', 'space_dashboard'), ('Proyectos', '/projects', 'folder_open'),
+    ('Inicio', '/', 'home'), ('Resumen', '/resumen', 'monitor_heart'), ('Banco de trabajo', '/workbench', 'space_dashboard'), ('Proyectos', '/projects', 'folder_open'),
     ('Módulos', '/module-groups', 'account_tree'), ('Componentes', '/modules', 'widgets'), ('Ambientes', '/environments', 'dns'),
     ('Historias de usuario', '/stories', 'auto_stories'), ('Casos de prueba', '/test-specs', 'checklist'),
     ('Casos API', '/cases', 'http'), ('Casos UI', '/ui-cases', 'web'), ('Funcionalidades', '/features', 'flag'),
