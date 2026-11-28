@@ -6,9 +6,12 @@ from sqlalchemy import Connection, delete, insert, select, update
 from feid_quality.shared_kernel.artifacts import Priority
 
 from ...domain.defect import Defect, DefectStatus, Detection, DetectionKind, Severity, Verification
-from .tables import DEFECTS
+from ...domain.dispatch import DefectDispatch, DispatchStatus
+from .tables import DEFECT_DISPATCHES, DEFECTS
 
-D = DEFECTS.c
+D, X = DEFECTS.c, DEFECT_DISPATCHES.c
+_DISPATCH_FIELDS = ('id', 'defect_id', 'connector_id', 'target', 'external_id', 'external_url', 'external_status',
+                    'external_category', 'linked', 'error', 'dispatched_by', 'dispatched_at', 'last_synced_at')
 _PLAIN = ('id', 'project_id', 'code', 'title', 'description', 'status_note', 'version', 'failure_brief',
           'duplicate_of_id', 'schema_ref', 'schema_version', 'attributes', 'created_by', 'created_at', 'updated_by',
           'updated_at')
@@ -45,8 +48,34 @@ class SqlDefectRepository:
         found = self.find(project_id)
         # duplicates point to their original: unlink them first so the rows can go in any order
         self._connection.execute(update(DEFECTS).where(D.project_id == project_id).values(duplicate_of_id=None))
+        ids = [d.id for d in found]
+        if ids:
+            self._connection.execute(delete(DEFECT_DISPATCHES).where(X.defect_id.in_(ids)))
         self._connection.execute(delete(DEFECTS).where(D.project_id == project_id))
         return len(found)
+
+
+    # dispatches
+    def dispatches(self, defect_id: str) -> list[DefectDispatch]:
+        """Oldest first: the last one is the current delivery."""
+        query = select(DEFECT_DISPATCHES).where(X.defect_id == defect_id).order_by(X.dispatched_at, X.id)
+        return [_dispatch(r) for r in self._connection.execute(query).mappings()]
+
+    def save_dispatch(self, dispatch: DefectDispatch) -> None:
+        values = {name: getattr(dispatch, name) for name in _DISPATCH_FIELDS}
+        values['status'] = dispatch.status.value
+        exists = self._connection.execute(select(X.id).where(X.id == dispatch.id)).first()
+        if exists:
+            self._connection.execute(update(DEFECT_DISPATCHES).where(X.id == dispatch.id).values(**values))
+        else:
+            self._connection.execute(insert(DEFECT_DISPATCHES).values(**values))
+
+
+def _dispatch(row) -> DefectDispatch:
+    values = {name: row[name] for name in _DISPATCH_FIELDS}
+    values.update(status=DispatchStatus(row['status']), linked=bool(row['linked']), error=row['error'] or '',
+                  external_status=row['external_status'] or '', external_category=row['external_category'] or '')
+    return DefectDispatch(**values)
 
 
 def _row(d: Defect) -> dict:

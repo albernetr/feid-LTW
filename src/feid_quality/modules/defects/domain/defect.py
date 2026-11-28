@@ -203,6 +203,18 @@ class Defect:
         return self._next(by=by, at=at, status=DefectStatus.DUPLICATE, duplicate_of_id=original.id,
                           status_note=(note or '').strip())
 
+    def dispatched(self, *, by: str, at: dt.datetime, note: str = '') -> 'Defect':
+        """Delivered to an external tracker (E6.4b): from detected or confirmed."""
+        if self.status not in (DefectStatus.DETECTED, DefectStatus.CONFIRMED, DefectStatus.DISPATCHED):
+            raise PreconditionFailed(f'Un defecto {STATUS_LABELS[self.status].lower()} no se entrega')
+        return self._next(by=by, at=at, status=DefectStatus.DISPATCHED, status_note=note)
+
+    def fixed_outside(self, *, by: str, at: dt.datetime, note: str) -> 'Defect':
+        """The tracker says it is fixed: it waits for the verification in LTW."""
+        if self.status is not DefectStatus.DISPATCHED:
+            return self
+        return self._next(by=by, at=at, status=DefectStatus.RESOLVED, status_note=note)
+
     def verified(self, verification: Verification) -> 'Defect':
         """A run of the detecting test after the fix: passing closes the defect, failing reopens it."""
         if self.status not in (DefectStatus.RESOLVED, DefectStatus.DISPATCHED, DefectStatus.CONFIRMED,

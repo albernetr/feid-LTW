@@ -16,6 +16,7 @@ import uuid
 
 from feid_quality.bootstrap.runtime import Runtime
 from feid_quality.modules.execution import api as execution
+from feid_quality.modules.governance import api as governance
 from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
@@ -1047,11 +1048,92 @@ def migrate_lab_history(current: Runtime, *, apply: bool, previous: dict | None 
     return report
 
 
+def _integration_connector(item: dict) -> tuple[str, str, dict, str | None]:
+    """(connector key, provider, settings, endpoint) of a v1 integration: the same organization or site and secret
+    is one connector of the installation."""
+    config = item.get('config') or {}
+    if item.get('platform') == 'jira':
+        settings = {'site_url': (config.get('site_url') or '').rstrip('/'), 'email': config.get('email') or ''}
+        key = f'jira:{settings["site_url"]}:{settings["email"]}:{config.get("secret") or ""}'
+        return key, 'jira', settings, None
+    settings = {'organization': config.get('organization') or ''}
+    return f'azdo:{settings["organization"]}:{config.get("secret") or ""}', 'azure_devops', settings, None
+
+
+def migrate_integrations(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 integrations -> governance (E6.4b): each organization or site with its secret is one connector of the
+    installation, authorized for it (without letting evidence out: the person decides); each v1 integration is that
+    project's policy, the project's defect destination when it names the tracker's project (Azure DevOps)."""
+    report = {'context': 'integrations', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('integrations')
+    report['total'] = len(rows)
+    groups: dict[str, list] = {}
+    for item in rows:
+        if not item.get('id') or item.get('platform') not in ('jira', 'azdo'):
+            report['rejected'].append({'id': item.get('id'), 'reason': 'Integración incompleta o de plataforma desconocida'})
+            continue
+        groups.setdefault(_integration_connector(item)[0], []).append(item)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for key, items in groups.items():
+                first = items[0]
+                _, provider, settings, endpoint = _integration_connector(first)
+                at = _timestamp(first.get('updated_at')) or utc_now()
+                connector = governance.Connector(
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'ltw-connector:{key}')),
+                    kind=governance.ConnectorKind.ISSUE_TRACKER, provider=provider, name=first.get('name') or provider,
+                    is_local=False, endpoint=endpoint, secret_ref=(first.get('config') or {}).get('secret') or None,
+                    settings=settings, created_by=MIGRATION_ACTOR, created_at=at, updated_by=MIGRATION_ACTOR,
+                    updated_at=at)
+                policies = [governance.ConnectivityPolicy(
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, f'ltw-connector-installation:{connector.id}')),
+                    connector_id=connector.id, scope=governance.PolicyScope.INSTALLATION, allowed=True,
+                    updated_by=MIGRATION_ACTOR, updated_at=at)]
+                destined = set()
+                for item in items:
+                    project_id = item.get('project_id')
+                    if not project_id or projects.get_project(connection, project_id) is None:
+                        report['rejected'].append({'id': item['id'], 'reason': 'El proyecto de la integración no '
+                                                                               'existe en la base nueva'})
+                        continue
+                    target = ((item.get('config') or {}).get('project') or '').strip()
+                    destination = bool(target) and project_id not in destined
+                    destined.add(project_id) if destination else None
+                    policies.append(governance.ConnectivityPolicy(
+                        id=item['id'], connector_id=connector.id, scope=governance.PolicyScope.PROJECT,
+                        project_id=project_id, allowed=True, data_policy=governance.DataPolicy(frozenset({'evidence'})),
+                        settings={'defect_destination': destination, 'target': target, 'work_item_type': 'Bug',
+                                  'v1_name': item.get('name') or ''},
+                        updated_by=MIGRATION_ACTOR, updated_at=_timestamp(item.get('updated_at')) or at))
+                    if provider == 'jira':
+                        report['notes'].append(f'«{item.get("name")}» (Jira): elige la clave del proyecto destino de '
+                                               'los defectos en Integraciones')
+                if len(policies) == 1:
+                    continue      # none of its integrations has a project here: no connector without use
+                try:
+                    with connection.begin_nested():
+                        outcome = governance.migrate_connector(connection, connector, policies)
+                except Exception as exc:
+                    report['rejected'].extend({'id': i['id'], 'reason': str(exc)} for i in items)
+                    continue
+                report[outcome] += 1
+            if rows:
+                report['notes'].append('Los conectores migrados no dejan salir la evidencia hasta que la instalación '
+                                       'lo autorice en Integraciones')
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),
             ('workflows', migrate_workflows), ('suites', migrate_suites), ('schedules', migrate_schedules),
-            ('runs', migrate_runs), ('lab_history', migrate_lab_history)]
+            ('runs', migrate_runs), ('lab_history', migrate_lab_history), ('integrations', migrate_integrations)]
 
 
 if __name__ == '__main__':

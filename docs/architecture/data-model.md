@@ -131,10 +131,10 @@ Esquemas incorporados (2026-11-27, E4.2): **«Requisito»** (base de todo tipo, 
 `id` R · `occurred_at` R · `actor_id` R · `capability_id` R (p. ej. `requirements.create`) · `project_id` (2026-11-26: para listar la auditoría de un proyecto) · `artifact_type` · `artifact_id` · `artifact_version` · `outcome` R (SUCCESS, DENIED, ERROR) · `correlation_id` R · `details` JSON (sin secretos). Solo inserción.
 
 ### connectors
-`id` R · `kind` R (STORAGE, MODEL, ISSUE_TRACKER, MCP_SERVER, BROWSER) · `provider` R (p. ej. `azure_foundry`, `ollama`, `azure_sql`, `azure_devops`) · `name` R · `endpoint` · `auth` JSON (`secret_ref`) · `settings` JSON (modelo, timeout…) · `is_local` R · `status` D · `created_*`/`updated_*` R.
+`id` R · `kind` R (STORAGE, MODEL, ISSUE_TRACKER, MCP_SERVER, BROWSER) · `provider` R (p. ej. `azure_foundry`, `ollama`, `azure_sql`, `azure_devops`, `jira`) · `name` R · `endpoint` (otra URL base) · `secret_ref` (el NOMBRE del secreto del almacén del sistema) · `settings` JSON (por proveedor: `organization`; `site_url`, `email`; modelo, timeout…) · `is_local` R · `created_*`/`updated_*` R. Implementado para gestores de defectos en E6.4b (migración 0016).
 
 ### connectivity_policies
-`id` R · `scope` R (INSTALLATION, PROJECT) · `project_id` (si el alcance es proyecto) · `connector_id` R · `allowed` R · `data_policy` JSON (qué puede salir hacia el conector) · `updated_by` R · `updated_at` R. Regla: una política de proyecto solo puede restringir la de la instalación.
+`id` R · `scope` R (INSTALLATION, PROJECT) · `project_id` (si el alcance es proyecto) · `connector_id` R · `allowed` R · `data_policy` JSON (qué puede salir hacia el conector: `evidence`) · `settings` JSON (de un proyecto: `defect_destination`, `target` —el proyecto de Azure DevOps o la clave de Jira—, `work_item_type`) · `updated_by` R · `updated_at` R. Regla: una política de proyecto solo puede restringir la de la instalación. Crear un conector crea su política de instalación.
 
 ## 4. Resto del catálogo v1
 
@@ -174,7 +174,7 @@ Mismas convenciones del §1. Estas tablas no entran en el primer corte, pero que
 
 ### Defectos
 
-**defect_dispatches** — `id` R · `defect_id` R · `connector_id` R → `connectors` · `status` D `PENDING` (PENDING, SENT, FAILED, SYNCED) · `external_id` · `external_url` · `external_status` (estado reflejado del sistema externo) · `error` · `dispatched_by` R · `dispatched_at` · `last_synced_at`.
+**defect_dispatches** — `id` R · `defect_id` R (se borra con su defecto) · `connector_id` R → `connectors` · `target` R · `status` D `PENDING` (PENDING, SENT, FAILED, SYNCED) · `external_id` · `external_url` · `external_status` (el nombre del estado en el gestor) · `external_category` (open, resolved, done, removed) · `linked` (vinculado a uno que ya existía) · `error` · `dispatched_by` R · `dispatched_at` R · `last_synced_at`. Implementado en E6.4b.
 
 ### Exploración
 

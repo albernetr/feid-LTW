@@ -182,7 +182,8 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'suites': "get('suites') / save('suites') / delete('suites'), outside a v1 transaction",
                 'suite_groups': "get('suite_groups') / save('suite_groups') / delete('suite_groups'), outside a v1 transaction",
                 'schedules': "get('schedules') / save('schedules') / delete('schedules'), outside a v1 transaction",
-                'lab_history': 'workspace.list_history / record_history / toggle_star (exploration)'}
+                'lab_history': 'workspace.list_history / record_history / toggle_star (exploration)',
+                'integrations': "get('integrations') / list_project_items('integrations') (governance connectors)"}
 
 
 def _not_moved(table):
@@ -202,6 +203,8 @@ def list_items(table):
         return _list_suites()
     if table == 'schedules':
         return _list_schedules()
+    if table == 'integrations':
+        return _list_integrations()
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -227,6 +230,8 @@ def list_project_items(table, project_id):
         return _list_suites(project_id)
     if table == 'schedules':
         return _list_schedules(project_id)
+    if table == 'integrations':
+        return _list_integrations(project_id)
     items = list_items(table)
     if project_id is None:
         return items
@@ -247,6 +252,8 @@ def get(table, identifier):
     if table == 'schedules':
         found = _schedule_of(identifier)
         return _schedule_dict(found) if found else None
+    if table == 'integrations':
+        return _get_integration(identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -270,6 +277,8 @@ def save(table, item, expected_updated_at=_UNSET):
         return _save_suite_group(item, expected_updated_at)
     if table == 'schedules':
         return _save_schedule(item, expected_updated_at)
+    if table == 'integrations':
+        return _save_integration(item)
     _not_moved(table)
     initialize()
     item = copy.deepcopy(item)
@@ -301,6 +310,8 @@ def delete(table, identifier):
         return _delete_suite_group(identifier)
     if table == 'schedules':
         return _delete_schedule(identifier)
+    if table == 'integrations':
+        return _delete_integration(identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -2713,6 +2724,61 @@ def suite_group_members(group):
 # --------------------------------------------------------------------------- integrations (Jira / Azure DevOps)
 
 INTEGRATION_PLATFORMS = {'jira': 'Jira (Cloud)', 'azdo': 'Azure DevOps'}
+# Since E6.4b an integration is a connector of the installation (governance) plus the project's policy for it; these
+# answer the v1 shape {id (the policy), name, platform, config, project_id} so «Enviar evidencia a un ticket» and the
+# portable export keep working.
+_PROVIDERS = {'azdo': 'azure_devops', 'jira': 'jira'}
+_PLATFORMS = {v: k for k, v in _PROVIDERS.items()}
+
+
+def _integration_dict(connector, policy):
+    config = {'secret': connector.secret_ref or ''}
+    if connector.provider == 'jira':
+        config.update(site_url=connector.settings.get('site_url') or '', email=connector.settings.get('email') or '')
+    else:
+        config.update(organization=connector.settings.get('organization') or '', project=policy.settings.get('target') or '')
+    return {'id': policy.id, 'name': policy.settings.get('v1_name') or connector.name,
+            'platform': _PLATFORMS.get(connector.provider, connector.provider), 'config': config,
+            'project_id': policy.project_id, 'connector_id': connector.id,
+            'updated_at': _iso(policy.updated_at) if policy.updated_at else None}
+
+
+def _list_integrations(project_id=None):
+    from feid_quality.modules.governance import api as governance
+    with _v2().reading() as connection:
+        return [_integration_dict(c, p) for c, p in governance.project_policies(connection, project_id)]
+
+
+def _get_integration(identifier):
+    from feid_quality.modules.governance import api as governance
+    with _v2().reading() as connection:
+        found = governance.get_policy(connection, identifier)
+    return _integration_dict(*found) if found and found[1].project_id else None
+
+
+def _delete_integration(identifier):
+    """Removes the project's policy for that connector (the connector stays: it belongs to the installation)."""
+    from feid_quality.modules.governance import api as governance
+    with _v2().runtime().engine.begin() as connection:
+        governance.delete_policy(connection, identifier)
+
+
+def _save_integration(item):
+    """A v1 integration (e.g. from a portable import): a connector of the installation and this project's destination."""
+    config = item.get('config') or {}
+    provider = _PROVIDERS.get(item.get('platform'))
+    if provider is None:
+        raise ValueError('Plataforma inválida (jira o azdo)')
+    settings = {'site_url': config.get('site_url'), 'email': config.get('email')} if provider == 'jira' \
+        else {'organization': config.get('organization')}
+    created = _v2().invoke('governance.connectors.create', {'provider': provider, 'name': item.get('name') or provider,
+                                                           'secret_ref': config.get('secret') or '', 'settings': settings})
+    target = config.get('project') or ''
+    if item.get('project_id') and target:
+        _v2().invoke('governance.defect_destination.set', {'connector_id': created['connector']['id'], 'target': target},
+                     project_id=item['project_id'])
+    found = [i for i in _list_integrations(item.get('project_id')) if i['connector_id'] == created['connector']['id']]
+    return found[0] if found else {**item, 'id': created['connector']['id']}
 INTEGRATION_FIELDS = {'jira': ('site_url', 'email', 'secret'), 'azdo': ('organization', 'project', 'secret')}
 
 

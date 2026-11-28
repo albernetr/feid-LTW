@@ -2,14 +2,16 @@
 `key`, `version` and `clean(attributes)` (a `FieldSchema` of `representation`, passed by the caller)."""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 
 from feid_quality.shared_kernel.artifacts import Priority
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
+from ..domain.dispatch import DefectDispatch, DispatchStatus
 from ..domain.defect import (
-    OPEN, Defect, Detection, Severity, Verification, clean_brief, clean_title)
+    OPEN, Defect, DefectStatus, Detection, Severity, Verification, clean_brief, clean_title)
 
 
 def _tags(tags) -> tuple[str, ...]:
@@ -90,9 +92,47 @@ def record_verification(repository, defect_id: str, *, project_id: str, executio
     if not current.detection.implementation_id:
         raise InvalidValue('Este defecto no sabe qué prueba lo detectó: no se puede verificar re-ejecutándola')
     verification = Verification(execution_id=execution_id, passed=passed, at=at, by=by, note=note or '')
-    return _save(repository, current, current.verified(verification))
+    after = current.verified(verification)
+    if not passed and current_dispatch(repository, current.id) is not None:
+        # still delivered: it goes back to the tracker's hands, not to «confirmed» (E6.4b)
+        after = dataclasses.replace(after, status=DefectStatus.DISPATCHED)
+    return _save(repository, current, after)
 
 
 def delete_for_project(repository, project_id: str) -> int:
     return repository.delete_for_project(project_id)
 
+
+# --------------------------------------------------------------------------- dispatch (E6.4b)
+
+def dispatches(repository, defect_id: str, project_id: str) -> list[DefectDispatch]:
+    get(repository, defect_id, project_id)
+    return repository.dispatches(defect_id)
+
+
+def current_dispatch(repository, defect_id: str) -> DefectDispatch | None:
+    found = repository.dispatches(defect_id)
+    sent = [d for d in found if d.status in (DispatchStatus.SENT, DispatchStatus.SYNCED)]
+    return sent[-1] if sent else None
+
+
+def record_dispatch(repository, defect_id: str, *, project_id: str, dispatch: DefectDispatch, by: str,
+                    at: dt.datetime) -> tuple[Defect, Defect]:
+    """Keeps the delivery; a successful one moves the defect to DISPATCHED, a failed one leaves it as it was."""
+    current = get(repository, defect_id, project_id)
+    repository.save_dispatch(dispatch)
+    if dispatch.status is DispatchStatus.FAILED:
+        return current, current
+    note = f'Entregado: {dispatch.external_id}' + (' (vinculado a uno existente)' if dispatch.linked else '')
+    return _save(repository, current, current.dispatched(by=by, at=at, note=note))
+
+
+def record_sync(repository, defect_id: str, *, project_id: str, dispatch: DefectDispatch, by: str,
+                at: dt.datetime) -> tuple[Defect, Defect]:
+    """The state read back from the tracker; «fixed there» moves a dispatched defect to RESOLVED."""
+    current = get(repository, defect_id, project_id)
+    repository.save_dispatch(dispatch)
+    if dispatch.fixed_outside:
+        return _save(repository, current, current.fixed_outside(
+            by=by, at=at, note=f'Corregido según el gestor ({dispatch.external_status}): falta verificarlo en LTW'))
+    return current, current

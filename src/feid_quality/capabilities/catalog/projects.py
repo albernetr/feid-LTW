@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from feid_quality.modules.defects import api as defects
 from feid_quality.modules.execution import api as execution
+from feid_quality.modules.governance import api as governance
 from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
@@ -164,6 +165,7 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     for defect in found_defects:
         traceability.remove_links_of(ctx.connection, ArtifactType.DEFECT.value, defect.id)
     defects.delete_for_project(ctx.connection, ctx.project_id)
+    governance.delete_policies_for_project(ctx.connection, ctx.project_id)   # where its defects went, and its narrowing
     execution.delete_for_project(ctx.connection, ctx.project_id)   # its history goes with it, never blocks
     execution.delete_schedules_for_project(ctx.connection, ctx.project_id)
     exploration.delete_for_project(ctx.connection, ctx.project_id)   # the project's history goes too

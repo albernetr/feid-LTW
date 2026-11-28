@@ -78,7 +78,7 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | execution | `Schedule` | AR | Cuándo corre un flujo solo: diario, días hábiles, semanal, una vez o cada N minutos, en su zona horaria; política para las ejecuciones perdidas (E6.3c-2) | `schedules` | ✓ |
 | defects | `Defect` | AR | Desviación detectada, con evidencia | — | ✓ |
 | defects | `FailureBrief` | VO | Informe autosuficiente del fallo | `ltw.failure/1` | ✓ |
-| defects | `DefectDispatch` | E | Cada entrega a un sistema externo y su estado reflejado | — | |
+| defects | `DefectDispatch` | E | Cada entrega a un sistema externo y su estado reflejado (E6.4b) | — | ✓ |
 | traceability | `TraceLink` | AR | Vínculo tipado con versión de cada extremo | `criteria_ids`, `story_id`, `linked_case_id`, `materialized_from` | ✓ |
 | traceability | `ArtifactVersion` | E | Copia inmutable de cada versión de un artefacto | — | ✓ |
 | exploration | `ExplorationSession` | AR | Sesión libre: HTTP, UI (navegador) o conversación; personal (USER) por defecto, en un proyecto o suelta. La HTTP del banco de trabajo existe desde E6.2b-2a, la UI desde E6.2b-2c y la de conversación (un registro por turno en vivo) desde E6.2b-2d | `lab_history`, `cases.chat_session` | ✓ (HTTP, UI, conversación) |

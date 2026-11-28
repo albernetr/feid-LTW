@@ -1,10 +1,11 @@
 """Governance tables, registered on the common MetaData."""
-from sqlalchemy import Column, Index, Table
+from sqlalchemy import Boolean, Column, ForeignKey, Index, Table, Unicode
 
 from feid_quality.platform.persistence.schema import (
     METADATA, UUID, Json, Key, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 
 from ...domain.audit import AuditOutcome
+from ...domain.connectivity import ConnectorKind, PolicyScope
 
 _OUTCOMES = [o.value for o in AuditOutcome]
 
@@ -26,4 +27,46 @@ AUDIT_EVENTS = Table(
     Index(None, 'occurred_at'),
     Index(None, 'artifact_type', 'artifact_id'),
     Index(None, 'project_id', 'occurred_at'),
+)
+
+
+# Connectors and connectivity policies (data-model.md; E6.4b: issue trackers)
+_KINDS = [k.value for k in ConnectorKind]
+_SCOPES = [s.value for s in PolicyScope]
+
+CONNECTORS = Table(
+    'connectors', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('kind', enum_column_type(_KINDS), nullable=False),
+    Column('provider', Key, nullable=False),
+    Column('name', Unicode(250), nullable=False),
+    Column('endpoint', Unicode(500)),                 # a base URL that is not the provider's usual one
+    Column('secret_ref', Unicode(64)),                # the NAME of a secret of the system store, never its value
+    Column('settings', Json, nullable=False),
+    Column('is_local', Boolean, nullable=False, server_default='0'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    enum_check('kind', _KINDS),
+    *json_checks('settings', nullable=False),
+    Index(None, 'kind'),
+)
+
+CONNECTIVITY_POLICIES = Table(
+    'connectivity_policies', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('scope', enum_column_type(_SCOPES), nullable=False),
+    Column('project_id', UUID, ForeignKey('projects.id')),
+    Column('connector_id', UUID, ForeignKey('connectors.id', ondelete='CASCADE'), nullable=False),
+    Column('allowed', Boolean, nullable=False),
+    Column('data_policy', Json, nullable=False),      # {allowed_data: [...]}: what may leave towards the connector
+    Column('settings', Json, nullable=False),         # a project's: defect_destination, target, work_item_type
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    enum_check('scope', _SCOPES),
+    *json_checks('data_policy', nullable=False),
+    *json_checks('settings', nullable=False),
+    Index(None, 'connector_id', 'scope'),
+    Index(None, 'project_id'),
 )

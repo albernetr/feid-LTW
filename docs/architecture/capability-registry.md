@@ -132,6 +132,14 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `defects.record_verification` | WRITE | Registra la re-ejecución de la prueba que lo detectó: si pasó se cierra, si no sigue abierto (A7/Q-012) |
 | `defects.export` | READ | `ltw.failure/1` (JSON) o su brief en Markdown; la entrega a sistemas externos es E6.4b |
 | `defects.get` · `defects.list` · `defects.history` | READ | |
+| `defects.dispatch_preview` · `defects.dispatches` | READ | Lo que saldría hacia el gestor del proyecto (y si la evidencia puede salir); las entregas de un defecto. E6.4b |
+| `defects.dispatch` | EXECUTE | Crea el work item o el issue (o lo vincula a uno existente) y adjunta la evidencia si la política lo permite |
+| `defects.sync` | EXECUTE | Lee el estado externo; corregido allá deja el defecto corregido esperando la verificación |
+| `defects.notify_tracker` | EXECUTE | Tras verificar: cierra (pasó) o reactiva con un comentario (falló) el work item |
+| `governance.connectors.list` · `governance.defect_destination.get` | READ | Los gestores de la instalación; a dónde entrega el proyecto sus defectos |
+| `governance.connectors.create` · `governance.connectors.update` · `governance.defect_destination.set` | WRITE | Un gestor (solo el nombre de su secreto) y lo que deja salir; el destino del proyecto, que solo restringe |
+| `governance.connectors.delete` | DESTRUCTIVE | Elimina un gestor y sus políticas |
+| `governance.connectors.test` | EXECUTE | Prueba la conexión |
 | `traceability.links` | READ | Vínculos de un artefacto, en ambos sentidos |
 | `traceability.coverage` | READ | Cobertura de requisitos y criterios por pruebas y resultados |
 

@@ -1,7 +1,10 @@
 """The defects screen (E6.4a): the project's defects and one defect's page — its content (the core fields and those of
 its schema, drawn with `schema_form`), the evidence frozen when it was reported, its lifecycle, the verifications
 (running the detecting test again) and its versions. `report_dialog` is what the workbench and an execution's detail
-open to report one. Talks only to capabilities (R4); the v1 engines come from the host."""
+open to report one. Since E6.4b a defect is dispatched to the project's tracker (Azure DevOps, Jira): a preview of
+what leaves, the evidence only if the policy allows it, its external state read back (when the page opens and on
+demand) and, after verifying, closing or reactivating it there. Talks only to capabilities (R4); the v1 engines come
+from the host."""
 from __future__ import annotations
 
 import base64
@@ -176,6 +179,9 @@ def _page(pid, d, reload):
         status_badge(d['status']).mark('defect-status')
     if d['status_note']:
         ui.label(d['status_note']).classes('text-sm text-gray-600').mark('defect-status-note')
+    dispatch = _current_dispatch(pid, d)
+    if dispatch:
+        _dispatch_line(pid, d, dispatch, reload)
     if d['duplicate_of_id']:
         original = _invoke('defects.get', {'defect_id': d['duplicate_of_id']}, pid)['defect']
         ui.link(f'Duplicado de {original["code"]} {original["title"]}', f'{ROUTE}/view?id={original["id"]}') \
@@ -254,6 +260,10 @@ def _actions(pid, d, reload):
                 .props('flat no-caps').mark('defect-reject')
             ui.button('Duplicado de…', icon='content_copy', on_click=duplicate_dialog).props('flat no-caps') \
                 .mark('defect-duplicate')
+        if status in ('DETECTED', 'CONFIRMED'):
+            ui.button('Entregar', icon='send', on_click=guard(lambda: _dispatch_dialog(pid, d, reload))) \
+                .props('outline no-caps color=primary').mark('defect-dispatch') \
+                .tooltip('Crear el work item o el issue en el gestor del proyecto (o vincularlo a uno existente)')
         if d['open'] and d['detection'].get('implementation_id'):
             ui.button('Verificar', icon='replay', on_click=guard(lambda: _verify(pid, d, reload))) \
                 .props('color=positive no-caps' if status == 'RESOLVED' else 'outline color=positive no-caps') \
@@ -286,7 +296,11 @@ async def _verify(pid, d, reload):
     passed = verified['status'] == 'CLOSED'
     ui.notify('La prueba pasó: el defecto queda cerrado' if passed else
               'La prueba sigue fallando: el defecto sigue abierto', type='positive' if passed else 'warning')
-    reload()
+    dispatch = _current_dispatch(pid, verified)
+    if dispatch:
+        _notify_dialog(pid, verified, dispatch, passed, reload)
+    else:
+        reload()
 
 
 def _download(content: bytes, filename: str):
@@ -417,3 +431,124 @@ def _history(pid, d):
                 status_badge(v['status'])
             ui.label(v.get('change_summary') or 'Cambio').classes('text-sm grow')
             ui.label(f'{host().actor_name(v["created_by"])} · {_when(v["created_at"])}').classes('text-xs text-gray-500')
+
+
+# --------------------------------------------------------------------------- dispatch (E6.4b)
+
+_SYNCED = {}   # defect id -> when its external state was last read automatically (once per page view is enough)
+
+
+def _current_dispatch(pid, d):
+    found = [x for x in _invoke('defects.dispatches', {'defect_id': d['id']}, pid)['dispatches']
+             if x['status'] in ('SENT', 'SYNCED')]
+    return found[-1] if found else None
+
+
+def _dispatch_line(pid, d, dispatch, reload):
+    with ui.row().classes('items-center gap-2 mt-1').mark('defect-external'):
+        ui.icon('hub', color='primary', size='sm')
+        ui.link(f'{dispatch["connector_name"]} · {dispatch["external_id"]}', dispatch['external_url'] or '#',
+                new_tab=True).classes('text-sm').mark('defect-external-link')
+        if dispatch['external_status']:
+            badge(dispatch['external_status'], 'positive' if dispatch['fixed_outside'] else 'neutral', classes='text-xs') \
+                .mark('defect-external-status')
+        if dispatch['last_synced_at']:
+            ui.label(f'leído {_when(dispatch["last_synced_at"])}').classes('text-xs text-gray-500')
+
+        async def sync(quiet=False):
+            out = await run.io_bound(host().run_blocking('defects.sync', {'defect_id': d['id']}, project_id=pid))
+            _SYNCED[d['id']] = dt.datetime.now()
+            if not out['ok']:
+                if not quiet:
+                    ui.notify(out['message'], type='warning', multi_line=True)
+                return
+            if out['changed']:
+                ui.notify('El gestor lo da por corregido: verifícalo en LTW', type='positive')
+            elif not quiet:
+                ui.notify(out['message'], type='info')
+            if out['changed'] or not quiet:
+                reload()
+        ui.button('Actualizar estado', icon='sync', on_click=guard(sync)).props('flat dense no-caps') \
+            .mark('defect-sync')
+    last = _SYNCED.get(d['id'])
+    if d['open'] and (last is None or (dt.datetime.now() - last).total_seconds() > 60):
+        _SYNCED[d['id']] = dt.datetime.now()
+        ui.timer(0.2, lambda: guard(lambda: sync(quiet=True))(), once=True)
+
+
+def _dispatch_dialog(pid, d, reload):
+    try:
+        preview = _invoke('defects.dispatch_preview', {'defect_id': d['id']}, pid)
+    except ValueError as exc:
+        with ui.dialog() as dialog, ui.card().classes('w-96'):
+            ui.label('No hay a dónde entregarlo').classes('text-lg font-semibold')
+            ui.label(str(exc)).classes('text-sm')
+            with ui.row().classes('w-full justify-end gap-2'):
+                ui.button('Cerrar', on_click=dialog.close).props('flat')
+                ui.button('Ir a Integraciones', on_click=lambda: ui.navigate.to('/integrations')).props('color=primary')
+        dialog.open()
+        return
+    with ui.dialog() as dialog, ui.card().classes('w-[640px] max-w-full'):
+        ui.label(f'Entregar a {preview["connector_name"]}').classes('text-lg font-semibold')
+        ui.label(f'{preview["target"]} · {preview["work_item_type"]}').classes('text-sm text-gray-500')
+        mode = ui.radio({'create': 'Crear un work item nuevo', 'link': 'Vincular a uno que ya existe'}, value='create') \
+            .props('inline dense').mark('dispatch-mode')
+        existing = ui.input('Número del work item o clave del issue').props('outlined dense').classes('w-full') \
+            .mark('dispatch-existing')
+        existing.bind_visibility_from(mode, 'value', backward=lambda v: v == 'link')
+        ui.label('Lo que sale').classes('text-sm font-medium mt-2')
+        ui.label(preview['title']).classes('text-sm font-medium')
+        ui.code(preview['text'], language='markdown').classes('w-full').style('max-height:240px;overflow:auto') \
+            .mark('dispatch-preview')
+        evidence = ui.checkbox('Adjuntar la evidencia (PDF y ltw.failure/1)', value=preview['evidence_allowed']) \
+            .mark('dispatch-evidence')
+        if not preview['evidence_allowed']:
+            evidence.set_enabled(False)
+            ui.label('La política no deja salir la evidencia hacia este gestor (se configura en Integraciones).') \
+                .classes('text-xs text-amber-700')
+
+        async def send():
+            if mode.value == 'link' and not (existing.value or '').strip():
+                raise ValueError('Indica el work item o el issue al que se vincula')
+            attachments = []
+            if evidence.value and preview['evidence_allowed'] and d['failure_brief']:
+                pdf = await run.io_bound(host().export_document, d, 'pdf')
+                attachments.append({'filename': pdf['filename'], 'media_type': 'application/pdf',
+                                    'content_base64': pdf['content_base64']})
+            payload = {'defect_id': d['id'], 'include_evidence': bool(evidence.value), 'attachments': attachments}
+            if mode.value == 'link':
+                payload['existing_id'] = existing.value.strip()
+            out = await run.io_bound(host().run_blocking('defects.dispatch', payload, project_id=pid))
+            dialog.close()
+            ui.notify(out['message'], type='positive' if out['ok'] else 'negative', multi_line=True)
+            reload()
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancelar', on_click=dialog.close).props('flat')
+            ui.button('Entregar', icon='send', on_click=guard(send)).props('color=primary').mark('dispatch-send')
+    dialog.open()
+
+
+def _notify_dialog(pid, d, dispatch, passed, reload):
+    """After verifying a dispatched defect: close the item there (it passed) or reactivate it (it still fails)."""
+    where = f'{dispatch["external_id"]} en {dispatch["connector_name"]}'
+    with ui.dialog() as dialog, ui.card().classes('w-[440px] max-w-full'):
+        ui.label('¿Actualizar también el gestor?').classes('text-lg font-semibold')
+        ui.label(f'La verificación pasó: ¿cerrar {where} con un comentario?' if passed else
+                 f'La verificación falló: ¿reactivar {where} con un comentario y la nueva ejecución?') \
+            .classes('text-sm')
+
+        async def go():
+            out = await run.io_bound(host().run_blocking('defects.notify_tracker', {
+                'defect_id': d['id'], 'action': 'close' if passed else 'reactivate'}, project_id=pid))
+            dialog.close()
+            ui.notify(out['message'], type='positive' if out['ok'] else 'negative', multi_line=True)
+            reload()
+
+        def skip():
+            dialog.close()
+            reload()
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('No, solo en LTW', on_click=skip).props('flat').mark('notify-skip')
+            ui.button('Cerrar allá' if passed else 'Reactivar allá', on_click=guard(go)).props('color=primary') \
+                .mark('notify-go')
+    dialog.open()

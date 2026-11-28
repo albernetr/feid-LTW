@@ -1,11 +1,12 @@
 """Defect tables (data-model.md: defects), registered on the common MetaData."""
-from sqlalchemy import Column, ForeignKey, Index, Table, Unicode
+from sqlalchemy import Boolean, Column, ForeignKey, Index, Table, Unicode
 
 from feid_quality.platform.persistence.schema import (
     METADATA, UUID, Json, Key, LongText, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 from feid_quality.shared_kernel.artifacts import Priority
 
 from ...domain.defect import DefectStatus, DetectionKind, Severity
+from ...domain.dispatch import DispatchStatus
 
 _STATUSES = [s.value for s in DefectStatus]
 _SEVERITIES = [s.value for s in Severity]
@@ -53,4 +54,26 @@ DEFECTS = Table(
     Index(None, 'project_id', 'status'),
     Index(None, 'project_id', 'code'),
     Index(None, 'detected_by_implementation_id'),
+)
+
+_DISPATCH_STATUSES = [s.value for s in DispatchStatus]
+
+DEFECT_DISPATCHES = Table(
+    'defect_dispatches', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('defect_id', UUID, ForeignKey('defects.id', ondelete='CASCADE'), nullable=False),
+    Column('connector_id', UUID, nullable=False),            # governance's connectors (no FK across contexts)
+    Column('target', Unicode(250), nullable=False),          # the tracker's project, or project key
+    Column('status', enum_column_type(_DISPATCH_STATUSES), nullable=False, server_default='PENDING'),
+    Column('external_id', Unicode(64)),
+    Column('external_url', Unicode(500)),
+    Column('external_status', Unicode(64), nullable=False, server_default=''),
+    Column('external_category', Unicode(16), nullable=False, server_default=''),
+    Column('linked', Boolean, nullable=False, server_default='0'),
+    Column('error', LongText, nullable=False),
+    Column('dispatched_by', UUID, nullable=False),
+    Column('dispatched_at', UtcTimestamp, nullable=False),
+    Column('last_synced_at', UtcTimestamp),
+    enum_check('status', _DISPATCH_STATUSES),
+    Index(None, 'defect_id', 'dispatched_at'),
 )

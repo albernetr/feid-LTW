@@ -6,6 +6,7 @@ import os
 import re
 
 SECRET_NAME = re.compile(r'[\w.-]{1,64}')
+DEFAULT_SERVICE = 'local-test-workspace'   # the credential store service the v1 also uses: one set of secrets
 
 
 def validate_secret_name(name: str) -> str:

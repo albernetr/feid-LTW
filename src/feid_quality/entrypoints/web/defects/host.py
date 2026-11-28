@@ -37,6 +37,10 @@ class DefectsHost(Protocol):
     def environments(self, project_id: str) -> dict[str, str]:
         """{id: name} of the project's environments."""
 
+    def run_blocking(self, capability_id: str, payload: dict | None = None, *, project_id: str | None = None):
+        """A capability that talks to an external tracker, as a callable to run outside the event loop (the person
+        is taken when this is called, since a thread has no session)."""
+
     def export_document(self, defect: dict, fmt: str) -> dict:
         """The defect as a document (`fmt` html, pdf or docx), blocking: {filename, content_base64}."""
 

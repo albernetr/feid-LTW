@@ -6,12 +6,14 @@ from sqlalchemy import Connection
 from .application import defects as _defects
 from .domain.defect import (
     BRIEF_FORMAT, FINISHED, MOVES, OPEN, Defect, DefectStatus, Detection, DetectionKind, Severity, Verification)
+from .domain.dispatch import DefectDispatch, DispatchStatus, ExternalCategory, content as dispatch_content
 from .infrastructure.persistence.defect_repository import SqlDefectRepository
 
 __all__ = [
     'BRIEF_FORMAT', 'FINISHED', 'MOVES', 'OPEN', 'Defect', 'DefectStatus', 'Detection', 'DetectionKind', 'Severity',
     'Verification', 'report', 'get', 'find', 'open_for_test', 'update', 'move', 'mark_duplicate',
-    'record_verification', 'delete_for_project',
+    'record_verification', 'delete_for_project', 'DefectDispatch', 'DispatchStatus', 'ExternalCategory',
+    'dispatch_content', 'dispatches', 'current_dispatch', 'record_dispatch', 'record_sync',
 ]
 
 
@@ -49,3 +51,19 @@ def record_verification(connection: Connection, defect_id: str, **fields) -> tup
 
 def delete_for_project(connection: Connection, project_id: str) -> int:
     return _defects.delete_for_project(SqlDefectRepository(connection), project_id)
+
+
+def dispatches(connection: Connection, defect_id: str, project_id: str) -> list[DefectDispatch]:
+    return _defects.dispatches(SqlDefectRepository(connection), defect_id, project_id)
+
+
+def current_dispatch(connection: Connection, defect_id: str) -> DefectDispatch | None:
+    return _defects.current_dispatch(SqlDefectRepository(connection), defect_id)
+
+
+def record_dispatch(connection: Connection, defect_id: str, **fields) -> tuple[Defect, Defect]:
+    return _defects.record_dispatch(SqlDefectRepository(connection), defect_id, **fields)
+
+
+def record_sync(connection: Connection, defect_id: str, **fields) -> tuple[Defect, Defect]:
+    return _defects.record_sync(SqlDefectRepository(connection), defect_id, **fields)

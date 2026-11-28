@@ -103,6 +103,10 @@ class V1DefectsHost:
     def environments(self, project_id):
         return {e['id']: e['name'] for e in core.list_project_items('environments', project_id)}
 
+    def run_blocking(self, capability_id, payload=None, *, project_id=None):
+        from .connectors_host import blocking
+        return blocking(capability_id, payload, project_id=project_id)
+
     def export_document(self, defect, fmt):
         from feid_quality.modules.representation.domain import document_blocks as rd
         from feid_quality.modules.representation.infrastructure.renderers import render as report_render
