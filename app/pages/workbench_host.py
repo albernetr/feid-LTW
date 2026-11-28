@@ -1,9 +1,9 @@
 """The v1 hosts the workbench, which lives in `feid_quality.entrypoints.web.materialization.workbench` (E6.2b-2b):
 this module supplies what the screen asks of its host (`WorkbenchHost`) — environments and secrets (so sending a
 request or a browser test and turning it into a saved step; the browser recorder), the response tools, the batch,
-the agent protocol and model assistant, and the screen captures — and mounts its routes. `/cases` and `/ui-cases`
-open it focused on one kind (E6.2b-2c); `/workspace` and `/lab` redirect to it. Everything here disappears with
-`app/`."""
+the agent protocol and model assistant, the screen captures and the conversation tab (E6.2b-2d: the v1 conversation
+drawn inside the tab, its panels in the inspector) — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it
+focused on one kind; `/workspace` and `/lab` redirect to it. Everything here disappears with `app/`."""
 import datetime as dt
 import json
 import os
@@ -16,6 +16,7 @@ from feid_quality.entrypoints.web.materialization.workbench import drafts, scree
 from feid_quality.entrypoints.web.materialization.workbench.host import Extension, set_host
 
 from .. import agent, automation, core, llm, recorder, v2_bridge, workspace as ws
+from . import chat_page
 from .common import (capture_screenshot, confirm, current_user_id, frame, guard, protected_page, show_run,
                      start_screen_recording, stop_screen_recording)
 from .widgets import assertion_rows, kv_rows, status_chip
@@ -386,6 +387,19 @@ def _render_capture(context):
     buttons()
 
 
+# --------------------------------------------------------------------------- conversations (E6.2b-2d)
+
+def _chat_panel(name):
+    """A panel of the conversation drawn in the tab (Parámetros, Asistente de IA, Hablale al Asistente)."""
+    def render(context):
+        panel = (context.state().get('panels') or {}).get(name)
+        if panel is None:
+            ui.label('Abre la conversación para ver este panel.').classes('text-sm text-gray-500')
+            return
+        panel()
+    return render
+
+
 # --------------------------------------------------------------------------- the host
 
 class V1WorkbenchHost:
@@ -428,6 +442,10 @@ class V1WorkbenchHost:
         return {'run': run_doc, 'result': ws._result_of(run_doc), 'key': ws.request_key(draft),
                 'resolved_url': (run_doc.get('request') or {}).get('url'), 'project_id': ws._history_project(draft),
                 'counted': saved is not None}
+
+    def render_conversation(self, context):
+        chat_page.build(tab={'draft': context.draft(), 'state': context.state()},
+                        bench={'saved': context.mark_saved, 'explore': context.explore, 'refresh': context.refresh})
 
     def run_ui(self, draft, implementation_id=None):
         env = core.get('environments', draft.get('env_id') or '')
@@ -494,8 +512,18 @@ class V1WorkbenchHost:
             return {k: parts[k] for k in ('title', 'steps', 'environment_id', 'settings')}
         case, env = ws.build_case(draft)
         env_doc = _persistent_env(project_id, draft, env)
+        if drafts.kind_of(draft) == 'chat':
+            chat = draft.get('chat') or {}
+            if any(not (chat.get(k) or '').strip() for k in ('message_path', 'thread_request_path',
+                                                             'thread_response_path', 'reply_path')):
+                raise ValueError('Completa el mapeo del chat en «Parámetros» antes de guardar la conversación')
+            if not (draft.get('name') or '').strip():
+                raise ValueError('Ponle un nombre a la conversación antes de guardarla')
+            case.update(chat=chat, chat_template=True,
+                        **{k: draft.get(k) for k in drafts.CHAT_ATTRIBUTES})
         parts = core.case_parts({**case, 'project_id': project_id, 'environment_id': env_doc['id']})
-        return {'title': parts['title'], 'steps': parts['steps'], 'environment_id': parts['environment_id']}
+        return {'title': parts['title'], 'steps': parts['steps'], 'environment_id': parts['environment_id'],
+                'attributes': parts['attributes']}
 
     def environment_for(self, implementation):
         env_id = implementation.get('environment_id') or ''
@@ -568,9 +596,15 @@ class V1WorkbenchHost:
         return assertion_rows(get_rules, get_results, get_paths=get_paths)
 
     def extensions(self):
-        return [Extension('capture', 'Capturas', 'photo_camera', _render_capture, placement='toolbar'),
+        return [Extension('capture', 'Capturas', 'photo_camera', _render_capture, placement='toolbar',
+                          kinds=('api', 'ui')),
                 Extension('batch', 'Lote', 'table_rows', _render_batch, kinds=('api',)),
-                Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',))]
+                Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',)),
+                Extension('chat_params', 'Parámetros', 'tune', _chat_panel('params'), kinds=('chat',)),
+                Extension('chat_ai', 'Asistente de IA', 'smart_toy', _chat_panel('ai'), placement='assistant',
+                          kinds=('chat',)),
+                Extension('chat_assistant', 'Hablale al Asistente', 'forum', _chat_panel('assistant'),
+                          placement='assistant', kinds=('chat',))]
 
 
 set_host(V1WorkbenchHost())
@@ -604,6 +638,12 @@ def case_edit_route(id: str = '', module: str = '', op: int = -1):
         _to_workbench(focus='api', method=operations[op]['method'], path=operations[op]['path'], module=module)
         return
     _to_workbench(focus='api')
+
+
+@protected_page('/chat')
+def chat_route(case: str = ''):
+    """Conversaciones is the workbench focused on conversations (E6.2b-2d)."""
+    _to_workbench(focus='chat', item=case)
 
 
 @protected_page('/ui-cases')

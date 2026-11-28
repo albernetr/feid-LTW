@@ -1,8 +1,9 @@
 """What a workbench tab edits (a draft): plain data, built from a saved implementation or an exploration record and
 never stored as such — trying it stores an exploration record (or, for a saved test without changes, an execution),
 «Guardar» a standalone implementation. Its `kind` says which editor draws it: `api` (an HTTP request, in the v1
-shape: key/value rows with an on/off flag and the body as text, because the v1 engines still read it) or `ui` (the
-steps of a browser test). `source` says where the tab came from: {type: implementation, id, project_id, step_id,
+shape: key/value rows with an on/off flag and the body as text, because the v1 engines still read it), `ui` (the
+steps of a browser test) or `chat` (a conversation with a bot: the request that carries each turn plus the `chat`
+mapping — where the message, the reply, the thread and the options go — and the criteria for a verdict). `source` says where the tab came from: {type: implementation, id, project_id, step_id,
 updated_at, version, attributes} or {type: record, id}."""
 from __future__ import annotations
 
@@ -12,11 +13,12 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 
 HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
-KINDS = {'api': 'Petición API', 'ui': 'Prueba UI'}
-STEP_KINDS = {'HTTP': 'api', 'UI': 'ui'}              # implementation kind -> tab kind
+KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación'}
+STEP_KINDS = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat'}     # implementation kind -> tab kind
 UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
+CHAT_ATTRIBUTES = ('hu_text', 'feature_id', 'context_data')        # what a conversation keeps besides its request
 EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'timeout', 'headers', 'query', 'variables',
-            'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS)
+            'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS, 'chat', 'hu_text', 'feature_id')
 
 
 def new_draft(kind: str = 'api') -> dict:
@@ -24,9 +26,12 @@ def new_draft(kind: str = 'api') -> dict:
         return {'kind': 'ui', 'name': '', 'env_id': '', 'steps': [{'action': 'navigate', 'url': '/'}],
                 'timeout_ms': 10000, 'record_video': False, 'record_step_screenshots': False, 'source': None,
                 'module_id': None}
-    return {'kind': 'api', 'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '',
-            'timeout': 20, 'headers': [], 'query': [], 'variables': [], 'assertions': [], 'extract': [],
-            'source': None, 'chat': None, 'module_id': None}
+    draft = {'kind': 'api', 'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '',
+             'timeout': 20, 'headers': [], 'query': [], 'variables': [], 'assertions': [], 'extract': [],
+             'source': None, 'chat': None, 'module_id': None}
+    if kind == 'chat':
+        draft.update(kind='chat', method='POST', hu_text='', feature_id=None, context_data=None)
+    return draft
 
 
 def kind_of(draft: dict) -> str:
@@ -66,7 +71,13 @@ def from_implementation(implementation: dict, env_id: str = '') -> dict:
                          if k in UI_SETTINGS}})
         step = {}
     else:
-        draft = from_technical(implementation['title'], step.get('technical') or {}, env_id)
+        technical = step.get('technical') or {}
+        draft = from_technical(implementation['title'], technical, env_id)
+        if implementation['kind'] == 'CONVERSATION':
+            attributes = implementation.get('attributes') or {}
+            draft.update(kind='chat', chat=copy.deepcopy(technical.get('chat')),
+                         **{k: copy.deepcopy(attributes.get(k)) for k in CHAT_ATTRIBUTES})
+            draft['hu_text'] = draft['hu_text'] or ''
     draft['module_id'] = (implementation.get('attributes') or {}).get('module_id')
     draft['source'] = {'type': 'implementation', 'id': implementation['id'], 'project_id': implementation['project_id'],
                        'step_id': step.get('id'), 'step_ids': [x['id'] for x in implementation.get('steps') or []],
@@ -77,7 +88,8 @@ def from_implementation(implementation: dict, env_id: str = '') -> dict:
 
 def from_record(record: dict) -> dict:
     """A draft from an exploration record (what was sent, exactly as it was typed)."""
-    draft = new_draft('ui' if record.get('kind') == 'UI' or (record.get('request') or {}).get('kind') == 'ui' else 'api')
+    kind = STEP_KINDS.get(record.get('kind') or '') or kind_of(record.get('request') or {})
+    draft = new_draft(kind)
     draft.update(copy.deepcopy(record['request']))
     draft['source'] = {'type': 'record', 'id': record['id']}
     return draft
@@ -91,6 +103,8 @@ def fingerprint(draft: dict) -> str:
 def title_of(draft: dict) -> str:
     if kind_of(draft) == 'ui':
         return (draft.get('name') or '').strip() or 'Prueba UI sin nombre'
+    if kind_of(draft) == 'chat':
+        return (draft.get('name') or '').strip() or 'Conversación sin nombre'
     return (draft.get('name') or '').strip() or (draft.get('url') or '').strip() or 'Petición sin nombre'
 
 

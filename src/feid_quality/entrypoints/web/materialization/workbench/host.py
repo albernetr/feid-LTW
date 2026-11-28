@@ -14,13 +14,20 @@ from typing import Callable, ContextManager, Protocol
 
 @dataclasses.dataclass
 class WorkbenchContext:
-    """The open tab, for an extension: its draft (edited in place), its last response and how to redraw."""
+    """One tab, for the host: its draft (edited in place), its last response, and what the host may do with it.
+    Every callable is bound to that tab, so a long task (a conversation being replayed) keeps acting on it even when
+    the person moves to another tab."""
     project_id: str | None
     draft: Callable[[], dict]
     result: Callable[[], dict | None]       # the last response in the v1 result shape, or None
     run: Callable[[], dict | None]          # the full run of the last send (not of a response loaded from history)
-    load: Callable[[dict], None]            # replaces the open tab's draft (e.g. a case imported from a spec)
+    load: Callable[[dict], None]            # replaces the tab's draft (e.g. a case imported from a spec)
     refresh: Callable[[], None]             # redraws the tree (something was saved elsewhere)
+    state: Callable[[], dict] = lambda: {}  # the host's own state for the tab (in memory, never remembered)
+    mark_saved: Callable[[str, bool], None] = lambda implementation_id, clean: None
+    # ^ the tab now shows that saved test (as it is in the database); `clean`: what the tab shows is what was saved
+    explore: Callable[[str, dict, dict, dict, str | None], str] = lambda kind, request, response, summary, project_id: ''
+    # ^ records a try that does not count in the person's own history (kind, request, response, summary, project)
 
 
 @dataclasses.dataclass
@@ -32,7 +39,7 @@ class Extension:
     icon: str
     render: Callable[[WorkbenchContext], None]
     placement: str = 'inspector'
-    kinds: tuple[str, ...] = ('api', 'ui')
+    kinds: tuple[str, ...] = ('api', 'ui', 'chat')
 
 
 class WorkbenchHost(Protocol):
@@ -65,6 +72,10 @@ class WorkbenchHost(Protocol):
         Answers {run, result, key, resolved_url, project_id, counted}: the full run, its result in the v1 shape, the
         method + absolute URL that identifies the request, and the project its exploration record belongs to."""
 
+    def render_conversation(self, context: WorkbenchContext) -> None:
+        """The whole editor of a conversation tab (E6.2b-2d, option B: the v1 conversation, inside the tab). Its
+        panels for the inspector come as extensions of kind `chat`; each live turn is exploration."""
+
     def run_ui(self, draft: dict, implementation_id: str | None = None) -> dict:
         """Runs a browser test's steps once (blocking), like `send`. Answers {run, result: {status, error,
         duration_ms, steps: [{index, action, passed}]}, project_id, counted}."""
@@ -91,9 +102,9 @@ class WorkbenchHost(Protocol):
         """The project a send of this draft is recorded in (its environment's, else the active one), or None."""
 
     def implementation_parts(self, project_id: str, draft: dict) -> dict:
-        """{title, steps: [{kind, technical}], environment_id, settings} to save the draft (API or UI) as a
-        standalone implementation; a full URL without environment gets a saved one. Raises ValueError with a message
-        to show."""
+        """{title, steps: [{kind, technical}], environment_id, settings, attributes?} to save the draft (API, UI or
+        conversation) as a standalone implementation; a full URL without environment gets a saved one. Raises
+        ValueError with a message to show."""
 
     def environment_for(self, implementation: dict) -> str:
         """The environment a saved implementation opens with ('' when the person must choose one)."""

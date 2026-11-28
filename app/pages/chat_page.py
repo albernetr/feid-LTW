@@ -1,7 +1,9 @@
-"""Chat: conversar en vivo con un chatbot/API conversacional, un mensaje a la vez — en vez de armar los turnos de
-antemano como una suite. Pantalla propia (no una pestaña más del Espacio de trabajo), con el mismo layout de tres
-paneles que ya usa `workspace_page.py`: izquierda (conversaciones/flujos guardados), centro (la conversación en
-vivo), derecha (parámetros + el asistente de IA) — calcado a propósito, no un diseño nuevo."""
+"""Conversations: talk live with a chatbot / conversational API, one message at a time, instead of writing the turns
+beforehand as a suite. Since E6.2b-2d (option B) a conversation is a tab of the workbench: `build(tab=…, bench=…)`
+draws the conversation inside the tab (its request, mapping and transcript live in the tab), leaves its panels
+(Parámetros, Asistente de IA, Hablale al Asistente) for the inspector, tells the workbench when the conversation's
+test was saved, and records each live turn as exploration. `/chat` opens the workbench focused on conversations.
+The AI parts stay as they are until their own stage."""
 import asyncio
 import copy
 import datetime as dt
@@ -40,17 +42,29 @@ def parse_option_labels(raw):
     return labels
 
 
-@protected_page('/chat')
-def chat_route(case: str = ''):
-    with frame('Chat', '/chat', wide=True):
-        build(preset_case_id=case)
+CASE_SOURCES = ('case', 'implementation')     # a saved conversation: the v1 source, or a workbench tab's
 
 
-def build(preset_case_id=None):
+def _new_state():
+    return {'messages': [], 'thread_id': '', 'last_request': None, 'last_response': None, 'suite_id': None, 'runs': {},
+            'replay': None, 'ai_run': None}
+
+
+def build(preset_case_id=None, tab=None, bench=None):
+    """`tab` ({draft, state}) and `bench` ({saved(id, clean), explore(kind, request, response, summary, project_id),
+    refresh()}): inside a workbench tab. Without them, the old full screen (kept for nothing but its own code)."""
     projects_by_id = {p['id']: p['name'] for p in core.list_projects()}
     all_envs = [e for e in core.list_items('environments') if e.get('name')]
-    d = ws.new_draft()
-    S = {'messages': [], 'thread_id': '', 'last_request': None, 'last_response': None, 'suite_id': None, 'runs': {}, 'replay': None, 'ai_run': None}
+    fresh = False
+    if tab is not None:
+        d = tab['draft']
+        S = tab['state'].get('chat')
+        if S is None:
+            S = tab['state']['chat'] = _new_state()
+            fresh = True
+    else:
+        d = ws.new_draft()
+        S = _new_state()
     # Memoria del Asistente de IA (charla libre, "Hablale al Asistente" — ver assistant_chat_view más abajo):
     # un hilo por caso de chat guardado (o 'draft' sin guardar), re-sincronizado cada vez que load_case/new_chat
     # cambian cuál caso está activo — por eso `chat_assistant['thread']` no es la misma lista para siempre, a
@@ -60,7 +74,7 @@ def build(preset_case_id=None):
 
     def _assistant_thread_key():
         source = d.get('source') or {}
-        return f'chat:{source["id"]}' if source.get('type') == 'case' else 'chat:draft'
+        return f'chat:{source["id"]}' if source.get('type') in CASE_SOURCES else 'chat:draft'
 
     def _sync_assistant_thread():
         key = _assistant_thread_key()
@@ -95,12 +109,14 @@ def build(preset_case_id=None):
         """Guarda la transcripción (mensajes, hilo, suite en progreso) en el caso, para poder retomarla más tarde
         tal como quedó — no solo la configuración del mapeo, que ya se guarda aparte al activarla."""
         source = d.get('source') or {}
-        if source.get('type') != 'case':
+        if source.get('type') not in CASE_SOURCES:
             return
         existing = core.get('cases', source['id'])
         if existing is None:
             return
-        core.save('cases', {**existing, 'chat_session': {'thread_id': S['thread_id'], 'messages': S['messages'], 'suite_id': S['suite_id']}})
+        saved = core.save('cases', {**existing, 'chat_session': {'thread_id': S['thread_id'], 'messages': S['messages'], 'suite_id': S['suite_id']}})
+        if bench is not None:
+            bench['saved'](saved['id'], False)   # the tab keeps pointing at the conversation as it is now
 
     def sync_url():
         """Refleja el caso activo en la URL del navegador (sin recargar la página — `history.replaceState`, no
@@ -111,8 +127,10 @@ def build(preset_case_id=None):
         recarga completa — y esa recarga cae en «/chat» sin caso, como si fuera la primera vez, aunque la
         conversación sigue intacta en la base. Con la URL sincronizada, esa recarga (forzada o un F5 cualquiera)
         vuelve a pasar por `preset_case_id` y restaura todo tal como quedó."""
+        if tab is not None:
+            return     # the workbench remembers its tabs
         source = d.get('source') or {}
-        case_id = source.get('id') if source.get('type') == 'case' else None
+        case_id = source.get('id') if source.get('type') in CASE_SOURCES else None
         ui.navigate.history.replace(f'/chat?case={case_id}' if case_id else '/chat')
 
     def load_case(case_doc, resume=True):
@@ -155,7 +173,13 @@ def build(preset_case_id=None):
             if name in W:
                 W[name].refresh()
 
-    if preset_case_id:
+    if tab is not None and fresh:
+        source = d.get('source') or {}
+        existing = core.get('cases', source['id']) if source.get('id') and source.get('type') in CASE_SOURCES else None
+        session = (existing or {}).get('chat_session') or {}
+        S.update(messages=list(session.get('messages') or []), thread_id=session.get('thread_id') or '',
+                 suite_id=session.get('suite_id'))
+    if preset_case_id and tab is None:
         existing = core.get('cases', preset_case_id)
         if existing:
             load_case(existing)
@@ -332,7 +356,7 @@ def build(preset_case_id=None):
                 base, env = ws.build_case(d)
                 env_doc = persistent_env(project_id, env)
                 source = d.get('source') or {}
-                existing = core.get('cases', source['id']) if source.get('type') == 'case' else None
+                existing = core.get('cases', source['id']) if source.get('type') in CASE_SOURCES else None
                 item = {k: v for k, v in base.items() if k not in ('id', 'updated_at')}
                 item.update({'project_id': project_id, 'environment_id': env_doc['id'], 'chat_template': True,
                              'hu_text': d['hu_text'], 'feature_id': d['feature_id'], 'context_data': d.get('context_data')})
@@ -340,8 +364,12 @@ def build(preset_case_id=None):
                     item['id'] = existing['id']
                     item['chat_session'] = existing.get('chat_session')
                 saved = core.save('cases', item)
-                d['source'] = {'type': 'case', 'id': saved['id'], 'updated_at': saved.get('updated_at')}
-                sync_url()
+                if bench is not None:
+                    bench['saved'](saved['id'], True)    # the tab now shows the saved conversation
+                    bench['refresh']()
+                else:
+                    d['source'] = {'type': 'case', 'id': saved['id'], 'updated_at': saved.get('updated_at')}
+                    sync_url()
                 ui.notify(f'Plantilla «{saved["name"]}» guardada: la vas a encontrar en «Plantilla» la próxima vez', type='positive')
                 W['params_view'].refresh()
                 W['template_picker'].refresh()
@@ -653,9 +681,28 @@ def build(preset_case_id=None):
         turno acaba de refrescar `chat_view` (unas líneas antes, en este mismo handler), ese slot ya no existe
         y NiceGUI tira RuntimeError. No vale la pena que una falla al hacer scroll tire abajo el turno entero."""
         try:
-            ui.run_javascript('const el = document.querySelector(".layout-pane"); if (el) el.scrollTo({top: el.scrollHeight, behavior: "smooth"})')
+            ui.run_javascript('const el = document.querySelector(".ltw-chat-scroll") || document.querySelector(".layout-pane"); '
+                              'if (el) el.scrollTo({top: el.scrollHeight, behavior: "smooth"})')
         except RuntimeError:
             pass
+
+    def explore_turn(text, run_doc, reply=None, options=None):
+        """A live turn is exploration: it enters the person's own history, never the run history."""
+        if bench is None:
+            return
+        try:
+            response = run_doc.get('response') or {}
+            request = copy.deepcopy({k: v for k, v in d.items() if k != 'source'})
+            request.update(kind='chat', turn={'message': text, 'thread_id': S['thread_id']})
+            bench['explore']('CONVERSATION', request,
+                             {'reply': reply, 'options': options or [], 'body': (response.get('body') or '')[:20000],
+                              'headers': response.get('headers') or {}},
+                             {'key': f'CHAT {d.get("name") or ""}: {text[:120]}', 'name': d.get('name') or '',
+                              'message': text, 'status': run_doc.get('status'), 'http_status': run_doc.get('http_status'),
+                              'duration_ms': run_doc.get('duration_ms'), 'error': run_doc.get('error')},
+                             ws._history_project(d))
+        except Exception as exc:     # the turn itself already happened: a failed record never breaks it
+            ui.notify(f'No se pudo guardar el turno en tu historial: {exc}', type='warning')
 
     async def send_chat_message(box, preset_text=None):
         """preset_text: lo manda tal cual sin tocar la caja de texto — así un botón de opción rápida (ver
@@ -721,6 +768,7 @@ def build(preset_case_id=None):
             debug_view.refresh()
             scroll_to_bottom()
             persist_session()
+            explore_turn(text, run_doc)
             return
         S['last_request'] = (run_doc.get('request') or {}).get('body', body)   # con {{variables}} ya resueltas, lo que de verdad viajó
         status = run_doc.get('http_status')
@@ -738,6 +786,7 @@ def build(preset_case_id=None):
             debug_view.refresh()
             scroll_to_bottom()
             persist_session()
+            explore_turn(text, run_doc)
             return
         try:
             reply = core.extract_path(parsed, chat['reply_path'])
@@ -765,6 +814,7 @@ def build(preset_case_id=None):
         debug_view.refresh()
         scroll_to_bottom()
         persist_session()
+        explore_turn(text, run_doc, S['messages'][-1]['text'], options)
 
     def _build_exploration_path():
         """S['messages'] (lista plana de turnos) → la forma que espera core.save_exploration_tree: un paso por
@@ -825,9 +875,11 @@ def build(preset_case_id=None):
         chat_view.refresh()
         if 'left_panel' in W:
             W['left_panel'].refresh()
+        if bench is not None:
+            bench['refresh']()
         ui.notify(f'Turno {turn_number} guardado en el flujo «{suite["name"]}» ({projects_by_id.get(project_id, "")})', type='positive')
         source = d.get('source') or {}
-        if source.get('type') == 'case':
+        if source.get('type') in CASE_SOURCES:
             # El árbol de exploración (Fase 4) vive del lado del caso de chat, no del Flujo puntual — un mismo
             # caso puede terminar con varios Flujos (uno por rama), todos colgando del mismo árbol.
             core.save_exploration_tree(source['id'], project_id, _build_exploration_path(), suite_id=suite['id'])
@@ -1630,8 +1682,9 @@ def build(preset_case_id=None):
                 ui.select(options, value='', label='Retomar conversación', on_change=lambda e: load_case(core.get('cases', e.value)) if e.value else None) \
                     .props('outlined dense options-dense').classes('w-56').tooltip('Continúa una conversación guardada exactamente donde quedó')
             W['case_picker'] = case_picker
-            case_picker()
-            ui.button(icon='note_add', on_click=guard(new_chat)).props('flat round dense').tooltip('Nuevo chat en blanco (otro endpoint)')
+            if tab is None:      # in the workbench, the tree and «+» open and start conversations
+                case_picker()
+                ui.button(icon='note_add', on_click=guard(new_chat)).props('flat round dense').tooltip('Nuevo chat en blanco (otro endpoint)')
         with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
             ui.select({'': 'URL completa', **{e['id']: f'{projects_by_id.get(e.get("project_id"), "sin proyecto")} · {e["name"]}' for e in all_envs}}, label='Ambiente') \
                 .props('outlined dense options-dense').classes('w-48').bind_value(d, 'env_id')
@@ -1706,6 +1759,12 @@ def build(preset_case_id=None):
             prefix='chat', get_pref=get_pref, set_pref=set_pref,
             collapsible=False, side_title='', split_limits=(35, 90), fill_height=True,
         )
+
+    if tab is not None:
+        # inside a workbench tab: the conversation here, its panels for the inspector (the host's extensions)
+        tab['state']['panels'] = {'params': params_view, 'ai': ai_tab, 'assistant': assistant_chat_tab}
+        render_center()
+        return
 
     # ------------------------------------------------------------ layout: izquierda (conversaciones/Flujos) +
     # el resto (centro + riel derecho), vía workspace_layout — el panel izquierdo queda fuera, igual que en

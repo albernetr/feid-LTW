@@ -10,8 +10,10 @@ person, in the browser session (not in the database).
 
 Trying a tab: a saved test without unsaved changes runs as an execution of that test (it counts); anything else is
 exploration and only enters the person's history. «Guardar» saves the tab directly (P13): it updates the test the
-tab came from, or creates a standalone one in the active project. Conversations and flows show in the full tree but
-are still edited on their own screens. Talks only to capabilities (R4); the v1 engines come from the host."""
+tab came from, or creates a standalone one in the active project. A conversation tab (E6.2b-2d) is drawn by the
+host — the v1 conversation, inside the tab, with its panels in the inspector — and each live turn is exploration.
+Flows show in the full tree but are still edited on their own screen. Talks only to capabilities (R4); the v1
+engines come from the host."""
 from __future__ import annotations
 
 import copy
@@ -28,9 +30,12 @@ from . import drafts, ui_editor
 from .host import WorkbenchContext, host
 
 ROUTE = '/workbench'
-FOCUS = {'': ('Banco de trabajo', ROUTE), 'api': ('Casos API', '/cases'), 'ui': ('Casos UI', '/ui-cases')}
-FOCUS_LABELS = {'api': ('Solo peticiones API', 'Nueva petición API'), 'ui': ('Solo pruebas UI', 'Nueva prueba UI')}
-KIND_OF_STEP = {'api': 'HTTP', 'ui': 'UI'}          # tab kind -> implementation / exploration session kind
+FOCUS = {'': ('Banco de trabajo', ROUTE), 'api': ('Casos API', '/cases'), 'ui': ('Casos UI', '/ui-cases'),
+         'chat': ('Conversaciones', '/chat')}
+FOCUS_LABELS = {'api': ('Solo peticiones API', 'Nueva petición API'), 'ui': ('Solo pruebas UI', 'Nueva prueba UI'),
+                'chat': ('Solo conversaciones', 'Nueva conversación')}
+KIND_OF_STEP = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind -> implementation / session kind
+KIND_ICONS_OF_TAB = {'ui': 'web', 'chat': 'forum'}
 HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 GENERATE_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
                   'status': 'Solo código HTTP'}
@@ -137,7 +142,7 @@ class _Workbench:
         return {'id': tab_id or str(uuid.uuid4()), 'draft': full,
                 'clean': clean if clean is not None else drafts.fingerprint(full),
                 'result': None, 'run': None, 'record_id': None, 'previous': None, 'conn': None, 'volatile': [],
-                'counted': None, 'resp_tab': 'Cuerpo', 'view': 'Texto'}
+                'counted': None, 'resp_tab': 'Cuerpo', 'view': 'Texto', 'state': {}}
 
     def counted_id(self, tab):
         """The saved test a run of this tab counts for: only an unchanged saved test (decision B, E6.2b-2c)."""
@@ -244,18 +249,45 @@ class _Workbench:
         tab.update(result=None, run=None, record_id=None, previous=None, conn=None, volatile=[], counted=None)
         self._redraw()
 
-    def context(self):
-        return WorkbenchContext(project_id=self.pid, draft=lambda: self.tab['draft'], result=lambda: self.tab['result'],
-                                run=lambda: self.tab['run'], load=self.load_into_tab,
-                                refresh=lambda: self.tree_list.refresh())
+    def context(self, tab=None):
+        """What the host may do with one tab; every callable stays bound to that tab."""
+        tab = tab or self.tab
+
+        def load(draft):
+            if tab is self.tab:
+                self.load_into_tab(draft)
+
+        def explore(kind, request, response, summary, project_id):
+            record = self.h.invoke('exploration.records.add', {'kind': kind, 'request': request, 'response': response,
+                                                               'summary': summary}, project_id=project_id)['record']
+            tab['record_id'] = record['id']
+            if self.tree_mode == 'history':
+                self.tree_list.refresh()
+            return record['id']
+        return WorkbenchContext(project_id=self.pid, draft=lambda: tab['draft'], result=lambda: tab['result'],
+                                run=lambda: tab['run'], load=load, refresh=lambda: self.tree_list.refresh(),
+                                state=lambda: tab['state'], mark_saved=lambda i, clean: self.mark_saved(tab, i, clean),
+                                explore=explore)
+
+    def mark_saved(self, tab, implementation_id, clean):
+        """The host saved the tab's test by itself (a conversation keeps its transcript in the test): the tab now
+        points to it as it is in the database; with `clean`, what the tab shows is what was saved."""
+        project_id = (tab['draft'].get('source') or {}).get('project_id') or self.pid
+        found = self.h.invoke('materialization.implementations.get', {'implementation_id': implementation_id},
+                              project_id=project_id)['implementation']
+        tab['draft']['source'] = drafts.from_implementation(found)['source']
+        if clean:
+            if not tab['draft'].get('name'):
+                tab['draft']['name'] = found['title']
+            tab['clean'] = drafts.fingerprint(tab['draft'])
+            self.tree_list.refresh()
+            self.persist()
+            self._dirty_seen = tuple(self._dirty(t) for t in self.tabs)
+            self.strip_view.refresh()
 
     # ------------------------------------------------------------------ opening
 
     def open_implementation(self, implementation):
-        kind = implementation['kind']
-        if kind == 'CONVERSATION':
-            ui.navigate.to(f'/chat?case={implementation["id"]}')
-            return
         env_id = self.h.environment_for(implementation)
         self.open_tab(drafts.from_implementation(implementation, env_id))
         if not env_id:
@@ -353,10 +385,11 @@ class _Workbench:
         self.inspector_view.refresh()
 
     async def try_tab(self):
-        if drafts.kind_of(self.tab['draft']) == 'ui':
+        kind = drafts.kind_of(self.tab['draft'])
+        if kind == 'ui':
             await self.run_ui()
-        else:
-            await self.send()
+        elif kind == 'api':
+            await self.send()      # a conversation is sent from its own message box
 
     async def probe(self):
         tab = self.tab
@@ -380,6 +413,7 @@ class _Workbench:
             raise ValueError('Elige un proyecto activo para guardar')
         parts = self.h.implementation_parts(project_id, draft)
         attributes = copy.deepcopy(source.get('attributes') or {}) if editing else {}
+        attributes.update(parts.pop('attributes', None) or {})     # what the kind keeps besides its steps
         attributes.pop('module_id', None)
         if draft.get('module_id'):
             attributes['module_id'] = draft['module_id']
@@ -545,8 +579,6 @@ class _Workbench:
             ui.label(implementation['title']).classes('text-sm grow truncate' + (' font-medium' if is_open else ''))
             if implementation.get('specification_id'):
                 ui.icon('link', size='xs', color='grey').tooltip('Implementa un caso de prueba')
-            if kind == 'CONVERSATION':
-                ui.icon('open_in_new', size='xs', color='grey').tooltip('Se edita en Conversaciones')
 
     def _draw_history(self):
         records = self.h.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200,
@@ -568,13 +600,18 @@ class _Workbench:
                                    + (' bg-blue-50' if selected == record['id'] else '')).mark('wb-history-item')
             row.on('click', lambda _, r=record: guard(lambda: self.open_record(r))())
             is_ui = record.get('kind') == 'UI'
+            is_chat = record.get('kind') == 'CONVERSATION'
             with row:
-                if is_ui:
-                    ui.icon('web', color='primary', size='sm')
+                if is_ui or is_chat:
+                    ui.icon('forum' if is_chat else 'web', color='primary', size='sm')
                 else:
                     _method_badge((record['request'] or {}).get('method'))
                 with ui.column().classes('gap-0 grow').style('min-width:0'):
-                    if is_ui:
+                    if is_chat:
+                        ui.label(summary.get('name') or 'Conversación').classes('text-sm truncate').style('max-width:100%')
+                        ui.label((summary.get('message') or '')[:80] + ('' if record['project_id'] else ' · suelta')) \
+                            .classes('text-xs text-gray-500 truncate').style('max-width:100%')
+                    elif is_ui:
                         ui.label(summary.get('name') or 'Prueba UI').classes('text-sm truncate').style('max-width:100%')
                         ui.label(f'{len((record["request"] or {}).get("steps") or [])} paso(s)'
                                  + ('' if record['project_id'] else ' · suelta')).classes('text-xs text-gray-500')
@@ -616,8 +653,8 @@ class _Workbench:
                                           'margin-bottom:-1px' if active else 'color:#6b7280')).mark('wb-tab')
                 chip.on('click', lambda _, i=tab['id']: self.focus_tab(i))
                 with chip:
-                    if drafts.kind_of(draft) == 'ui':
-                        ui.icon('web', size='xs', color='primary')
+                    if drafts.kind_of(draft) in KIND_ICONS_OF_TAB:
+                        ui.icon(KIND_ICONS_OF_TAB[drafts.kind_of(draft)], size='xs', color='primary')
                     else:
                         method = draft.get('method') or 'GET'
                         ui.label(method).classes('text-xs font-semibold').style(
@@ -662,6 +699,10 @@ class _Workbench:
     def _draw_editor(self):
         if drafts.kind_of(self.tab['draft']) == 'ui':
             ui_editor.draw(self)
+            return
+        if drafts.kind_of(self.tab['draft']) == 'chat':
+            with ui.column().classes('w-full grow no-wrap gap-0 ltw-chat-scroll').style('min-height:0;overflow:auto'):
+                self.h.render_conversation(self.context())
             return
         tab = self.tab
         draft = tab['draft']
