@@ -72,3 +72,52 @@ def delete_execution(connection: Connection, execution_id: str) -> TestExecution
 
 def delete_for_project(connection: Connection, project_id: str) -> int:
     return SqlExecutionRepository(connection).delete_for_project(project_id)
+
+
+# --------------------------------------------------------------------------- orchestration and schedules (E6.3c-2)
+from .application import schedules as _schedules  # noqa: E402
+from .application.orchestrator import (  # noqa: E402
+    OrchestratorPorts, SuiteMemberPlan, SuitePlan, WorkflowPlan, WorkflowStepPlan, run_each, run_many, run_suite,
+    run_workflow)
+from .application.schedules import DispatchPorts, dispatch_due  # noqa: E402
+from .domain.schedule import (  # noqa: E402
+    FREQUENCY_LABELS, MISSED_POLICY_LABELS, Frequency, MissedPolicy, Schedule, next_due)
+from .infrastructure.persistence.schedule_repository import SqlScheduleRepository  # noqa: E402
+from .infrastructure.scheduler_lock import SchedulerLock, SchedulerLockError, scheduler_active  # noqa: E402
+
+__all__ += [
+    'WorkflowPlan', 'WorkflowStepPlan', 'SuitePlan', 'SuiteMemberPlan', 'OrchestratorPorts', 'run_workflow',
+    'run_suite', 'run_many', 'run_each', 'Schedule', 'Frequency', 'MissedPolicy', 'FREQUENCY_LABELS',
+    'MISSED_POLICY_LABELS', 'next_due', 'DispatchPorts', 'dispatch_due', 'SchedulerLock', 'SchedulerLockError',
+    'scheduler_active', 'get_schedule', 'list_schedules', 'create_schedule', 'update_schedule', 'delete_schedule',
+    'delete_schedules_for_project', 'migrate_schedule',
+]
+
+
+def get_schedule(connection: Connection, schedule_id: str) -> Schedule | None:
+    return SqlScheduleRepository(connection).get(schedule_id)
+
+
+def list_schedules(connection: Connection, project_id: str | None = None) -> list[Schedule]:
+    """Newest first; every project's when `project_id` is None (the scheduler serves them all)."""
+    return SqlScheduleRepository(connection).list(project_id)
+
+
+def create_schedule(connection: Connection, **fields) -> Schedule:
+    return _schedules.create(SqlScheduleRepository(connection), **fields)
+
+
+def update_schedule(connection: Connection, schedule_id: str, **fields) -> Schedule:
+    return _schedules.update(SqlScheduleRepository(connection), schedule_id, **fields)
+
+
+def delete_schedule(connection: Connection, schedule_id: str) -> Schedule:
+    return _schedules.delete(SqlScheduleRepository(connection), schedule_id)
+
+
+def delete_schedules_for_project(connection: Connection, project_id: str) -> list[Schedule]:
+    return _schedules.delete_for_project(SqlScheduleRepository(connection), project_id)
+
+
+def migrate_schedule(connection: Connection, schedule: Schedule) -> str:
+    return _schedules.migrate(SqlScheduleRepository(connection), schedule)

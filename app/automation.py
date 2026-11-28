@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from feid_quality.modules.execution import api as _execution
 from feid_quality.modules.materialization import api as _materialization
+from feid_quality.shared_kernel.errors import DomainError
 
 from . import core, logs, recorder
 
@@ -190,269 +191,100 @@ def _run_case(case, environment, variables, context=None, enrich=None, meta=None
     return core.execute_api(case, environment, variables, context=context, enrich=enrich, meta=meta)
 
 
-def _response_context(result):
-    """What later steps may reference: status, headers and the JSON (or text) body of this step's response."""
-    response = result.get('response')
-    if response is None:
-        return None
-    try:
-        body = json.loads(response.get('body', ''))
-    except ValueError:
-        body = response.get('body', '')
-    return {'http_status': result.get('http_status'), 'headers': response.get('headers', {}), 'body': body}
+# --------------------------------------------------------------------------- flows and suites
+# The orchestrator lives in execution (E6.3c-2); these build its plans from the v1 records and keep the names.
+
+def workflow_plan(suite):
+    steps = tuple(_execution.WorkflowStepPlan(alias=s['alias'], implementation_id=s['case_id'],
+                                              environment_id=s.get('environment_id') or None,
+                                              enrich=tuple(s.get('enrich') or ()))
+                  for s in core.suite_steps(suite))
+    return _execution.WorkflowPlan(
+        id=suite['id'], name=suite.get('name', ''), project_id=suite.get('project_id'),
+        environment_id=suite.get('environment_id'), steps=steps, on_failure=suite.get('on_failure', 'continue'),
+        retries=int(suite.get('retries', 0)), retry_delay_s=float(suite.get('retry_delay_s', 0)),
+        variables=dict(suite.get('variables') or {}),
+        draws=tuple((d['alias'], d['dataset']) for d in suite.get('draws') or []), seq_start=suite.get('seq_start'))
+
+
+def suite_plan(group):
+    return _execution.SuitePlan(
+        id=group['id'], name=group.get('name', ''), project_id=group.get('project_id'),
+        environment_id=group.get('environment_id') or None, on_failure=group.get('on_failure') or 'continue',
+        members=tuple(_execution.SuiteMemberPlan(m['type'], m['id']) for m in core.suite_group_members(group)))
+
+
+def _workflow_of(suite_id):
+    suite = core.get('suites', suite_id)
+    return workflow_plan(suite) if suite else None
+
+
+def orchestrator_ports():
+    """The orchestrator's ports over the v1, looked up on every call so tests can patch them."""
+    return _execution.OrchestratorPorts(
+        implementation=lambda i: core.get('cases', i), environment=lambda i: core.get('environments', i),
+        workflow=_workflow_of, run_step=lambda *args: _run_case(*args),
+        draw=lambda dataset, project_id: core.dataset_sample(dataset, project_id),
+        recorded_context=lambda steps: core.history_context(steps), record=lambda record: core.save('runs', record),
+        new_id=core.uid, now=core.now, sleep=lambda seconds: time.sleep(seconds), log=logs.event)
 
 
 def execute_suite(suite, cancel=None, on_progress=None, only_aliases=None, executed_by=None, parent_run_id=None):
-    """Runs cases in order with shared variables, retries, failure policy and cooperative cancel. With
-    `only_aliases` (a set/list of step aliases), every OTHER step is skipped instead of run — no request sent, no
-    {{seq}}/Sorteo consumed — but its last recorded response (core.history_context, the same source the
-    enrichment preview already uses) still feeds the context, so a later selected step can still enrich from it.
-    Useful for a partial retest (re-run just the step that failed, or a couple of them) without repeating the
-    whole flow; leaving `only_aliases` as None runs every step, exactly like before. `executed_by` (a users.id,
-    or one of core.AUTH_SENTINELS for a run with no browser session) is stamped on the suite run and on every
-    step's own run."""
-    environment = core.get('environments', suite['environment_id'])
-    if environment is None:
-        raise ValueError('Ambiente inexistente')
-    on_failure = suite.get('on_failure', 'continue')
-    retries = int(suite.get('retries', 0))
-    delay = float(suite.get('retry_delay_s', 0))
-    shared = dict(suite.get('variables') or {})
-    for draw in suite.get('draws') or []:
-        # Un sorteo se resuelve UNA vez por corrida (no por paso, como {{seq}} sí hace): la misma fila de datos
-        # (ej. nombre+RFC+situación laboral de "la misma persona") vale para todos los pasos de esta conversación.
-        row = core.dataset_sample(draw['dataset'], suite.get('project_id'))
-        if row:
-            for column, value in row.items():
-                shared.setdefault(f'draw:{draw["alias"]}.{column}', value)
-    seq = suite.get('seq_start')   # own {{seq}} for this run, shadowing the app-wide one (None: use the global counter)
-    summary = {'id': core.uid(), 'type': 'suite', 'suite_id': suite['id'], 'suite_name': suite.get('name', ''),
-               'project_id': suite.get('project_id'), 'started_at': core.now(), 'case_runs': [],
-               'policy': {'on_failure': on_failure, 'retries': retries}, 'executed_by': executed_by}
-    if parent_run_id:   # a flow run inside a suite run (E6.3a)
-        summary['parent_run_id'] = parent_run_id
-    halt = None  # None | 'stopped' | 'cancelled'
-    context = {}  # alias -> response of that step; lets a later step (maybe in another module) use it
-    for step in core.suite_steps(suite):
-        case_id, alias = step['case_id'], step['alias']
-        if halt is None and cancel is not None and cancel.is_set():
-            halt = 'cancelled'
-        if halt:
-            summary['case_runs'].append({'case_id': case_id, 'status': 'cancelled' if halt == 'cancelled' else 'skipped'})
-            continue
-        if only_aliases is not None and alias not in only_aliases:
-            captured = core.history_context([step]).get(alias)
-            if captured is not None:
-                context[alias] = captured
-            summary['case_runs'].append({'case_id': case_id, 'alias': alias, 'status': 'skipped'})
-            if on_progress:
-                on_progress(summary['case_runs'][-1])
-            continue
-        case = core.get('cases', case_id)
-        step_env = core.get('environments', step['environment_id']) if step.get('environment_id') else environment
-        if case is None or step_env is None:
-            reason = 'Caso inexistente' if case is None else 'Ambiente del paso inexistente'
-            summary['case_runs'].append({'case_id': case_id, 'alias': alias, 'status': 'error', 'error': reason})
-            if on_failure == 'stop':
-                halt = 'stopped'
-            continue
-        if seq is not None:
-            shared['seq'] = str(seq)   # same value for every retry of this step; the next step gets seq + 1
-            seq += 1
-        attempts = 0
-        while True:
-            attempts += 1
-            result = _run_case(case, step_env, shared, context, step.get('enrich'),
-                               {'suite_id': suite['id'], 'suite_name': suite.get('name', ''), 'alias': alias, 'step_index': len(summary['case_runs']) + 1,
-                                'executed_by': executed_by, 'suite_run_id': summary['id']})
-            if result['status'] == 'passed' or attempts > int(case.get('retries', retries)):
-                break
-            if cancel is not None:
-                if cancel.wait(delay):
-                    break
-            elif delay:
-                time.sleep(delay)
-        if result['status'] == 'passed':
-            shared.update(result.get('extracted') or {})
-        captured = _response_context(result)
-        if captured is not None:
-            context[alias] = captured
-        entry = {'case_id': case_id, 'alias': alias, 'case_name': case.get('name', ''), 'run_id': result['id'], 'status': result['status'],
-                 'attempts': attempts, 'environment': step_env.get('name', '')}
-        if result.get('error'):
-            entry['error'] = result['error']
-        summary['case_runs'].append(entry)
-        if on_progress:
-            on_progress(entry)
-        if result['status'] != 'passed' and on_failure == 'stop':
-            halt = 'stopped'
-    statuses = [r['status'] for r in summary['case_runs']]
-    decisive = [s for s in statuses if s != 'skipped']   # a step left out of a partial retest says nothing about health
-    if 'cancelled' in statuses:
-        summary['status'] = 'cancelled'
-    elif not decisive:
-        summary['status'] = 'skipped'
-    else:
-        summary['status'] = 'passed' if all(s == 'passed' for s in decisive) else 'failed'
-    summary['finished_at'] = core.now()
-    logs.event('suite.finished', suite=summary['suite_name'], status=summary['status'], cases=len(statuses))
-    return core.save('runs', summary)
+    """Runs a flow: its steps in order with shared variables, retries, failure policy and cooperative cancel. With
+    `only_aliases`, every OTHER step is skipped (its last recorded answer still feeds the context): a partial retest.
+    `executed_by` (a users.id, or one of core.AUTH_SENTINELS) is stamped on the run and on every step's own run."""
+    return _execution.run_workflow(workflow_plan(suite), orchestrator_ports(), cancel=cancel, on_progress=on_progress,
+                                   only_aliases=only_aliases, executed_by=executed_by, parent_run_id=parent_run_id)
 
 
 def execute_suite_group(group, cancel=None, on_progress=None, executed_by=None):
-    """Corre todos los miembros de una Suite (grupo) en el orden declarado: cada Flujo vía execute_suite (con su
-    propio motor completo: Sorteos, variables, encadenamiento), cada Caso suelto como un único envío contra el
-    ambiente del grupo. Agrega todo en un solo run tipo 'suite_group', consultable igual que uno de Flujo.
-    `executed_by` se estampa en el run combinado y se propaga a cada miembro (y, si un Flujo miembro tiene a su
-    vez varios pasos, a cada uno de esos pasos)."""
-    environment = core.get('environments', group.get('environment_id')) if group.get('environment_id') else None
-    summary = {'id': core.uid(), 'type': 'suite_group', 'group_id': group['id'], 'group_name': group.get('name', ''),
-               'project_id': group.get('project_id'), 'started_at': core.now(), 'item_runs': [], 'executed_by': executed_by}
-    halt = None
-    for member in core.suite_group_members(group):
-        if halt is None and cancel is not None and cancel.is_set():
-            halt = 'cancelled'
-        if halt:
-            summary['item_runs'].append({'type': member['type'], 'id': member['id'], 'status': 'cancelled' if halt == 'cancelled' else 'skipped'})
-            continue
-        if member['type'] == 'flow':
-            flow = core.get('suites', member['id'])
-            if flow is None:
-                entry = {'type': 'flow', 'id': member['id'], 'status': 'error', 'error': 'Flujo inexistente'}
-            else:
-                result = execute_suite(flow, cancel, on_progress, executed_by=executed_by, parent_run_id=summary['id'])
-                entry = {'type': 'flow', 'id': member['id'], 'name': flow.get('name', ''), 'run_id': result['id'], 'status': result['status']}
-        else:
-            case = core.get('cases', member['id'])
-            if case is None or environment is None:
-                reason = 'Caso inexistente' if case is None else 'Esta suite no tiene ambiente para casos sueltos'
-                entry = {'type': 'case', 'id': member['id'], 'status': 'error', 'error': reason}
-            else:
-                result = _run_case(case, environment, {}, None, None, {'suite_group_id': group['id'], 'executed_by': executed_by, 'suite_group_run_id': summary['id']})
-                entry = {'type': 'case', 'id': member['id'], 'name': case.get('name', ''), 'run_id': result['id'], 'status': result['status']}
-        summary['item_runs'].append(entry)
-        if on_progress:
-            on_progress(entry)
-        if entry['status'] not in ('passed',) and group.get('on_failure') == 'stop':
-            halt = 'stopped'
-    statuses = [r['status'] for r in summary['item_runs']]
-    if 'cancelled' in statuses:
-        summary['status'] = 'cancelled'
-    else:
-        summary['status'] = 'passed' if statuses and all(s == 'passed' for s in statuses) else 'failed'
-    summary['finished_at'] = core.now()
-    logs.event('suite_group.finished', group=summary['group_name'], status=summary['status'], items=len(statuses))
-    return core.save('runs', summary)
+    """Runs a Suite (group): each Flow whole, each loose Case once against the group's environment; one combined
+    run of type 'suite_group' with the flows' runs inside it."""
+    return _execution.run_suite(suite_plan(group), orchestrator_ports(), cancel=cancel, on_progress=on_progress,
+                                executed_by=executed_by)
 
 
 def execute_suite_many(suite, count, cancel=None, on_run=None, executed_by=None):
-    """Corre la misma suite `count` veces seguidas (ej. N conversaciones con datos distintos). Cada corrida vuelve
-    a sortear sus Sorteos y sus {{random:...}} sueltos de forma independiente — no es lo mismo que materializar N
-    copias (`core.materialize_suite_variants`): acá no queda nada guardado más que las N corridas en el Historial,
-    útil para una pasada rápida sin dejar N suites nuevas dando vueltas. on_run(index, result) se llama después de
-    cada corrida, para progreso en vivo."""
-    if count < 1:
-        raise ValueError('La cantidad debe ser al menos 1')
-    runs = []
-    for index in range(1, count + 1):
-        if cancel is not None and cancel.is_set():
-            break
-        result = execute_suite(suite, cancel=cancel, executed_by=executed_by)
-        runs.append(result)
-        if on_run:
-            on_run(index, result)
-    passed = sum(1 for r in runs if r['status'] == 'passed')
-    return {'total': count, 'completed': len(runs), 'passed': passed, 'failed': len(runs) - passed, 'runs': runs}
+    """The same flow `count` times in a row; each run draws its data again. Nothing else is saved."""
+    return _execution.run_many(lambda: execute_suite(suite, cancel=cancel, executed_by=executed_by), count,
+                               cancel=cancel, on_run=on_run)
 
 
 def execute_suites(suite_ids, cancel=None, on_run=None, executed_by=None):
-    """Corre cada Flujo de `suite_ids`, en ese orden, una sola vez cada uno. «Ejecutar todos los Flujos» pasa la
-    lista completa del proyecto; «Ejecutar seleccionados» pasa solo los marcados — mismo mecanismo, misma función,
-    nunca «todos» hardcodeado aparte. on_run(index, result) se llama después de cada corrida, para progreso en vivo."""
-    runs = []
-    for index, suite_id in enumerate(suite_ids, 1):
-        if cancel is not None and cancel.is_set():
-            break
+    """Each Flow of `suite_ids`, in that order, once: «Ejecutar todos» and «Ejecutar seleccionados» alike."""
+    def one(suite_id):
         suite = core.get('suites', suite_id)
-        if suite is None:
-            continue
-        result = execute_suite(suite, cancel=cancel, executed_by=executed_by)
-        runs.append(result)
-        if on_run:
-            on_run(index, result)
-    passed = sum(1 for r in runs if r['status'] == 'passed')
-    return {'total': len(suite_ids), 'completed': len(runs), 'passed': passed, 'failed': len(runs) - passed, 'runs': runs}
+        return execute_suite(suite, cancel=cancel, executed_by=executed_by) if suite else None
+    return _execution.run_each(list(suite_ids), one, cancel=cancel, on_run=on_run)
 
 
 def execute_suite_groups(group_ids, cancel=None, on_run=None, executed_by=None):
-    """Igual que execute_suites, pero para Suites (grupos) — «Ejecutar todas las Suites» / «seleccionadas»."""
-    runs = []
-    for index, group_id in enumerate(group_ids, 1):
-        if cancel is not None and cancel.is_set():
-            break
+    """Like execute_suites, for Suites (groups)."""
+    def one(group_id):
         group = core.get('suite_groups', group_id)
-        if group is None:
-            continue
-        result = execute_suite_group(group, cancel=cancel, executed_by=executed_by)
-        runs.append(result)
-        if on_run:
-            on_run(index, result)
-    passed = sum(1 for r in runs if r['status'] == 'passed')
-    return {'total': len(group_ids), 'completed': len(runs), 'passed': passed, 'failed': len(runs) - passed, 'runs': runs}
+        return execute_suite_group(group, cancel=cancel, executed_by=executed_by) if group else None
+    return _execution.run_each(list(group_ids), one, cancel=cancel, on_run=on_run)
 
 
-# --------------------------------------------------------------------------- schedules
+# --------------------------------------------------------------------------- schedules (execution, E6.3c-2)
 
-FREQUENCIES = {'daily': 'Diario', 'weekdays': 'Lunes a viernes', 'weekly': 'Semanal', 'once': 'Una sola vez', 'interval': 'Cada N minutos'}
-MISSED_POLICIES = {'run_once': 'Ejecutar una vez al reiniciar', 'skip': 'Omitir ejecuciones perdidas'}
+FREQUENCIES = _execution.FREQUENCY_LABELS
+MISSED_POLICIES = _execution.MISSED_POLICY_LABELS
 
 
-def _zone(name):
+def _as_value_error(call):
     try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError, KeyError):
-        raise ValueError(f'Zona horaria inválida: {name}')
+        return call()
+    except DomainError as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def next_due(schedule, from_time=None):
-    """Next UTC instant for the schedule; wall time evaluated in its IANA timezone."""
-    zone = _zone(schedule['timezone'])
-    now_utc = from_time or dt.datetime.now(dt.timezone.utc)
-    current = now_utc.astimezone(zone)
-    frequency = schedule['frequency']
-    if frequency not in FREQUENCIES:
-        raise ValueError('Frecuencia inválida')
-    if frequency == 'interval':
-        minutes = int(schedule.get('interval_minutes') or 0)
-        if not 1 <= minutes <= 10080:
-            raise ValueError('El intervalo debe estar entre 1 y 10080 minutos')
-        return (now_utc + dt.timedelta(minutes=minutes)).astimezone(dt.timezone.utc).isoformat()
-    if frequency == 'once':
-        try:
-            moment = dt.datetime.fromisoformat(schedule['run_at']).replace(tzinfo=zone)
-        except (KeyError, ValueError, TypeError):
-            raise ValueError('Fecha y hora de ejecución inválidas (use AAAA-MM-DDTHH:MM)')
-        if moment <= current:
-            raise ValueError('La fecha de la ejecución única ya pasó')
-        return moment.astimezone(dt.timezone.utc).isoformat()
-    try:
-        hour, minute = map(int, schedule['time'].split(':'))
-    except (KeyError, ValueError, AttributeError):
-        raise ValueError('Hora inválida (HH:MM)')
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        raise ValueError('Hora inválida')
-    if frequency == 'weekly' and not 0 <= int(schedule.get('weekday', 0)) <= 6:
-        raise ValueError('Día de semana inválido')
-    for offset in range(0, 9):
-        day = current.date() + dt.timedelta(days=offset)
-        if frequency == 'weekdays' and day.weekday() >= 5:
-            continue
-        if frequency == 'weekly' and day.weekday() != int(schedule['weekday']):
-            continue
-        candidate = dt.datetime.combine(day, dt.time(hour, minute), zone)
-        if candidate > current:
-            return candidate.astimezone(dt.timezone.utc).isoformat()
-    raise ValueError('No se pudo calcular próxima ejecución')
+    """Next UTC instant for the schedule (ISO text); wall time evaluated in its IANA timezone."""
+    return _as_value_error(lambda: _execution.next_due(
+        schedule.get('frequency'), schedule.get('timezone') or 'UTC', time=schedule.get('time'),
+        weekday=int(schedule.get('weekday') or 0), run_at=schedule.get('run_at'),
+        interval_minutes=schedule.get('interval_minutes'), from_time=from_time).isoformat())
 
 
 def create_schedule(suite_id, frequency, at='00:00', timezone='UTC', weekday=0, *, run_at=None,
@@ -481,100 +313,39 @@ def describe_schedule(item):
     return f'{FREQUENCIES.get(frequency, frequency)} {item.get("time")} ({item.get("timezone")})'
 
 
+def _advance(schedule, **changes):
+    core._v2().invoke('execution.schedules.update', {'schedule_id': schedule.id, **changes},
+                      project_id=schedule.project_id)
+
+
+def _run_scheduled(workflow_id):
+    suite = core.get('suites', workflow_id)
+    return execute_suite(suite, executed_by='scheduler') if suite else None
+
+
 def dispatch_due(now_utc=None, grace_seconds=120):
-    """Call from ONE local scheduler process. Missed runs follow the schedule's policy."""
-    current = now_utc or dt.datetime.now(dt.timezone.utc)
-    completed = []
-    for schedule in core.list_items('schedules'):
-        if not schedule.get('enabled') or not schedule.get('next_run_at'):
-            continue
-        due = dt.datetime.fromisoformat(schedule['next_run_at'])
-        if due > current:
-            continue
-        missed = (current - due).total_seconds() > grace_seconds
-        should_run = not (missed and schedule.get('missed_policy', 'run_once') == 'skip')
-        project = core.get_project(schedule.get('project_id'))
-        project_disabled = bool(project and project.get('disabled'))
-        # Advance before running so an execution error won't cause endless replays.
-        if schedule['frequency'] == 'once':
-            schedule['enabled'] = False
-        else:
-            schedule['next_run_at'] = next_due(schedule, current)
-        schedule['last_trigger_at'] = core.now()
-        if missed:
-            schedule['last_missed_at'] = core.now()
-        schedule['last_outcome'] = ('omitida (proyecto deshabilitado)' if project_disabled else
-                                    'ejecutada' if should_run else 'omitida (perdida)')
-        core.save('schedules', schedule)
-        logs.event('schedule.triggered', schedule=schedule['id'], missed=missed, ran=should_run and not project_disabled)
-        suite = core.get('suites', schedule['suite_id'])
-        if suite and should_run and not project_disabled:
-            try:
-                completed.append(execute_suite(suite, executed_by='scheduler'))
-            except Exception as exc:
-                logs.event('schedule.error', schedule=schedule['id'], error=str(exc))
-    return completed
+    """Call from ONE local scheduler process. Missed runs follow the schedule's policy (execution.dispatch_due)."""
+    with core._v2().reading() as connection:
+        schedules = _execution.list_schedules(connection)
+    ports = _execution.DispatchPorts(
+        advance=_advance, project_disabled=lambda pid: bool((core.get_project(pid) or {}).get('disabled')),
+        run=_run_scheduled, now=lambda: dt.datetime.now(dt.timezone.utc), log=logs.event)
+    return _execution.dispatch_due(schedules, ports, now_utc=now_utc, grace_seconds=grace_seconds)
 
 
-class SchedulerLockError(RuntimeError):
-    pass
+SchedulerLockError = _execution.SchedulerLockError
 
 
-class SchedulerLock:
-    """Single scheduler per workspace: lock file with heartbeat so stale locks self-heal."""
-    STALE_AFTER = 120
+class SchedulerLock(_execution.SchedulerLock):
+    """Single scheduler per workspace (the v1 data folder)."""
 
     def __init__(self):
-        self.path = core.ROOT / 'scheduler.lock'
-        self.held = False
-
-    def _payload(self):
-        return json.dumps({'pid': os.getpid(), 'heartbeat': time.time()})
-
-    def acquire(self):
-        core.ROOT.mkdir(parents=True, exist_ok=True)
-        for _ in range(2):
-            try:
-                fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                try:
-                    os.write(fd, self._payload().encode())
-                finally:
-                    os.close(fd)
-                self.held = True
-                return self
-            except FileExistsError:
-                try:
-                    age = time.time() - float(json.loads(self.path.read_text()).get('heartbeat', 0))
-                except (ValueError, OSError):
-                    age = self.STALE_AFTER + 1
-                if age <= self.STALE_AFTER:
-                    raise SchedulerLockError('Ya hay otro scheduler activo para este workspace.')
-                try:
-                    self.path.unlink()
-                except OSError:
-                    raise SchedulerLockError('No se pudo recuperar un bloqueo antiguo.')
-        raise SchedulerLockError('No se pudo adquirir el bloqueo del scheduler.')
-
-    def heartbeat(self):
-        if self.held:
-            self.path.write_text(self._payload())
-
-    def release(self):
-        if self.held:
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-            self.held = False
+        super().__init__(core.ROOT)
 
 
 def scheduler_active():
     """True when a live scheduler holds the lock (used by the UI)."""
-    path = core.ROOT / 'scheduler.lock'
-    try:
-        return time.time() - float(json.loads(path.read_text()).get('heartbeat', 0)) <= SchedulerLock.STALE_AFTER
-    except (ValueError, OSError):
-        return False
+    return _execution.scheduler_active(core.ROOT)
 
 
 def serve_scheduler(interval=30, should_stop=None):

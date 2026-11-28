@@ -159,6 +159,7 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
                                  f'caso(s) de prueba y {len(implementations)} implementación(es). Bórralos o '
                                  'muévelos a otro proyecto primero.')
     execution.delete_for_project(ctx.connection, ctx.project_id)   # its history goes with it, never blocks
+    execution.delete_schedules_for_project(ctx.connection, ctx.project_id)
     test_design.delete_suites_for_project(ctx.connection, ctx.project_id)
     for workflow in materialization.delete_workflows_for_project(ctx.connection, ctx.project_id):
         traceability.remove_links_of(ctx.connection, ArtifactType.TEST_WORKFLOW.value, workflow.id)

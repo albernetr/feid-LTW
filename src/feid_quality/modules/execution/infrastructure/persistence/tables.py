@@ -127,3 +127,39 @@ EVIDENCE = Table(
     enum_check('kind', EVIDENCE_KINDS),
     Index(None, 'test_execution_id'),
 )
+
+# --------------------------------------------------------------------------- schedules (E6.3c-2)
+from sqlalchemy import Boolean as _Boolean  # noqa: E402
+
+from ...domain.schedule import Frequency, MissedPolicy  # noqa: E402
+
+FREQUENCIES, MISSED_POLICIES = _values(Frequency), _values(MissedPolicy)
+
+SCHEDULES = Table(
+    'schedules', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('workflow_id', UUID, nullable=False),     # no foreign key: a schedule of a deleted workflow says so
+    Column('frequency', enum_column_type(FREQUENCIES), nullable=False),
+    Column('time', Unicode(5)),
+    Column('weekday', Number, nullable=False, server_default='0'),
+    Column('run_at', Unicode(32)),
+    Column('interval_minutes', Number),
+    Column('timezone', Unicode(64), nullable=False),
+    Column('enabled', _Boolean, nullable=False),
+    Column('missed_policy', enum_column_type(MISSED_POLICIES), nullable=False),
+    Column('next_run_at', UtcTimestamp),
+    Column('last_trigger_at', UtcTimestamp),
+    Column('last_missed_at', UtcTimestamp),
+    Column('last_outcome', Unicode(255), nullable=False, server_default=''),
+    Column('attributes', Json, nullable=False, server_default='{}'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    enum_check('frequency', FREQUENCIES),
+    enum_check('missed_policy', MISSED_POLICIES),
+    *json_checks('attributes', nullable=False),
+    Index(None, 'project_id'),
+    Index(None, 'enabled', 'next_run_at'),
+)

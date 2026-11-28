@@ -72,13 +72,13 @@ SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|coo
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
 # 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
-TABLES = ('module_groups', 'modules', 'environments', 'features', 'schedules', 'datasets', 'integrations')
+TABLES = ('module_groups', 'modules', 'environments', 'features', 'datasets', 'integrations')
 # 'test_case_specs' moved too (E6.1); how its steps are carried out lives in materialization (E6.2a), and so do the
 # standalone executable cases, 'cases' (E6.2b): each one is a TestImplementation with the same id.
 # Flows ('suites') and suites ('suite_groups') moved too (E6.3c-1): TestWorkflow and TestSuite with the same ids.
 PORTABLE_TABLES = ('projects',) + TABLES[:3] + ('cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups',
                                                'integrations', 'user_stories', 'test_case_specs')
-ALL_TABLES = TABLES + ('suites', 'suite_groups', 'settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
+ALL_TABLES = TABLES + ('suites', 'suite_groups', 'schedules', 'settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
 
 
@@ -180,7 +180,8 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'cases': "get('cases') / save('cases') / delete('cases'), outside a v1 transaction",
                 'runs': "get('runs') / save('runs') / delete('runs'), outside a v1 transaction",
                 'suites': "get('suites') / save('suites') / delete('suites'), outside a v1 transaction",
-                'suite_groups': "get('suite_groups') / save('suite_groups') / delete('suite_groups'), outside a v1 transaction"}
+                'suite_groups': "get('suite_groups') / save('suite_groups') / delete('suite_groups'), outside a v1 transaction",
+                'schedules': "get('schedules') / save('schedules') / delete('schedules'), outside a v1 transaction"}
 
 
 def _not_moved(table):
@@ -198,6 +199,8 @@ def list_items(table):
         return _list_workflows()
     if table == 'suite_groups':
         return _list_suites()
+    if table == 'schedules':
+        return _list_schedules()
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -221,6 +224,8 @@ def list_project_items(table, project_id):
         return _list_workflows(project_id)
     if table == 'suite_groups':
         return _list_suites(project_id)
+    if table == 'schedules':
+        return _list_schedules(project_id)
     items = list_items(table)
     if project_id is None:
         return items
@@ -238,6 +243,9 @@ def get(table, identifier):
     if table == 'suite_groups':
         found = _suite_of(identifier)
         return _suite_dict(found) if found else None
+    if table == 'schedules':
+        found = _schedule_of(identifier)
+        return _schedule_dict(found) if found else None
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -259,6 +267,8 @@ def save(table, item, expected_updated_at=_UNSET):
         return _save_workflow(item, expected_updated_at)
     if table == 'suite_groups':
         return _save_suite_group(item, expected_updated_at)
+    if table == 'schedules':
+        return _save_schedule(item, expected_updated_at)
     _not_moved(table)
     initialize()
     item = copy.deepcopy(item)
@@ -288,6 +298,8 @@ def delete(table, identifier):
         return _delete_workflow(identifier)
     if table == 'suite_groups':
         return _delete_suite_group(identifier)
+    if table == 'schedules':
+        return _delete_schedule(identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -507,7 +519,7 @@ def delete_project(project_id):
         set_active_project(None)
 
 
-CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'features', 'schedules', 'taps', 'datasets', 'integrations',
+CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'features', 'taps', 'datasets', 'integrations',
                   )   # stories, specifications, implementations (cases included), flows, suites and the history live in the new database: projects.delete removes them
 
 
@@ -1647,6 +1659,87 @@ def _delete_suite_group(suite_id):
     found = _suite_of(suite_id)
     if found is not None:
         _v2().invoke('test_design.suites.delete', {'suite_id': found.id}, project_id=found.project_id)
+
+
+# --------------------------------------------------------------------------- schedules (E6.3c-2)
+# A v1 schedule is an execution Schedule with the same id; `suite_id` (the flow) is its workflow.
+
+_SCHEDULE_KEYS = {'id', 'suite_id', 'project_id', 'frequency', 'time', 'timezone', 'weekday', 'enabled',
+                  'missed_policy', 'run_at', 'interval_minutes', 'next_run_at', 'last_trigger_at', 'last_missed_at',
+                  'last_outcome', 'updated_at'}
+_SCHEDULE_TIMES = ('next_run_at', 'last_trigger_at', 'last_missed_at')
+
+
+def schedule_parts(item):
+    """A v1 schedule as the payload of execution.schedules.create/update."""
+    parts = {'workflow_id': item.get('suite_id'), 'frequency': item.get('frequency'), 'time': item.get('time'),
+             'weekday': int(item.get('weekday') or 0), 'run_at': item.get('run_at') or None,
+             'interval_minutes': item.get('interval_minutes') or None, 'timezone': item.get('timezone') or 'UTC',
+             'enabled': bool(item.get('enabled')), 'missed_policy': item.get('missed_policy') or 'run_once',
+             'last_outcome': item.get('last_outcome') or '',
+             'attributes': {k: v for k, v in item.items() if k not in _SCHEDULE_KEYS}}
+    for key in _SCHEDULE_TIMES:
+        parts[key] = _when(item.get(key))
+    return parts
+
+
+def _schedule_dict(found):
+    data = found if isinstance(found, dict) else {
+        **{k: getattr(found, k) for k in ('id', 'project_id', 'workflow_id', 'time', 'weekday', 'run_at',
+                                          'interval_minutes', 'timezone', 'enabled', 'last_outcome', 'attributes',
+                                          'updated_at') + _SCHEDULE_TIMES},
+        'frequency': found.frequency.value, 'missed_policy': found.missed_policy.value}
+    item = {**data['attributes'], 'id': data['id'], 'suite_id': data['workflow_id'], 'project_id': data['project_id'],
+            'frequency': data['frequency'], 'time': data['time'], 'timezone': data['timezone'],
+            'weekday': data['weekday'], 'enabled': data['enabled'], 'missed_policy': data['missed_policy'],
+            'updated_at': _iso(data['updated_at'])}
+    for key in ('run_at', 'interval_minutes'):
+        if data.get(key):
+            item[key] = data[key]
+    for key in _SCHEDULE_TIMES:
+        if data.get(key):
+            item[key] = _iso(data[key])
+    if data.get('last_outcome'):
+        item['last_outcome'] = data['last_outcome']
+    return item
+
+
+def _schedule_of(schedule_id):
+    if not schedule_id:
+        return None
+    with _v2().reading() as connection:
+        return _execution_api().get_schedule(connection, schedule_id)
+
+
+def _list_schedules(project_id=None):
+    with _v2().reading() as connection:
+        found = _execution_api().list_schedules(connection, project_id)
+    return [_schedule_dict(s) for s in found]
+
+
+def _save_schedule(item, expected_updated_at=_UNSET):
+    item = copy.deepcopy(item)
+    project_id = _owner_project(item, [('suites', item.get('suite_id'))])
+    if not project_id:
+        raise ValueError('La programación necesita un proyecto')
+    current = _schedule_of(item.get('id'))
+    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
+        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
+    parts = schedule_parts(item)
+    if current is None:
+        payload = dict(parts, id=item['id']) if item.get('id') else parts
+        saved = _v2().invoke('execution.schedules.create', payload, project_id=project_id)
+    else:
+        if current.project_id != project_id:
+            raise ValueError('Una programación no cambia de proyecto')
+        saved = _v2().invoke('execution.schedules.update', dict(parts, schedule_id=current.id), project_id=project_id)
+    return _schedule_dict(saved['schedule'])
+
+
+def _delete_schedule(schedule_id):
+    found = _schedule_of(schedule_id)
+    if found is not None:
+        _v2().invoke('execution.schedules.delete', {'schedule_id': found.id}, project_id=found.project_id)
 
 
 def get_spec_implementation(spec_id, project_id):
@@ -4603,13 +4696,13 @@ def import_workspace(source, strategy='merge'):
     for table, obj in prepared:
         if table == 'test_case_specs' and _import_spec(obj, strategy):
             imported['test_case_specs'] += 1
-    for moved in ('suites', 'suite_groups'):   # after the cases they run and the specifications they implement
+    for moved in ('suites', 'suite_groups', 'schedules'):   # after the cases they run and the specifications they implement
         for table, obj in prepared:
             if table == moved and _import_moved(table, obj, strategy):
                 imported[table] += 1
     with transaction() as con:
         for table, obj in prepared:
-            if table in ('projects', 'cases', 'user_stories', 'test_case_specs', 'suites', 'suite_groups'):
+            if table in ('projects', 'cases', 'user_stories', 'test_case_specs', 'suites', 'suite_groups', 'schedules'):
                 continue
             exists = con.execute(f'SELECT 1 FROM {table} WHERE id=?', (obj['id'],)).fetchone()
             if exists and strategy == 'merge':

@@ -16,6 +16,7 @@ class ArtifactType(str, enum.Enum):
     TEST_SUITE = 'TEST_SUITE'
     TEST_RUN = 'TEST_RUN'                # not versioned: a run and its executions are a record
     TEST_EXECUTION = 'TEST_EXECUTION'
+    SCHEDULE = 'SCHEDULE'                # not versioned: configuration with audit
     DEFECT = 'DEFECT'
     TEST_PLAN = 'TEST_PLAN'
 

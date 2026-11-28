@@ -940,10 +940,51 @@ def migrate_suites(current: Runtime, *, apply: bool, previous: dict | None = Non
     return report
 
 
+def migrate_schedules(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 schedules -> execution (E6.3c-2): each one is a Schedule with the same id, for the workflow of its flow."""
+    report = {'context': 'schedules', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('schedules')
+    report['total'] = len(rows)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for item, created in _created_in_order(rows):
+                try:
+                    with connection.begin_nested():
+                        if projects.get_project(connection, item.get('project_id') or '') is None:
+                            raise ValueError('El proyecto de la programación no existe en la base nueva')
+                        if materialization.get_workflow(connection, item.get('suite_id') or '') is None:
+                            raise ValueError('El flujo programado no existe en la base nueva')
+                        parts = core.schedule_parts(item)
+                        at = _timestamp(item.get('updated_at')) or created
+                        schedule = execution.Schedule(
+                            id=item['id'], project_id=item['project_id'], workflow_id=parts['workflow_id'],
+                            frequency=execution.Frequency(parts['frequency']), time=parts['time'],
+                            weekday=parts['weekday'], run_at=parts['run_at'],
+                            interval_minutes=parts['interval_minutes'], timezone=parts['timezone'],
+                            enabled=parts['enabled'], missed_policy=execution.MissedPolicy(parts['missed_policy']),
+                            next_run_at=parts['next_run_at'], last_trigger_at=parts['last_trigger_at'],
+                            last_missed_at=parts['last_missed_at'], last_outcome=parts['last_outcome'][:255],
+                            attributes=parts['attributes'], created_by=MIGRATION_ACTOR, created_at=created,
+                            updated_by=MIGRATION_ACTOR, updated_at=max(at, created))
+                        outcome = execution.migrate_schedule(connection, schedule)
+                except Exception as exc:
+                    report['rejected'].append({'id': item.get('id'), 'reason': str(exc)})
+                    continue
+                report[outcome] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),
-            ('workflows', migrate_workflows), ('suites', migrate_suites), ('runs', migrate_runs)]
+            ('workflows', migrate_workflows), ('suites', migrate_suites), ('schedules', migrate_schedules),
+            ('runs', migrate_runs)]
 
 
 if __name__ == '__main__':

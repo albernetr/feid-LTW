@@ -75,7 +75,7 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | execution | `TestResult` | VO | Estado + resultado + métricas | `runs.status` | ✓ |
 | execution | `Evaluation` | E | Cada aserción evaluada, determinista o semántica | `runs.assertions` | ✓ |
 | execution | `Evidence` | E | Captura, traza, video, petición/respuesta | archivos de `evidence/` | ✓ |
-| execution | `Schedule` | AR | Programación recurrente | `schedules` | |
+| execution | `Schedule` | AR | Cuándo corre un flujo solo: diario, días hábiles, semanal, una vez o cada N minutos, en su zona horaria; política para las ejecuciones perdidas (E6.3c-2) | `schedules` | ✓ |
 | defects | `Defect` | AR | Desviación detectada, con evidencia | — | ✓ |
 | defects | `FailureBrief` | VO | Informe autosuficiente del fallo | `ltw.failure/1` | ✓ |
 | defects | `DefectDispatch` | E | Cada entrega a un sistema externo y su estado reflejado | — | |
