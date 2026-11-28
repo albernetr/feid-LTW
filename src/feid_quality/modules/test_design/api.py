@@ -65,3 +65,48 @@ def number_uncoded(connection: Connection, project_id: str, next_code: NextCode)
 
 def migrate_specification(connection: Connection, specification: TestSpecification) -> str:
     return _specifications.migrate(SqlSpecificationRepository(connection), specification)
+
+
+# --------------------------------------------------------------------------- suites (E6.3c-1)
+from .application import suites as _suites  # noqa: E402
+from .domain.suite import MemberType, SuitePolicy, TestSuite, TestSuiteItem  # noqa: E402
+from .domain.suite import clean_members as clean_suite_members  # noqa: E402
+from .infrastructure.persistence.suite_repository import SqlSuiteRepository  # noqa: E402
+
+__all__ += ['TestSuite', 'TestSuiteItem', 'MemberType', 'SuitePolicy', 'get_suite', 'list_suites', 'suites_with',
+            'create_suite', 'update_suite', 'delete_suite', 'delete_suites_for_project', 'migrate_suite',
+            'clean_suite_members']
+
+
+def get_suite(connection: Connection, suite_id: str) -> TestSuite | None:
+    return SqlSuiteRepository(connection).get(suite_id)
+
+
+def list_suites(connection: Connection, project_id: str) -> list[TestSuite]:
+    """Newest first."""
+    return SqlSuiteRepository(connection).list(project_id)
+
+
+def suites_with(connection: Connection, member_id: str) -> list[str]:
+    """Ids of the suites that have this workflow or implementation as a member."""
+    return SqlSuiteRepository(connection).with_member(member_id)
+
+
+def create_suite(connection: Connection, **fields) -> TestSuite:
+    return _suites.create(SqlSuiteRepository(connection), **fields)
+
+
+def update_suite(connection: Connection, suite_id: str, **fields):
+    return _suites.update(SqlSuiteRepository(connection), suite_id, **fields)
+
+
+def delete_suite(connection: Connection, suite_id: str) -> TestSuite:
+    return _suites.delete(SqlSuiteRepository(connection), suite_id)
+
+
+def delete_suites_for_project(connection: Connection, project_id: str) -> list[TestSuite]:
+    return _suites.delete_for_project(SqlSuiteRepository(connection), project_id)
+
+
+def migrate_suite(connection: Connection, suite: TestSuite) -> str:
+    return _suites.migrate(SqlSuiteRepository(connection), suite)

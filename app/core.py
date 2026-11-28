@@ -72,11 +72,13 @@ SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|coo
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
 # 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
-TABLES = ('module_groups', 'modules', 'environments', 'features', 'suites', 'schedules', 'datasets', 'suite_groups', 'integrations')
+TABLES = ('module_groups', 'modules', 'environments', 'features', 'schedules', 'datasets', 'integrations')
 # 'test_case_specs' moved too (E6.1); how its steps are carried out lives in materialization (E6.2a), and so do the
 # standalone executable cases, 'cases' (E6.2b): each one is a TestImplementation with the same id.
-PORTABLE_TABLES = ('projects',) + TABLES[:3] + ('cases',) + TABLES[3:] + ('user_stories', 'test_case_specs')
-ALL_TABLES = TABLES + ('settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
+# Flows ('suites') and suites ('suite_groups') moved too (E6.3c-1): TestWorkflow and TestSuite with the same ids.
+PORTABLE_TABLES = ('projects',) + TABLES[:3] + ('cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups',
+                                               'integrations', 'user_stories', 'test_case_specs')
+ALL_TABLES = TABLES + ('suites', 'suite_groups', 'settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
 
 
@@ -176,7 +178,9 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'user_stories': 'get_story / list_stories / create_user_story',
                 'test_case_specs': 'get_test_case_spec / list_test_case_specs / create_test_case_spec',
                 'cases': "get('cases') / save('cases') / delete('cases'), outside a v1 transaction",
-                'runs': "get('runs') / save('runs') / delete('runs'), outside a v1 transaction"}
+                'runs': "get('runs') / save('runs') / delete('runs'), outside a v1 transaction",
+                'suites': "get('suites') / save('suites') / delete('suites'), outside a v1 transaction",
+                'suite_groups': "get('suite_groups') / save('suite_groups') / delete('suite_groups'), outside a v1 transaction"}
 
 
 def _not_moved(table):
@@ -190,6 +194,10 @@ def list_items(table):
         return _list_cases()
     if table == 'runs':
         return _list_runs()
+    if table == 'suites':
+        return _list_workflows()
+    if table == 'suite_groups':
+        return _list_suites()
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -209,6 +217,10 @@ def list_project_items(table, project_id):
         return _list_cases(project_id)
     if table == 'runs':
         return _list_runs(project_id)
+    if table == 'suites':
+        return _list_workflows(project_id)
+    if table == 'suite_groups':
+        return _list_suites(project_id)
     items = list_items(table)
     if project_id is None:
         return items
@@ -220,6 +232,12 @@ def get(table, identifier):
         return _get_case(identifier)
     if table == 'runs':
         return _get_run(identifier)
+    if table == 'suites':
+        found = _workflow_of(identifier)
+        return _workflow_dict(found) if found else None
+    if table == 'suite_groups':
+        found = _suite_of(identifier)
+        return _suite_dict(found) if found else None
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -237,6 +255,10 @@ def save(table, item, expected_updated_at=_UNSET):
         return _save_case(item, expected_updated_at)
     if table == 'runs':
         return _save_run(item)
+    if table == 'suites':
+        return _save_workflow(item, expected_updated_at)
+    if table == 'suite_groups':
+        return _save_suite_group(item, expected_updated_at)
     _not_moved(table)
     initialize()
     item = copy.deepcopy(item)
@@ -262,6 +284,10 @@ def delete(table, identifier):
         return _delete_case(identifier)
     if table == 'runs':
         return _delete_run(identifier)
+    if table == 'suites':
+        return _delete_workflow(identifier)
+    if table == 'suite_groups':
+        return _delete_suite_group(identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -481,8 +507,8 @@ def delete_project(project_id):
         set_active_project(None)
 
 
-CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations',
-                  )   # stories, specifications and implementations (cases included) live in the new database: projects.delete removes them
+CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'features', 'schedules', 'taps', 'datasets', 'integrations',
+                  )   # stories, specifications, implementations (cases included), flows, suites and the history live in the new database: projects.delete removes them
 
 
 def delete_project_cascade(project_id):
@@ -1433,6 +1459,194 @@ def _delete_run(run_id):
         _v2().invoke('execution.executions.delete', {'execution_id': found.id}, project_id=found.project_id)
     elif run is not None:
         _v2().invoke('execution.runs.delete', {'run_id': run.id}, project_id=run.project_id)
+
+
+# --------------------------------------------------------------------------- flows and suites (E6.3c-1)
+# A v1 «Flujo» (table `suites`) is a materialization TestWorkflow and a v1 «Suite» (`suite_groups`) a test_design
+# TestSuite, both with the same id. The v1 shape is rebuilt from them, with every key the model does not name kept
+# in `attributes`.
+
+V1_IMPLICIT_STEPS = 'v1_implicit_steps'   # a v1 flow saved with case_ids only: its steps are derived when read
+_WORKFLOW_KEYS = {'id', 'name', 'project_id', 'environment_id', 'case_ids', 'steps', 'on_failure', 'retries',
+                  'retry_delay_s', 'variables', 'seq_start', 'draws', 'updated_at'}
+_SUITE_KEYS = {'id', 'name', 'project_id', 'environment_id', 'members', 'on_failure', 'updated_at'}
+_MEMBER_TYPES = {'flow': 'WORKFLOW', 'case': 'IMPLEMENTATION'}
+_V1_MEMBER_TYPES = {v: k for k, v in _MEMBER_TYPES.items()}
+
+
+def _test_design():
+    from feid_quality.modules.test_design import api as test_design
+    return test_design
+
+
+def _owner_project(item, references):
+    """The project of a flow or suite saved without one: its environment's, or that of what it runs."""
+    if item.get('project_id'):
+        return item['project_id']
+    for table, identifier in references:
+        owner = (get(table, identifier) or {}).get('project_id') if identifier else None
+        if owner:
+            return owner
+    return None
+
+
+def workflow_parts(item, specification_id=None):
+    """A v1 flow as the payload of materialization.workflows.create/update."""
+    implicit = not item.get('steps')
+    steps = suite_steps(item)
+    attributes = {k: v for k, v in item.items() if k not in _WORKFLOW_KEYS}
+    if implicit:
+        attributes[V1_IMPLICIT_STEPS] = True
+    return {'title': (item.get('name') or '').strip(), 'environment_id': item.get('environment_id') or None,
+            'specification_id': specification_id,
+            'on_failure': str(item.get('on_failure') or 'continue').upper(), 'retries': item.get('retries') or 0,
+            'retry_delay_s': item.get('retry_delay_s') or 0, 'variables': item.get('variables') or {},
+            'seq_start': item.get('seq_start'), 'draws': [{'alias': d['alias'], 'dataset': d['dataset']}
+                                                         for d in item.get('draws') or []],
+            'steps': [{'alias': s['alias'], 'implementation_id': s['case_id'],
+                       'environment_id': s.get('environment_id') or None, 'enrich': s.get('enrich') or []}
+                      for s in steps],
+            'attributes': attributes}
+
+
+def _workflow_dict(w):
+    """A TestWorkflow (or its capability output) in the shape the v1 has always used."""
+    data = w if isinstance(w, dict) else {
+        'id': w.id, 'project_id': w.project_id, 'title': w.title, 'environment_id': w.environment_id,
+        'on_failure': w.on_failure.value, 'retries': w.retries, 'retry_delay_s': w.retry_delay_s,
+        'variables': w.variables, 'seq_start': w.seq_start,
+        'draws': [{'alias': d.alias, 'dataset': d.dataset} for d in w.draws],
+        'steps': [s.snapshot() for s in w.steps], 'attributes': w.attributes, 'updated_at': w.updated_at}
+    attributes = dict(data['attributes'])
+    implicit = attributes.pop(V1_IMPLICIT_STEPS, False)
+    item = {**attributes, 'id': data['id'], 'name': data['title'], 'project_id': data['project_id'],
+            'environment_id': data['environment_id'],
+            'case_ids': [s['implementation_id'] for s in data['steps']],
+            'on_failure': data['on_failure'].lower(), 'retries': data['retries'],
+            'retry_delay_s': data['retry_delay_s'], 'variables': data['variables'], 'seq_start': data['seq_start'],
+            'draws': [dict(d) for d in data['draws']], 'updated_at': _iso(data['updated_at'])}
+    if not implicit:
+        item['steps'] = [{'case_id': s['implementation_id'], 'alias': s['alias'],
+                          'environment_id': s['environment_id'], 'enrich': copy.deepcopy(s['enrich'])}
+                         for s in data['steps']]
+    return item
+
+
+def _workflow_of(workflow_id):
+    if not workflow_id:
+        return None
+    with _v2().reading() as connection:
+        return _materialization().get_workflow(connection, workflow_id)
+
+
+def _list_workflows(project_id=None):
+    materialization = _materialization()
+    with _v2().reading() as connection:
+        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
+        found = [w for pid in project_ids for w in materialization.list_workflows(connection, pid)]
+    return [_workflow_dict(w) for w in found]
+
+
+def _materialized_specification(project_id, code):
+    """The test specification a flow was materialized from (`materialized_from` is its code)."""
+    if not code:
+        return None
+    with _v2().reading() as connection:
+        return _test_design().code_owner(connection, project_id, code)
+
+
+def _save_workflow(item, expected_updated_at=_UNSET):
+    item = copy.deepcopy(item)
+    project_id = _owner_project(item, [('environments', item.get('environment_id'))] +
+                                [('cases', c) for c in (item.get('case_ids') or [])[:1]])
+    if not project_id:
+        raise ValueError('El flujo necesita un proyecto')
+    item['project_id'] = project_id
+    current = _workflow_of(item.get('id'))
+    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
+        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
+    if current is not None and 'materialized_from' not in item and current.attributes.get('materialized_from'):
+        item['materialized_from'] = current.attributes['materialized_from']   # an edit keeps what it implements
+    parts = workflow_parts(item, _materialized_specification(project_id, item.get('materialized_from')))
+    if current is None:
+        payload = dict(parts, id=item['id']) if item.get('id') else parts
+        saved = _v2().invoke('materialization.workflows.create', payload, project_id=project_id)
+    else:
+        if current.project_id != project_id:
+            raise ValueError('Un flujo no cambia de proyecto: duplícalo en el otro proyecto')
+        for step, kept in zip(parts['steps'], current.steps):   # a step keeps its identity while it is edited
+            step['id'] = kept.id
+        saved = _v2().invoke('materialization.workflows.update', dict(parts, workflow_id=current.id),
+                             project_id=project_id)
+    return _workflow_dict(saved['workflow'])
+
+
+def _delete_workflow(workflow_id):
+    found = _workflow_of(workflow_id)
+    if found is not None:
+        _v2().invoke('materialization.workflows.delete', {'workflow_id': found.id}, project_id=found.project_id)
+
+
+def suite_parts(item):
+    """A v1 suite (group of flows and cases) as the payload of test_design.suites.create/update."""
+    return {'title': (item.get('name') or '').strip(), 'environment_id': item.get('environment_id') or None,
+            'on_failure': str(item.get('on_failure') or 'continue').upper(),
+            'members': [{'member_type': _MEMBER_TYPES.get(m.get('type'), str(m.get('type') or '')),
+                         'member_id': m.get('id')} for m in item.get('members') or []],
+            'attributes': {k: v for k, v in item.items() if k not in _SUITE_KEYS}}
+
+
+def _suite_dict(s):
+    data = s if isinstance(s, dict) else {
+        'id': s.id, 'project_id': s.project_id, 'title': s.title, 'environment_id': s.environment_id,
+        'on_failure': s.on_failure.value, 'attributes': s.attributes, 'updated_at': s.updated_at,
+        'members': [{'member_type': m.member_type.value, 'member_id': m.member_id} for m in s.members]}
+    return {**data['attributes'], 'id': data['id'], 'name': data['title'], 'project_id': data['project_id'],
+            'environment_id': data['environment_id'], 'on_failure': data['on_failure'].lower(),
+            'members': [{'type': _V1_MEMBER_TYPES[m['member_type']], 'id': m['member_id']} for m in data['members']],
+            'updated_at': _iso(data['updated_at'])}
+
+
+def _suite_of(suite_id):
+    if not suite_id:
+        return None
+    with _v2().reading() as connection:
+        return _test_design().get_suite(connection, suite_id)
+
+
+def _list_suites(project_id=None):
+    test_design = _test_design()
+    with _v2().reading() as connection:
+        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
+        found = [s for pid in project_ids for s in test_design.list_suites(connection, pid)]
+    return [_suite_dict(s) for s in found]
+
+
+def _save_suite_group(item, expected_updated_at=_UNSET):
+    item = copy.deepcopy(item)
+    first = next(iter(item.get('members') or []), {})
+    project_id = _owner_project(item, [('environments', item.get('environment_id')),
+                                       ('suites' if first.get('type') == 'flow' else 'cases', first.get('id'))])
+    if not project_id:
+        raise ValueError('La suite necesita un proyecto')
+    current = _suite_of(item.get('id'))
+    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
+        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
+    parts = suite_parts(item)
+    if current is None:
+        payload = dict(parts, id=item['id']) if item.get('id') else parts
+        saved = _v2().invoke('test_design.suites.create', payload, project_id=project_id)
+    else:
+        if current.project_id != project_id:
+            raise ValueError('Una suite no cambia de proyecto: duplícala en el otro proyecto')
+        saved = _v2().invoke('test_design.suites.update', dict(parts, suite_id=current.id), project_id=project_id)
+    return _suite_dict(saved['suite'])
+
+
+def _delete_suite_group(suite_id):
+    found = _suite_of(suite_id)
+    if found is not None:
+        _v2().invoke('test_design.suites.delete', {'suite_id': found.id}, project_id=found.project_id)
 
 
 def get_spec_implementation(spec_id, project_id):
@@ -4311,14 +4525,18 @@ def _import_spec(obj, strategy):
     return True
 
 
-def _import_case(obj, strategy):
-    """True when the case was written (as a standalone implementation)."""
+def _import_moved(table, obj, strategy):
+    """True when the record was written in the new database (a case, a flow or a suite)."""
     if not obj.get('project_id') or get_project(obj['project_id']) is None:
         return False
-    if get('cases', obj['id']) is not None and strategy == 'merge':
+    if get(table, obj['id']) is not None and strategy == 'merge':
         return False
-    save('cases', obj)
+    save(table, obj)
     return True
+
+
+def _import_case(obj, strategy):
+    return _import_moved('cases', obj, strategy)
 
 
 def import_workspace(source, strategy='merge'):
@@ -4385,9 +4603,13 @@ def import_workspace(source, strategy='merge'):
     for table, obj in prepared:
         if table == 'test_case_specs' and _import_spec(obj, strategy):
             imported['test_case_specs'] += 1
+    for moved in ('suites', 'suite_groups'):   # after the cases they run and the specifications they implement
+        for table, obj in prepared:
+            if table == moved and _import_moved(table, obj, strategy):
+                imported[table] += 1
     with transaction() as con:
         for table, obj in prepared:
-            if table in ('projects', 'cases', 'user_stories', 'test_case_specs'):
+            if table in ('projects', 'cases', 'user_stories', 'test_case_specs', 'suites', 'suite_groups'):
                 continue
             exists = con.execute(f'SELECT 1 FROM {table} WHERE id=?', (obj['id'],)).fetchone()
             if exists and strategy == 'merge':

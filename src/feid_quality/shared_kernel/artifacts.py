@@ -12,6 +12,8 @@ class ArtifactType(str, enum.Enum):
     TEST_SPECIFICATION = 'TEST_SPECIFICATION'
     TEST_STEP = 'TEST_STEP'
     TEST_IMPLEMENTATION = 'TEST_IMPLEMENTATION'
+    TEST_WORKFLOW = 'TEST_WORKFLOW'
+    TEST_SUITE = 'TEST_SUITE'
     TEST_RUN = 'TEST_RUN'                # not versioned: a run and its executions are a record
     TEST_EXECUTION = 'TEST_EXECUTION'
     DEFECT = 'DEFECT'

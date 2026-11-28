@@ -153,11 +153,15 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     owned = requirements.list_requirements(ctx.connection, ctx.project_id)
     specifications = test_design.list_specifications(ctx.connection, ctx.project_id)
     implementations = materialization.list_implementations(ctx.connection, ctx.project_id)
+    implementations += materialization.list_workflows(ctx.connection, ctx.project_id)   # a workflow is one too
     if (owned or specifications or implementations) and not data.include_requirements:
         raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s), {len(specifications)} '
                                  f'caso(s) de prueba y {len(implementations)} implementación(es). Bórralos o '
                                  'muévelos a otro proyecto primero.')
     execution.delete_for_project(ctx.connection, ctx.project_id)   # its history goes with it, never blocks
+    test_design.delete_suites_for_project(ctx.connection, ctx.project_id)
+    for workflow in materialization.delete_workflows_for_project(ctx.connection, ctx.project_id):
+        traceability.remove_links_of(ctx.connection, ArtifactType.TEST_WORKFLOW.value, workflow.id)
     for implementation in materialization.delete_for_project(ctx.connection, ctx.project_id):
         traceability.remove_links_of(ctx.connection, ArtifactType.TEST_IMPLEMENTATION.value, implementation.id)
     for specification in specifications:

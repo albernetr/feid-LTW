@@ -290,6 +290,10 @@ def _delete(ctx: CapabilityContext, data: SpecificationRef) -> DeleteOutput:
     for implementation in released:
         ctx.record_version(ArtifactType.TEST_IMPLEMENTATION.value, implementation.id, implementation.version,
                            implementation.snapshot(), 'Su caso de prueba se eliminó: queda suelta')
+    for workflow in materialization.release_workflows(ctx.connection, found.id, by=ctx.actor.id, at=utc_now()):
+        traceability.remove_links_of(ctx.connection, ArtifactType.TEST_WORKFLOW.value, workflow.id)
+        ctx.record_version(ArtifactType.TEST_WORKFLOW.value, workflow.id, workflow.version, workflow.snapshot(),
+                           'Su caso de prueba se eliminó: queda suelto')
     test_design.delete_specification(ctx.connection, found.id)
     traceability.remove_links_of(ctx.connection, SPECIFICATION, found.id)
     ctx.touch(SPECIFICATION, found.id, found.version)

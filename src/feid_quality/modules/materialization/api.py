@@ -61,3 +61,58 @@ def delete_for_project(connection: Connection, project_id: str) -> list[TestImpl
 
 def migrate_implementation(connection: Connection, implementation: TestImplementation) -> str:
     return _implementations.migrate(SqlImplementationRepository(connection), implementation)
+
+
+# --------------------------------------------------------------------------- workflows (E6.3c-1)
+from .application import workflows as _workflows  # noqa: E402
+from .domain.workflow import (  # noqa: E402
+    ALIAS_RE, ENRICH_ACTIONS, ENRICH_TARGETS, SOURCE_TYPES, DatasetDraw, FailurePolicy, TestWorkflow, WorkflowStep,
+    enrichment_problems, slugify_alias)
+from .domain.workflow import clean_draws as clean_workflow_draws  # noqa: E402
+from .domain.workflow import clean_policy as clean_workflow_policy  # noqa: E402
+from .domain.workflow import clean_steps as clean_workflow_steps  # noqa: E402
+from .infrastructure.persistence.workflow_repository import SqlWorkflowRepository  # noqa: E402
+
+__all__ += [
+    'TestWorkflow', 'WorkflowStep', 'DatasetDraw', 'FailurePolicy', 'ALIAS_RE', 'ENRICH_TARGETS', 'ENRICH_ACTIONS',
+    'SOURCE_TYPES', 'enrichment_problems', 'slugify_alias', 'get_workflow', 'list_workflows', 'workflows_of',
+    'create_workflow', 'update_workflow', 'delete_workflow', 'release_workflows', 'delete_workflows_for_project',
+    'migrate_workflow', 'clean_workflow_steps', 'clean_workflow_draws', 'clean_workflow_policy',
+]
+
+
+def get_workflow(connection: Connection, workflow_id: str) -> TestWorkflow | None:
+    return SqlWorkflowRepository(connection).get(workflow_id)
+
+
+def list_workflows(connection: Connection, project_id: str) -> list[TestWorkflow]:
+    """Newest first."""
+    return SqlWorkflowRepository(connection).list(project_id)
+
+
+def workflows_of(connection: Connection, specification_id: str) -> list[TestWorkflow]:
+    return SqlWorkflowRepository(connection).for_specification(specification_id)
+
+
+def create_workflow(connection: Connection, **fields) -> TestWorkflow:
+    return _workflows.create(SqlWorkflowRepository(connection), **fields)
+
+
+def update_workflow(connection: Connection, workflow_id: str, **fields):
+    return _workflows.update(SqlWorkflowRepository(connection), workflow_id, **fields)
+
+
+def delete_workflow(connection: Connection, workflow_id: str) -> TestWorkflow:
+    return _workflows.delete(SqlWorkflowRepository(connection), workflow_id)
+
+
+def release_workflows(connection: Connection, specification_id: str, **fields) -> list[TestWorkflow]:
+    return _workflows.release_specification(SqlWorkflowRepository(connection), specification_id, **fields)
+
+
+def delete_workflows_for_project(connection: Connection, project_id: str) -> list[TestWorkflow]:
+    return _workflows.delete_for_project(SqlWorkflowRepository(connection), project_id)
+
+
+def migrate_workflow(connection: Connection, workflow: TestWorkflow) -> str:
+    return _workflows.migrate(SqlWorkflowRepository(connection), workflow)

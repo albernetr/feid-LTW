@@ -828,9 +828,122 @@ def migrate_runs(current: Runtime, *, apply: bool, previous: dict | None = None)
     return report
 
 
+def _workflow(item: dict, created: dt.datetime, specification) -> materialization.TestWorkflow:
+    """A v1 flow as a workflow with the same id; its steps get stable ids."""
+    parts = core.workflow_parts(item)
+    policy, retries, delay, seq_start = materialization.clean_workflow_policy(
+        parts['on_failure'], parts['retries'], parts['retry_delay_s'], parts['seq_start'])
+    counter = iter(range(len(parts['steps'])))
+    steps = materialization.clean_workflow_steps(
+        parts['steps'], lambda: str(uuid.uuid5(uuid.NAMESPACE_URL, f'{item["id"]}:step:{next(counter)}')))
+    at = _timestamp(item.get('updated_at')) or created
+    return materialization.TestWorkflow(
+        id=item['id'], project_id=item['project_id'], title=(parts['title'] or 'Flujo')[:250], version=1,
+        environment_id=parts['environment_id'], specification_id=specification.id if specification else None,
+        specification_version=specification.version if specification else None, on_failure=policy,
+        retries=retries, retry_delay_s=delay, variables=parts['variables'], seq_start=seq_start,
+        draws=materialization.clean_workflow_draws(parts['draws']), steps=steps, attributes=parts['attributes'],
+        created_by=MIGRATION_ACTOR, created_at=created, updated_by=MIGRATION_ACTOR, updated_at=max(at, created))
+
+
+def _created_in_order(rows):
+    last = None
+    for item in rows:
+        created = _timestamp(item.get('created_at')) or _timestamp(item.get('updated_at')) or utc_now()
+        if last is not None and created <= last:
+            created = last + dt.timedelta(microseconds=1)
+        last = created
+        yield item, created
+
+
+def migrate_workflows(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 flows (`suites`) -> materialization (E6.3c-1): each one is a TestWorkflow with the same id. One materialized
+    from a test specification (`materialized_from`, its code) now IMPLEMENTS it."""
+    report = {'context': 'workflows', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'implementing': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('suites')
+    report['total'] = len(rows)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for item, created in _created_in_order(rows):
+                try:
+                    with connection.begin_nested():
+                        if projects.get_project(connection, item.get('project_id') or '') is None:
+                            raise ValueError('El proyecto del flujo no existe en la base nueva')
+                        code = item.get('materialized_from')
+                        owner = test_design.code_owner(connection, item['project_id'], code) if code else None
+                        specification = test_design.get_specification(connection, owner) if owner else None
+                        workflow = _workflow(item, created, specification)
+                        outcome = materialization.migrate_workflow(connection, workflow)
+                        if outcome == 'new':
+                            record_artifact_version(connection, artifact_type=ArtifactType.TEST_WORKFLOW.value,
+                                                    artifact_id=workflow.id, version=1, snapshot=workflow.snapshot(),
+                                                    origin=VersionOrigin.MIGRATION, created_by=MIGRATION_ACTOR,
+                                                    created_at=utc_now(), change_summary='Migrado desde la v1')
+                        targets = [(ArtifactType.TEST_SPECIFICATION.value, specification.id, specification.version)] \
+                            if specification else []
+                        set_outgoing_links(connection, project_id=workflow.project_id, link_type=LinkType.IMPLEMENTS,
+                                           source_type=ArtifactType.TEST_WORKFLOW.value, source_id=workflow.id,
+                                           source_version=workflow.version, targets=targets, by=MIGRATION_ACTOR,
+                                           at=utc_now(), origin=LinkOrigin.MIGRATED)
+                except Exception as exc:   # D3: reported, never silently dropped
+                    report['rejected'].append({'id': item.get('id'), 'name': item.get('name'), 'reason': str(exc)})
+                    continue
+                report[outcome] += 1
+                report['implementing'] += bool(specification)
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
+def migrate_suites(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 suites (`suite_groups`) -> test_design (E6.3c-1): each one is a TestSuite with the same id."""
+    report = {'context': 'suites', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0, 'updated': 0,
+              'unchanged': 0, 'rejected': [], 'notes': []}
+    rows = _v1_rows('suite_groups')
+    report['total'] = len(rows)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for item, created in _created_in_order(rows):
+                try:
+                    with connection.begin_nested():
+                        if projects.get_project(connection, item.get('project_id') or '') is None:
+                            raise ValueError('El proyecto de la suite no existe en la base nueva')
+                        parts = core.suite_parts(item)
+                        policy = parts['on_failure'] if parts['on_failure'] in ('CONTINUE', 'STOP') else 'CONTINUE'
+                        at = _timestamp(item.get('updated_at')) or created
+                        suite = test_design.TestSuite(
+                            id=item['id'], project_id=item['project_id'], title=(parts['title'] or 'Suite')[:250],
+                            version=1, environment_id=parts['environment_id'],
+                            on_failure=test_design.SuitePolicy(policy),
+                            members=test_design.clean_suite_members(parts['members']), attributes=parts['attributes'],
+                            created_by=MIGRATION_ACTOR, created_at=created, updated_by=MIGRATION_ACTOR,
+                            updated_at=max(at, created))
+                        outcome = test_design.migrate_suite(connection, suite)
+                        if outcome == 'new':
+                            record_artifact_version(connection, artifact_type=ArtifactType.TEST_SUITE.value,
+                                                    artifact_id=suite.id, version=1, snapshot=suite.snapshot(),
+                                                    origin=VersionOrigin.MIGRATION, created_by=MIGRATION_ACTOR,
+                                                    created_at=utc_now(), change_summary='Migrado desde la v1')
+                except Exception as exc:
+                    report['rejected'].append({'id': item.get('id'), 'name': item.get('name'), 'reason': str(exc)})
+                    continue
+                report[outcome] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
-            ('implementations', migrate_implementations), ('cases', migrate_cases), ('runs', migrate_runs)]
+            ('implementations', migrate_implementations), ('cases', migrate_cases),
+            ('workflows', migrate_workflows), ('suites', migrate_suites), ('runs', migrate_runs)]
 
 
 if __name__ == '__main__':

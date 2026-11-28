@@ -1,4 +1,5 @@
 """Flows across modules: output of one step -> enrichment -> input of the next, possibly in another environment."""
+import contextlib
 import json
 import sqlite3
 import pytest
@@ -193,25 +194,30 @@ def test_request_body_is_recorded_and_secrets_are_redacted(sample_app):
 
 
 def test_shared_database_conflicts_are_detected_not_overwritten():
-    first = core.save('suites', {'name': 'v1'})
-    mine = core.get('suites', first['id'])
-    theirs = core.get('suites', first['id'])
-    core.save('suites', {**theirs, 'name': 'cambio de otra persona'}, expected_updated_at=theirs['updated_at'])
+    first = core.save('environments', {'name': 'v1'})   # a v1 table: flows moved (E6.3c-1)
+    mine = core.get('environments', first['id'])
+    theirs = core.get('environments', first['id'])
+    core.save('environments', {**theirs, 'name': 'cambio de otra persona'}, expected_updated_at=theirs['updated_at'])
     with pytest.raises(core.ConflictError, match='Otra persona'):
-        core.save('suites', {**mine, 'name': 'mi cambio'}, expected_updated_at=mine['updated_at'])
-    assert core.get('suites', first['id'])['name'] == 'cambio de otra persona'     # nothing was lost silently
-    assert core.save('suites', {'id': 'nuevo-1', 'name': 'n'}, expected_updated_at=None)['name'] == 'n'   # creating is fine
+        core.save('environments', {**mine, 'name': 'mi cambio'}, expected_updated_at=mine['updated_at'])
+    assert core.get('environments', first['id'])['name'] == 'cambio de otra persona'     # nothing was lost silently
+    assert core.save('environments', {'id': 'nuevo-1', 'name': 'n'}, expected_updated_at=None)['name'] == 'n'   # creating is fine
     with pytest.raises(core.ConflictError):
-        core.save('suites', {'id': 'nuevo-1', 'name': 'otra vez'}, expected_updated_at=None)               # already exists
+        core.save('environments', {'id': 'nuevo-1', 'name': 'otra vez'}, expected_updated_at=None)               # already exists
+
+
+def _journal_mode():
+    with contextlib.closing(sqlite3.connect(core.DB)) as con:
+        return con.execute('PRAGMA journal_mode').fetchone()[0]
 
 
 def test_network_drive_databases_avoid_wal(monkeypatch):
     real_check = core.on_network_drive
     monkeypatch.setattr(core, 'on_network_drive', lambda path: True)
     core.initialize()
-    assert sqlite3.connect(core.DB).execute('PRAGMA journal_mode').fetchone()[0] == 'delete'
+    assert _journal_mode() == 'delete'
     monkeypatch.setattr(core, 'on_network_drive', lambda path: False)
     core.initialize()
-    assert sqlite3.connect(core.DB).execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+    assert _journal_mode() == 'wal'
     assert real_check('\\\\servidor\\compartido\\ltw\\workspace.sqlite3') is True
     assert real_check(str(core.DB)) is False

@@ -51,18 +51,18 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | requirements | `AcceptanceCriterion` | E | Condición verificable; «cumplido» es derivado | `user_stories.criteria[]` | ✓ |
 | test_design | `TestSpecification` | AR | Cómo se verifica | `test_case_specs` | ✓ |
 | test_design | `TestStep` | E | Acción + resultado esperado, con id estable | `test_case_specs.steps[]` | ✓ |
-| test_design | `TestSuite` | AR | Lo que se ejecuta junto | `suite_groups` | |
-| test_design | `TestSuiteItem` | E | Miembro: una implementación o un flujo, con orden | `suite_groups.members[]` | |
+| test_design | `TestSuite` | AR | Lo que se ejecuta junto, con su política de fallo y el ambiente de sus casos sueltos (E6.3c-1) | `suite_groups` | ✓ |
+| test_design | `TestSuiteItem` | E | Miembro: una implementación o un flujo, con orden | `suite_groups.members[]` | ✓ |
 | test_design | `TestPlan` | AR | Ciclo planificado: suites, ambiente, fechas | — | |
 | materialization | `TestImplementation` | AR | Materialización: MANUAL, HTTP, UI, CONVERSATION, AGENT, MCP. Puede ser suelta (solo título, P13) o apuntar a la especificación y la versión que implementa; una especificación admite varias, y la propia tiene id estable (A′, 2026-11-27) | `cases` | ✓ |
 | materialization | `ImplementationStep` | E | Parte técnica de un paso (petición, acción UI o turno), ligada a un `TestStep` cuando implementa una especificación | `cases.steps[]`, `steps[].technical` | ✓ |
 | materialization | `Assertion` | VO | Verificación determinista de un paso | `cases.assertions[]` | ✓ |
 | materialization | `AssertionType` | C | Catálogo de tipos de aserción (26 en la v1) | `core.ASSERTION_TYPES` | ✓ |
 | materialization | `ExtractionRule` | VO | Valor extraído de una respuesta para pasos siguientes | `cases.extract[]` | ✓ |
-| materialization | `TestWorkflow` | AR | Implementación compuesta entre sistemas | `suites` («Flujos») | |
-| materialization | `WorkflowStep` | E | Implementación + alias + ambiente por paso | `suites.steps[]` | |
-| materialization | `EnrichmentRule` | VO | Regla `set/remove/merge` con datos de pasos anteriores | `suites.steps[].enrich` | |
-| materialization | `DatasetDraw` | VO | Sorteo de filas de un dataset para un flujo | `suites.draws[]` | |
+| materialization | `TestWorkflow` | AR | Implementación compuesta entre sistemas, con política de fallo, reintentos, variables y consecutivo propio; puede implementar un caso de prueba (el materializado desde sus pasos probados lo hace) | `suites` («Flujos») | ✓ |
+| materialization | `WorkflowStep` | E | Implementación + alias + ambiente por paso | `suites.steps[]` | ✓ |
+| materialization | `EnrichmentRule` | VO | Regla `set/remove/merge` con datos de pasos anteriores; se valida aquí y se aplica en `execution` | `suites.steps[].enrich` | ✓ |
+| materialization | `DatasetDraw` | VO | Sorteo de filas de un dataset para un flujo | `suites.draws[]` | ✓ |
 | execution | `Environment` | AR | Dónde se ejecuta | `environments` | ✓ |
 | execution | `AuthProfile` | VO de Environment | Tipo de autenticación, secreto y renovación de token | `environments.auth` | ✓ |
 | execution | `Variable` | VO | Variable con nombre de proyecto o ambiente | `environments.variables` | ✓ |

@@ -56,3 +56,37 @@ TEST_STEPS = Table(
     *json_checks('mapping', nullable=False),
     Index(None, 'specification_id', 'position'),
 )
+
+# --------------------------------------------------------------------------- suites (E6.3c-1)
+from ...domain.suite import MemberType, SuitePolicy  # noqa: E402
+
+_SUITE_POLICIES = [p.value for p in SuitePolicy]
+_MEMBER_TYPES = [m.value for m in MemberType]
+
+TEST_SUITES = Table(
+    'test_suites', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('title', Unicode(250), nullable=False),
+    Column('version', Number, nullable=False),
+    Column('environment_id', UUID),
+    Column('on_failure', enum_column_type(_SUITE_POLICIES), nullable=False, server_default='CONTINUE'),
+    Column('attributes', Json, nullable=False, server_default='{}'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    enum_check('on_failure', _SUITE_POLICIES),
+    *json_checks('attributes', nullable=False),
+    Index(None, 'project_id'),
+)
+
+TEST_SUITE_ITEMS = Table(
+    'test_suite_items', METADATA,
+    Column('suite_id', UUID, ForeignKey('test_suites.id', ondelete='CASCADE'), primary_key=True),
+    Column('position', Number, primary_key=True),
+    Column('member_type', enum_column_type(_MEMBER_TYPES), nullable=False),
+    Column('member_id', UUID, nullable=False),   # a workflow or an implementation (materialization owns them)
+    enum_check('member_type', _MEMBER_TYPES),
+    Index(None, 'member_id'),
+)
