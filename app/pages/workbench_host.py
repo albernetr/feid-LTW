@@ -185,7 +185,7 @@ def _import_spec(context, text, import_all, out):
     wanted = spec['cases'][0].get('environment') or spec.get('default_environment') or (environments[0]['name'] if environments else None)
     environment = next((e for e in environments if e['name'] == wanted), None)
     context.load(ws.draft_from_spec_case(spec['cases'][0], environment))
-    ui.notify('Primer caso cargado en la pestaña', type='positive')
+    ui.notify('Primer caso abierto en una pestaña nueva', type='positive')
 
 
 def _render_agent(context):

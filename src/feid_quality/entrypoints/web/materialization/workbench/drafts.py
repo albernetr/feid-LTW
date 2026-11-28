@@ -13,6 +13,7 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 
 HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
+FINGERPRINT_VERSION = 2       # bump when EDITABLE or the drafts' defaults change: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación'}
 STEP_KINDS = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat'}     # implementation kind -> tab kind
 UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')

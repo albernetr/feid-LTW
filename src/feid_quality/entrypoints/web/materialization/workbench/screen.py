@@ -114,10 +114,12 @@ class _Workbench:
             self.pid = None
         stored, self._store = remembered(_tabs_key(self.h.actor_id(), focus), {})
         self.tabs = []
+        # tabs remembered with another fingerprint would all look changed: they are taken as they are
+        same_version = (stored or {}).get('version') == drafts.FINGERPRINT_VERSION
         for saved in (stored or {}).get('tabs') or []:
             if isinstance(saved, dict) and isinstance(saved.get('draft'), dict) \
                     and (not focus or drafts.kind_of(saved['draft']) == focus):
-                self.tabs.append(self._tab(saved['draft'], saved.get('clean'), saved.get('id')))
+                self.tabs.append(self._tab(saved['draft'], saved.get('clean') if same_version else None, saved.get('id')))
         if not self.tabs:
             self.tabs.append(self._tab(drafts.new_draft(self.default_kind)))
         active = (stored or {}).get('active')
@@ -159,7 +161,7 @@ class _Workbench:
 
     def persist(self):
         state = {'tabs': [{'id': t['id'], 'draft': t['draft'], 'clean': t['clean']} for t in self.tabs],
-                 'active': self.active}
+                 'active': self.active, 'version': drafts.FINGERPRINT_VERSION}
         text = json.dumps(state, sort_keys=True, default=str)
         if text != self._persisted:
             self._persisted = text
@@ -254,8 +256,7 @@ class _Workbench:
         tab = tab or self.tab
 
         def load(draft):
-            if tab is self.tab:
-                self.load_into_tab(draft)
+            self.open_tab(draft)      # in a tab of its own: never over a saved test that is open
 
         def explore(kind, request, response, summary, project_id):
             record = self.h.invoke('exploration.records.add', {'kind': kind, 'request': request, 'response': response,
@@ -496,6 +497,8 @@ class _Workbench:
         elif prefill:
             kind, values = prefill
             self.open_tab(self.h.prefill_ui_draft(*values) if kind == 'ui' else self.h.prefill_draft(*values))
+        if item or prefill:      # what the link asked for is open now: a reload must not open it again
+            ui.navigate.history.replace(ROUTE + (f'?focus={self.focus}' if self.focus else ''))
 
     # ------------------------------------------------------------------ left: tree and history
 
@@ -1001,8 +1004,8 @@ class _Workbench:
         def pick(value):
             self.inspector_tab = value
             self._set_inspector_tab(value)
-        with ui.tabs(value=chosen, on_change=lambda e: pick(e.value)).props('dense no-caps align=left') \
-                .classes('w-full') as strip:
+        with ui.tabs(value=chosen, on_change=lambda e: pick(e.value)) \
+                .props('dense no-caps align=left outside-arrows mobile-arrows').classes('w-full') as strip:
             for key, label, icon in tabs:
                 ui.tab(key, label, icon).mark(f'wb-inspector-{key}')
         context = self.context()
