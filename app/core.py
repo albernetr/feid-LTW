@@ -181,7 +181,8 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'runs': "get('runs') / save('runs') / delete('runs'), outside a v1 transaction",
                 'suites': "get('suites') / save('suites') / delete('suites'), outside a v1 transaction",
                 'suite_groups': "get('suite_groups') / save('suite_groups') / delete('suite_groups'), outside a v1 transaction",
-                'schedules': "get('schedules') / save('schedules') / delete('schedules'), outside a v1 transaction"}
+                'schedules': "get('schedules') / save('schedules') / delete('schedules'), outside a v1 transaction",
+                'lab_history': 'workspace.list_history / record_history / toggle_star (exploration)'}
 
 
 def _not_moved(table):

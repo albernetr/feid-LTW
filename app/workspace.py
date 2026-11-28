@@ -6,9 +6,13 @@ from urllib.parse import parse_qsl, urlsplit
 from . import core
 from feid_quality.entrypoints.web.design_system.components.key_value import format_bulk, parse_bulk, row  # noqa: F401  (v1 callers use ws.row & co.)
 
-HISTORY = 'lab_history'
-MAX_HISTORY = 300          # per author, starred entries are kept
-MAX_BODY_STORED = 100_000
+from feid_quality.modules.exploration import api as _exploration
+from feid_quality.shared_kernel.errors import NotFound
+
+# The history is exploration's (E6.2b-2a): each send is a record of the person's own session in the project (or of
+# the loose one, without project). These keep the v1 names and entry shape.
+MAX_HISTORY = _exploration.MAX_RECORDS          # per session, starred entries are kept
+MAX_BODY_STORED = _exploration.MAX_BODY_STORED
 
 
 def author():
@@ -147,61 +151,95 @@ def _result_of(run):
             'assertions': [{'passed': a['passed'], 'actual': a['actual'], 'rule': a['rule']} for a in run.get('assertions', [])]}
 
 
+def _history_project(draft):
+    """The project a send belongs to: its environment's, else the active one; None when there is none (loose)."""
+    env = core.get('environments', draft['env_id']) if draft.get('env_id') else None
+    project_id = (env or {}).get('project_id') or core.get_active_project_id()
+    return project_id if project_id and core.get_project(project_id) else None
+
+
+def _entry(record):
+    """An exploration record in the v1 history shape."""
+    summary, response = record['summary'], record['response']
+    result = {k: summary.get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}
+    result.update({'headers': response.get('headers') or {}, 'body': response.get('body', ''),
+                   'size': response.get('size', 0), 'assertions': response.get('assertions') or []})
+    at = core._iso(record['occurred_at'])
+    return {'id': record['id'], 'author': summary.get('author') or '', 'at': at, 'starred': record['starred'],
+            'key': summary.get('key'), 'name': summary.get('name') or '', 'draft': record['request'], 'result': result,
+            'resolved_url': summary.get('resolved_url'), 'project_id': record.get('project_id'), 'updated_at': at}
+
+
 def record_history(draft, run):
     """Stores one send. Secrets already used in the run were scrubbed by execute_api; headers are kept as the user typed them
     ({{secret:...}} references stay references)."""
-    key = request_key(draft)
     snapshot = copy.deepcopy({k: v for k, v in draft.items() if k != 'source'})
-    entry = {'id': core.uid(), 'author': author(), 'at': core.now(), 'starred': False, 'key': key, 'name': draft.get('name') or '',
-             'draft': snapshot, 'result': _result_of(run), 'resolved_url': (run.get('request') or {}).get('url')}
-    core.save(HISTORY, entry)
-    _trim(entry['author'])
-    return entry
+    result = _result_of(run)
+    summary = {'key': request_key(draft), 'name': draft.get('name') or '', 'author': author(),
+               'resolved_url': (run.get('request') or {}).get('url'),
+               **{k: result[k] for k in ('status', 'http_status', 'duration_ms', 'error')}}
+    response = {k: result[k] for k in ('headers', 'body', 'size', 'assertions')}
+    saved = core._v2().invoke('exploration.records.add', {'request': snapshot, 'response': response, 'summary': summary},
+                              project_id=_history_project(draft))
+    return _entry(saved['record'])
 
 
-def _trim(who):
-    mine = [e for e in core.list_items(HISTORY) if e.get('author') == who and not e.get('starred')]
-    for old in sorted(mine, key=lambda e: e['at'], reverse=True)[MAX_HISTORY:]:
-        core.delete(HISTORY, old['id'])
+def _records(project_id=None, query='', limit=200, include_loose=True):
+    owner = core._v2().current_actor().id
+    with core._v2().reading() as connection:
+        found = _exploration.history(connection, owner_id=owner, project_id=project_id, include_loose=include_loose,
+                                     query=query, limit=limit)
+    return [_entry({'id': r.id, 'summary': r.summary, 'response': r.response, 'request': r.request,
+                    'starred': r.starred, 'occurred_at': r.occurred_at, 'project_id': session.project_id})
+            for r, session in found]
+
+
+def _active_project():
+    project_id = core.get_active_project_id()
+    return project_id if project_id and core.get_project(project_id) else None
 
 
 def list_history(mine_only=True, query='', limit=200):
-    who = author()
-    items = [e for e in core.list_items(HISTORY) if (not mine_only or e.get('author') == who)]
-    query = (query or '').strip().lower()
-    if query:
-        items = [e for e in items if query in (e.get('key') or '').lower() or query in (e.get('name') or '').lower()]
-    return sorted(items, key=lambda e: e['at'], reverse=True)[:limit]
+    """The person's own history in the active project plus the loose one, newest first. Exploration is personal
+    (scope USER): `mine_only` no longer widens it to other people's sends."""
+    return _records(_active_project(), query, limit)
+
+
+def _owned(entry_id):
+    """(record, session) of one of the person's own entries, or None."""
+    with core._v2().reading() as connection:
+        try:
+            return _exploration.owned_record(connection, entry_id, core._v2().current_actor().id)
+        except NotFound:
+            return None
 
 
 def toggle_star(entry_id):
-    entry = core.get(HISTORY, entry_id)
-    if entry:
-        entry['starred'] = not entry.get('starred')
-        core.save(HISTORY, entry)
-    return entry
+    found = _owned(entry_id)
+    if found is None:
+        return None
+    record, session = found
+    saved = core._v2().invoke('exploration.records.star', {'record_id': entry_id, 'starred': not record.starred},
+                              project_id=session.project_id)
+    return _entry(saved['record'])
 
 
 def delete_entry(entry_id):
-    core.delete(HISTORY, entry_id)
+    found = _owned(entry_id)
+    if found is not None:
+        core._v2().invoke('exploration.records.delete', {'record_id': entry_id}, project_id=found[1].project_id)
 
 
 def clear_history(mine_only=True):
-    who = author()
-    removed = 0
-    for entry in core.list_items(HISTORY):
-        if not entry.get('starred') and (not mine_only or entry.get('author') == who):
-            core.delete(HISTORY, entry['id'])
-            removed += 1
-    return removed
+    return core._v2().invoke('exploration.records.clear', {}, project_id=_active_project())['removed']
 
 
 def previous_result(draft, exclude_id=None):
-    """The latest earlier response to the same method + URL (for the Diff tab)."""
+    """The latest earlier response to the same method + URL (for the Diff tab), from the person's own history."""
     key = request_key(draft)
     if not key:
         return None
-    for entry in sorted(core.list_items(HISTORY), key=lambda e: e['at'], reverse=True):
+    for entry in _records(_history_project(draft), limit=10 ** 6):
         if entry.get('key') == key and entry['id'] != exclude_id and entry['result'].get('body'):
             return entry
     return None

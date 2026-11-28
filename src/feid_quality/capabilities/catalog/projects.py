@@ -7,6 +7,7 @@ import datetime as dt
 from pydantic import BaseModel, ConfigDict, Field
 
 from feid_quality.modules.execution import api as execution
+from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.requirements import api as requirements
@@ -160,6 +161,7 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
                                  'muévelos a otro proyecto primero.')
     execution.delete_for_project(ctx.connection, ctx.project_id)   # its history goes with it, never blocks
     execution.delete_schedules_for_project(ctx.connection, ctx.project_id)
+    exploration.delete_for_project(ctx.connection, ctx.project_id)   # the project's history goes too
     test_design.delete_suites_for_project(ctx.connection, ctx.project_id)
     for workflow in materialization.delete_workflows_for_project(ctx.connection, ctx.project_id):
         traceability.remove_links_of(ctx.connection, ArtifactType.TEST_WORKFLOW.value, workflow.id)

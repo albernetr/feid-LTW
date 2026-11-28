@@ -16,6 +16,7 @@ import uuid
 
 from feid_quality.bootstrap.runtime import Runtime
 from feid_quality.modules.execution import api as execution
+from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
@@ -980,11 +981,77 @@ def migrate_schedules(current: Runtime, *, apply: bool, previous: dict | None = 
     return report
 
 
+def _history_owner() -> tuple[str, str | None]:
+    """The v1 history knows only the OS user; with a single registered user, it is theirs."""
+    users = [u for u in _v1_rows('users') if u.get('id')]
+    if len(users) == 1:
+        return users[0]['id'], None
+    return 'v1-local', 'Con 0 o varios usuarios registrados, el historial migrado queda del usuario local (v1)'
+
+
+def migrate_lab_history(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 lab_history -> exploration (E6.2b-2a): each entry is a record, with the same id, of its owner's personal
+    HTTP session in its environment's project, or of the loose one (without project) when it has none."""
+    report = {'context': 'lab_history', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
+    rows = sorted(_v1_rows('lab_history'), key=lambda e: e.get('at') or '')
+    report['total'] = len(rows)
+    owner, note = _history_owner()
+    if note and rows:
+        report['notes'].append(note)
+    environments = {e['id']: e for e in _v1_rows('environments') if e.get('id')}
+    grouped: dict[str | None, list] = {}
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        known = {}
+
+        def project_of(entry):
+            env = environments.get((entry.get('draft') or {}).get('env_id') or '')
+            project_id = (env or {}).get('project_id')
+            if project_id not in known:
+                known[project_id] = bool(project_id) and projects.get_project(connection, project_id) is not None
+            return project_id if known[project_id] else None
+
+        for entry in rows:
+            at = _timestamp(entry.get('at'))
+            if not entry.get('id') or at is None or not isinstance(entry.get('draft'), dict):
+                report['rejected'].append({'id': entry.get('id'), 'reason': 'Entrada de historial incompleta'})
+                continue
+            grouped.setdefault(project_of(entry), []).append((entry, at))
+        try:
+            for project_id, entries in grouped.items():
+                session_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'ltw-lab-history:{owner}:{project_id or ""}'))
+                session = exploration.ExplorationSession(
+                    id=session_id, owner_id=owner, project_id=project_id, kind=exploration.SessionKind.HTTP,
+                    started_at=entries[0][1], last_activity_at=entries[-1][1])
+                records = []
+                for position, (entry, at) in enumerate(entries, start=1):
+                    result = entry.get('result') or {}
+                    records.append(exploration.ExplorationRecord(
+                        id=entry['id'], session_id=session_id, position=position, occurred_at=at,
+                        request=entry['draft'], starred=bool(entry.get('starred')),
+                        response=exploration.trim_response({k: result.get(k) for k in ('headers', 'body', 'size',
+                                                                                         'assertions')
+                                                            if k in result}),
+                        summary={'key': entry.get('key'), 'name': entry.get('name') or '',
+                                 'author': entry.get('author') or '', 'resolved_url': entry.get('resolved_url'),
+                                 **{k: result.get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}}))
+                existing = {r.id for r in records if exploration.get_record(connection, r.id) is not None}
+                exploration.migrate_session(connection, session, records)
+                report['updated'] += len(existing)
+                report['new'] += len(records) - len(existing)
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),
             ('workflows', migrate_workflows), ('suites', migrate_suites), ('schedules', migrate_schedules),
-            ('runs', migrate_runs)]
+            ('runs', migrate_runs), ('lab_history', migrate_lab_history)]
 
 
 if __name__ == '__main__':

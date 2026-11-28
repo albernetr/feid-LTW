@@ -81,8 +81,8 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | defects | `DefectDispatch` | E | Cada entrega a un sistema externo y su estado reflejado | — | |
 | traceability | `TraceLink` | AR | Vínculo tipado con versión de cada extremo | `criteria_ids`, `story_id`, `linked_case_id`, `materialized_from` | ✓ |
 | traceability | `ArtifactVersion` | E | Copia inmutable de cada versión de un artefacto | — | ✓ |
-| exploration | `ExplorationSession` | AR | Sesión libre: HTTP (laboratorio) o conversación | `lab_history`, `cases.chat_session` | |
-| exploration | `ExplorationRecord` | E | Un intento o turno de la sesión | historial, mensajes | |
+| exploration | `ExplorationSession` | AR | Sesión libre: HTTP (laboratorio) o conversación; personal (USER) por defecto, en un proyecto o suelta. La HTTP del banco de trabajo existe desde E6.2b-2a | `lab_history`, `cases.chat_session` | ✓ (HTTP) |
+| exploration | `ExplorationRecord` | E | Un intento o turno de la sesión: lo enviado, la respuesta recortada y un resumen; se conservan los últimos 300 sin estrella (E6.2b-2a) | historial, mensajes | ✓ (HTTP) |
 | exploration | `ConversationExploration` | AR | Mapa de caminos de un bot | `exploration_trees` | |
 | exploration | `ConversationNode` | E | Mensaje, opción, respuesta, opciones ofrecidas, hijos | `exploration_trees.root` | |
 | exploration | `ContractExploration` | AR | Exploración automática guiada por OpenAPI | `explorer.py` | |
