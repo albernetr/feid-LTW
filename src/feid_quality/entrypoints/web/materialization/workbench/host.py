@@ -27,6 +27,7 @@ class WorkbenchContext:
     mark_saved: Callable[[str, bool], None] = lambda implementation_id, clean: None
     # ^ the tab now shows that saved test (as it is in the database); `clean`: what the tab shows is what was saved
     explore: Callable[[str, dict, dict, dict, str | None], str] = lambda kind, request, response, summary, project_id: ''
+    record: Callable[[], str | None] = lambda: None   # the exploration record of the tab's last try, if any
     # ^ records a try that does not count in the person's own history (kind, request, response, summary, project)
 
 

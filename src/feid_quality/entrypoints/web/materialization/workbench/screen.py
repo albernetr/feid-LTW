@@ -280,6 +280,7 @@ class _Workbench:
         return WorkbenchContext(project_id=self.pid, draft=lambda: tab['draft'], result=lambda: tab['result'],
                                 run=lambda: tab['run'], load=load, refresh=lambda: self.tree_list.refresh(),
                                 state=lambda: tab['state'], mark_saved=lambda i, clean: self.mark_saved(tab, i, clean),
+                                record=lambda: tab.get('record_id'),
                                 explore=explore)
 
     def mark_saved(self, tab, implementation_id, clean):

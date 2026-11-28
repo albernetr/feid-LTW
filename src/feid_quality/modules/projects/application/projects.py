@@ -83,7 +83,8 @@ def delete(repository: ProjectRepository, project_id: str) -> Project:
 
 def _coded_type(artifact_type: ArtifactType) -> ArtifactType:
     if artifact_type not in CODED_TYPES:
-        raise InvalidValue('Solo Requisitos, Criterios de aceptación y Especificaciones de prueba tienen código')
+        raise InvalidValue('Solo Requisitos, Criterios de aceptación, Especificaciones de prueba y Defectos tienen '
+                           'código')
     return artifact_type
 
 

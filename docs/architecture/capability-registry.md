@@ -125,11 +125,13 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 
 | Capacidad | Clase | Qué hace |
 |---|---|---|
-| `defects.report_from_execution` | WRITE | Crea un `Defect` desde una ejecución fallida, con su `FailureBrief` y evidencia (`TraceLink` `DETECTED_IN`) |
-| `defects.update` | WRITE | Título, severidad, atributos |
-| `defects.confirm` · `defects.reject` · `defects.mark_duplicate` | APPROVE | Transiciones del ciclo del defecto |
-| `defects.export` | READ | Archivo (`ltw.failure/1`, Markdown); la entrega a sistemas externos llega después |
-| `defects.get` · `defects.list` | READ | |
+| `defects.report` | WRITE | Crea un `Defect` desde una ejecución fallida, una exploración del banco o a mano, con su `FailureBrief` congelado (`TraceLink` `DETECTED_IN` a la ejecución y a la prueba; `DERIVED_FROM` al registro de exploración). E6.4a |
+| `defects.update` | WRITE | Título, severidad, prioridad, descripción, atributos, etiquetas |
+| `defects.confirm` · `defects.reject` · `defects.mark_duplicate` | APPROVE | Transiciones del ciclo del defecto (rechazar exige el motivo) |
+| `defects.resolve` · `defects.reopen` | WRITE | Marcar corregido (queda esperando la verificación) y reabrir |
+| `defects.record_verification` | WRITE | Registra la re-ejecución de la prueba que lo detectó: si pasó se cierra, si no sigue abierto (A7/Q-012) |
+| `defects.export` | READ | `ltw.failure/1` (JSON) o su brief en Markdown; la entrega a sistemas externos es E6.4b |
+| `defects.get` · `defects.list` · `defects.history` | READ | |
 | `traceability.links` | READ | Vínculos de un artefacto, en ambos sentidos |
 | `traceability.coverage` | READ | Cobertura de requisitos y criterios por pruebas y resultados |
 

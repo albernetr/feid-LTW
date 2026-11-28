@@ -1,4 +1,4 @@
-"""Human codes of artifacts (HU-001, TC-014, CA-003): assigned by the server, unique in the project and never
+"""Human codes of artifacts (HU-001, TC-014, CA-003, DEF-007): assigned by the server, unique in the project and never
 reused. A prefix can be chosen only while no code of that type has been handed out (data-model.md section 3,
 `artifact_code_counters`)."""
 from __future__ import annotations
@@ -10,7 +10,9 @@ from feid_quality.shared_kernel.artifacts import ArtifactType
 from feid_quality.shared_kernel.errors import InvalidValue, PreconditionFailed
 
 PREFIX = re.compile(r'[A-Z0-9][A-Z0-9-]{0,9}')
-CODED_TYPES = (ArtifactType.REQUIREMENT, ArtifactType.ACCEPTANCE_CRITERION, ArtifactType.TEST_SPECIFICATION)
+CODED_TYPES = (ArtifactType.REQUIREMENT, ArtifactType.ACCEPTANCE_CRITERION, ArtifactType.TEST_SPECIFICATION,
+               ArtifactType.DEFECT)
+DEFAULT_PREFIXES = {ArtifactType.DEFECT: 'DEF'}   # a defect always has a code: taken on first use
 
 
 def clean_prefix(prefix: str | None) -> str:

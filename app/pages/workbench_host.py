@@ -481,6 +481,14 @@ def _stem(title):
     return ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in title).strip('_') or 'coleccion'
 
 
+def _render_report_defect(context):
+    """«Reportar defecto» (E6.4a): with the evidence of the tab's last try, whether it counted or not."""
+    from .defects_host import report_from_tab
+    ui.button(icon='bug_report', on_click=guard(lambda: report_from_tab(context))) \
+        .props('flat round dense color=negative').tooltip('Reportar un defecto con la evidencia de esta pestaña') \
+        .mark('wb-report-defect')
+
+
 # --------------------------------------------------------------------------- the host
 
 def _executed_by(actor_id):
@@ -762,6 +770,8 @@ class V1WorkbenchHost:
 
     def extensions(self):
         return [Extension('capture', 'Capturas', 'photo_camera', _render_capture, placement='toolbar',
+                          kinds=('api', 'ui')),
+                Extension('defect', 'Reportar defecto', 'bug_report', _render_report_defect, placement='toolbar',
                           kinds=('api', 'ui')),
                 Extension('batch', 'Lote', 'table_rows', _render_batch, kinds=('api',)),
                 Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',)),

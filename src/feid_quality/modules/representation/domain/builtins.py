@@ -133,5 +133,31 @@ TEST_CASE = FieldSchema(id='5c4e0000-0000-4000-8000-000000000101', key='test_cas
                         updated_by=BUILTIN_ACTOR, updated_at=_EPOCH, is_builtin=True, capture_layout=TEST_CASE_LAYOUT,
                         description='Precondición, pasos y resultado esperado, con prioridad.')
 
-BUILTINS = (REQUIREMENT, USER_STORY, GHERKIN, TEST_CASE)
+# The defect (E6.4a): its core (title, severity, priority, status, evidence) is fixed; these fields are what a
+# report usually adds, and a project clones the schema to adapt them.
+DEFECT_FIELDS = (
+    _text('f0b1a000-0000-4000-8000-000000000201', 'steps_to_reproduce', 'Pasos para reproducir',
+          'Lo que hay que hacer para verlo; la evidencia trae la petición exacta'),
+    _text('f0b1a000-0000-4000-8000-000000000202', 'expected_result', 'Resultado esperado'),
+    _text('f0b1a000-0000-4000-8000-000000000203', 'actual_result', 'Resultado obtenido'),
+    _text('f0b1a000-0000-4000-8000-000000000204', 'impact', 'Impacto', 'A quién afecta y cuánto'),
+    _text('f0b1a000-0000-4000-8000-000000000205', 'workaround', 'Solución temporal'),
+)
+DEFECT_LAYOUT = {'body': [
+    _container('df-general', 'General', 'bug_report',
+               _field('df-title', 'title', 'Título'), _field('df-severity', 'severity', 'Severidad', 'half'),
+               _field('df-priority', 'priority', 'Prioridad', 'half'), _field('df-description', 'description', 'Descripción')),
+    _container('df-detail', 'Detalle', 'description',
+               _field('df-steps', 'steps_to_reproduce', 'Pasos para reproducir'),
+               _field('df-expected', 'expected_result', 'Resultado esperado'),
+               _field('df-actual', 'actual_result', 'Resultado obtenido'),
+               _field('df-impact', 'impact', 'Impacto'), _field('df-workaround', 'workaround', 'Solución temporal')),
+]}
+DEFECT = FieldSchema(id='5c4e0000-0000-4000-8000-000000000201', key='defect', version=1, name='Defecto',
+                     artifact_type=ArtifactType.DEFECT, status=SchemaStatus.ACTIVE, fields=DEFECT_FIELDS,
+                     created_by=BUILTIN_ACTOR, created_at=_EPOCH, updated_by=BUILTIN_ACTOR, updated_at=_EPOCH,
+                     is_builtin=True, capture_layout=DEFECT_LAYOUT,
+                     description='Pasos para reproducir, resultado esperado y obtenido, impacto y solución temporal.')
+
+BUILTINS = (REQUIREMENT, USER_STORY, GHERKIN, TEST_CASE, DEFECT)
 DEFAULT_REQUIREMENT_SCHEMA = USER_STORY.key   # what the v1 always captured

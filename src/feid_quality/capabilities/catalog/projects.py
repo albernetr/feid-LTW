@@ -6,6 +6,7 @@ import datetime as dt
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.defects import api as defects
 from feid_quality.modules.execution import api as execution
 from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.materialization import api as materialization
@@ -155,10 +156,14 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     specifications = test_design.list_specifications(ctx.connection, ctx.project_id)
     implementations = materialization.list_implementations(ctx.connection, ctx.project_id)
     implementations += materialization.list_workflows(ctx.connection, ctx.project_id)   # a workflow is one too
-    if (owned or specifications or implementations) and not data.include_requirements:
+    found_defects = defects.find(ctx.connection, ctx.project_id)
+    if (owned or specifications or implementations or found_defects) and not data.include_requirements:
         raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s), {len(specifications)} '
-                                 f'caso(s) de prueba y {len(implementations)} implementación(es). Bórralos o '
-                                 'muévelos a otro proyecto primero.')
+                                 f'caso(s) de prueba, {len(implementations)} implementación(es) y '
+                                 f'{len(found_defects)} defecto(s). Bórralos o muévelos a otro proyecto primero.')
+    for defect in found_defects:
+        traceability.remove_links_of(ctx.connection, ArtifactType.DEFECT.value, defect.id)
+    defects.delete_for_project(ctx.connection, ctx.project_id)
     execution.delete_for_project(ctx.connection, ctx.project_id)   # its history goes with it, never blocks
     execution.delete_schedules_for_project(ctx.connection, ctx.project_id)
     exploration.delete_for_project(ctx.connection, ctx.project_id)   # the project's history goes too

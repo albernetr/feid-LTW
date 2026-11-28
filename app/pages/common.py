@@ -33,7 +33,7 @@ NAV = [
     ('Flujos', '/suites', 'playlist_play'), ('Suites', '/suite-groups', 'folder_special'), ('Conversaciones', '/chat', 'forum'), ('Observador', '/observer', 'visibility'), ('Programaciones', '/schedules', 'schedule'),
     ('Modelos de IA', '/models', 'smart_toy'), ('Variables y secuencias', '/sequences', 'numbers'), ('Conjuntos de datos', '/datasets', 'dataset'),
     ('Integraciones', '/integrations', 'extension'),
-    ('Historial', '/runs', 'history'), ('Importar / Exportar', '/portable', 'swap_vert'),
+    ('Historial', '/runs', 'history'), ('Defectos', '/defects', 'bug_report'), ('Importar / Exportar', '/portable', 'swap_vert'),
     ('Reporte: Historias de usuario', '/reports/user-story', 'auto_stories'), ('Reporte: Casos de prueba', '/reports/test-case', 'checklist'),
     ('Reporte: Casos ejecutables', '/reports/case', 'science'), ('Reporte: Suites', '/reports/suite-group', 'folder_special'),
     ('Reporte: Evidencias', '/reports/evidence', 'history'), ('Reporte: Matriz de trazabilidad', '/reports/matrix', 'alt_route'),
@@ -47,7 +47,7 @@ NAV_GROUPS = [
     ('Especificación', 'auto_stories', ('/stories', '/test-specs', '/report-designer')),
     ('Pruebas', 'science', ('/cases', '/ui-cases', '/features', '/suites', '/suite-groups', '/chat')),
     ('Automatización', 'smart_toy', ('/observer', '/schedules', '/sequences', '/datasets', '/integrations')),
-    ('Resultados', 'history', ('/runs', '/portable')),
+    ('Resultados', 'history', ('/runs', '/defects', '/portable')),
     ('Reportes', 'summarize', ('/reports/user-story', '/reports/test-case', '/reports/case', '/reports/suite-group', '/reports/evidence', '/reports/matrix')),
     ('Configuraciones', 'settings', ('/models', '/storage')),
 ]
@@ -872,6 +872,13 @@ def show_run(run_doc):
                 ui.button('Word', icon='description', on_click=guard(lambda: _download_evidence(run_doc, 'docx', V['verdict']))).props('flat dense no-caps')
                 ui.button('Markdown', icon='code', on_click=guard(lambda: _download_evidence(run_doc, 'md', V['verdict']))).props('flat dense no-caps')
                 ui.button('Enviar a Jira/Azure DevOps', icon='send', on_click=guard(lambda: _send_to_ticket_dialog(run_doc, V['verdict']))).props('flat dense no-caps')
+            if run_doc.get('status') in ('failed', 'error') and run_doc.get('type') in ('api', 'ui'):
+                def report_defect():
+                    from .defects_host import report_from_run   # the defects host imports this module
+                    dialog.close()
+                    report_from_run(run_doc)
+                ui.button('Reportar defecto', icon='bug_report', on_click=guard(report_defect)) \
+                    .props('outline dense no-caps color=negative').mark('run-report-defect')
         with ui.row().classes('justify-end w-full'):
             ui.button('Cerrar', on_click=dialog.close).props('flat')
     dialog.open()
