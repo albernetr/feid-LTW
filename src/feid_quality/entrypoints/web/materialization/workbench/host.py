@@ -1,6 +1,11 @@
 """What the workbench needs from whoever mounts it (E6.2b-2b): capabilities, the page frame and active project, and
-what still lives in the v1 (environments and secrets, so sending a request and turning it into a saved step; the
-response tools; the batch and agent panels). Today the host is the v1 (`app/pages/workbench_host.py`)."""
+what still lives in the v1 (environments and secrets, so trying a request or a browser test and turning it into a
+saved step; the browser recorder; the response tools; the batch and agent panels). Today the host is the v1
+(`app/pages/workbench_host.py`).
+
+Trying something (E6.2b-2c, decision B with three levels): a saved test of the project, without unsaved changes, is
+run as an execution of that test — it counts for coverage, reports and defects; anything else (a draft, a test with
+changes, a history record) is exploration and only enters the person's history."""
 from __future__ import annotations
 
 import dataclasses
@@ -20,12 +25,14 @@ class WorkbenchContext:
 
 @dataclasses.dataclass
 class Extension:
-    """A panel the host adds: `inspector` (a tab of the right zone) or `toolbar` (buttons of the request line)."""
+    """A panel the host adds: `inspector` (a tab of the right zone), `toolbar` (buttons of the request line) or
+    `assistant` (the AI slot of the inspector, reserved for its own stage). `kinds`: the tab kinds it applies to."""
     id: str
     label: str
     icon: str
     render: Callable[[WorkbenchContext], None]
     placement: str = 'inspector'
+    kinds: tuple[str, ...] = ('api', 'ui')
 
 
 class WorkbenchHost(Protocol):
@@ -52,10 +59,31 @@ class WorkbenchHost(Protocol):
     def placeholders(self, draft: dict) -> tuple[list[str], list[str]]:
         """({{variables}} with a value, the ones without) used by the draft."""
 
-    def send(self, draft: dict) -> dict:
-        """Sends the draft once (nothing enters the run history). Blocking: call it from `run.io_bound`.
-        Answers {run, result, key, resolved_url, project_id}: the full run, its result in the v1 shape, the
+    def send(self, draft: dict, implementation_id: str | None = None) -> dict:
+        """Sends the draft once. Blocking: call it from `run.io_bound`. With `implementation_id` (a saved test,
+        unchanged) it is an execution of that test and enters the run history; without it nothing is recorded.
+        Answers {run, result, key, resolved_url, project_id, counted}: the full run, its result in the v1 shape, the
         method + absolute URL that identifies the request, and the project its exploration record belongs to."""
+
+    def run_ui(self, draft: dict, implementation_id: str | None = None) -> dict:
+        """Runs a browser test's steps once (blocking), like `send`. Answers {run, result: {status, error,
+        duration_ms, steps: [{index, action, passed}]}, project_id, counted}."""
+
+    def ui_actions(self) -> dict[str, dict]:
+        """{action: {label, needs}} of the browser steps vocabulary."""
+
+    def ui_problems(self, steps: list[dict]) -> list[str]: ...
+
+    def normalize_url(self, raw: str, scheme: str) -> str: ...
+
+    def browse(self, url: str) -> None:
+        """Opens a separate browser on the desktop that only looks (blocking until it is closed)."""
+
+    def record(self, url: str) -> dict:
+        """Records what the person does in a separate browser (blocking): {steps, unsupported}."""
+
+    def import_codegen(self, script: str) -> dict:
+        """The steps of a pasted Playwright Codegen script: {steps, unsupported: [{line, reason}]}."""
 
     def request_key(self, draft: dict) -> str | None: ...
 
@@ -63,14 +91,18 @@ class WorkbenchHost(Protocol):
         """The project a send of this draft is recorded in (its environment's, else the active one), or None."""
 
     def implementation_parts(self, project_id: str, draft: dict) -> dict:
-        """{title, steps: [{kind, technical}], environment_id} to save the draft as a standalone implementation;
-        a full URL without environment gets a saved one. Raises ValueError with a message to show."""
+        """{title, steps: [{kind, technical}], environment_id, settings} to save the draft (API or UI) as a
+        standalone implementation; a full URL without environment gets a saved one. Raises ValueError with a message
+        to show."""
 
     def environment_for(self, implementation: dict) -> str:
         """The environment a saved implementation opens with ('' when the person must choose one)."""
 
     def prefill_draft(self, method: str, path: str, environment_id: str, module_id: str) -> dict:
         """A draft for «Probar» from a contract operation: its query and body sampled from the contract."""
+
+    def prefill_ui_draft(self, name: str, url: str, module_id: str) -> dict:
+        """A browser test that starts at a view of a component (its name and route)."""
 
     def connectivity(self, draft: dict) -> dict:
         """{ok, url, steps: [{name, ok, ms, detail}]} for the draft's target (blocking)."""

@@ -1,11 +1,17 @@
-"""The workbench (E6.2b-2b): one screen to explore and to keep what is worth keeping, in three zones —
-the tree of the project's saved items (grouped by component) and the person's own history (exploration) | the open
-tabs, each with its request editor and its response | the inspector (details, links and the host's panels).
+"""The workbench (E6.2b-2b, E6.2b-2c): one screen to explore and to keep what is worth keeping, in three zones —
+the tree of the project's tests (grouped by component) and the person's own history (exploration) | the open tabs,
+each with the editor of its kind (an API request, a browser test) and its result | the inspector (details, links and
+the host's panels).
 
-A send is an exploration record, never a run; «Guardar» saves the tab directly (P13): it updates the item the tab
-came from, or creates a standalone implementation in the active project. Open tabs and their drafts are remembered
-per person in the browser session (not in the database). Browser tests, conversations and flows show in the tree
-but are still edited on their own screens. Talks only to capabilities (R4); the v1 engines come from the host."""
+Two ways in (soft focus): the full workbench (`/workbench`) mixes every kind — where mixed flows are built — and
+«Casos API» / «Casos UI» open it focused on one kind: the tree, the new tabs and the panels are only of that kind,
+with «Abrir en el banco completo» to widen it without losing what is open. Each way in remembers its own tabs, per
+person, in the browser session (not in the database).
+
+Trying a tab: a saved test without unsaved changes runs as an execution of that test (it counts); anything else is
+exploration and only enters the person's history. «Guardar» saves the tab directly (P13): it updates the test the
+tab came from, or creates a standalone one in the active project. Conversations and flows show in the full tree but
+are still edited on their own screens. Talks only to capabilities (R4); the v1 engines come from the host."""
 from __future__ import annotations
 
 import copy
@@ -18,10 +24,13 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 
-from . import drafts
+from . import drafts, ui_editor
 from .host import WorkbenchContext, host
 
 ROUTE = '/workbench'
+FOCUS = {'': ('Banco de trabajo', ROUTE), 'api': ('Casos API', '/cases'), 'ui': ('Casos UI', '/ui-cases')}
+FOCUS_LABELS = {'api': ('Solo peticiones API', 'Nueva petición API'), 'ui': ('Solo pruebas UI', 'Nueva prueba UI')}
+KIND_OF_STEP = {'api': 'HTTP', 'ui': 'UI'}          # tab kind -> implementation / exploration session kind
 HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 GENERATE_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
                   'status': 'Solo código HTTP'}
@@ -73,25 +82,39 @@ def _short_target(key):
         return key or '', ''
 
 
-def workbench_page(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = ''):
-    with host().frame('Banco de trabajo', ROUTE, wide=True):
-        _Workbench().build(item, (method, path, environment, module) if method and not item else None)
+def workbench_page(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = '',
+                   focus: str = '', name: str = '', url: str = ''):
+    focus = focus if focus in FOCUS else ''
+    title, route = FOCUS[focus]
+    with host().frame(title, route, wide=True):
+        prefill = None
+        if not item and method:
+            prefill = ('api', (method, path, environment, module))
+        elif not item and focus == 'ui' and (name or url):
+            prefill = ('ui', (name, url, module))
+        _Workbench(focus).build(item, prefill)
+
+
+def _tabs_key(actor_id, focus):
+    return f'workbench_tabs:{actor_id}' + (f':{focus}' if focus else '')
 
 
 class _Workbench:
-    def __init__(self):
+    def __init__(self, focus=''):
         self.h = host()
+        self.focus = focus
         self.pid = self.h.active_project_id()
         self.projects = self.h.projects()
         if self.pid not in self.projects:
             self.pid = None
-        stored, self._store = remembered(f'workbench_tabs:{self.h.actor_id()}', {})
+        stored, self._store = remembered(_tabs_key(self.h.actor_id(), focus), {})
         self.tabs = []
         for saved in (stored or {}).get('tabs') or []:
-            if isinstance(saved, dict) and isinstance(saved.get('draft'), dict):
+            if isinstance(saved, dict) and isinstance(saved.get('draft'), dict) \
+                    and (not focus or drafts.kind_of(saved['draft']) == focus):
                 self.tabs.append(self._tab(saved['draft'], saved.get('clean'), saved.get('id')))
         if not self.tabs:
-            self.tabs.append(self._tab(drafts.new_draft()))
+            self.tabs.append(self._tab(drafts.new_draft(self.default_kind)))
         active = (stored or {}).get('active')
         self.active = active if any(t['id'] == active for t in self.tabs) else self.tabs[0]['id']
         self.tree_mode, self._set_tree_mode = remembered('workbench_tree_mode', 'saved')
@@ -104,13 +127,22 @@ class _Workbench:
 
     # ------------------------------------------------------------------ tabs
 
+    @property
+    def default_kind(self):
+        return self.focus or 'api'
+
     @staticmethod
     def _tab(draft, clean=None, tab_id=None):
-        full = {**drafts.new_draft(), **draft}
+        full = {**drafts.new_draft(drafts.kind_of(draft)), **draft}
         return {'id': tab_id or str(uuid.uuid4()), 'draft': full,
                 'clean': clean if clean is not None else drafts.fingerprint(full),
                 'result': None, 'run': None, 'record_id': None, 'previous': None, 'conn': None, 'volatile': [],
-                'resp_tab': 'Cuerpo', 'view': 'Texto'}
+                'counted': None, 'resp_tab': 'Cuerpo', 'view': 'Texto'}
+
+    def counted_id(self, tab):
+        """The saved test a run of this tab counts for: only an unchanged saved test (decision B, E6.2b-2c)."""
+        source = tab['draft'].get('source') or {}
+        return source.get('id') if source.get('type') == 'implementation' and not self._dirty(tab) else None
 
     @property
     def tab(self):
@@ -144,7 +176,7 @@ class _Workbench:
         self.editor_view.refresh()
         self.inspector_view.refresh()
 
-    def focus(self, tab_id):
+    def focus_tab(self, tab_id):
         self.active = tab_id
         self._redraw()
 
@@ -155,7 +187,7 @@ class _Workbench:
             same = next((t for t in self.tabs if (t['draft'].get('source') or {}).get('type') == source['type']
                          and (t['draft'].get('source') or {}).get('id') == source['id']), None)
             if same is not None:
-                self.focus(same['id'])
+                self.focus_tab(same['id'])
                 return
         tab = self._tab(draft)
         tab.update(result=result, record_id=record_id, previous=previous)
@@ -164,12 +196,28 @@ class _Workbench:
             self.tabs[self.tabs.index(current)] = tab     # an untouched blank tab is reused
         else:
             self.tabs.append(tab)
-        self.focus(tab['id'])
+        self.focus_tab(tab['id'])
 
-    def new_tab(self):
-        tab = self._tab(drafts.new_draft())
+    def new_tab(self, kind=None):
+        tab = self._tab(drafts.new_draft(kind or self.default_kind))
         self.tabs.append(tab)
-        self.focus(tab['id'])
+        self.focus_tab(tab['id'])
+
+    def widen(self):
+        """«Abrir en el banco completo»: the focused tabs join the full workbench's (none is duplicated)."""
+        self.persist()
+        full, set_full = remembered(_tabs_key(self.h.actor_id(), ''), {})
+        tabs = list((full or {}).get('tabs') or [])
+        known = {((t.get('draft') or {}).get('source') or {}).get('id') for t in tabs} - {None}
+        for tab in self.tabs:
+            source_id = (tab['draft'].get('source') or {}).get('id')
+            if source_id and source_id in known:
+                continue
+            if not source_id and not self._dirty(tab) and tab['result'] is None:
+                continue     # an untouched blank tab is not worth carrying
+            tabs.append({'id': tab['id'], 'draft': tab['draft'], 'clean': tab['clean']})
+        set_full(json.loads(json.dumps({'tabs': tabs, 'active': self.active}, default=str)))
+        ui.navigate.to(ROUTE)
 
     def close_tab(self, tab_id):
         tab = next(t for t in self.tabs if t['id'] == tab_id)
@@ -178,7 +226,7 @@ class _Workbench:
             index = self.tabs.index(tab)
             self.tabs.remove(tab)
             if not self.tabs:
-                self.tabs.append(self._tab(drafts.new_draft()))
+                self.tabs.append(self._tab(drafts.new_draft(self.default_kind)))
             if self.active == tab_id:
                 self.active = self.tabs[min(index, len(self.tabs) - 1)]['id']
             self._redraw()
@@ -192,8 +240,8 @@ class _Workbench:
         """Replaces the open tab's draft in place (the editors keep their getters)."""
         tab = self.tab
         tab['draft'].clear()
-        tab['draft'].update({**drafts.new_draft(), **draft})
-        tab.update(result=None, run=None, record_id=None, previous=None, conn=None, volatile=[])
+        tab['draft'].update({**drafts.new_draft(drafts.kind_of(draft)), **draft})
+        tab.update(result=None, run=None, record_id=None, previous=None, conn=None, volatile=[], counted=None)
         self._redraw()
 
     def context(self):
@@ -205,16 +253,13 @@ class _Workbench:
 
     def open_implementation(self, implementation):
         kind = implementation['kind']
-        if kind == 'UI':
-            ui.navigate.to(f'/ui-cases?id={implementation["id"]}')
-            return
         if kind == 'CONVERSATION':
             ui.navigate.to(f'/chat?case={implementation["id"]}')
             return
         env_id = self.h.environment_for(implementation)
         self.open_tab(drafts.from_implementation(implementation, env_id))
         if not env_id:
-            ui.notify('Elige el ambiente donde quieres ejecutar esta petición', type='info')
+            ui.notify('Elige el ambiente donde quieres ejecutar esta prueba', type='info')
 
     def open_implementation_id(self, implementation_id):
         try:
@@ -226,14 +271,15 @@ class _Workbench:
         self.open_implementation(found)
 
     def open_record(self, record):
-        previous = self._previous(record['summary'].get('key'), record['project_id'], exclude=record['id'])
+        previous = None if record.get('kind') == 'UI' else \
+            self._previous(record['summary'].get('key'), record['project_id'], exclude=record['id'])
         self.open_tab(drafts.from_record(record), drafts.result_of_record(record), record['id'], previous)
 
     def _previous(self, key, project_id, exclude=None):
         """The latest earlier response to the same method + URL, from the person's own history (for Diff)."""
         if not key:
             return None
-        found = self.h.invoke('exploration.records.list', {'query': key[:255], 'limit': 50},
+        found = self.h.invoke('exploration.records.list', {'query': key[:255], 'limit': 50, 'kind': 'HTTP'},
                               project_id=project_id)['records']
         return next((r for r in found if r['summary'].get('key') == key and r['id'] != exclude
                      and (r['response'] or {}).get('body')), None)
@@ -246,20 +292,22 @@ class _Workbench:
         button = self.W.get('send')
         if button is not None:
             button.props('loading')
+        counted = self.counted_id(tab)
         try:
-            sent = await run.io_bound(self.h.send, draft)
+            sent = await run.io_bound(self.h.send, draft, counted)
         finally:
             if button is not None:
                 button.props(remove='loading')
         previous = self._previous(sent['key'], sent['project_id'])
         result = sent['result']
-        summary = {'key': sent['key'], 'name': draft.get('name') or '', 'resolved_url': sent['resolved_url'],
-                   **{k: result.get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}}
-        response = {k: result.get(k) for k in ('headers', 'body', 'size', 'assertions')}
-        request = copy.deepcopy({k: v for k, v in draft.items() if k != 'source'})
-        record = self.h.invoke('exploration.records.add', {'request': request, 'response': response, 'summary': summary},
-                               project_id=sent['project_id'])['record']
-        tab.update(result=result, run=sent['run'], record_id=record['id'], previous=previous, conn=None,
+        record_id = None
+        if not sent['counted']:
+            summary = {'key': sent['key'], 'name': draft.get('name') or '', 'resolved_url': sent['resolved_url'],
+                       **{k: result.get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}}
+            response = {k: result.get(k) for k in ('headers', 'body', 'size', 'assertions')}
+            record_id = self._explore('HTTP', draft, response, summary, sent['project_id'])
+        tab.update(result=result, run=sent['run'], record_id=record_id, previous=previous, conn=None,
+                   counted=sent['counted'],
                    volatile=self.h.volatile_paths(result.get('body') or '') if result.get('status') != 'error' else [])
         if self.W.get('gen_ignore') is not None and not self.W['gen_ignore'].value:
             self.W['gen_ignore'].set_value(', '.join(tab['volatile']))
@@ -268,6 +316,47 @@ class _Workbench:
         if self.tree_mode == 'history':
             self.tree_list.refresh()
         self.inspector_view.refresh()
+
+    def _explore(self, kind, draft, response, summary, project_id):
+        """Records a try that does not count in the person's own history; answers the record's id."""
+        request = copy.deepcopy({k: v for k, v in draft.items() if k != 'source'})
+        return self.h.invoke('exploration.records.add', {'kind': kind, 'request': request, 'response': response,
+                                                         'summary': summary}, project_id=project_id)['record']['id']
+
+    async def run_ui(self):
+        tab = self.tab
+        draft = tab['draft']
+        if not draft.get('env_id'):
+            raise ValueError('Elige el ambiente donde se ejecuta la prueba')
+        problems = self.h.ui_problems(draft['steps'])
+        if problems:
+            raise ValueError('\n'.join(problems))
+        counted = self.counted_id(tab)
+        with ui.dialog() as busy, ui.card():
+            ui.spinner(size='lg')
+            ui.label('Ejecutando en Chromium…')
+        busy.open()
+        try:
+            ran = await run.io_bound(self.h.run_ui, draft, counted)
+        finally:
+            busy.close()
+        result = ran['result']
+        record_id = None
+        if not ran['counted']:
+            summary = {'key': f'UI {drafts.title_of(draft)}', 'name': draft.get('name') or '',
+                       **{k: result.get(k) for k in ('status', 'duration_ms', 'error')}}
+            record_id = self._explore('UI', draft, {'steps': result.get('steps') or []}, summary, ran['project_id'])
+        tab.update(result=result, run=ran['run'], record_id=record_id, counted=ran['counted'])
+        self.response_view.refresh()
+        if self.tree_mode == 'history':
+            self.tree_list.refresh()
+        self.inspector_view.refresh()
+
+    async def try_tab(self):
+        if drafts.kind_of(self.tab['draft']) == 'ui':
+            await self.run_ui()
+        else:
+            await self.send()
 
     async def probe(self):
         tab = self.tab
@@ -300,8 +389,9 @@ class _Workbench:
             if str(current['updated_at']) != source.get('updated_at'):
                 raise ValueError('Otra persona cambió esta petición mientras la editabas: ábrela de nuevo desde el '
                                  'árbol y vuelve a aplicar tus cambios (o guárdala como nueva).')
-            if source.get('step_id') and parts['steps']:
-                parts['steps'][0]['id'] = source['step_id']
+            for step, kept in zip(parts['steps'], source.get('step_ids') or [source.get('step_id')]):
+                if kept:
+                    step['id'] = kept       # a step keeps its identity while it is edited
             saved = self.h.invoke('materialization.implementations.update',
                                   {'implementation_id': source['id'], **parts, 'attributes': attributes},
                                   project_id=project_id)['implementation']
@@ -333,7 +423,7 @@ class _Workbench:
 
     def _key(self, event):
         if event.action.keydown and event.key.enter and event.modifiers.ctrl:
-            return guard(self.send)()
+            return guard(self.try_tab)()
 
     # ------------------------------------------------------------------ build
 
@@ -370,7 +460,8 @@ class _Workbench:
         if item:
             self.open_implementation_id(item)
         elif prefill:
-            self.open_tab(self.h.prefill_draft(*prefill))
+            kind, values = prefill
+            self.open_tab(self.h.prefill_ui_draft(*values) if kind == 'ui' else self.h.prefill_draft(*values))
 
     # ------------------------------------------------------------------ left: tree and history
 
@@ -380,7 +471,15 @@ class _Workbench:
             self._set_tree_mode(value)
             self.tree_list.refresh()
         with ui.column().classes('w-full gap-1 p-2 no-wrap'):
-            ui.toggle({'saved': 'Guardado', 'history': 'Historial'}, value=self.tree_mode,
+            if self.focus:
+                with ui.row().classes('w-full items-center gap-1 no-wrap'):
+                    badge(FOCUS_LABELS[self.focus][0], 'primary', classes='text-xs').mark('wb-focus')
+                    ui.space()
+                    ui.button('Banco completo', icon='open_in_full', on_click=self.widen) \
+                        .props('flat dense size=sm no-caps').mark('wb-widen') \
+                        .tooltip('Abrir en el banco completo: todos los tipos de prueba y los flujos, con lo que '
+                                 'tienes abierto')
+            ui.toggle({'saved': 'Pruebas', 'history': 'Historial'}, value=self.tree_mode,
                       on_change=lambda e: set_mode(e.value)).props('dense no-caps spread').classes('w-full') \
                 .mark('wb-tree-mode')
             ui.input(placeholder='Buscar').props('outlined dense clearable').classes('w-full').mark('wb-search') \
@@ -399,11 +498,13 @@ class _Workbench:
                      'tu historial.').classes('text-gray-500 text-sm')
             return
         query = self.query.strip().lower()
+        kinds = {KIND_OF_STEP[self.focus]} if self.focus else {'HTTP', 'UI', 'CONVERSATION'}
         implementations = [i for i in self.h.invoke('materialization.implementations.list', {'standalone': True},
                                                      project_id=self.pid)['implementations']
-                           if not query or query in i['title'].lower()]
-        flows = [w for w in self.h.invoke('materialization.workflows.list', {}, project_id=self.pid)['workflows']
-                 if not query or query in w['title'].lower()]
+                           if i['kind'] in kinds and (not query or query in i['title'].lower())]
+        flows = [] if self.focus else \
+            [w for w in self.h.invoke('materialization.workflows.list', {}, project_id=self.pid)['workflows']
+             if not query or query in w['title'].lower()]
         modules = self.h.modules(self.pid)
         groups = {}
         for implementation in implementations:
@@ -417,7 +518,7 @@ class _Workbench:
                 for implementation in sorted(groups[name], key=lambda i: i['title'].lower()):
                     self._saved_row(implementation, implementation['id'] in open_ids, implementation['id'] == active_id)
         if not implementations and not flows:
-            ui.label('Nada guardado todavía: envía una petición y pulsa «Guardar».').classes('text-gray-500 text-sm')
+            ui.label('Nada guardado todavía: prueba algo y pulsa «Guardar».').classes('text-gray-500 text-sm')
         if flows:
             with ui.expansion(f'Flujos ({len(flows)})', icon='account_tree', value=True) \
                     .props('dense header-class="text-xs text-gray-600 px-1"').classes('w-full'):
@@ -444,12 +545,12 @@ class _Workbench:
             ui.label(implementation['title']).classes('text-sm grow truncate' + (' font-medium' if is_open else ''))
             if implementation.get('specification_id'):
                 ui.icon('link', size='xs', color='grey').tooltip('Implementa un caso de prueba')
-            if kind in KIND_ICONS:
-                ui.icon('open_in_new', size='xs', color='grey') \
-                    .tooltip('Se edita en Casos UI' if kind == 'UI' else 'Se edita en Conversaciones')
+            if kind == 'CONVERSATION':
+                ui.icon('open_in_new', size='xs', color='grey').tooltip('Se edita en Conversaciones')
 
     def _draw_history(self):
-        records = self.h.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200},
+        records = self.h.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200,
+                                                             'kind': KIND_OF_STEP.get(self.focus)},
                                 project_id=self.pid)['records']
         if not records:
             ui.label('Aquí aparecerán tus peticiones (solo las ves tú).').classes('text-gray-500 text-sm p-2')
@@ -466,13 +567,25 @@ class _Workbench:
             row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
                                    + (' bg-blue-50' if selected == record['id'] else '')).mark('wb-history-item')
             row.on('click', lambda _, r=record: guard(lambda: self.open_record(r))())
+            is_ui = record.get('kind') == 'UI'
             with row:
-                _method_badge((record['request'] or {}).get('method'))
+                if is_ui:
+                    ui.icon('web', color='primary', size='sm')
+                else:
+                    _method_badge((record['request'] or {}).get('method'))
                 with ui.column().classes('gap-0 grow').style('min-width:0'):
-                    ui.label(summary.get('name') or path).classes('text-sm truncate').style('max-width:100%')
-                    ui.label((path if summary.get('name') else target) + ('' if record['project_id'] else ' · suelta')) \
-                        .classes('text-xs text-gray-500 truncate').style('max-width:100%')
-                _status_chip(summary.get('http_status'), summary.get('status') == 'error')
+                    if is_ui:
+                        ui.label(summary.get('name') or 'Prueba UI').classes('text-sm truncate').style('max-width:100%')
+                        ui.label(f'{len((record["request"] or {}).get("steps") or [])} paso(s)'
+                                 + ('' if record['project_id'] else ' · suelta')).classes('text-xs text-gray-500')
+                    else:
+                        ui.label(summary.get('name') or path).classes('text-sm truncate').style('max-width:100%')
+                        ui.label((path if summary.get('name') else target) + ('' if record['project_id'] else ' · suelta')) \
+                            .classes('text-xs text-gray-500 truncate').style('max-width:100%')
+                if is_ui:
+                    ui_editor.status_badge(summary.get('status'))
+                else:
+                    _status_chip(summary.get('http_status'), summary.get('status') == 'error')
                 ui.button(icon='star' if record['starred'] else 'star_border',
                           color='amber' if record['starred'] else 'grey').props('flat round dense size=sm') \
                     .on('click.stop', lambda _, r=record: guard(lambda: self._star(r))())
@@ -486,7 +599,8 @@ class _Workbench:
         self.tree_list.refresh()
 
     def _clear(self):
-        removed = self.h.invoke('exploration.records.clear', {}, project_id=self.pid)['removed']
+        removed = self.h.invoke('exploration.records.clear', {'kind': KIND_OF_STEP.get(self.focus)},
+                                project_id=self.pid)['removed']
         ui.notify(f'{removed} petición(es) quitadas del historial', type='positive')
         self.tree_list.refresh()
 
@@ -500,18 +614,28 @@ class _Workbench:
                 chip = ui.row().classes('items-center gap-1 no-wrap px-2 py-1 cursor-pointer rounded-t').style(
                     'max-width:220px;' + ('background:#fff;border:1px solid #e5e7eb;border-bottom-color:#fff;'
                                           'margin-bottom:-1px' if active else 'color:#6b7280')).mark('wb-tab')
-                chip.on('click', lambda _, i=tab['id']: self.focus(i))
+                chip.on('click', lambda _, i=tab['id']: self.focus_tab(i))
                 with chip:
-                    method = draft.get('method') or 'GET'
-                    ui.label(method).classes('text-xs font-semibold').style(
-                        f'color:var(--q-{METHOD_TONE.get(method, "grey")}, #6b7280)')
+                    if drafts.kind_of(draft) == 'ui':
+                        ui.icon('web', size='xs', color='primary')
+                    else:
+                        method = draft.get('method') or 'GET'
+                        ui.label(method).classes('text-xs font-semibold').style(
+                            f'color:var(--q-{METHOD_TONE.get(method, "grey")}, #6b7280)')
                     ui.label(drafts.title_of(draft)).classes('text-sm truncate')
                     if self._dirty(tab) and (draft.get('source') or {}).get('type') == 'implementation':
                         ui.label('●').classes('text-xs text-amber-600').tooltip('Cambios sin guardar')
                     ui.button(icon='close').props('flat round dense size=xs color=grey') \
                         .on('click.stop', lambda _, i=tab['id']: self.close_tab(i)).mark('wb-tab-close')
-            ui.button(icon='add', on_click=self.new_tab).props('flat round dense size=sm').classes('ml-1 mb-1') \
-                .tooltip('Nueva pestaña').mark('wb-new-tab')
+            if self.focus:
+                ui.button(icon='add', on_click=lambda: self.new_tab()).props('flat round dense size=sm') \
+                    .classes('ml-1 mb-1').tooltip(FOCUS_LABELS[self.focus][1]).mark('wb-new-tab')
+            else:
+                with ui.button(icon='add').props('flat round dense size=sm').classes('ml-1 mb-1') \
+                        .tooltip('Nueva pestaña').mark('wb-new-tab'):
+                    with ui.menu():
+                        for kind, label in drafts.KINDS.items():
+                            ui.menu_item(label, on_click=lambda _, k=kind: self.new_tab(k)).mark(f'wb-new-{kind}')
 
     def _draw_source(self):
         source = self.tab['draft'].get('source') or {}
@@ -536,6 +660,9 @@ class _Workbench:
                     .tooltip('Defínela en la pestaña Variables o en el ambiente')
 
     def _draw_editor(self):
+        if drafts.kind_of(self.tab['draft']) == 'ui':
+            ui_editor.draw(self)
+            return
         tab = self.tab
         draft = tab['draft']
         context = self.context()
@@ -547,9 +674,8 @@ class _Workbench:
             ui.button('Conectividad', icon='network_check', on_click=guard(self.probe)).props('flat dense no-caps') \
                 .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)')
             ui.button(icon='terminal', on_click=guard(self.copy_curl)).props('flat round dense').tooltip('Copiar como curl')
-            for extension in self.extensions:
-                if extension.placement == 'toolbar':
-                    extension.render(context)
+            for extension in self.extensions_for('toolbar'):
+                extension.render(context)
             ui.button('Guardar', icon='save', on_click=guard(self.save)).props('outline dense no-caps color=primary') \
                 .mark('wb-save').tooltip('Actualiza lo abierto, o lo crea en el proyecto activo')
         with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
@@ -705,11 +831,30 @@ class _Workbench:
                 .props('flat dense size=sm color=primary')
         extract_view()
 
+    def draw_counted(self, tab):
+        """Whether the last try counted (an execution of the saved test) or was exploration."""
+        if tab.get('counted') is None or tab['result'] is None:
+            return
+        if tab['counted']:
+            badge('Ejecución de la prueba · cuenta', 'positive', classes='text-xs').mark('wb-counted') \
+                .tooltip('Quedó en el historial de ejecuciones: cuenta para cobertura, reportes y defectos')
+            return
+        badge('Exploración · no cuenta', 'neutral', classes='text-xs').mark('wb-explored') \
+            .tooltip('Quedó solo en tu historial')
+        source = tab['draft'].get('source') or {}
+        if source.get('type') == 'implementation':
+            ui.label('Tiene cambios sin guardar: guárdala para que la próxima ejecución cuente.') \
+                .classes('text-xs text-amber-700')
+
     def _draw_response(self):
+        if drafts.kind_of(self.tab['draft']) == 'ui':
+            ui_editor.draw_result(self)
+            return
         tab = self.tab
         result = tab['result']
-        with ui.row().classes('w-full items-center px-3 pt-2'):
+        with ui.row().classes('w-full items-center gap-2 px-3 pt-2'):
             ui.label('RESPUESTA').classes('text-xs font-semibold text-gray-400 tracking-wide')
+            self.draw_counted(tab)
         if result is None and not tab['conn']:
             with ui.column().classes('w-full items-center justify-center text-gray-400 gap-1').style('min-height:200px'):
                 ui.icon('send', size='xl')
@@ -807,8 +952,9 @@ class _Workbench:
     # ------------------------------------------------------------------ right: inspector
 
     def _draw_inspector(self):
+        panels = self.extensions_for('inspector') + self.extensions_for('assistant')
         tabs = [('details', 'Detalles', 'info'), ('links', 'Vínculos', 'link')] + \
-               [(e.id, e.label, e.icon) for e in self.extensions if e.placement == 'inspector']
+               [(e.id, e.label, e.icon) for e in panels]
         chosen = self.inspector_tab if any(t[0] == self.inspector_tab for t in tabs) else 'details'
 
         def pick(value):
@@ -824,10 +970,13 @@ class _Workbench:
                 self._draw_details()
             with ui.tab_panel('links').classes('p-3 gap-2'):
                 self._draw_links()
-            for extension in self.extensions:
-                if extension.placement == 'inspector':
-                    with ui.tab_panel(extension.id).classes('p-3 gap-2'):
-                        extension.render(context)
+            for extension in panels:
+                with ui.tab_panel(extension.id).classes('p-3 gap-2'):
+                    extension.render(context)
+
+    def extensions_for(self, placement):
+        kind = drafts.kind_of(self.tab['draft'])
+        return [e for e in self.extensions if e.placement == placement and kind in e.kinds]
 
     def _draw_details(self):
         draft = self.tab['draft']
@@ -850,7 +999,7 @@ class _Workbench:
                 draft['module_id'] = None
             ui.select({None: NO_MODULE, **modules}, label='Componente').props('outlined dense options-dense') \
                 .classes('w-full').bind_value(draft, 'module_id').mark('wb-module')
-            ui.label('Agrupa la petición en el árbol, junto a las de su componente.').classes('text-xs text-gray-500')
+            ui.label('Agrupa la prueba en el árbol, junto a las de su componente.').classes('text-xs text-gray-500')
         with ui.row().classes('gap-1 mt-2'):
             ui.button('Guardar', icon='save', on_click=guard(self.save)).props('color=primary dense no-caps') \
                 .mark('wb-details-save')
@@ -863,7 +1012,7 @@ class _Workbench:
     def _draw_links(self):
         source = self.tab['draft'].get('source') or {}
         if source.get('type') != 'implementation':
-            ui.label('Guarda la petición para vincularla a un caso de prueba o verla en sus flujos.') \
+            ui.label('Guarda la prueba para vincularla a un caso de prueba o verla en sus flujos.') \
                 .classes('text-sm text-gray-500')
             return
         project_id = source['project_id']

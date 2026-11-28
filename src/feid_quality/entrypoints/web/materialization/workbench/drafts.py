@@ -1,8 +1,9 @@
-"""The request edited in a workbench tab (a draft): plain data, built from a saved implementation or an exploration
-record and never stored as such — a send stores an exploration record, «Guardar» a standalone implementation. The
-draft keeps the v1 shape (key/value rows with an on/off flag, the body as text) because the v1 engines still read it.
-`source` says where the tab came from: {type: implementation, id, project_id, step_id, updated_at, attributes} or
-{type: record, id}."""
+"""What a workbench tab edits (a draft): plain data, built from a saved implementation or an exploration record and
+never stored as such — trying it stores an exploration record (or, for a saved test without changes, an execution),
+«Guardar» a standalone implementation. Its `kind` says which editor draws it: `api` (an HTTP request, in the v1
+shape: key/value rows with an on/off flag and the body as text, because the v1 engines still read it) or `ui` (the
+steps of a browser test). `source` says where the tab came from: {type: implementation, id, project_id, step_id,
+updated_at, version, attributes} or {type: record, id}."""
 from __future__ import annotations
 
 import copy
@@ -11,14 +12,25 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 
 HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
-EDITABLE = ('name', 'method', 'scheme', 'env_id', 'url', 'body', 'timeout', 'headers', 'query', 'variables',
-            'assertions', 'extract', 'module_id')
+KINDS = {'api': 'Petición API', 'ui': 'Prueba UI'}
+STEP_KINDS = {'HTTP': 'api', 'UI': 'ui'}              # implementation kind -> tab kind
+UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
+EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'timeout', 'headers', 'query', 'variables',
+            'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS)
 
 
-def new_draft() -> dict:
-    return {'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '', 'timeout': 20,
-            'headers': [], 'query': [], 'variables': [], 'assertions': [], 'extract': [], 'source': None, 'chat': None,
-            'module_id': None}
+def new_draft(kind: str = 'api') -> dict:
+    if kind == 'ui':
+        return {'kind': 'ui', 'name': '', 'env_id': '', 'steps': [{'action': 'navigate', 'url': '/'}],
+                'timeout_ms': 10000, 'record_video': False, 'record_step_screenshots': False, 'source': None,
+                'module_id': None}
+    return {'kind': 'api', 'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '',
+            'timeout': 20, 'headers': [], 'query': [], 'variables': [], 'assertions': [], 'extract': [],
+            'source': None, 'chat': None, 'module_id': None}
+
+
+def kind_of(draft: dict) -> str:
+    return draft.get('kind') if draft.get('kind') in KINDS else 'api'
 
 
 def rows_to_dict(rows: list) -> dict:
@@ -44,19 +56,28 @@ def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
 
 
 def from_implementation(implementation: dict, env_id: str = '') -> dict:
-    """A draft from a standalone HTTP implementation (capability output)."""
+    """A draft from a standalone HTTP or UI implementation (capability output)."""
     step = (implementation.get('steps') or [{}])[0]
-    draft = from_technical(implementation['title'], step.get('technical') or {}, env_id)
+    if implementation['kind'] == 'UI':
+        draft = new_draft('ui')
+        draft.update({'name': implementation['title'], 'env_id': env_id,
+                      'steps': [copy.deepcopy(s['technical']) for s in implementation.get('steps') or []],
+                      **{k: copy.deepcopy(v) for k, v in (implementation.get('settings') or {}).items()
+                         if k in UI_SETTINGS}})
+        step = {}
+    else:
+        draft = from_technical(implementation['title'], step.get('technical') or {}, env_id)
     draft['module_id'] = (implementation.get('attributes') or {}).get('module_id')
     draft['source'] = {'type': 'implementation', 'id': implementation['id'], 'project_id': implementation['project_id'],
-                       'step_id': step.get('id'), 'updated_at': str(implementation['updated_at']),
+                       'step_id': step.get('id'), 'step_ids': [x['id'] for x in implementation.get('steps') or []],
+                       'updated_at': str(implementation['updated_at']),
                        'version': implementation['version'], 'attributes': copy.deepcopy(implementation['attributes'])}
     return draft
 
 
 def from_record(record: dict) -> dict:
     """A draft from an exploration record (what was sent, exactly as it was typed)."""
-    draft = new_draft()
+    draft = new_draft('ui' if record.get('kind') == 'UI' or (record.get('request') or {}).get('kind') == 'ui' else 'api')
     draft.update(copy.deepcopy(record['request']))
     draft['source'] = {'type': 'record', 'id': record['id']}
     return draft
@@ -68,6 +89,8 @@ def fingerprint(draft: dict) -> str:
 
 
 def title_of(draft: dict) -> str:
+    if kind_of(draft) == 'ui':
+        return (draft.get('name') or '').strip() or 'Prueba UI sin nombre'
     return (draft.get('name') or '').strip() or (draft.get('url') or '').strip() or 'Petición sin nombre'
 
 
@@ -76,5 +99,6 @@ def result_of_record(record: dict) -> dict:
     summary, response = record.get('summary') or {}, record.get('response') or {}
     result = {k: summary.get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}
     result.update({'headers': response.get('headers') or {}, 'body': response.get('body', ''),
-                   'size': response.get('size', 0), 'assertions': response.get('assertions') or []})
+                   'size': response.get('size', 0), 'assertions': response.get('assertions') or [],
+                   'steps': response.get('steps') or []})
     return result

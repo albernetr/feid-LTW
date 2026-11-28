@@ -1,8 +1,10 @@
 """The v1 hosts the workbench, which lives in `feid_quality.entrypoints.web.materialization.workbench` (E6.2b-2b):
 this module supplies what the screen asks of its host (`WorkbenchHost`) — environments and secrets (so sending a
-request and turning it into a saved step), the response tools, the batch, the agent protocol and model assistant,
-and the screen captures — and mounts its routes. `/workspace` and `/lab` redirect here. Everything here disappears
-with `app/`."""
+request or a browser test and turning it into a saved step; the browser recorder), the response tools, the batch,
+the agent protocol and model assistant, and the screen captures — and mounts its routes. `/cases` and `/ui-cases`
+open it focused on one kind (E6.2b-2c); `/workspace` and `/lab` redirect to it. Everything here disappears with
+`app/`."""
+import datetime as dt
 import json
 import os
 from contextlib import contextmanager
@@ -13,9 +15,9 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web.materialization.workbench import drafts, screen
 from feid_quality.entrypoints.web.materialization.workbench.host import Extension, set_host
 
-from .. import agent, core, llm, v2_bridge, workspace as ws
-from .common import (capture_screenshot, confirm, frame, guard, protected_page, show_run, start_screen_recording,
-                     stop_screen_recording)
+from .. import agent, automation, core, llm, recorder, v2_bridge, workspace as ws
+from .common import (capture_screenshot, confirm, current_user_id, frame, guard, protected_page, show_run,
+                     start_screen_recording, stop_screen_recording)
 from .widgets import assertion_rows, kv_rows, status_chip
 
 BATCH_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
@@ -415,11 +417,61 @@ class V1WorkbenchHost:
     def placeholders(self, draft):
         return ws.placeholders(draft)
 
-    def send(self, draft):
+    def send(self, draft, implementation_id=None):
         case, env = ws.build_case(draft)
-        run_doc = core.execute_api(case, env, None, False)
+        saved = core.get('cases', implementation_id) if implementation_id else None
+        if saved is not None:      # an execution of the saved test: it enters the run history and counts
+            env = core.get('environments', saved.get('environment_id') or '') or env
+            run_doc = core.execute_api(saved, env, None, True, meta={'executed_by': current_user_id()})
+        else:
+            run_doc = core.execute_api(case, env, None, False)
         return {'run': run_doc, 'result': ws._result_of(run_doc), 'key': ws.request_key(draft),
-                'resolved_url': (run_doc.get('request') or {}).get('url'), 'project_id': ws._history_project(draft)}
+                'resolved_url': (run_doc.get('request') or {}).get('url'), 'project_id': ws._history_project(draft),
+                'counted': saved is not None}
+
+    def run_ui(self, draft, implementation_id=None):
+        env = core.get('environments', draft.get('env_id') or '')
+        if env is None:
+            raise ValueError('Elige el ambiente donde se ejecuta la prueba')
+        saved = core.get('cases', implementation_id) if implementation_id else None
+        meta = {'executed_by': current_user_id()}
+        if saved is not None:
+            run_doc = automation.execute_ui(saved, env, meta=meta)
+        else:
+            case = {'id': None, 'project_id': env.get('project_id') or core.get_active_project_id(), 'type': 'ui',
+                    'name': drafts.title_of(draft), 'steps': draft.get('steps') or [],
+                    **{k: draft[k] for k in drafts.UI_SETTINGS if k in draft}}
+            run_doc = automation.execute_ui(case, env, meta=meta, persist=False)
+        try:
+            duration = round((dt.datetime.fromisoformat(run_doc['finished_at'])
+                              - dt.datetime.fromisoformat(run_doc['started_at'])).total_seconds() * 1000)
+        except (KeyError, TypeError, ValueError):
+            duration = None
+        result = {'status': run_doc.get('status'), 'error': run_doc.get('error'), 'duration_ms': duration,
+                  'steps': [{k: s.get(k) for k in ('index', 'action', 'passed')} for s in run_doc.get('steps') or []]}
+        return {'run': run_doc, 'result': result, 'counted': saved is not None,
+                'project_id': ws._history_project(draft)}
+
+    def ui_actions(self):
+        return automation.STEP_ACTIONS
+
+    def ui_problems(self, steps):
+        return automation.validate_steps(steps)
+
+    def normalize_url(self, raw, scheme):
+        return core.normalize_url(raw, scheme)
+
+    def browse(self, url):
+        recorder.open_browser(url)
+
+    def record(self, url):
+        script = recorder.launch_codegen(url)
+        if not (script or '').strip():
+            raise ValueError('No se generó ninguna grabación')
+        return recorder.import_codegen(script)
+
+    def import_codegen(self, script):
+        return recorder.import_codegen(script)
 
     def request_key(self, draft):
         return ws.request_key(draft)
@@ -428,6 +480,18 @@ class V1WorkbenchHost:
         return ws._history_project(draft)
 
     def implementation_parts(self, project_id, draft):
+        if drafts.kind_of(draft) == 'ui':
+            if not (draft.get('name') or '').strip():
+                raise ValueError('Ponle un nombre a la prueba UI antes de guardarla')
+            problems = automation.validate_steps(draft.get('steps') or [])
+            if problems:
+                raise ValueError('\n'.join(problems))
+            parts = core.case_parts({'type': 'ui', 'name': draft['name'], 'steps': draft['steps'],
+                                     'environment_id': draft.get('env_id') or None,
+                                     'timeout_ms': int(draft.get('timeout_ms') or 10000),
+                                     'record_video': bool(draft.get('record_video')),
+                                     'record_step_screenshots': bool(draft.get('record_step_screenshots'))})
+            return {k: parts[k] for k in ('title', 'steps', 'environment_id', 'settings')}
         case, env = ws.build_case(draft)
         env_doc = _persistent_env(project_id, draft, env)
         parts = core.case_parts({**case, 'project_id': project_id, 'environment_id': env_doc['id']})
@@ -455,6 +519,16 @@ class V1WorkbenchHost:
                 draft['query'] = drafts.dict_to_rows(sample['query'])
             if sample['body'] is not None:
                 draft['body'] = json.dumps(sample['body'], indent=2, ensure_ascii=False)
+        return draft
+
+    def prefill_ui_draft(self, name, url, module_id):
+        draft = drafts.new_draft('ui')
+        draft.update(name=name or '', module_id=module_id or None)
+        if url:
+            draft['steps'] = [{'action': 'navigate', 'url': url}]
+        envs = core.list_project_items('environments', core.get_active_project_id())
+        if len(envs) == 1:
+            draft['env_id'] = envs[0]['id']
         return draft
 
     def connectivity(self, draft):
@@ -495,16 +569,47 @@ class V1WorkbenchHost:
 
     def extensions(self):
         return [Extension('capture', 'Capturas', 'photo_camera', _render_capture, placement='toolbar'),
-                Extension('batch', 'Lote', 'table_rows', _render_batch),
-                Extension('agent', 'Agente', 'smart_toy', _render_agent)]
+                Extension('batch', 'Lote', 'table_rows', _render_batch, kinds=('api',)),
+                Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',))]
 
 
 set_host(V1WorkbenchHost())
 
 
 @protected_page(screen.ROUTE)
-def workbench_route(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = ''):
-    screen.workbench_page(item, method, path, environment, module)
+def workbench_route(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = '',
+                    focus: str = '', name: str = '', url: str = ''):
+    screen.workbench_page(item, method, path, environment, module, focus, name, url)
+
+
+def _to_workbench(**params):
+    query = urlencode({k: v for k, v in params.items() if v})
+    ui.navigate.to(screen.ROUTE + (f'?{query}' if query else ''))
+
+
+@protected_page('/cases')
+def cases_route():
+    """Casos API is the workbench focused on API requests (E6.2b-2c)."""
+    _to_workbench(focus='api')
+
+
+@protected_page('/cases/edit')
+def case_edit_route(id: str = '', module: str = '', op: int = -1):
+    """An API case opens in the focused workbench; «create from an operation» opens a new tab for it."""
+    if id:
+        _to_workbench(focus='api', item=id)
+        return
+    operations = (core.get('modules', module) or {}).get('operations', []) if module else []
+    if 0 <= op < len(operations):
+        _to_workbench(focus='api', method=operations[op]['method'], path=operations[op]['path'], module=module)
+        return
+    _to_workbench(focus='api')
+
+
+@protected_page('/ui-cases')
+def ui_cases_route(id: str = '', name: str = '', url: str = ''):
+    """Casos UI is the workbench focused on browser tests; a view of a component starts a new one at its route."""
+    _to_workbench(focus='ui', item=id, name=name, url=url)
 
 
 @protected_page('/workspace')

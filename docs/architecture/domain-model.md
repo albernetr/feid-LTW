@@ -81,8 +81,10 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | defects | `DefectDispatch` | E | Cada entrega a un sistema externo y su estado reflejado | — | |
 | traceability | `TraceLink` | AR | Vínculo tipado con versión de cada extremo | `criteria_ids`, `story_id`, `linked_case_id`, `materialized_from` | ✓ |
 | traceability | `ArtifactVersion` | E | Copia inmutable de cada versión de un artefacto | — | ✓ |
-| exploration | `ExplorationSession` | AR | Sesión libre: HTTP (laboratorio) o conversación; personal (USER) por defecto, en un proyecto o suelta. La HTTP del banco de trabajo existe desde E6.2b-2a | `lab_history`, `cases.chat_session` | ✓ (HTTP) |
-| exploration | `ExplorationRecord` | E | Un intento o turno de la sesión: lo enviado, la respuesta recortada y un resumen; se conservan los últimos 300 sin estrella (E6.2b-2a) | historial, mensajes | ✓ (HTTP) |
+| exploration | `ExplorationSession` | AR | Sesión libre: HTTP, UI (navegador) o conversación; personal (USER) por defecto, en un proyecto o suelta. La HTTP del banco de trabajo existe desde E6.2b-2a y la UI desde E6.2b-2c | `lab_history`, `cases.chat_session` | ✓ (HTTP, UI) |
+| exploration | `ExplorationRecord` | E | Un intento o turno de la sesión: lo enviado, la respuesta recortada y un resumen; se conservan los últimos 300 sin estrella (E6.2b-2a). Es el primer nivel de permanencia: no cuenta | historial, mensajes | ✓ (HTTP, UI) |
+| exploration | `Collection` | AR | Segundo nivel de permanencia (decisión del 2026-11-28): lo que alguien guarda para tenerlo a mano sin que sea una prueba del proyecto; personal o compartida en el proyecto; nunca cuenta. Se exporta (Markdown, PDF, Word, brief) y sus elementos se convierten en prueba | — | |
+| exploration | `CollectionItem` | E | Una petición, prueba UI o conversación reejecutable, con la respuesta fijada si se quiere y notas (la «página»); recuerda la prueba en que se convirtió | — | |
 | exploration | `ConversationExploration` | AR | Mapa de caminos de un bot | `exploration_trees` | |
 | exploration | `ConversationNode` | E | Mensaje, opción, respuesta, opciones ofrecidas, hijos | `exploration_trees.root` | |
 | exploration | `ContractExploration` | AR | Exploración automática guiada por OpenAPI | `explorer.py` | |

@@ -57,11 +57,13 @@ def owned(repository, record_id: str, owner_id: str) -> tuple[ExplorationRecord,
 
 
 def history(repository, *, owner_id: str, project_id: str | None, include_loose: bool = True, query: str = '',
-            limit: int = 200, kind: str | SessionKind = SessionKind.HTTP) -> list[tuple[ExplorationRecord, ExplorationSession]]:
-    """The owner's records in that project (and the loose ones), newest first."""
+            limit: int = 200, kind: str | SessionKind | None = SessionKind.HTTP) -> list[tuple[ExplorationRecord, ExplorationSession]]:
+    """The owner's records in that project (and the loose ones), newest first; `kind=None` for every kind."""
     projects = tuple({project_id, None} if include_loose else {project_id})
-    sessions = {s.id: s for s in repository.find_sessions(owner_id=owner_id, project_ids=projects, kind=_kind(kind))}
-    found = [r for r in repository.records(list(sessions)) if r.matches(query)]
+    sessions = {s.id: s for s in repository.find_sessions(owner_id=owner_id, project_ids=projects,
+                                                          kind=None if kind is None else _kind(kind))}
+    found = sorted((r for r in repository.records(list(sessions)) if r.matches(query)),
+                   key=lambda r: r.occurred_at, reverse=True)
     return [(r, sessions[r.session_id]) for r in found[:max(0, limit)]]
 
 
@@ -78,11 +80,12 @@ def delete_record(repository, record_id: str, *, owner_id: str) -> ExplorationRe
     return found
 
 
-def clear(repository, *, owner_id: str, project_id: str | None, include_loose: bool = True) -> int:
-    """Deletes the owner's unstarred records there; starred ones stay."""
+def clear(repository, *, owner_id: str, project_id: str | None, include_loose: bool = True,
+          kind: str | SessionKind | None = None) -> int:
+    """Deletes the owner's unstarred records there (of one kind, or of every kind); starred ones stay."""
     removed = 0
     for item, _ in history(repository, owner_id=owner_id, project_id=project_id, include_loose=include_loose,
-                           limit=10 ** 9):
+                           limit=10 ** 9, kind=kind):
         if not item.starred:
             repository.delete_record(item.id)
             removed += 1

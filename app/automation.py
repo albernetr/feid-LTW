@@ -162,7 +162,7 @@ def ui_ports():
                               validate_steps=lambda steps: validate_steps(steps))
 
 
-def execute_ui(case, environment, variables=None, meta=None):
+def execute_ui(case, environment, variables=None, meta=None, persist=True):
     """Execute declarative UI steps; browser is isolated per case. Keeps screenshot (always) and trace (on failure).
     `meta` (e.g. {'suite_id':, 'alias':, 'executed_by':}) is mixed straight into the run, same as core.execute_api.
     The engine is execution.run_ui (E6.3b); this keeps the v1 record and enters it in the history."""
@@ -175,8 +175,9 @@ def execute_ui(case, environment, variables=None, meta=None):
     run.update(outcome.fields)
     run = core.scrub(run, outcome.secrets_used)
     run['finished_at'] = core.now()
-    logs.event('run.finished', run_id=run['id'], case=run['case_name'], status=run['status'], type='ui')
-    return core.save('runs', run)
+    logs.event('run.finished', run_id=run['id'], case=run['case_name'], status=run['status'], type='ui',
+               persisted=persist)
+    return core.save('runs', run) if persist else run   # persist=False: a workbench try (exploration)
 
 
 # --------------------------------------------------------------------------- suites

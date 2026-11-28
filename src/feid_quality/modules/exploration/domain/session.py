@@ -20,6 +20,7 @@ class SessionScope(str, enum.Enum):
 
 class SessionKind(str, enum.Enum):
     HTTP = 'HTTP'
+    UI = 'UI'                      # a browser test tried in the workbench (E6.2b-2c)
     CONVERSATION = 'CONVERSATION'
 
 

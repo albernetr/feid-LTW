@@ -4,7 +4,7 @@ from nicegui import ui, run
 from .. import core, automation
 from .common import frame, guard, confirm, empty_state, require_project, kv_editor, show_run, status_badge, parse_value, show_value, protected_page, current_user_id
 from .widgets import assertion_rows, json_box, dynamic_variable_chips
-from .cases import HTTP_METHODS
+from ..core import HTTP_METHODS
 
 
 async def run_suite(suite):
