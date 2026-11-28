@@ -51,3 +51,44 @@ EXPLORATION_RECORDS = Table(
     *json_checks('summary', nullable=False),
     Index(None, 'session_id', 'occurred_at'),
 )
+
+# Collections (E6.2b-2f): what someone keeps to have it at hand, without it being a test (data-model.md)
+EXPLORATION_COLLECTIONS = Table(
+    'exploration_collections', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('scope', enum_column_type(SCOPES), nullable=False, server_default='USER'),
+    Column('owner_id', UUID, nullable=False),          # an actor id; actors are not a table yet
+    Column('project_id', UUID, ForeignKey('projects.id')),
+    Column('title', Unicode(255), nullable=False),
+    Column('description', UnicodeText, nullable=False, server_default=''),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    Column('attributes', Json, nullable=False, server_default='{}'),
+    enum_check('scope', SCOPES),
+    *json_checks('attributes', nullable=False),
+    Index(None, 'project_id', 'scope'),
+    Index(None, 'owner_id'),
+)
+
+EXPLORATION_COLLECTION_ITEMS = Table(
+    'exploration_collection_items', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('collection_id', UUID, ForeignKey('exploration_collections.id', ondelete='CASCADE'), nullable=False),
+    Column('position', Number, nullable=False),
+    Column('kind', enum_column_type(KINDS), nullable=False),
+    Column('title', Unicode(255), nullable=False),
+    Column('request', Json, nullable=False),
+    Column('response', Json, nullable=False, server_default='{}'),
+    Column('summary', Json, nullable=False, server_default='{}'),
+    Column('note', UnicodeText, nullable=False, server_default=''),
+    Column('source_record_id', UUID),                 # a history record; it may be discarded later
+    Column('converted_to', UUID),                     # a test_implementations id; it may be deleted later
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    enum_check('kind', KINDS),
+    *json_checks('request', nullable=False),
+    *json_checks('response', nullable=False),
+    *json_checks('summary', nullable=False),
+    Index(None, 'collection_id', 'position'),
+)

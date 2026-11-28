@@ -18,6 +18,7 @@ class ArtifactType(str, enum.Enum):
     TEST_EXECUTION = 'TEST_EXECUTION'
     SCHEDULE = 'SCHEDULE'                # not versioned: configuration with audit
     EXPLORATION_RECORD = 'EXPLORATION_RECORD'   # not versioned: free trial work of its owner
+    EXPLORATION_COLLECTION = 'EXPLORATION_COLLECTION'   # not versioned: kept at hand, never counts
     DEFECT = 'DEFECT'
     TEST_PLAN = 'TEST_PLAN'
 

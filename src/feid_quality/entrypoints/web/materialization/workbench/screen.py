@@ -14,7 +14,9 @@ tab came from, or creates a standalone one in the active project. A conversation
 host — the v1 conversation, inside the tab, with its panels in the inspector — and each live turn is exploration.
 Flows and suites (E6.2b-2e) are tabs of the full workbench too: mixed compositions of API requests and browser tests
 (and, in a suite, flows), built with a selector or the «+» each item of the tree shows while one is open; running
-one always counts, so it runs what is saved. Talks only to capabilities (R4); the v1 engines come from the host."""
+one always counts, so it runs what is saved. Collections (E6.2b-2f, in `collections_view`) keep at hand what is
+not a test: «Guardar» of a never-saved tab asks only where (a test of the project, or a collection), and running a
+collection item never counts. Talks only to capabilities (R4); the v1 engines come from the host."""
 from __future__ import annotations
 
 import copy
@@ -27,7 +29,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 
-from . import composite_editor, drafts, ui_editor
+from . import collections_view, composite_editor, drafts, ui_editor
 from .host import WorkbenchContext, host
 
 ROUTE = '/workbench'
@@ -155,7 +157,7 @@ class _Workbench:
     def counted_id(self, tab):
         """The saved test a run of this tab counts for: only an unchanged saved test (decision B, E6.2b-2c)."""
         source = tab['draft'].get('source') or {}
-        return source.get('id') if drafts.is_saved(source) and not self._dirty(tab) else None
+        return source.get('id') if drafts.is_test(source) and not self._dirty(tab) else None
 
     @property
     def tab(self):
@@ -470,17 +472,24 @@ class _Workbench:
         ui.clipboard.write(self.h.curl(self.tab['draft']))
         ui.notify('Comando curl copiado', type='positive')
 
-    def save(self, as_new=False):
-        """Direct save (P13): updates what the tab came from, or creates a standalone implementation in the active
-        project. Nothing is asked: the name, the component and the tests are the ones in the tab."""
+    def save(self, as_new=False, destination=None):
+        """Direct save (P13): updates what the tab came from. A tab never saved (or «Guardar como nuevo») asks only
+        where — a test of the project, or a collection (E6.2b-2f) —; flows and suites are always the project's.
+        `destination='test'` creates the test without asking."""
         tab = self.tab
         draft = tab['draft']
         source = draft.get('source') or {}
-        editing = drafts.is_saved(source) and not as_new
+        kind = drafts.kind_of(draft)
+        if source.get('type') == 'collection_item' and not as_new:
+            collections_view.save_item(self, tab)
+            return
+        editing = drafts.is_test(source) and not as_new
+        if not editing and kind not in drafts.COMPOSITES and destination is None:
+            collections_view.destination_dialog(self)
+            return
         project_id = source.get('project_id') if editing else self.pid
         if not project_id:
             raise ValueError('Elige un proyecto activo para guardar')
-        kind = drafts.kind_of(draft)
         if kind in drafts.COMPOSITES:
             self._save_composite(tab, kind, project_id, source if editing else None)
             return
@@ -611,7 +620,7 @@ class _Workbench:
                         .props('flat dense size=sm no-caps').mark('wb-widen') \
                         .tooltip('Abrir en el banco completo: todos los tipos de prueba y los flujos, con lo que '
                                  'tienes abierto')
-            ui.toggle({'saved': 'Pruebas', 'history': 'Historial'}, value=self.tree_mode,
+            ui.toggle({'saved': 'Pruebas', 'collections': 'Colecciones', 'history': 'Historial'}, value=self.tree_mode,
                       on_change=lambda e: set_mode(e.value)).props('dense no-caps spread').classes('w-full') \
                 .mark('wb-tree-mode')
             ui.input(placeholder='Buscar').props('outlined dense clearable').classes('w-full').mark('wb-search') \
@@ -621,6 +630,8 @@ class _Workbench:
     def _draw_tree_list(self):
         if self.tree_mode == 'history':
             self._draw_history()
+        elif self.tree_mode == 'collections':
+            collections_view.draw_tree(self)
         else:
             self._draw_saved()
 
@@ -737,6 +748,9 @@ class _Workbench:
                     ui_editor.status_badge(summary.get('status'))
                 else:
                     _status_chip(summary.get('http_status'), summary.get('status') == 'error')
+                ui.button(icon='bookmark_add').props('flat round dense size=sm color=grey') \
+                    .on('click.stop', lambda _, r=record: guard(lambda: collections_view.add_record(self, r))()) \
+                    .tooltip('Agregar a una colección').mark('wb-history-keep')
                 ui.button(icon='star' if record['starred'] else 'star_border',
                           color='amber' if record['starred'] else 'grey').props('flat round dense size=sm') \
                     .on('click.stop', lambda _, r=record: guard(lambda: self._star(r))())
@@ -767,6 +781,8 @@ class _Workbench:
                                           'margin-bottom:-1px' if active else 'color:#6b7280')).mark('wb-tab')
                 chip.on('click', lambda _, i=tab['id']: self.focus_tab(i))
                 with chip:
+                    if (draft.get('source') or {}).get('type') == 'collection_item':
+                        ui.icon('bookmark', size='xs', color='accent').tooltip('De una colección')
                     if drafts.kind_of(draft) in KIND_ICONS_OF_TAB:
                         ui.icon(KIND_ICONS_OF_TAB[drafts.kind_of(draft)], size='xs', color='primary')
                     else:
@@ -790,7 +806,10 @@ class _Workbench:
 
     def _draw_source(self):
         source = self.tab['draft'].get('source') or {}
-        if drafts.is_saved(source):
+        if source.get('type') == 'collection_item':
+            badge('En una colección', 'accent', classes='text-xs') \
+                .tooltip(f'«{source.get("collection_title")}» · ejecutarla nunca cuenta')
+        elif drafts.is_saved(source):
             badge(f'Guardado · v{source.get("version")}', 'primary', classes='text-xs') \
                 .tooltip('«Guardar» lo actualiza')
         elif source.get('type') == 'record':
@@ -1145,6 +1164,9 @@ class _Workbench:
     def _draw_details(self):
         draft = self.tab['draft']
         source = draft.get('source') or {}
+        if source.get('type') == 'collection_item':
+            collections_view.draw_item_details(self)
+            return
         saved = drafts.is_saved(source)
         project_id = source.get('project_id') if saved else self.pid
         if saved:
@@ -1172,9 +1194,17 @@ class _Workbench:
                     .props('outline dense no-caps').mark('wb-save-as-new')
                 ui.button(icon='delete', on_click=self.delete).props('flat dense color=negative') \
                     .tooltip('Eliminar del proyecto').mark('wb-delete')
+        if drafts.kind_of(draft) in drafts.ITEM_KINDS:
+            ui.button('Agregar a una colección', icon='bookmark_add',
+                      on_click=guard(lambda: collections_view.add_tab(self))).props('flat dense no-caps') \
+                .tooltip('Una copia para tenerla a mano, con su respuesta fijada si quieres; nunca cuenta') \
+                .mark('wb-keep-tab')
 
     def _draw_links(self):
         source = self.tab['draft'].get('source') or {}
+        if source.get('type') == 'collection_item':
+            collections_view.draw_item_links(self)
+            return
         if source.get('type') == 'workflow':
             self._draw_flow_links(source)
             return

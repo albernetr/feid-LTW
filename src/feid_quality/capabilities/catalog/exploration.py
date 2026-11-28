@@ -1,4 +1,4 @@
-"""Exploration capabilities (E6.2b-2a): the workbench history. Every record belongs to the acting person's own
+"""Exploration capabilities (E6.2b-2a, E6.2b-2f): the workbench history and the collections. Every record belongs to the acting person's own
 session, in the given project or in the loose one (no project); nobody else sees it (scope USER)."""
 from __future__ import annotations
 
@@ -130,4 +130,203 @@ CAPABILITIES = [
                RecordRef, DeleteOutput, _delete),
     Capability('exploration.records.clear', 'Vacía el historial propio, salvo lo marcado con estrella.',
                EffectClass.WRITE, ClearInput, ClearOutput, _clear),
+]
+
+
+# --------------------------------------------------------------------------- collections (E6.2b-2f)
+# The second level of permanence: what someone keeps at hand without it being a test of the project. A personal
+# collection is only its owner's (in a project or loose); a shared one belongs to its project.
+
+COLLECTION = ArtifactType.EXPLORATION_COLLECTION.value
+
+
+class ItemOut(BaseModel):
+    id: str
+    collection_id: str
+    position: int
+    kind: str
+    title: str
+    request: dict
+    response: dict = Field(description='La respuesta fijada (vacía si no se fijó ninguna)')
+    summary: dict
+    note: str
+    pinned: bool
+    source_record_id: str | None
+    converted_to: str | None = Field(description='La prueba del proyecto en que se convirtió, si se convirtió')
+    created_by: str
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+
+class CollectionOut(BaseModel):
+    id: str
+    title: str
+    description: str
+    shared: bool
+    project_id: str | None
+    owner_id: str
+    mine: bool
+    created_at: dt.datetime
+    updated_at: dt.datetime
+    items: list[ItemOut]
+
+
+def _item_out(item: exploration.CollectionItem, full: bool = True) -> ItemOut:
+    return ItemOut(id=item.id, collection_id=item.collection_id, position=item.position, kind=item.kind.value,
+                   title=item.title, request=item.request if full else {}, response=item.response if full else {},
+                   summary=item.summary, note=item.note, pinned=item.pinned, source_record_id=item.source_record_id,
+                   converted_to=item.converted_to, created_by=item.created_by, created_at=item.created_at,
+                   updated_at=item.updated_at)
+
+
+def _collection_out(ctx: CapabilityContext, c: exploration.Collection, items=(), full=True) -> CollectionOut:
+    return CollectionOut(id=c.id, title=c.title, description=c.description, shared=c.shared, project_id=c.project_id,
+                         owner_id=c.owner_id, mine=c.owner_id == ctx.actor.id, created_at=c.created_at,
+                         updated_at=c.updated_at, items=[_item_out(i, full) for i in items])
+
+
+class CollectionsInput(_Input):
+    include_loose: bool = Field(True, description='También las personales sin proyecto')
+    full: bool = Field(False, description='Con lo que ejecuta cada elemento y su respuesta fijada (más pesado)')
+
+
+class CollectionsOutput(BaseModel):
+    collections: list[CollectionOut]
+
+
+def _collections(ctx: CapabilityContext, data: CollectionsInput) -> CollectionsOutput:
+    found = exploration.collections(ctx.connection, actor_id=ctx.actor.id, project_id=ctx.project_id,
+                                    include_loose=data.include_loose)
+    return CollectionsOutput(collections=[_collection_out(ctx, c, items, data.full) for c, items in found])
+
+
+class CollectionCreateInput(_Input):
+    title: str = Field(..., max_length=255)
+    shared: bool = Field(False, description='Compartida con el proyecto (si no, solo la ve quien la crea)')
+    description: str = ''
+
+
+class CollectionOutput(BaseModel):
+    collection: CollectionOut
+
+
+def _create_collection(ctx: CapabilityContext, data: CollectionCreateInput) -> CollectionOutput:
+    created = exploration.create_collection(ctx.connection, owner_id=ctx.actor.id, project_id=ctx.project_id,
+                                            title=data.title, shared=data.shared, description=data.description,
+                                            at=utc_now())
+    ctx.touch(COLLECTION, created.id)
+    return CollectionOutput(collection=_collection_out(ctx, created))
+
+
+class CollectionRef(_Input):
+    collection_id: str = Field(..., max_length=36)
+
+
+class CollectionUpdateInput(CollectionRef):
+    title: str | None = Field(None, max_length=255)
+    shared: bool | None = None
+    description: str | None = None
+
+
+def _update_collection(ctx: CapabilityContext, data: CollectionUpdateInput) -> CollectionOutput:
+    updated = exploration.update_collection(ctx.connection, data.collection_id, actor_id=ctx.actor.id,
+                                            project_id=ctx.project_id, at=utc_now(), title=data.title,
+                                            shared=data.shared, description=data.description)
+    ctx.touch(COLLECTION, updated.id)
+    return CollectionOutput(collection=_collection_out(ctx, updated))
+
+
+class CollectionDeleteOutput(BaseModel):
+    id: str
+    title: str
+
+
+def _delete_collection(ctx: CapabilityContext, data: CollectionRef) -> CollectionDeleteOutput:
+    removed = exploration.delete_collection(ctx.connection, data.collection_id, actor_id=ctx.actor.id,
+                                            project_id=ctx.project_id)
+    ctx.touch(COLLECTION, removed.id)
+    return CollectionDeleteOutput(id=removed.id, title=removed.title)
+
+
+class ItemAddInput(CollectionRef):
+    kind: str = Field('HTTP', description='HTTP, UI o CONVERSATION')
+    title: str = Field(..., max_length=255)
+    request: dict = Field(..., description='Lo que se vuelve a ejecutar: la pestaña tal como se escribió')
+    response: dict = Field({}, description='La respuesta que se fija (vacía: ninguna)')
+    summary: dict = {}
+    note: str = ''
+    source_record_id: str | None = Field(None, max_length=36)
+
+
+class ItemOutput(BaseModel):
+    item: ItemOut
+
+
+def _add_item(ctx: CapabilityContext, data: ItemAddInput) -> ItemOutput:
+    item = exploration.add_item(ctx.connection, collection_id=data.collection_id, actor_id=ctx.actor.id,
+                                project_id=ctx.project_id, kind=data.kind, title=data.title, request=data.request,
+                                response=data.response, summary=data.summary, note=data.note,
+                                source_record_id=data.source_record_id, at=utc_now())
+    ctx.touch(COLLECTION, item.collection_id)
+    return ItemOutput(item=_item_out(item))
+
+
+class ItemRef(_Input):
+    item_id: str = Field(..., max_length=36)
+
+
+def _get_item(ctx: CapabilityContext, data: ItemRef) -> ItemOutput:
+    item, _ = exploration.get_item(ctx.connection, data.item_id, ctx.actor.id, ctx.project_id)
+    return ItemOutput(item=_item_out(item))
+
+
+class ItemUpdateInput(ItemRef):
+    title: str | None = Field(None, max_length=255)
+    request: dict | None = None
+    note: str | None = None
+    response: dict | None = Field(None, description='La respuesta que se fija; {} la quita')
+    summary: dict | None = None
+    converted_to: str | None = Field(None, max_length=36, description='La prueba en que se convirtió')
+
+
+def _update_item(ctx: CapabilityContext, data: ItemUpdateInput) -> ItemOutput:
+    given = data.model_fields_set
+    fields = {k: getattr(data, k) for k in ('title', 'request', 'note', 'summary') if k in given}
+    if 'response' in given:
+        fields['response'] = data.response or {}
+    if 'converted_to' in given:
+        fields['converted_to'] = data.converted_to
+    item = exploration.update_item(ctx.connection, data.item_id, actor_id=ctx.actor.id, project_id=ctx.project_id,
+                                   at=utc_now(), **fields)
+    ctx.touch(COLLECTION, item.collection_id)
+    return ItemOutput(item=_item_out(item))
+
+
+def _delete_item(ctx: CapabilityContext, data: ItemRef) -> DeleteOutput:
+    item = exploration.delete_item(ctx.connection, data.item_id, actor_id=ctx.actor.id, project_id=ctx.project_id)
+    ctx.touch(COLLECTION, item.collection_id)
+    return DeleteOutput(id=item.id)
+
+
+CAPABILITIES += [
+    Capability('exploration.collections.list', 'Lista las colecciones que ve la persona: las compartidas del proyecto, '
+               'las propias y (si se pide) las propias sin proyecto, con sus elementos.', EffectClass.READ,
+               CollectionsInput, CollectionsOutput, _collections),
+    Capability('exploration.collections.create', 'Crea una colección: personal, o compartida con el proyecto.',
+               EffectClass.WRITE, CollectionCreateInput, CollectionOutput, _create_collection),
+    Capability('exploration.collections.update', 'Cambia el nombre, la descripción o si una colección se comparte '
+               '(solo quien la creó cambia el nombre o si se comparte).', EffectClass.WRITE, CollectionUpdateInput,
+               CollectionOutput, _update_collection),
+    Capability('exploration.collections.delete', 'Elimina una colección con sus elementos (solo quien la creó).',
+               EffectClass.WRITE, CollectionRef, CollectionDeleteOutput, _delete_collection),
+    Capability('exploration.collections.items.add', 'Agrega a una colección lo que se probó, con su respuesta '
+               'fijada si se quiere; nunca cuenta como ejecución.', EffectClass.WRITE, ItemAddInput, ItemOutput,
+               _add_item),
+    Capability('exploration.collections.items.get', 'Devuelve un elemento de colección completo.', EffectClass.READ,
+               ItemRef, ItemOutput, _get_item),
+    Capability('exploration.collections.items.update', 'Cambia un elemento: lo que ejecuta, su nombre, su nota, su '
+               'respuesta fijada o la prueba en que se convirtió.', EffectClass.WRITE, ItemUpdateInput, ItemOutput,
+               _update_item),
+    Capability('exploration.collections.items.delete', 'Quita un elemento de su colección.', EffectClass.WRITE, ItemRef,
+               DeleteOutput, _delete_item),
 ]

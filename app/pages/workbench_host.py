@@ -402,6 +402,85 @@ def _chat_panel(name):
     return render
 
 
+# --------------------------------------------------------------------------- collections export (E6.2b-2f)
+
+_ITEM_KIND_LABELS = {'HTTP': 'Petición API', 'UI': 'Prueba UI', 'CONVERSATION': 'Conversación'}
+
+
+def _pretty(text):
+    try:
+        return json.dumps(json.loads(text), indent=2, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return text or ''
+
+
+def _request_view(kind, request):
+    """What the item runs, readable: (kv rows, code text, code language)."""
+    if kind == 'UI':
+        actions = {k: v['label'] for k, v in automation.STEP_ACTIONS.items()}
+        steps = []
+        for i, step in enumerate(request.get('steps') or [], 1):
+            locator = step.get('locator') or {}
+            target = locator.get('name') or locator.get('value') or step.get('url') or ''
+            value = step.get('value') or step.get('expected') or ''
+            steps.append(f'{i}. {actions.get(step.get("action"), step.get("action"))} {target} {value}'.strip())
+        return [('Pasos', str(len(steps)))], '\n'.join(steps), ''
+    rows = [('Petición', f'{request.get("method", "GET")} {request.get("url", "")}')]
+    if kind == 'CONVERSATION' and request.get('turn'):
+        rows.append(('Mensaje', str(request['turn'].get('message', ''))))
+    headers = drafts.rows_to_dict(request.get('headers') or [])
+    query = drafts.rows_to_dict(request.get('query') or [])
+    parts = []
+    if headers:
+        parts.append('Headers: ' + json.dumps(headers, indent=2, ensure_ascii=False))
+    if query:
+        parts.append('Query: ' + json.dumps(query, indent=2, ensure_ascii=False))
+    if (request.get('body') or '').strip():
+        parts.append(_pretty(request['body']))
+    if request.get('assertions'):
+        rows.append(('Pruebas', '; '.join(agent.describe_rule(r) for r in request['assertions'])))
+    return rows, '\n\n'.join(parts), 'json'
+
+
+def _collection_doc(collection):
+    from feid_quality.modules.representation.domain import document_blocks as rd
+    blocks = []
+    if collection.get('description'):
+        blocks.append(rd.text(collection['description']))
+    for item in collection.get('items') or []:
+        kind = item.get('kind') or 'HTTP'
+        blocks.append(rd.heading(item['title'], 2))
+        rows, code, language = _request_view(kind, item.get('request') or {})
+        rows.insert(0, ('Tipo', _ITEM_KIND_LABELS.get(kind, kind)))
+        if item.get('converted_to'):
+            rows.append(('Prueba del proyecto', 'sí, se convirtió en una'))
+        blocks.append(rd.kv(rows))
+        if code:
+            blocks.append(rd.code(code, language))
+        if item.get('note'):
+            blocks.append(rd.text(f'Nota: {item["note"]}'))
+        response, summary = item.get('response') or {}, item.get('summary') or {}
+        if item.get('pinned') or response:
+            status = summary.get('http_status') or summary.get('status') or '—'
+            blocks.append(rd.heading('Respuesta fijada', 3))
+            blocks.append(rd.kv([('Resultado', str(status)), ('Duración', f'{summary.get("duration_ms", "—")} ms')]
+                                + ([('Error', str(summary['error']))] if summary.get('error') else [])))
+            if kind == 'UI':
+                blocks.append(rd.bullet_list([f'Paso {s.get("index", 0) + 1}: {"pasó" if s.get("passed") else "falló"}'
+                                              for s in response.get('steps') or []]))
+            elif response.get('body'):
+                blocks.append(rd.code(_pretty(response['body'])[:20000], 'json'))
+            elif response.get('reply'):
+                blocks.append(rd.text(f'Respuesta del bot: {response["reply"]}'))
+    meta = f'{"Colección compartida" if collection.get("shared") else "Colección"} · {len(collection.get("items") or [])} elemento(s) · ' \
+           f'generado {dt.datetime.now().strftime("%Y-%m-%d %H:%M")}'
+    return rd.doc(collection['title'], blocks, meta=meta)
+
+
+def _stem(title):
+    return ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in title).strip('_') or 'coleccion'
+
+
 # --------------------------------------------------------------------------- the host
 
 def _executed_by(actor_id):
@@ -522,6 +601,32 @@ class V1WorkbenchHost:
 
     def enrich_dialog(self, steps, index, on_close):
         suites_page.enrichment_dialog(steps, index, on_close)
+
+    def export_collection(self, collection, fmt):
+        import base64
+        import tempfile
+        from pathlib import Path
+        from feid_quality.modules.representation.infrastructure.renderers import render as report_render
+        doc = _collection_doc(collection)
+        if fmt == 'md':
+            content = report_render.render_markdown(doc).encode('utf-8')
+        elif fmt == 'docx':
+            content = report_render.render_docx(doc)
+        elif fmt == 'pdf':
+            with tempfile.TemporaryDirectory() as folder:
+                target = Path(folder) / 'c.pdf'
+                report_render.render_pdf_from_html(report_render.render_html(doc), target)
+                content = target.read_bytes()
+        else:
+            fmt, content = 'html', report_render.render_html(doc).encode('utf-8')
+        return {'filename': f'{_stem(collection["title"])}.{fmt}',
+                'content_base64': base64.b64encode(content).decode('ascii')}
+
+    def collection_brief(self, collection):
+        from feid_quality.modules.representation.infrastructure.renderers import render as report_render
+        return ('Contexto para otro agente: estas peticiones y pruebas se guardaron a mano desde el banco de trabajo '
+                'de Local Test Workspace (no son pruebas del proyecto). Cada una trae lo que se envió y, si se fijó, '
+                'lo que respondió.\n\n' + report_render.render_markdown(_collection_doc(collection)))
 
     def features(self, project_id):
         return {f['id']: f['name'] for f in core.list_project_items('features', project_id)}

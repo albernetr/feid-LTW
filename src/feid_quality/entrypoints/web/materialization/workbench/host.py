@@ -87,6 +87,14 @@ class WorkbenchHost(Protocol):
         """Runs a saved flow or suite (blocking): it always counts. Answers the run summary (status, case_runs or
         member runs) in the v1 shape."""
 
+    def export_collection(self, collection: dict, fmt: str) -> dict:
+        """A collection (or one page: a collection of one item) as a document — `fmt` md, html, pdf or docx —
+        with each item's request, note and pinned response: {filename, content_base64}. Blocking (a PDF prints
+        with a browser): call it from `run.io_bound`."""
+
+    def collection_brief(self, collection: dict) -> str:
+        """The collection as Markdown to hand to another agent."""
+
     def features(self, project_id: str) -> dict[str, str]:
         """{id: name} of the project's features a flow can validate."""
 

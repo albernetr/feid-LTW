@@ -178,9 +178,13 @@ Mismas convenciones del §1. Estas tablas no entran en el primer corte, pero que
 
 ### Exploración
 
-**exploration_sessions** — `id` R · `scope` D `USER` (USER, PROJECT) · `owner_id` R → `actors` · `project_id` (opcional si `scope = USER`; requerido si `scope = PROJECT`) · `kind` R (HTTP, CONVERSATION) · `title` · `environment_id` · `test_item_id` · `status` D `OPEN` (OPEN, CLOSED) · `started_at` R · `last_activity_at`. Alcance doble (2026-11-26): **USER** por defecto, visible solo para su dueño, como en la v1; **PROJECT**, visible para el proyecto e incluido en su exportación. Una sesión personal se puede compartir al proyecto. Promover a un artefacto formal exige un proyecto, porque el artefacto vive en él.
+**exploration_sessions** — `id` R · `scope` D `USER` (USER, PROJECT) · `owner_id` R → `actors` · `project_id` (opcional si `scope = USER`; requerido si `scope = PROJECT`) · `kind` R (HTTP, UI, CONVERSATION) · `title` · `environment_id` · `test_item_id` · `status` D `OPEN` (OPEN, CLOSED) · `started_at` R · `last_activity_at`. Alcance doble (2026-11-26): **USER** por defecto, visible solo para su dueño, como en la v1; **PROJECT**, visible para el proyecto e incluido en su exportación. Una sesión personal se puede compartir al proyecto. Promover a un artefacto formal exige un proyecto, porque el artefacto vive en él.
 
 **exploration_records** — `id` R · `session_id` R · `position` R · `occurred_at` R · `request` JSON R (con secretos ocultos) · `response` JSON (recortado) · `summary` JSON (código, duración) · `starred` D `false` · `note`. Lo promovido se enlaza con `TraceLink` `DERIVED_FROM`.
+
+**exploration_collections** (E6.2b-2f) — `id` R · `scope` D `USER` (USER, PROJECT) · `owner_id` R → `actors` · `project_id` (opcional si `scope = USER`; requerido si `scope = PROJECT`) · `title` R · `description` · `created_at` R · `updated_at` R · `attributes` JSON. El segundo nivel de permanencia: lo que alguien guarda para tenerlo a mano sin que sea una prueba del proyecto; nunca cuenta.
+
+**exploration_collection_items** — `id` R · `collection_id` R (se borra con su colección) · `position` R · `kind` R (HTTP, UI, CONVERSATION) · `title` R · `request` JSON R (lo que se vuelve a ejecutar) · `response` JSON (la respuesta fijada, recortada; vacía si no se fijó) · `summary` JSON · `note` · `source_record_id` (el registro del historial de donde vino) · `converted_to` (la prueba en que se convirtió) · `created_by` R · `created_at` R · `updated_at` R.
 
 **conversation_explorations** — `id` R · `project_id` R · `test_item_id` R (el bot) · `name` R · `instructions` · `data_goals` JSON D `[]` · `created_*`/`updated_*` R.
 
@@ -266,6 +270,8 @@ Mismas convenciones del §1. Estas tablas no entran en el primer corte, pero que
 | `ArtifactVersion` | artifact_versions |
 | `ExplorationSession` | exploration_sessions |
 | `ExplorationRecord` | exploration_records |
+| `Collection` | exploration_collections |
+| `CollectionItem` | exploration_collection_items |
 | `ConversationExploration` | conversation_explorations |
 | `ConversationNode` | conversation_nodes |
 | `ContractExploration` | contract_explorations |

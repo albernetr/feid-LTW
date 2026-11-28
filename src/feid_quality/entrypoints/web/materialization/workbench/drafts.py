@@ -7,7 +7,8 @@ mapping — where the message, the reply, the thread and the options go — and 
 E6.2b-2e the composites of the full workbench: `flow` (saved tests run in order, each step with its environment and
 the rules that feed it from earlier steps; in the v1 step shape {case_id, alias, environment_id, enrich}) and `suite`
 (flows and tests run together for one report; members {type: flow|case, id}). A saved flow's `source` is
-{type: workflow, …} and a saved suite's {type: suite, …}. `source` says where the tab came from: {type: implementation, id, project_id, step_id,
+{type: workflow, …} and a saved suite's {type: suite, …}; an item of a collection (E6.2b-2f), kept at hand without
+being a test, is {type: collection_item, …}. `source` says where the tab came from: {type: implementation, id, project_id, step_id,
 updated_at, version, attributes} or {type: record, id}."""
 from __future__ import annotations
 
@@ -20,7 +21,9 @@ HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract
 FINGERPRINT_VERSION = 3       # bump when EDITABLE or the drafts' defaults change: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')
-SAVED_SOURCES = ('implementation', 'workflow', 'suite')
+TEST_SOURCES = ('implementation', 'workflow', 'suite')        # what counts when it runs
+SAVED_SOURCES = (*TEST_SOURCES, 'collection_item')             # what «Guardar» updates in place
+ITEM_KINDS = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind -> collection item kind
 STEP_KINDS = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat'}     # implementation kind -> tab kind
 UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
 CHAT_ATTRIBUTES = ('hu_text', 'feature_id', 'context_data')        # what a conversation keeps besides its request
@@ -54,8 +57,32 @@ def kind_of(draft: dict) -> str:
 
 
 def is_saved(source: dict | None) -> bool:
-    """The tab shows something saved in the project (a test, a flow or a suite), not a draft or a history record."""
+    """The tab shows something saved (a test, a flow, a suite or a collection item), not a draft or a record."""
     return (source or {}).get('type') in SAVED_SOURCES
+
+
+def is_test(source: dict | None) -> bool:
+    """The tab shows a test of the project (a test, a flow or a suite): running it unchanged counts."""
+    return (source or {}).get('type') in TEST_SOURCES
+
+
+def snapshot(draft: dict) -> dict:
+    """What a collection item keeps to run again: the tab as it was typed, without where it came from."""
+    return copy.deepcopy({k: v for k, v in draft.items() if k != 'source'})
+
+
+def from_item(item: dict, collection: dict) -> dict:
+    """A tab from a collection item (capability output, with its request)."""
+    kind = STEP_KINDS.get(item['kind'], 'api')
+    draft = new_draft(kind)
+    draft.update(copy.deepcopy(item['request']))
+    draft['kind'] = kind
+    draft['name'] = draft.get('name') or item['title']
+    draft['source'] = {'type': 'collection_item', 'id': item['id'], 'collection_id': collection['id'],
+                       'collection_title': collection['title'], 'project_id': collection.get('project_id'),
+                       'updated_at': str(item['updated_at']), 'converted_to': item.get('converted_to'),
+                       'pinned': bool(item.get('pinned')), 'note': item.get('note') or ''}
+    return draft
 
 
 def _saved_source(kind: str, item: dict) -> dict:

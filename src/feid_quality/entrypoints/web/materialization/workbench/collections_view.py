@@ -1,0 +1,437 @@
+"""Collections in the workbench (E6.2b-2f): the second level of permanence — what someone keeps at hand without it
+being a test of the project. The «Colecciones» section of the tree; «Guardar» of a new tab, which asks only where
+(a test of the project, or a collection); «Agregar a colección» from a tab or a history record, with its response
+pinned if wanted; an item's details (its note, pin or unpin the response, «Convertir en prueba»); and exporting a
+collection or one page to Markdown, HTML, PDF or Word, or copying it as a brief for an agent. Running an item never
+counts."""
+from __future__ import annotations
+
+import base64
+
+from nicegui import run, ui
+
+from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard
+
+from . import drafts
+
+KIND_ICONS = {'HTTP': None, 'UI': 'web', 'CONVERSATION': 'forum'}
+EXPORTS = (('md', 'Markdown', 'code'), ('html', 'HTML', 'language'), ('pdf', 'PDF', 'picture_as_pdf'),
+           ('docx', 'Word', 'description'))
+
+
+def _invoke(wb, capability, payload, project_id):
+    return wb.h.invoke(capability, payload, project_id=project_id)
+
+
+def visible(wb, full=False):
+    """The collections the person sees from the active project (and their own loose ones)."""
+    return _invoke(wb, 'exploration.collections.list', {'full': full}, wb.pid)['collections']
+
+
+# --------------------------------------------------------------------------- tree
+
+def draw_tree(wb):
+    with ui.row().classes('w-full items-center gap-1 no-wrap'):
+        ui.label('Lo que guardas para tenerlo a mano; nunca cuenta.').classes('text-xs text-gray-500 grow')
+        ui.button(icon='create_new_folder', on_click=lambda: new_collection_dialog(wb)) \
+            .props('flat round dense size=sm color=primary').tooltip('Nueva colección').mark('wb-new-collection')
+    query = wb.query.strip().lower()
+    kind = drafts.ITEM_KINDS.get(wb.focus)
+    found = visible(wb)
+    if not found:
+        ui.label('Todavía no tienes colecciones: guarda algo «En una colección» o créala con el botón de arriba.') \
+            .classes('text-gray-500 text-sm')
+    active_id = (wb.tab['draft'].get('source') or {}).get('id')
+    for collection in found:
+        items = [i for i in collection['items'] if (not kind or i['kind'] == kind)
+                 and (not query or query in i['title'].lower() or query in collection['title'].lower())]
+        if query and not items and query not in collection['title'].lower():
+            continue
+        with ui.expansion(value=True).props('dense header-class="px-1"').classes('w-full').mark('wb-collection') as exp:
+            with exp.add_slot('header'):
+                with ui.row().classes('items-center gap-1 w-full no-wrap'):
+                    ui.icon('folder_shared' if collection['shared'] else 'folder', color='primary', size='sm')
+                    ui.label(f'{collection["title"]} ({len(items)})').classes('text-sm font-medium grow truncate')
+                    if not collection['project_id']:
+                        badge('suelta', 'neutral', classes='text-xs')
+                    with ui.button(icon='more_vert').props('flat round dense size=sm').on('click.stop', lambda: None) \
+                            .mark('wb-collection-menu'):
+                        _collection_menu(wb, collection)
+            for item in items:
+                _item_row(wb, collection, item, item['id'] == active_id)
+
+
+def _item_row(wb, collection, item, active):
+    row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
+                           + (' bg-blue-50' if active else '')).mark('wb-collection-item')
+    row.on('click', lambda _, c=collection, i=item: guard(lambda: open_item(wb, c, i))())
+    with row:
+        icon = KIND_ICONS.get(item['kind'])
+        if icon:
+            ui.icon(icon, color='primary', size='sm')
+        else:
+            method = ((item.get('summary') or {}).get('method')
+                      or (item.get('request') or {}).get('method') or 'API')
+            badge(method, 'neutral', classes='w-14 justify-center text-xs')
+        ui.label(item['title']).classes('text-sm grow truncate')
+        if item['pinned']:
+            ui.icon('push_pin', size='xs', color='grey').tooltip('Con su respuesta fijada')
+        if item.get('note'):
+            ui.icon('sticky_note_2', size='xs', color='grey').tooltip(item['note'][:200])
+        if item.get('converted_to'):
+            ui.icon('task_alt', size='xs', color='positive').tooltip('Ya se convirtió en una prueba del proyecto')
+
+
+def _collection_menu(wb, collection):
+    with ui.menu():
+        for fmt, label, icon in EXPORTS:
+            ui.menu_item(f'Exportar a {label}', on_click=lambda _, f=fmt: guard(lambda: export(wb, collection['id'], f))()) \
+                .mark(f'wb-export-{fmt}')
+        ui.menu_item('Copiar como brief para un agente',
+                     on_click=lambda: guard(lambda: copy_brief(wb, collection['id']))()).mark('wb-copy-brief')
+        ui.separator()
+        if collection['mine']:
+            ui.menu_item('Renombrar', on_click=lambda: rename_dialog(wb, collection))
+            if collection['project_id']:
+                ui.menu_item('Dejar de compartir' if collection['shared'] else 'Compartir con el proyecto',
+                             on_click=lambda: guard(lambda: _share(wb, collection))())
+            ui.menu_item('Eliminar', on_click=lambda: confirm(
+                f'Se elimina la colección «{collection["title"]}» con sus {len(collection["items"])} elemento(s). '
+                'Las pruebas en que se convirtieron se conservan.', guard(lambda: _delete(wb, collection)))) \
+                .mark('wb-delete-collection')
+        else:
+            ui.menu_item('Compartida por otra persona del proyecto').props('disable')
+
+
+def _share(wb, collection):
+    _invoke(wb, 'exploration.collections.update', {'collection_id': collection['id'],
+                                                   'shared': not collection['shared']}, collection['project_id'])
+    ui.notify('Ahora la ve el proyecto' if not collection['shared'] else 'Ahora es solo tuya', type='positive')
+    wb.tree_list.refresh()
+
+
+def _delete(wb, collection):
+    _invoke(wb, 'exploration.collections.delete', {'collection_id': collection['id']}, collection['project_id'])
+    for tab in wb.tabs:      # open tabs of its items are kept, as unsaved drafts
+        source = tab['draft'].get('source') or {}
+        if source.get('type') == 'collection_item' and source.get('collection_id') == collection['id']:
+            tab['draft']['source'] = None
+    ui.notify(f'Colección «{collection["title"]}» eliminada', type='positive')
+    wb.tree_list.refresh()
+    wb._redraw()
+
+
+def new_collection_dialog(wb, on_created=None):
+    with ui.dialog() as dialog, ui.card().classes('w-96'):
+        ui.label('Nueva colección').classes('text-lg font-semibold')
+        name = ui.input('Nombre').props('outlined dense autofocus').classes('w-full').mark('wb-collection-name')
+        shared = ui.checkbox('Compartida con el proyecto', value=False).mark('wb-collection-shared')
+        if not wb.pid:
+            shared.set_enabled(False)
+            ui.label('Sin proyecto activo queda personal y suelta.').classes('text-xs text-gray-500')
+
+        def create():
+            created = _invoke(wb, 'exploration.collections.create',
+                              {'title': (name.value or '').strip(), 'shared': bool(shared.value)}, wb.pid)['collection']
+            dialog.close()
+            ui.notify(f'Colección «{created["title"]}» creada', type='positive')
+            wb.tree_list.refresh()
+            if on_created:
+                on_created(created)
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancelar', on_click=dialog.close).props('flat')
+            ui.button('Crear', on_click=guard(create)).props('color=primary').mark('wb-collection-create')
+    dialog.open()
+
+
+def rename_dialog(wb, collection):
+    with ui.dialog() as dialog, ui.card().classes('w-96'):
+        ui.label('Renombrar colección').classes('text-lg font-semibold')
+        name = ui.input('Nombre', value=collection['title']).props('outlined dense autofocus').classes('w-full')
+
+        def rename():
+            _invoke(wb, 'exploration.collections.update', {'collection_id': collection['id'],
+                                                           'title': (name.value or '').strip()}, collection['project_id'])
+            dialog.close()
+            wb.tree_list.refresh()
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancelar', on_click=dialog.close).props('flat')
+            ui.button('Guardar', on_click=guard(rename)).props('color=primary')
+    dialog.open()
+
+
+def open_item(wb, collection, item):
+    full = _invoke(wb, 'exploration.collections.items.get', {'item_id': item['id']}, collection['project_id'])['item']
+    result = drafts.result_of_record({'summary': full['summary'], 'response': full['response']}) if full['pinned'] else None
+    wb.open_tab(drafts.from_item(full, collection), result)
+
+
+# --------------------------------------------------------------------------- keeping what was tried
+
+def _response_of(tab):
+    """What is pinned of the tab's last response (none when it has not run)."""
+    result = tab.get('result')
+    if not result:
+        return {}, {}
+    kind = drafts.kind_of(tab['draft'])
+    if kind == 'ui':
+        response = {'steps': result.get('steps') or []}
+    else:
+        response = {k: result.get(k) for k in ('headers', 'body', 'size', 'assertions') if k in result}
+    summary = {k: result.get(k) for k in ('status', 'http_status', 'duration_ms', 'error') if k in result}
+    if kind == 'api':
+        summary['method'] = tab['draft'].get('method')
+    return response, summary
+
+
+def add_dialog(wb, *, title, kind, request, response, summary, source_record_id=None, on_added=None):
+    """Choose a collection (or make one) for what was tried; with its response pinned if wanted."""
+    found = visible(wb)
+    options = {c['id']: f'{c["title"]}{" · compartida" if c["shared"] else ""}' for c in found}
+    with ui.dialog() as dialog, ui.card().classes('w-[440px] max-w-full'):
+        ui.label('Agregar a una colección').classes('text-lg font-semibold')
+        ui.label('Para tenerlo a mano; no es una prueba del proyecto y nunca cuenta.').classes('text-xs text-gray-500')
+        name = ui.input('Nombre', value=title).props('outlined dense').classes('w-full').mark('wb-item-title')
+        target = ui.select(options, value=next(iter(options), None), label='Colección', with_input=True) \
+            .props('outlined dense options-dense').classes('w-full').mark('wb-item-collection')
+        new_name = ui.input('… o una colección nueva', placeholder='Nombre de la colección nueva') \
+            .props('outlined dense').classes('w-full').mark('wb-item-new-collection')
+        shared = ui.checkbox('La nueva, compartida con el proyecto', value=False)
+        shared.bind_visibility_from(new_name, 'value', backward=lambda v: bool((v or '').strip()) and bool(wb.pid))
+        pinned = ui.checkbox('Fijar la respuesta', value=bool(response)).mark('wb-item-pin')
+        pinned.set_enabled(bool(response))
+        note = ui.textarea('Nota (opcional)').props('outlined dense autogrow').classes('w-full')
+
+        def add():
+            collection_id, project_id = target.value, None
+            if (new_name.value or '').strip():
+                created = _invoke(wb, 'exploration.collections.create',
+                                  {'title': new_name.value.strip(), 'shared': bool(shared.value) and bool(wb.pid)},
+                                  wb.pid)['collection']
+                collection_id, project_id = created['id'], created['project_id']
+            elif collection_id:
+                project_id = next(c['project_id'] for c in found if c['id'] == collection_id)
+            else:
+                raise ValueError('Elige una colección o escribe el nombre de una nueva')
+            item = _invoke(wb, 'exploration.collections.items.add', {
+                'collection_id': collection_id, 'kind': kind, 'title': (name.value or '').strip() or title,
+                'request': request, 'response': response if pinned.value else {},
+                'summary': summary if pinned.value else {}, 'note': note.value or '',
+                'source_record_id': source_record_id}, project_id)['item']
+            dialog.close()
+            ui.notify(f'Agregado a la colección{" con su respuesta fijada" if item["pinned"] else ""}', type='positive')
+            wb.tree_list.refresh()
+            if on_added:
+                on_added(item, collection_id, project_id)
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancelar', on_click=dialog.close).props('flat')
+            ui.button('Agregar', icon='bookmark_add', on_click=guard(add)).props('color=primary').mark('wb-item-add')
+    dialog.open()
+
+
+def add_tab(wb):
+    """«Agregar a colección» from the open tab: a copy that is kept at hand (the tab stays as it is)."""
+    tab = wb.tab
+    response, summary = _response_of(tab)
+    add_dialog(wb, title=drafts.title_of(tab['draft']), kind=drafts.ITEM_KINDS[drafts.kind_of(tab['draft'])],
+               request=drafts.snapshot(tab['draft']), response=response, summary=summary,
+               source_record_id=tab.get('record_id'))
+
+
+def add_record(wb, record):
+    """«Agregar a colección» from a history record: what was sent and what came back."""
+    request = dict(record.get('request') or {})
+    kind = record.get('kind') or 'HTTP'
+    title = (record.get('summary') or {}).get('name') or request.get('name') or request.get('url') or 'Sin nombre'
+    summary = {k: (record.get('summary') or {}).get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}
+    if kind == 'HTTP':
+        summary['method'] = request.get('method')
+    add_dialog(wb, title=title, kind=kind, request=request, response=record.get('response') or {},
+               summary=summary, source_record_id=record['id'])
+
+
+def destination_dialog(wb):
+    """«Guardar» of a tab that was never saved: as a test of the project, or in a collection."""
+    tab = wb.tab
+    with ui.dialog() as dialog, ui.card().classes('w-[440px] max-w-full'):
+        ui.label('¿Dónde la guardas?').classes('text-lg font-semibold')
+        with ui.column().classes('w-full gap-2'):
+            with ui.card().props('flat bordered').classes('w-full cursor-pointer hover:bg-gray-50') \
+                    .on('click', lambda: (dialog.close(), guard(lambda: wb.save(destination='test'))())) \
+                    .mark('wb-destination-test'):
+                ui.label('Como prueba del proyecto').classes('font-medium')
+                ui.label('Con versiones, en flujos y suites, implementa casos de prueba. Sus ejecuciones cuentan.') \
+                    .classes('text-xs text-gray-500')
+            with ui.card().props('flat bordered').classes('w-full cursor-pointer hover:bg-gray-50') \
+                    .on('click', lambda: (dialog.close(), _to_collection(wb, tab))).mark('wb-destination-collection'):
+                ui.label('En una colección').classes('font-medium')
+                ui.label('Para tenerla a mano, personal o compartida, con su respuesta fijada si quieres. Nunca '
+                         'cuenta; luego puedes convertirla en prueba.').classes('text-xs text-gray-500')
+        ui.button('Cancelar', on_click=dialog.close).props('flat').classes('self-end')
+    dialog.open()
+
+
+def _to_collection(wb, tab):
+    response, summary = _response_of(tab)
+
+    def became(item, collection_id, project_id):
+        """The tab now shows the item it was saved as."""
+        title = next((c['title'] for c in visible(wb) if c['id'] == collection_id), '')
+        tab['draft']['source'] = drafts.from_item(item, {'id': collection_id, 'title': title,
+                                                         'project_id': project_id})['source']
+        if not tab['draft'].get('name'):
+            tab['draft']['name'] = item['title']
+        tab['clean'] = drafts.fingerprint(tab['draft'])
+        wb._redraw()
+    add_dialog(wb, title=drafts.title_of(tab['draft']), kind=drafts.ITEM_KINDS[drafts.kind_of(tab['draft'])],
+               request=drafts.snapshot(tab['draft']), response=response, summary=summary,
+               source_record_id=tab.get('record_id'), on_added=became)
+
+
+def save_item(wb, tab):
+    """«Guardar» of an item's tab: updates what it runs (P13), unless someone changed it meanwhile."""
+    draft = tab['draft']
+    source = draft['source']
+    current = _invoke(wb, 'exploration.collections.items.get', {'item_id': source['id']}, source['project_id'])['item']
+    if str(current['updated_at']) != source.get('updated_at'):
+        raise ValueError('Otra persona cambió este elemento mientras lo editabas: ábrelo de nuevo desde la colección.')
+    saved = _invoke(wb, 'exploration.collections.items.update',
+                    {'item_id': source['id'], 'title': drafts.title_of(draft), 'request': drafts.snapshot(draft)},
+                    source['project_id'])['item']
+    source.update(updated_at=str(saved['updated_at']))
+    tab['clean'] = drafts.fingerprint(draft)
+    ui.notify(f'«{saved["title"]}» guardado en «{source.get("collection_title")}»', type='positive')
+    wb.tree_list.refresh()
+    wb._redraw()
+
+
+# --------------------------------------------------------------------------- an item's details
+
+def draw_item_details(wb):
+    tab = wb.tab
+    draft = tab['draft']
+    source = draft['source']
+    ui.label(f'En la colección «{source.get("collection_title")}»').classes('text-sm').mark('wb-details-state')
+    ui.label('Se tiene a mano, no es una prueba: ejecutarla nunca cuenta. «Guardar» actualiza lo que ejecuta.') \
+        .classes('text-xs text-gray-500')
+
+    def update(**fields):
+        saved = _invoke(wb, 'exploration.collections.items.update', {'item_id': source['id'], **fields},
+                        source['project_id'])['item']
+        source.update(updated_at=str(saved['updated_at']), pinned=saved['pinned'], note=saved['note'],
+                      converted_to=saved.get('converted_to'))
+        wb.tree_list.refresh()
+        wb.inspector_view.refresh()
+        return saved
+
+    note = ui.textarea('Nota', value=source.get('note') or '').props('outlined dense autogrow').classes('w-full') \
+        .mark('wb-item-note')
+    ui.button('Guardar la nota', icon='sticky_note_2', on_click=guard(lambda: (
+        update(note=note.value or ''), ui.notify('Nota guardada', type='positive')))).props('flat dense no-caps')
+    response, summary = _response_of(tab)
+    with ui.row().classes('gap-1'):
+        if response:
+            ui.button('Fijar la respuesta actual', icon='push_pin', on_click=guard(lambda: (
+                update(response=response, summary=summary), ui.notify('Respuesta fijada', type='positive')))) \
+                .props('outline dense no-caps').mark('wb-item-pin-current')
+        if source.get('pinned'):
+            ui.button('Quitar la respuesta fijada', icon='push_pin', on_click=guard(lambda: (
+                update(response={}), ui.notify('Ya no tiene respuesta fijada', type='positive')))) \
+                .props('flat dense no-caps').mark('wb-item-unpin')
+    with ui.row().classes('gap-1 mt-2'):
+        ui.button('Guardar', icon='save', on_click=guard(wb.save)).props('color=primary dense no-caps') \
+            .mark('wb-details-save')
+        if drafts.kind_of(draft) in ('api', 'ui', 'chat'):
+            ui.button('Convertir en prueba', icon='task_alt', on_click=guard(lambda: convert(wb))) \
+                .props('outline dense no-caps color=positive').mark('wb-convert') \
+                .tooltip('Crea una prueba del proyecto con lo que ves; el elemento se queda en su colección')
+        ui.button(icon='delete', on_click=lambda: confirm('Se quita este elemento de su colección.',
+                                                          guard(lambda: remove_item(wb)), 'Quitar')) \
+            .props('flat dense color=negative').tooltip('Quitar de la colección').mark('wb-item-delete')
+    ui.label('Exportar esta página').classes('text-sm font-medium mt-3')
+    with ui.row().classes('gap-1').style('flex-wrap:wrap'):
+        for fmt, label, icon in EXPORTS:
+            ui.button(label, icon=icon, on_click=lambda _, f=fmt: guard(lambda: export_page(wb, f))()) \
+                .props('flat dense no-caps').mark(f'wb-page-export-{fmt}')
+
+
+def convert(wb):
+    """«Convertir en prueba»: a test of the project with what the tab shows; the item remembers it and stays."""
+    tab = wb.tab
+    source = dict(tab['draft']['source'])
+    project_id = source.get('project_id') or wb.pid
+    if not project_id:
+        raise ValueError('Elige un proyecto activo para convertirla en prueba')
+    tab['draft']['source'] = None
+    try:
+        wb.save(destination='test')
+    except Exception:
+        tab['draft']['source'] = source
+        raise
+    implementation_id = (tab['draft'].get('source') or {}).get('id')
+    _invoke(wb, 'exploration.collections.items.update', {'item_id': source['id'], 'converted_to': implementation_id},
+            source['project_id'])
+    ui.notify(f'Convertida en prueba del proyecto; sigue en «{source.get("collection_title")}»', type='positive')
+    wb.tree_list.refresh()
+
+
+def remove_item(wb):
+    source = wb.tab['draft']['source']
+    _invoke(wb, 'exploration.collections.items.delete', {'item_id': source['id']}, source['project_id'])
+    wb.tab['draft']['source'] = None
+    wb.tab['clean'] = None
+    ui.notify('Quitado de la colección: la pestaña queda abierta, sin guardar', type='positive')
+    wb.tree_list.refresh()
+    wb._redraw()
+
+
+def draw_item_links(wb):
+    source = wb.tab['draft']['source']
+    converted = source.get('converted_to')
+    ui.label('Prueba del proyecto').classes('text-sm font-medium')
+    if not converted:
+        ui.label('Todavía no se convirtió en prueba. «Convertir en prueba» (en Detalles) crea una con lo que ves.') \
+            .classes('text-xs text-gray-500')
+        return
+    ui.label('Se convirtió en una prueba del proyecto').classes('text-sm')
+    ui.button('Abrir la prueba', icon='open_in_new',
+              on_click=guard(lambda: wb.open_implementation_id(converted))).props('flat dense no-caps') \
+        .mark('wb-open-converted')
+
+
+# --------------------------------------------------------------------------- export
+
+def _full(wb, collection_id):
+    found = next((c for c in visible(wb, full=True) if c['id'] == collection_id), None)
+    if found is None:
+        raise ValueError('La colección ya no existe')
+    return found
+
+
+def _download(exported):
+    ui.download(base64.b64decode(exported['content_base64']), exported['filename'])
+    ui.notify(f'Exportado: {exported["filename"]}', type='positive')
+
+
+async def export(wb, collection_id, fmt):
+    """Rendering (a PDF prints with a browser) runs outside the event loop."""
+    _download(await run.io_bound(wb.h.export_collection, _full(wb, collection_id), fmt))
+
+
+def copy_brief(wb, collection_id):
+    ui.clipboard.write(wb.h.collection_brief(_full(wb, collection_id)))
+    ui.notify('Brief copiado: pégalo a otro agente', type='positive')
+
+
+async def export_page(wb, fmt):
+    """One item as its own document: what the tab shows now, with its pinned (or last) response."""
+    tab = wb.tab
+    source = tab['draft']['source']
+    response, summary = _response_of(tab)
+    item = {'id': source['id'], 'kind': drafts.ITEM_KINDS[drafts.kind_of(tab['draft'])],
+            'title': drafts.title_of(tab['draft']), 'request': drafts.snapshot(tab['draft']),
+            'response': response, 'summary': summary, 'note': source.get('note') or '', 'pinned': bool(response),
+            'converted_to': source.get('converted_to')}
+    _download(await run.io_bound(wb.h.export_collection,
+                                 {'title': item['title'], 'shared': False, 'items': [item],
+                                  'description': f'De la colección «{source.get("collection_title")}»'}, fmt))
