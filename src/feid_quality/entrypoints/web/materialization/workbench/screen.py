@@ -12,8 +12,9 @@ Trying a tab: a saved test without unsaved changes runs as an execution of that 
 exploration and only enters the person's history. «Guardar» saves the tab directly (P13): it updates the test the
 tab came from, or creates a standalone one in the active project. A conversation tab (E6.2b-2d) is drawn by the
 host — the v1 conversation, inside the tab, with its panels in the inspector — and each live turn is exploration.
-Flows show in the full tree but are still edited on their own screen. Talks only to capabilities (R4); the v1
-engines come from the host."""
+Flows and suites (E6.2b-2e) are tabs of the full workbench too: mixed compositions of API requests and browser tests
+(and, in a suite, flows), built with a selector or the «+» each item of the tree shows while one is open; running
+one always counts, so it runs what is saved. Talks only to capabilities (R4); the v1 engines come from the host."""
 from __future__ import annotations
 
 import copy
@@ -26,7 +27,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 
-from . import drafts, ui_editor
+from . import composite_editor, drafts, ui_editor
 from .host import WorkbenchContext, host
 
 ROUTE = '/workbench'
@@ -35,7 +36,7 @@ FOCUS = {'': ('Banco de trabajo', ROUTE), 'api': ('Casos API', '/cases'), 'ui': 
 FOCUS_LABELS = {'api': ('Solo peticiones API', 'Nueva petición API'), 'ui': ('Solo pruebas UI', 'Nueva prueba UI'),
                 'chat': ('Solo conversaciones', 'Nueva conversación')}
 KIND_OF_STEP = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind -> implementation / session kind
-KIND_ICONS_OF_TAB = {'ui': 'web', 'chat': 'forum'}
+KIND_ICONS_OF_TAB = {'ui': 'web', 'chat': 'forum', 'flow': 'account_tree', 'suite': 'folder_special'}
 HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 GENERATE_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
                   'status': 'Solo código HTTP'}
@@ -88,7 +89,7 @@ def _short_target(key):
 
 
 def workbench_page(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = '',
-                   focus: str = '', name: str = '', url: str = ''):
+                   focus: str = '', name: str = '', url: str = '', flow: str = '', suite: str = '', new: str = ''):
     focus = focus if focus in FOCUS else ''
     title, route = FOCUS[focus]
     with host().frame(title, route, wide=True):
@@ -97,7 +98,11 @@ def workbench_page(item: str = '', method: str = '', path: str = '', environment
             prefill = ('api', (method, path, environment, module))
         elif not item and focus == 'ui' and (name or url):
             prefill = ('ui', (name, url, module))
-        _Workbench(focus).build(item, prefill)
+        elif flow or suite:
+            prefill = ('flow', flow) if flow else ('suite', suite)
+        elif new in drafts.KINDS and (not focus or new == focus):
+            prefill = ('new', new)
+        _Workbench('' if prefill and prefill[0] in ('flow', 'suite') else focus).build(item, prefill)
 
 
 def _tabs_key(actor_id, focus):
@@ -107,6 +112,7 @@ def _tabs_key(actor_id, focus):
 class _Workbench:
     def __init__(self, focus=''):
         self.h = host()
+        self.actor = self.h.actor_id()     # taken here: the engines run in a thread without the session
         self.focus = focus
         self.pid = self.h.active_project_id()
         self.projects = self.h.projects()
@@ -149,7 +155,7 @@ class _Workbench:
     def counted_id(self, tab):
         """The saved test a run of this tab counts for: only an unchanged saved test (decision B, E6.2b-2c)."""
         source = tab['draft'].get('source') or {}
-        return source.get('id') if source.get('type') == 'implementation' and not self._dirty(tab) else None
+        return source.get('id') if drafts.is_saved(source) and not self._dirty(tab) else None
 
     @property
     def tab(self):
@@ -182,6 +188,10 @@ class _Workbench:
         self.strip_view.refresh()
         self.editor_view.refresh()
         self.inspector_view.refresh()
+        composing = drafts.kind_of(self.tab['draft']) in drafts.COMPOSITES
+        if composing != getattr(self, '_composing', False):     # the tree shows «+» only while composing
+            self._composing = composing
+            self.tree_list.refresh()
 
     def focus_tab(self, tab_id):
         self.active = tab_id
@@ -237,7 +247,7 @@ class _Workbench:
             if self.active == tab_id:
                 self.active = self.tabs[min(index, len(self.tabs) - 1)]['id']
             self._redraw()
-        if (tab['draft'].get('source') or {}).get('type') == 'implementation' and self._dirty(tab):
+        if drafts.is_saved(tab['draft'].get('source')) and self._dirty(tab):
             confirm(f'«{drafts.title_of(tab["draft"])}» tiene cambios sin guardar. ¿Cerrar la pestaña y perderlos?',
                     close, 'Cerrar')
         else:
@@ -303,6 +313,36 @@ class _Workbench:
             return
         self.open_implementation(found)
 
+    def open_saved_composite(self, kind, saved_id):
+        """Opens a saved flow or suite in a tab of the full workbench (a focused one widens first)."""
+        if self.focus:
+            ui.navigate.to(f'{ROUTE}?{kind}={saved_id}')
+            return
+        capability, key = ('materialization.workflows.get', 'workflow') if kind == 'flow' \
+            else ('test_design.suites.get', 'suite')
+        try:
+            found = self.h.invoke(capability, {f'{key}_id': saved_id}, project_id=self.pid)[key]
+        except ValueError:
+            ui.notify('Lo que intentas abrir ya no existe en el proyecto activo.', type='warning')
+            return
+        self.open_tab(drafts.from_workflow(found) if kind == 'flow' else drafts.from_suite(found))
+
+    def add_to_composite(self, kind, item):
+        """«+» in the tree while a flow or suite tab is open: the item becomes its last step (or member)."""
+        draft = self.tab['draft']
+        if drafts.kind_of(draft) == 'flow':
+            if kind != 'implementation' or item['kind'] not in ('HTTP', 'UI'):
+                raise ValueError('Un flujo ejecuta pruebas API y UI guardadas')
+            composite_editor.add_step(draft, item)
+        else:
+            if kind == 'implementation' and item['kind'] != 'HTTP':
+                raise ValueError('Una suite junta flujos y pruebas API')
+            composite_editor.add_member(draft, 'flow' if kind == 'workflow' else 'case', item['id'],
+                                        item.get('environment_id'))
+        if callable(self.W.get('composite_refresh')):
+            self.W['composite_refresh']()
+        ui.notify(f'«{item["title"]}» agregado', type='positive')
+
     def open_record(self, record):
         previous = None if record.get('kind') == 'UI' else \
             self._previous(record['summary'].get('key'), record['project_id'], exclude=record['id'])
@@ -327,7 +367,7 @@ class _Workbench:
             button.props('loading')
         counted = self.counted_id(tab)
         try:
-            sent = await run.io_bound(self.h.send, draft, counted)
+            sent = await run.io_bound(self.h.send, draft, counted, self.actor)
         finally:
             if button is not None:
                 button.props(remove='loading')
@@ -370,7 +410,7 @@ class _Workbench:
             ui.label('Ejecutando en Chromium…')
         busy.open()
         try:
-            ran = await run.io_bound(self.h.run_ui, draft, counted)
+            ran = await run.io_bound(self.h.run_ui, draft, counted, self.actor)
         finally:
             busy.close()
         result = ran['result']
@@ -385,9 +425,37 @@ class _Workbench:
             self.tree_list.refresh()
         self.inspector_view.refresh()
 
+    async def run_composite(self):
+        """Runs the saved flow or suite of the tab; it always counts, so the tab must have no unsaved changes."""
+        tab = self.tab
+        kind = drafts.kind_of(tab['draft'])
+        saved_id = self.counted_id(tab)
+        if not saved_id:
+            raise ValueError(f'Guarda el {drafts.KINDS[kind].lower()} antes de ejecutarlo: lo que se ejecuta de un '
+                             f'{drafts.KINDS[kind].lower()} siempre cuenta (o usa «Guardar y ejecutar»)')
+        cancel = self.h.cancel_token()
+        with ui.dialog().props('persistent') as busy, ui.card().classes('w-80'):
+            ui.label(f'Ejecutando «{drafts.title_of(tab["draft"])}»').classes('text-lg font-semibold')
+            ui.linear_progress(show_value=False).props('indeterminate')
+            ui.button('Cancelar tras el paso en curso', icon='stop', on_click=cancel.set) \
+                .props('outline color=negative no-caps')
+        busy.open()
+        try:
+            tab['result'] = await run.io_bound(self.h.run_composite, kind, saved_id, cancel, self.actor)
+        finally:
+            busy.close()
+        tab['counted'] = True
+        self.response_view.refresh()
+
+    async def save_and_run(self):
+        self.save()
+        await self.run_composite()
+
     async def try_tab(self):
         kind = drafts.kind_of(self.tab['draft'])
-        if kind == 'ui':
+        if kind in drafts.COMPOSITES:
+            await self.run_composite()
+        elif kind == 'ui':
             await self.run_ui()
         elif kind == 'api':
             await self.send()      # a conversation is sent from its own message box
@@ -408,10 +476,14 @@ class _Workbench:
         tab = self.tab
         draft = tab['draft']
         source = draft.get('source') or {}
-        editing = source.get('type') == 'implementation' and not as_new
+        editing = drafts.is_saved(source) and not as_new
         project_id = source.get('project_id') if editing else self.pid
         if not project_id:
             raise ValueError('Elige un proyecto activo para guardar')
+        kind = drafts.kind_of(draft)
+        if kind in drafts.COMPOSITES:
+            self._save_composite(tab, kind, project_id, source if editing else None)
+            return
         parts = self.h.implementation_parts(project_id, draft)
         attributes = copy.deepcopy(source.get('attributes') or {}) if editing else {}
         attributes.update(parts.pop('attributes', None) or {})     # what the kind keeps besides its steps
@@ -442,12 +514,28 @@ class _Workbench:
         self.tree_list.refresh()
         self._redraw()
 
+    def _save_composite(self, tab, kind, project_id, source):
+        draft = tab['draft']
+        saved_id = self.h.save_composite(project_id, draft, (source or {}).get('id'), (source or {}).get('updated_at'))
+        capability, key = ('materialization.workflows.get', 'workflow') if kind == 'flow' \
+            else ('test_design.suites.get', 'suite')
+        found = self.h.invoke(capability, {f'{key}_id': saved_id}, project_id=project_id)[key]
+        fresh = drafts.from_workflow(found) if kind == 'flow' else drafts.from_suite(found)
+        draft['source'] = fresh['source']
+        tab['clean'] = drafts.fingerprint(draft)
+        ui.notify(f'«{found["title"]}» guardado · v{found["version"]}', type='positive')
+        self.tree_list.refresh()
+        self._redraw()
+
     def delete(self):
         source = self.tab['draft'].get('source') or {}
+        kind = drafts.kind_of(self.tab['draft'])
+        capability, key = {'flow': ('materialization.workflows.delete', 'workflow_id'),
+                           'suite': ('test_design.suites.delete', 'suite_id')}.get(
+            kind, ('materialization.implementations.delete', 'implementation_id'))
 
         def remove():
-            self.h.invoke('materialization.implementations.delete', {'implementation_id': source['id']},
-                          project_id=source['project_id'])
+            self.h.invoke(capability, {key: source['id']}, project_id=source['project_id'])
             self.tab['draft']['source'] = None
             self.tab['clean'] = None
             ui.notify('Eliminada: la pestaña queda abierta, sin guardar', type='positive')
@@ -496,7 +584,14 @@ class _Workbench:
             self.open_implementation_id(item)
         elif prefill:
             kind, values = prefill
-            self.open_tab(self.h.prefill_ui_draft(*values) if kind == 'ui' else self.h.prefill_draft(*values))
+            if kind == 'flow':
+                self.open_saved_composite('flow', values)
+            elif kind == 'suite':
+                self.open_saved_composite('suite', values)
+            elif kind == 'new':
+                self.new_tab(values)
+            else:
+                self.open_tab(self.h.prefill_ui_draft(*values) if kind == 'ui' else self.h.prefill_draft(*values))
         if item or prefill:      # what the link asked for is open now: a reload must not open it again
             ui.navigate.history.replace(ROUTE + (f'?focus={self.focus}' if self.focus else ''))
 
@@ -556,17 +651,28 @@ class _Workbench:
                     self._saved_row(implementation, implementation['id'] in open_ids, implementation['id'] == active_id)
         if not implementations and not flows:
             ui.label('Nada guardado todavía: prueba algo y pulsa «Guardar».').classes('text-gray-500 text-sm')
-        if flows:
-            with ui.expansion(f'Flujos ({len(flows)})', icon='account_tree', value=True) \
+        suites = [] if self.focus else \
+            [x for x in self.h.invoke('test_design.suites.list', {}, project_id=self.pid)['suites']
+             if not query or query in x['title'].lower()]
+        composing = drafts.kind_of(self.tab['draft']) in drafts.COMPOSITES
+        for label, icon, items, kind in (('Flujos', 'account_tree', flows, 'flow'),
+                                         ('Suites', 'folder_special', suites, 'suite')):
+            if not items:
+                continue
+            with ui.expansion(f'{label} ({len(items)})', icon=icon, value=True) \
                     .props('dense header-class="text-xs text-gray-600 px-1"').classes('w-full'):
-                for flow in flows:
+                for item in items:
                     row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded '
-                                           'hover:bg-gray-100').mark('wb-tree-flow')
-                    row.on('click', lambda _, f=flow: ui.navigate.to(f'/suites/edit?id={f["id"]}'))
+                                           'hover:bg-gray-100' + (' bg-blue-50' if item['id'] == active_id else '')) \
+                        .mark(f'wb-tree-{kind}')
+                    row.on('click', lambda _, k=kind, i=item['id']: guard(lambda: self.open_saved_composite(k, i))())
                     with row:
-                        ui.icon('playlist_play', color='primary', size='sm')
-                        ui.label(flow['title']).classes('text-sm grow truncate')
-                        ui.icon('open_in_new', size='xs', color='grey').tooltip('Se edita en Flujos')
+                        ui.icon('playlist_play' if kind == 'flow' else 'folder_special', color='primary', size='sm')
+                        ui.label(item['title']).classes('text-sm grow truncate')
+                        if composing and kind == 'flow' and drafts.kind_of(self.tab['draft']) == 'suite':
+                            ui.button(icon='add').props('flat round dense size=xs color=primary') \
+                                .on('click.stop', lambda _, x=item: guard(lambda: self.add_to_composite('workflow', x))()) \
+                                .tooltip('Agregar a la suite abierta').mark('wb-tree-add')
 
     def _saved_row(self, implementation, is_open, is_active):
         row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
@@ -582,6 +688,11 @@ class _Workbench:
             ui.label(implementation['title']).classes('text-sm grow truncate' + (' font-medium' if is_open else ''))
             if implementation.get('specification_id'):
                 ui.icon('link', size='xs', color='grey').tooltip('Implementa un caso de prueba')
+            composing = drafts.kind_of(self.tab['draft'])
+            if (composing == 'flow' and kind in ('HTTP', 'UI')) or (composing == 'suite' and kind == 'HTTP'):
+                ui.button(icon='add').props('flat round dense size=xs color=primary') \
+                    .on('click.stop', lambda _, x=implementation: guard(lambda: self.add_to_composite('implementation', x))()) \
+                    .tooltip('Agregar al flujo o a la suite abierta').mark('wb-tree-add')
 
     def _draw_history(self):
         records = self.h.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200,
@@ -663,7 +774,7 @@ class _Workbench:
                         ui.label(method).classes('text-xs font-semibold').style(
                             f'color:var(--q-{METHOD_TONE.get(method, "grey")}, #6b7280)')
                     ui.label(drafts.title_of(draft)).classes('text-sm truncate')
-                    if self._dirty(tab) and (draft.get('source') or {}).get('type') == 'implementation':
+                    if self._dirty(tab) and drafts.is_saved(draft.get('source')):
                         ui.label('●').classes('text-xs text-amber-600').tooltip('Cambios sin guardar')
                     ui.button(icon='close').props('flat round dense size=xs color=grey') \
                         .on('click.stop', lambda _, i=tab['id']: self.close_tab(i)).mark('wb-tab-close')
@@ -679,9 +790,9 @@ class _Workbench:
 
     def _draw_source(self):
         source = self.tab['draft'].get('source') or {}
-        if source.get('type') == 'implementation':
-            badge(f'Guardada · v{source.get("version")}', 'primary', classes='text-xs') \
-                .tooltip('«Guardar» la actualiza')
+        if drafts.is_saved(source):
+            badge(f'Guardado · v{source.get("version")}', 'primary', classes='text-xs') \
+                .tooltip('«Guardar» lo actualiza')
         elif source.get('type') == 'record':
             badge('Del historial', 'neutral', classes='text-xs').tooltip('«Guardar» la crea en el proyecto activo')
         else:
@@ -706,6 +817,12 @@ class _Workbench:
         if drafts.kind_of(self.tab['draft']) == 'chat':
             with ui.column().classes('w-full grow no-wrap gap-0 ltw-chat-scroll').style('min-height:0;overflow:auto'):
                 self.h.render_conversation(self.context())
+            return
+        if drafts.kind_of(self.tab['draft']) == 'flow':
+            composite_editor.draw_flow(self)
+            return
+        if drafts.kind_of(self.tab['draft']) == 'suite':
+            composite_editor.draw_suite(self)
             return
         tab = self.tab
         draft = tab['draft']
@@ -894,6 +1011,9 @@ class _Workbench:
         if drafts.kind_of(self.tab['draft']) == 'ui':
             ui_editor.draw_result(self)
             return
+        if drafts.kind_of(self.tab['draft']) in drafts.COMPOSITES:
+            composite_editor.draw_result(self)
+            return
         tab = self.tab
         result = tab['result']
         with ui.row().classes('w-full items-center gap-2 px-3 pt-2'):
@@ -1025,19 +1145,19 @@ class _Workbench:
     def _draw_details(self):
         draft = self.tab['draft']
         source = draft.get('source') or {}
-        saved = source.get('type') == 'implementation'
+        saved = drafts.is_saved(source)
         project_id = source.get('project_id') if saved else self.pid
         if saved:
-            ui.label(f'Guardada en «{self.projects.get(project_id, "?")}» · versión {source.get("version")}') \
+            ui.label(f'Guardado en «{self.projects.get(project_id, "?")}» · versión {source.get("version")}') \
                 .classes('text-sm').mark('wb-details-state')
-            ui.label('«Guardar» la actualiza con lo que ves en la pestaña.').classes('text-xs text-gray-500')
+            ui.label('«Guardar» lo actualiza con lo que ves en la pestaña.').classes('text-xs text-gray-500')
         elif project_id:
             ui.label(f'Sin guardar. «Guardar» la crea en «{self.projects.get(project_id, "?")}».') \
                 .classes('text-sm').mark('wb-details-state')
         else:
             ui.label('Sin guardar y sin proyecto activo: elige uno para poder guardarla.').classes('text-sm text-amber-700') \
                 .mark('wb-details-state')
-        if project_id:
+        if project_id and drafts.kind_of(draft) not in drafts.COMPOSITES:
             modules = self.h.modules(project_id)
             if draft.get('module_id') and draft['module_id'] not in modules:
                 draft['module_id'] = None
@@ -1055,6 +1175,13 @@ class _Workbench:
 
     def _draw_links(self):
         source = self.tab['draft'].get('source') or {}
+        if source.get('type') == 'workflow':
+            self._draw_flow_links(source)
+            return
+        if source.get('type') == 'suite':
+            ui.label('Una suite junta flujos y pruebas para un reporte; no implementa casos de prueba.') \
+                .classes('text-sm text-gray-500')
+            return
         if source.get('type') != 'implementation':
             ui.label('Guarda la prueba para vincularla a un caso de prueba o verla en sus flujos.') \
                 .classes('text-sm text-gray-500')
@@ -1096,4 +1223,40 @@ class _Workbench:
         if not flows:
             ui.label('Ninguno.').classes('text-xs text-gray-500')
         for flow in flows:
-            ui.link(flow['title'], f'/suites/edit?id={flow["id"]}').classes('text-sm').mark('wb-flow-link')
+            ui.label(flow['title']).classes('text-sm text-primary cursor-pointer').mark('wb-flow-link') \
+                .on('click', lambda _, f=flow: guard(lambda: self.open_saved_composite('flow', f['id']))())
+
+    def _draw_flow_links(self, source):
+        """A flow can implement a test specification (E6.3c-1); the suites that run it."""
+        project_id = source['project_id']
+        specifications = self.h.invoke('test_design.specifications.list', {}, project_id=project_id)['specifications']
+        options = {s['id']: f'{s.get("code") or ""} {s["title"]}'.strip() for s in specifications}
+        current = source.get('specification_id')
+        ui.label('Implementa el caso de prueba').classes('text-sm font-medium')
+
+        def link(event):
+            if event.value == current:
+                return
+            try:
+                saved = self.h.invoke('materialization.workflows.update',
+                                      {'workflow_id': source['id'], 'specification_id': event.value or None},
+                                      project_id=project_id)['workflow']
+            except ValueError as exc:
+                ui.notify(str(exc), type='negative', multi_line=True)
+                return
+            source.update(updated_at=str(saved['updated_at']), version=saved['version'],
+                          specification_id=saved.get('specification_id'))
+            ui.notify('Vínculo guardado' if event.value else 'Ya no implementa ningún caso de prueba', type='positive')
+            self.inspector_view.refresh()
+            self.source_view.refresh()
+        ui.select(options, value=current if current in options else None, clearable=True, label='Caso de prueba',
+                  with_input=True).props('outlined dense options-dense').classes('w-full').mark('wb-implements') \
+            .on_value_change(link)
+        suites = [x for x in self.h.invoke('test_design.suites.list', {}, project_id=project_id)['suites']
+                  if any(m['member_type'] == 'WORKFLOW' and m['member_id'] == source['id'] for m in x['members'])]
+        ui.label('Suites que lo usan').classes('text-sm font-medium mt-3')
+        if not suites:
+            ui.label('Ninguna.').classes('text-xs text-gray-500')
+        for item in suites:
+            ui.label(item['title']).classes('text-sm text-primary cursor-pointer') \
+                .on('click', lambda _, x=item: guard(lambda: self.open_saved_composite('suite', x['id']))())

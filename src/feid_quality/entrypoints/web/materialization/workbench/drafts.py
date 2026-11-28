@@ -2,8 +2,12 @@
 never stored as such — trying it stores an exploration record (or, for a saved test without changes, an execution),
 «Guardar» a standalone implementation. Its `kind` says which editor draws it: `api` (an HTTP request, in the v1
 shape: key/value rows with an on/off flag and the body as text, because the v1 engines still read it), `ui` (the
-steps of a browser test) or `chat` (a conversation with a bot: the request that carries each turn plus the `chat`
-mapping — where the message, the reply, the thread and the options go — and the criteria for a verdict). `source` says where the tab came from: {type: implementation, id, project_id, step_id,
+steps of a browser test), `chat` (a conversation with a bot: the request that carries each turn plus the `chat`
+mapping — where the message, the reply, the thread and the options go — and the criteria for a verdict), and since
+E6.2b-2e the composites of the full workbench: `flow` (saved tests run in order, each step with its environment and
+the rules that feed it from earlier steps; in the v1 step shape {case_id, alias, environment_id, enrich}) and `suite`
+(flows and tests run together for one report; members {type: flow|case, id}). A saved flow's `source` is
+{type: workflow, …} and a saved suite's {type: suite, …}. `source` says where the tab came from: {type: implementation, id, project_id, step_id,
 updated_at, version, attributes} or {type: record, id}."""
 from __future__ import annotations
 
@@ -13,16 +17,26 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 
 HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
-FINGERPRINT_VERSION = 2       # bump when EDITABLE or the drafts' defaults change: remembered tabs are re-baselined
-KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación'}
+FINGERPRINT_VERSION = 3       # bump when EDITABLE or the drafts' defaults change: remembered tabs are re-baselined
+KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
+COMPOSITES = ('flow', 'suite')
+SAVED_SOURCES = ('implementation', 'workflow', 'suite')
 STEP_KINDS = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat'}     # implementation kind -> tab kind
 UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
 CHAT_ATTRIBUTES = ('hu_text', 'feature_id', 'context_data')        # what a conversation keeps besides its request
 EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'timeout', 'headers', 'query', 'variables',
-            'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS, 'chat', 'hu_text', 'feature_id')
+            'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS, 'chat', 'hu_text', 'feature_id', 'members',
+            'on_failure', 'retries', 'retry_delay_s', 'seq_start', 'draws')
 
 
 def new_draft(kind: str = 'api') -> dict:
+    if kind == 'flow':
+        return {'kind': 'flow', 'name': '', 'env_id': '', 'steps': [], 'on_failure': 'continue', 'retries': 0,
+                'retry_delay_s': 0, 'variables': {}, 'seq_start': None, 'draws': [], 'feature_id': None,
+                'source': None, 'module_id': None}
+    if kind == 'suite':
+        return {'kind': 'suite', 'name': '', 'env_id': '', 'members': [], 'on_failure': 'continue', 'source': None,
+                'module_id': None}
     if kind == 'ui':
         return {'kind': 'ui', 'name': '', 'env_id': '', 'steps': [{'action': 'navigate', 'url': '/'}],
                 'timeout_ms': 10000, 'record_video': False, 'record_step_screenshots': False, 'source': None,
@@ -37,6 +51,47 @@ def new_draft(kind: str = 'api') -> dict:
 
 def kind_of(draft: dict) -> str:
     return draft.get('kind') if draft.get('kind') in KINDS else 'api'
+
+
+def is_saved(source: dict | None) -> bool:
+    """The tab shows something saved in the project (a test, a flow or a suite), not a draft or a history record."""
+    return (source or {}).get('type') in SAVED_SOURCES
+
+
+def _saved_source(kind: str, item: dict) -> dict:
+    return {'type': kind, 'id': item['id'], 'project_id': item['project_id'], 'updated_at': str(item['updated_at']),
+            'version': item['version'], 'attributes': copy.deepcopy(item.get('attributes') or {})}
+
+
+def from_workflow(workflow: dict) -> dict:
+    """A flow tab from a saved flow (capability output)."""
+    attributes = workflow.get('attributes') or {}
+    draft = new_draft('flow')
+    draft.update({'name': workflow['title'], 'env_id': workflow.get('environment_id') or '',
+                  'steps': [{'case_id': s['implementation_id'], 'alias': s['alias'],
+                             'environment_id': s.get('environment_id'), 'enrich': copy.deepcopy(s.get('enrich') or [])}
+                            for s in workflow.get('steps') or []],
+                  'on_failure': str(workflow.get('on_failure') or 'CONTINUE').lower(),
+                  'retries': workflow.get('retries') or 0, 'retry_delay_s': workflow.get('retry_delay_s') or 0,
+                  'variables': copy.deepcopy(workflow.get('variables') or {}), 'seq_start': workflow.get('seq_start'),
+                  'draws': copy.deepcopy(workflow.get('draws') or []), 'feature_id': attributes.get('feature_id'),
+                  'source': {**_saved_source('workflow', workflow),
+                             'specification_id': workflow.get('specification_id')}})
+    return draft
+
+
+MEMBER_TYPES = {'WORKFLOW': 'flow', 'IMPLEMENTATION': 'case'}
+
+
+def from_suite(suite: dict) -> dict:
+    """A suite tab from a saved suite (capability output)."""
+    draft = new_draft('suite')
+    draft.update({'name': suite['title'], 'env_id': suite.get('environment_id') or '',
+                  'members': [{'type': MEMBER_TYPES.get(m['member_type'], 'case'), 'id': m['member_id']}
+                              for m in suite.get('members') or []],
+                  'on_failure': str(suite.get('on_failure') or 'CONTINUE').lower(),
+                  'source': _saved_source('suite', suite)})
+    return draft
 
 
 def rows_to_dict(rows: list) -> dict:
@@ -106,6 +161,8 @@ def title_of(draft: dict) -> str:
         return (draft.get('name') or '').strip() or 'Prueba UI sin nombre'
     if kind_of(draft) == 'chat':
         return (draft.get('name') or '').strip() or 'Conversación sin nombre'
+    if kind_of(draft) in COMPOSITES:
+        return (draft.get('name') or '').strip() or f'{KINDS[kind_of(draft)]} sin nombre'
     return (draft.get('name') or '').strip() or (draft.get('url') or '').strip() or 'Petición sin nombre'
 
 

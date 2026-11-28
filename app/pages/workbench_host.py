@@ -1,9 +1,11 @@
 """The v1 hosts the workbench, which lives in `feid_quality.entrypoints.web.materialization.workbench` (E6.2b-2b):
 this module supplies what the screen asks of its host (`WorkbenchHost`) — environments and secrets (so sending a
 request or a browser test and turning it into a saved step; the browser recorder), the response tools, the batch,
-the agent protocol and model assistant, the screen captures and the conversation tab (E6.2b-2d: the v1 conversation
-drawn inside the tab, its panels in the inspector) — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it
-focused on one kind; `/workspace` and `/lab` redirect to it. Everything here disappears with `app/`."""
+the agent protocol and model assistant, the screen captures, the conversation tab (E6.2b-2d: the v1 conversation
+drawn inside the tab, its panels in the inspector) and saving and running flows and suites (E6.2b-2e, with the v1
+checks) — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it focused on one kind; the flow and suite
+editors (`/suites/edit`, `/suite-groups/edit`) open their tab; `/workspace` and `/lab` redirect to it. Everything
+here disappears with `app/`."""
 import datetime as dt
 import json
 import os
@@ -16,7 +18,7 @@ from feid_quality.entrypoints.web.materialization.workbench import drafts, scree
 from feid_quality.entrypoints.web.materialization.workbench.host import Extension, set_host
 
 from .. import agent, automation, core, llm, recorder, v2_bridge, workspace as ws
-from . import chat_page
+from . import chat_page, suites as suites_page
 from .common import (capture_screenshot, confirm, current_user_id, frame, guard, protected_page, show_run,
                      start_screen_recording, stop_screen_recording)
 from .widgets import assertion_rows, kv_rows, status_chip
@@ -402,6 +404,11 @@ def _chat_panel(name):
 
 # --------------------------------------------------------------------------- the host
 
+def _executed_by(actor_id):
+    """Who ran it, as the v1 run history records it (none for the local v1 user)."""
+    return None if not actor_id or actor_id == v2_bridge.LOCAL_ACTOR.id else actor_id
+
+
 class V1WorkbenchHost:
     def invoke(self, capability_id, payload=None, *, project_id=None):
         return v2_bridge.invoke(capability_id, payload, project_id=project_id)
@@ -431,12 +438,12 @@ class V1WorkbenchHost:
     def placeholders(self, draft):
         return ws.placeholders(draft)
 
-    def send(self, draft, implementation_id=None):
+    def send(self, draft, implementation_id=None, actor_id=None):
         case, env = ws.build_case(draft)
         saved = core.get('cases', implementation_id) if implementation_id else None
         if saved is not None:      # an execution of the saved test: it enters the run history and counts
             env = core.get('environments', saved.get('environment_id') or '') or env
-            run_doc = core.execute_api(saved, env, None, True, meta={'executed_by': current_user_id()})
+            run_doc = core.execute_api(saved, env, None, True, meta={'executed_by': _executed_by(actor_id)})
         else:
             run_doc = core.execute_api(case, env, None, False)
         return {'run': run_doc, 'result': ws._result_of(run_doc), 'key': ws.request_key(draft),
@@ -447,12 +454,12 @@ class V1WorkbenchHost:
         chat_page.build(tab={'draft': context.draft(), 'state': context.state()},
                         bench={'saved': context.mark_saved, 'explore': context.explore, 'refresh': context.refresh})
 
-    def run_ui(self, draft, implementation_id=None):
+    def run_ui(self, draft, implementation_id=None, actor_id=None):
         env = core.get('environments', draft.get('env_id') or '')
         if env is None:
             raise ValueError('Elige el ambiente donde se ejecuta la prueba')
         saved = core.get('cases', implementation_id) if implementation_id else None
-        meta = {'executed_by': current_user_id()}
+        meta = {'executed_by': _executed_by(actor_id)}
         if saved is not None:
             run_doc = automation.execute_ui(saved, env, meta=meta)
         else:
@@ -469,6 +476,59 @@ class V1WorkbenchHost:
                   'steps': [{k: s.get(k) for k in ('index', 'action', 'passed')} for s in run_doc.get('steps') or []]}
         return {'run': run_doc, 'result': result, 'counted': saved is not None,
                 'project_id': ws._history_project(draft)}
+
+    # ------------------------------------------------------------------ flows and suites (E6.2b-2e)
+
+    def save_composite(self, project_id, draft, saved_id, expected_updated_at):
+        kind = drafts.kind_of(draft)
+        capability, key = ('materialization.workflows.get', 'workflow') if kind == 'flow' \
+            else ('test_design.suites.get', 'suite')
+        if saved_id:     # someone else may have changed it while the tab was open
+            current = v2_bridge.invoke(capability, {f'{key}_id': saved_id}, project_id=project_id)[key]
+            if str(current['updated_at']) != expected_updated_at:
+                raise ValueError(f'Otra persona cambió este {drafts.KINDS[kind].lower()} mientras lo editabas: ábrelo de '
+                                 'nuevo desde el árbol y vuelve a aplicar tus cambios (o guárdalo como nuevo).')
+        table = 'suites' if kind == 'flow' else 'suite_groups'
+        created_by = (core.get(table, saved_id) or {}).get('created_by') if saved_id else None
+        created_by = created_by or _executed_by(v2_bridge.current_actor().id)
+        if kind == 'flow':
+            saved = core.save_suite(draft.get('name') or '', draft.get('env_id'), [], project_id, id=saved_id,
+                                    on_failure=draft.get('on_failure') or 'continue',
+                                    retries=int(draft.get('retries') or 0),
+                                    retry_delay_s=float(draft.get('retry_delay_s') or 0),
+                                    variables={k: v for k, v in (draft.get('variables') or {}).items() if k.strip()},
+                                    seq_start=draft.get('seq_start'), steps=draft.get('steps') or [],
+                                    feature_id=draft.get('feature_id'), draws=draft.get('draws') or [],
+                                    created_by=created_by)
+        else:
+            saved = core.save_suite_group(draft.get('name') or '', project_id, draft.get('members') or [],
+                                          id=saved_id, on_failure=draft.get('on_failure') or 'continue',
+                                          environment_id=draft.get('env_id') or None, created_by=created_by)
+        return saved['id']
+
+    def run_composite(self, kind, saved_id, cancel, actor_id=None):
+        if kind == 'flow':
+            flow = core.get('suites', saved_id)
+            if flow is None:
+                raise ValueError('El flujo ya no existe')
+            return automation.execute_suite(flow, cancel, None, executed_by=_executed_by(actor_id))
+        group = core.get('suite_groups', saved_id)
+        if group is None:
+            raise ValueError('La suite ya no existe')
+        return automation.execute_suite_group(group, cancel, None, executed_by=_executed_by(actor_id))
+
+    def cancel_token(self):
+        return automation.new_cancel_token()
+
+    def enrich_dialog(self, steps, index, on_close):
+        suites_page.enrichment_dialog(steps, index, on_close)
+
+    def features(self, project_id):
+        return {f['id']: f['name'] for f in core.list_project_items('features', project_id)}
+
+    def datasets(self, project_id):
+        return [{'name': d['name'], 'columns': d.get('columns') or [], 'rows': len(d.get('rows') or [])}
+                for d in core.list_project_items('datasets', project_id)]
 
     def ui_actions(self):
         return automation.STEP_ACTIONS
@@ -612,8 +672,8 @@ set_host(V1WorkbenchHost())
 
 @protected_page(screen.ROUTE)
 def workbench_route(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = '',
-                    focus: str = '', name: str = '', url: str = ''):
-    screen.workbench_page(item, method, path, environment, module, focus, name, url)
+                    focus: str = '', name: str = '', url: str = '', flow: str = '', suite: str = '', new: str = ''):
+    screen.workbench_page(item, method, path, environment, module, focus, name, url, flow, suite, new)
 
 
 def _to_workbench(**params):
@@ -638,6 +698,18 @@ def case_edit_route(id: str = '', module: str = '', op: int = -1):
         _to_workbench(focus='api', method=operations[op]['method'], path=operations[op]['path'], module=module)
         return
     _to_workbench(focus='api')
+
+
+@protected_page('/suites/edit')
+def flow_edit_route(id: str = ''):
+    """A flow is a tab of the full workbench (E6.2b-2e); the list of flows (/suites) keeps its batch actions."""
+    _to_workbench(flow=id) if id else _to_workbench(new='flow')
+
+
+@protected_page('/suite-groups/edit')
+def suite_edit_route(id: str = ''):
+    """A suite is a tab of the full workbench (E6.2b-2e); the list of suites keeps its batch actions."""
+    _to_workbench(suite=id) if id else _to_workbench(new='suite')
 
 
 @protected_page('/chat')

@@ -66,8 +66,9 @@ class WorkbenchHost(Protocol):
     def placeholders(self, draft: dict) -> tuple[list[str], list[str]]:
         """({{variables}} with a value, the ones without) used by the draft."""
 
-    def send(self, draft: dict, implementation_id: str | None = None) -> dict:
-        """Sends the draft once. Blocking: call it from `run.io_bound`. With `implementation_id` (a saved test,
+    def send(self, draft: dict, implementation_id: str | None = None, actor_id: str | None = None) -> dict:
+        """Sends the draft once. Blocking: call it from `run.io_bound` (so `actor_id`, who runs it, is taken
+        before). With `implementation_id` (a saved test,
         unchanged) it is an execution of that test and enters the run history; without it nothing is recorded.
         Answers {run, result, key, resolved_url, project_id, counted}: the full run, its result in the v1 shape, the
         method + absolute URL that identifies the request, and the project its exploration record belongs to."""
@@ -76,7 +77,29 @@ class WorkbenchHost(Protocol):
         """The whole editor of a conversation tab (E6.2b-2d, option B: the v1 conversation, inside the tab). Its
         panels for the inspector come as extensions of kind `chat`; each live turn is exploration."""
 
-    def run_ui(self, draft: dict, implementation_id: str | None = None) -> dict:
+    def save_composite(self, project_id: str, draft: dict, saved_id: str | None,
+                       expected_updated_at: str | None) -> str:
+        """Saves a flow or a suite tab (E6.2b-2e) with the checks of its kind (environments and tests of the
+        project, enrichment only from earlier steps…); `saved_id` updates that one. Answers its id. Raises
+        ValueError with a message to show (also when someone else changed it meanwhile)."""
+
+    def run_composite(self, kind: str, saved_id: str, cancel, actor_id: str | None = None) -> dict:
+        """Runs a saved flow or suite (blocking): it always counts. Answers the run summary (status, case_runs or
+        member runs) in the v1 shape."""
+
+    def features(self, project_id: str) -> dict[str, str]:
+        """{id: name} of the project's features a flow can validate."""
+
+    def datasets(self, project_id: str) -> list[dict]:
+        """[{name, columns, rows}] of the project's datasets a flow can draw rows from."""
+
+    def cancel_token(self):
+        """Something with `set()` that asks a running flow or suite to stop after the step in course."""
+
+    def enrich_dialog(self, steps: list[dict], index: int, on_close) -> None:
+        """The dialog with the rules that feed a flow step from earlier steps' responses."""
+
+    def run_ui(self, draft: dict, implementation_id: str | None = None, actor_id: str | None = None) -> dict:
         """Runs a browser test's steps once (blocking), like `send`. Answers {run, result: {status, error,
         duration_ms, steps: [{index, action, passed}]}, project_id, counted}."""
 
