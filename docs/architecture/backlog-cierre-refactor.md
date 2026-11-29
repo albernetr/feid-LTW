@@ -60,7 +60,9 @@ Al inventariar (2026-11-28): 3 entradas listas, 14 parciales y 13 que faltan del
 - **La pantalla** habla solo con capacidades y abre el detalle de un flujo o de una corrida con `shared/execution_detail`.
 - **Llamadas en segundo plano**: `session.in_background(...)` toma a la persona del navegador antes de pasar la llamada a un hilo (`v2_bridge.background_invoke`, antes `blocking` del anfitrión de Integraciones). Corrige un error de CR-1: el detalle de una ejecución llamaba capacidades en un hilo y la auditoría las registraba como «v1-local»; ahora registra a la persona.
 
-Borrado de la v1: `app/pages/summary_host.py` y su Protocolo.
+- **La línea de comandos** `python run.py --status-report …` pasa a `entrypoints/cli/status_report.py` (resuelve el proyecto con `projects.list`/`projects.active.get`); mismos mensajes y códigos de salida.
+
+Borrado de la v1: `app/pages/summary_host.py` y su Protocolo, `reporting.cli` y las constantes que solo usaba (`FORMAT`, `RAG_COLOR`). La agregación del Observador de la v1 (`observer.module_summaries`, que aún usa el Observador, CR-16) usa la regla de la v2. Prueba v1 por reescribir en la batería final: `tests/test_reporting.py` (usa `reporting.cli`).
 
 Verificado en vivo en la copia: Resumen (semáforo, indicadores, tendencia, flujos, qué falla, inestables, lentos, Observador y programaciones), periodo de 7/14/30 días, copiar resumen, detalle de un flujo y de uno de sus pasos, y guardar la evidencia desde ahí (auditada con la persona). Por script: el programador vivo (lock de prueba) llega al reporte.
 

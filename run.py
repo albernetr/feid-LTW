@@ -28,8 +28,9 @@ if __name__ in {'__main__', '__mp_main__'}:
         print('Conexión correcta.')
         sys.exit(0)
     if REPORT_FLAG in sys.argv:                                 # executive status report from the shared workspace: file out, exit code 0 healthy / 1 attention
-        from app.reporting import cli as report_cli
-        sys.exit(report_cli(sys.argv[1:]))
+        from app import v2_bridge
+        from feid_quality.entrypoints.cli import status_report
+        sys.exit(status_report.main(sys.argv[1:], v2_bridge.invoke))
     if EXPLORE_FLAG in sys.argv:                                 # auto-discover and run read-only cases from an imported contract
         from app.explorer import cli as explore_cli
         sys.exit(explore_cli(sys.argv[1:]))

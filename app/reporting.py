@@ -1,23 +1,18 @@
-"""What is left of the v1 reporting: the maturity of a component (CR-6), the history reports of one case and of one
-suite (CR-24) and the command line of the status report. The executive status report itself moved to the v2
-(`execution.status_report`, CR-2)."""
+"""What is left of the v1 reporting: the maturity of a component (CR-6) and the history reports of one case and of
+one suite (CR-24). The executive status report and its command line are in the v2 (`execution.status_report`,
+`entrypoints/cli/status_report.py`, CR-2)."""
 import datetime as dt
-import html
 import json
 import statistics
-import sys
-from pathlib import Path
 from . import core, v2_render
 from feid_quality.modules.representation.application import rendering
 from feid_quality.modules.representation.domain import document_blocks as rd
 from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 
-FORMAT = 'ltw.status/1'
 RANGES = (7, 14, 30, 90)
 GREEN_RATE, AMBER_RATE = 0.95, 0.80
 DECISIVE = ('passed', 'failed', 'error')                      # cancelled / skipped say nothing about health
 RAG = {'green': 'VERDE', 'amber': 'ÁMBAR', 'red': 'ROJO', 'grey': 'SIN DATOS'}
-RAG_COLOR = {'green': '#16a34a', 'amber': '#d97706', 'red': '#dc2626', 'grey': '#6b7280'}
 STATUS_ES = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
 STATUS_COLOR = {'passed': '#16a34a', 'failed': '#dc2626', 'error': '#d97706', 'cancelled': '#9ca3af', 'skipped': '#9ca3af'}
 
@@ -278,52 +273,3 @@ def render_case_docx(data):
 
 # --------------------------------------------------------------------------- command line
 
-def cli(argv):
-    """python run.py --status-report salida.html [--project NOMBRE] [--days N] [--notes TEXTO]   (extension decides: .html .md .json .pdf)
-
-    The report itself lives in the v2 (`execution.status_report.export`, CR-2); without --project it is the active
-    project's."""
-    import base64
-    from . import v2_bridge
-    args = list(argv)
-
-    def take(flag, default=None):
-        if flag in args:
-            index = args.index(flag)
-            value = args[index + 1] if index + 1 < len(args) else default
-            del args[index:index + 2]
-            return value
-        return default
-    destination, project_name, days, notes = take('--status-report'), take('--project'), take('--days', '14'), take('--notes', '')
-    if not destination:
-        print('Indica el archivo de salida: --status-report reporte.html', file=sys.stderr)
-        return 2
-    try:
-        days = int(days)
-        if not 1 <= days <= 365:
-            raise ValueError
-    except ValueError:
-        print('--days debe ser un entero entre 1 y 365', file=sys.stderr)
-        return 2
-    if project_name:
-        match = core.find_project_by_name(project_name)
-        if match is None:
-            print(f'No existe el proyecto «{project_name}». Disponibles: ' + ', '.join(p['name'] for p in core.list_projects()), file=sys.stderr)
-            return 2
-        project_id = match['id']
-    else:
-        project_id = core.get_active_project_id()
-        if not project_id or not core.get_project(project_id):
-            print('No hay un proyecto activo: indica --project NOMBRE', file=sys.stderr)
-            return 2
-    kind = Path(destination).suffix.lower().lstrip('.')
-    if kind == 'markdown':
-        kind = 'md'
-    if kind not in ('html', 'pdf', 'md', 'json'):
-        print('Formato no reconocido (html, md, json o pdf)', file=sys.stderr)
-        return 2
-    out = v2_bridge.invoke('execution.status_report.export', {'days': days, 'notes': notes or '', 'format': kind},
-                           project_id=project_id)
-    Path(destination).write_bytes(base64.b64decode(out['content_base64']))
-    print(f'{RAG[out["rag"]]}: {out["headline"]}\nReporte: {destination}')
-    return {'green': 0, 'grey': 0, 'amber': 1, 'red': 1}[out['rag']]
