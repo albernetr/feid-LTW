@@ -1,0 +1,211 @@
+"""Sending one request from the workbench (CR-3): a draft is a try (nothing is recorded in the run history; the
+workbench keeps it in the person's exploration); a saved test of the project, unchanged, is an execution of that
+test and counts. Either way the answer comes with the execution, so its detail and evidence read the same."""
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from feid_quality.modules.execution import api as execution
+from feid_quality.modules.exploration import api as exploration
+from feid_quality.modules.governance import api as governance
+from feid_quality.modules.materialization import api as materialization
+from feid_quality.modules.projects import api as projects
+from feid_quality.platform.http.client import http_client
+from feid_quality.platform.persistence.schema import utc_now
+from feid_quality.shared_kernel.effects import EffectClass
+from feid_quality.shared_kernel.errors import InvalidValue, NotFound
+
+from ..context import CapabilityContext
+from ..descriptor import Capability
+from .execution import ExecutionModel, execution_from_model
+
+SEQUENCE_SETTING = 'variable_sequence'   # the installation's {{seq}}
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class RequestIn(_Model):
+    name: str = Field('', max_length=255)
+    method: str = Field('GET', max_length=16)
+    url: str = Field('', max_length=4000, description='Una URL completa, o una ruta del ambiente elegido')
+    scheme: str = Field('https', pattern='^https?$', description='El protocolo de un host escrito sin él')
+    environment_id: str | None = Field(None, max_length=36)
+    headers: dict = {}
+    query: dict = {}
+    body: str = Field('', description='JSON (o vacío)')
+    variables: dict = {}
+    assertions: list = []
+    extract: list = []
+    timeout: float = Field(20, gt=0, le=600)
+    chat: dict | None = None
+
+
+class SendInput(_Model):
+    request: RequestIn
+    implementation_id: str | None = Field(None, max_length=36, description='La prueba guardada que se ejecuta (cuenta)')
+
+
+class SendOutput(BaseModel):
+    result: dict = Field(description='{status, http_status, duration_ms, error, headers, body, size, assertions}')
+    key: str = Field(description='Método + URL absoluta que identifica la petición')
+    resolved_url: str | None
+    project_id: str | None = Field(description='El proyecto donde queda la exploración (o ninguno)')
+    counted: bool = Field(description='Si fue la ejecución de una prueba guardada (entra al historial)')
+    execution: ExecutionModel
+
+
+def _environment(connection, environment_id: str | None) -> dict | None:
+    found = execution.get_environment(connection, environment_id) if environment_id else None
+    if found is None:
+        return None
+    return {**found.attributes, 'id': found.id, 'name': found.name, 'project_id': found.project_id,
+            'base_url': found.base_url, 'ui_base_url': found.ui_base_url, 'variables': dict(found.variables),
+            'auth': dict(found.auth)}
+
+
+class _Ports:
+    """What sending reads and writes outside execution: secrets, the sequences, the datasets, the token."""
+
+    def __init__(self, ctx: CapabilityContext) -> None:
+        self._ctx = ctx
+
+    # dynamic values
+    def next_sequence(self) -> int:
+        conn, at = self._ctx.connection, utc_now()
+        setting = governance.get_setting(conn, SEQUENCE_SETTING)
+        value = int((setting.attributes.get('value') if setting else 0) or 0) + 1
+        if setting is None:
+            governance.create_setting(conn, id=SEQUENCE_SETTING, attributes={'value': value}, by=self._ctx.actor.id, at=at)
+        else:
+            governance.update_setting(conn, SEQUENCE_SETTING, attributes={'value': value}, by=self._ctx.actor.id, at=at)
+        return value
+
+    def next_named_sequence(self, name: str) -> int:
+        conn, at = self._ctx.connection, utc_now()
+        current = projects.get_sequence(conn, name)
+        value = int((current.attributes.get('value') if current else 0) or 0) + 1
+        if current is None:
+            projects.create_sequence(conn, id=name, attributes={'value': value}, by=self._ctx.actor.id, at=at)
+        else:
+            projects.update_sequence(conn, name, attributes={'value': value}, by=self._ctx.actor.id, at=at)
+        return value
+
+    def dataset_rows(self, name: str, project_id: str | None) -> list[dict]:
+        found = [d for d in execution.list_datasets(self._ctx.connection, project_id)
+                 if d.name.strip().lower() == name.lower()] if project_id else []
+        return list(found[0].attributes.get('rows') or []) if found else []
+
+    # the token
+    def read_secret(self, name: str) -> str | None:
+        return governance.read_secret(name)
+
+    def write_secret(self, name: str, value: str) -> None:
+        governance.store_secret(self._ctx.connection, name, value, by=self._ctx.actor.id, at=utc_now())
+
+    def request(self, method, url, *, headers, body, timeout):
+        return execution.token_request(method, url, headers=headers, body=body, timeout=timeout)
+
+    def run_command(self, command, *, timeout):
+        return execution.token_command(command, timeout=timeout)
+
+    def refresh(self, environment: dict, values: dict) -> None:
+        refreshed = execution.refresh_token(environment.get('auth') or {}, {**(environment.get('variables') or {}),
+                                                                            **values}, self, _now())
+        if environment.get('id') and execution.get_environment(self._ctx.connection, environment['id']) is not None:
+            execution.update_environment(self._ctx.connection, environment['id'], by=self._ctx.actor.id, at=utc_now(),
+                                         auth=refreshed.auth)
+        environment['auth'] = refreshed.auth
+
+    def http(self) -> execution.HttpPorts:
+        return execution.HttpPorts(
+            transport=execution.HttpxTransport(lambda **kwargs: http_client(**kwargs)),
+            resolve_secret=governance.read_secret,
+            builtin_variables=lambda: execution.builtin_values(_now(), lambda: str(uuid.uuid4()), self.next_sequence),
+            resolve_dynamic=lambda name, project_id: execution.resolve_dynamic(name, project_id, self),
+            needs_refresh=lambda environment: execution.token_needs_refresh(environment.get('auth') or {},
+                                                                           governance.read_secret, _now()),
+            refresh=self.refresh)
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def _history_project(connection, environment: dict | None, active_id: str | None) -> str | None:
+    project_id = (environment or {}).get('project_id') or active_id
+    return project_id if project_id and projects.get_project(connection, project_id) else None
+
+
+def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
+    request = data.request.model_dump()
+    chosen = _environment(ctx.connection, request['environment_id'])
+    environment, path = execution.resolve_target(request['url'], request['scheme'], chosen)
+    technical = execution.technical_of(request, path)
+    key = execution.request_key(technical['method'], environment, technical['path'])   # always the draft's
+    snapshot = {'name': request['name'] or f'{technical["method"]} {technical["path"]}', 'type': 'api', **technical}
+    saved = None
+    if data.implementation_id:
+        saved = materialization.get_implementation(ctx.connection, data.implementation_id)
+        if saved is None or saved.project_id != ctx.project_id or materialization.is_own(saved) or not saved.steps:
+            raise NotFound('La prueba guardada ya no existe en el proyecto', implementation_id=data.implementation_id)
+        environment = _environment(ctx.connection, saved.environment_id) or environment
+        snapshot = materialization.case_of(materialization.implementation_data(saved))
+        technical = saved.steps[0].technical
+    project_id = snapshot.get('project_id') or (saved.project_id if saved else None)
+    started = utc_now().isoformat()
+    outcome = execution.run_http(technical, environment, _Ports(ctx).http(), project_id=project_id)
+    item = {'id': str(uuid.uuid4()), 'case_id': saved.id if saved else None, 'case_name': snapshot['name'],
+            'type': 'api', 'started_at': started, 'environment_id': environment['id'], 'project_id': project_id,
+            'case_snapshot': snapshot, 'executed_by': ctx.actor.id if saved else None, **outcome.fields}
+    item = execution.scrub(item, outcome.secrets_used)
+    item['finished_at'] = utc_now().isoformat()
+    execution.log_event('run.finished', run_id=item['id'], case=item['case_name'], status=item['status'], type='api',
+                        persisted=saved is not None)
+    payload = execution.execution_payload(
+        item, implementation_version=saved.version if saved else None,
+        specification_id=saved.specification_id if saved else None,
+        specification_version=saved.specification_version if saved else None)
+    model = ExecutionModel(**payload)
+    if saved is not None:   # an execution of the saved test: it enters the run history and counts
+        found = execution_from_model(ctx, model)
+        execution.record_execution(ctx.connection, found, execution.standalone_run(found, execution.RunTrigger.MANUAL))
+    return SendOutput(result=execution.result_of(outcome.fields, exploration.MAX_BODY_STORED),
+                      key=key,
+                      resolved_url=(outcome.fields.get('request') or {}).get('url'),
+                      project_id=_history_project(ctx.connection, chosen, ctx.project_id), counted=saved is not None,
+                      execution=model)
+
+
+class PlaceholdersInput(_Model):
+    request: RequestIn
+
+
+class PlaceholdersOutput(BaseModel):
+    defined: list[str] = Field(description='{{variables}} usadas que tienen valor (en la petición o en su ambiente)')
+    missing: list[str] = Field(description='Las que no tienen valor')
+
+
+def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> PlaceholdersOutput:
+    request = data.request.model_dump()
+    try:
+        environment, path = execution.resolve_target(request['url'], request['scheme'],
+                                                     _environment(ctx.connection, request['environment_id']))
+        technical = execution.technical_of(request, path)
+    except InvalidValue:   # an incomplete draft: nothing to say yet
+        return PlaceholdersOutput(defined=[], missing=[])
+    defined, missing = execution.placeholders(technical, environment)
+    return PlaceholdersOutput(defined=defined, missing=missing)
+
+
+CAPABILITIES = [
+    Capability('execution.requests.send', 'Envía una petición del banco de trabajo: un borrador es un intento (no '
+               'entra al historial); una prueba guardada sin cambios es una ejecución de esa prueba y cuenta.',
+               EffectClass.EXECUTE, SendInput, SendOutput, _send),
+    Capability('execution.requests.placeholders', 'Las {{variables}} que usa una petición, con valor y sin valor.',
+               EffectClass.READ, PlaceholdersInput, PlaceholdersOutput, _placeholders),
+]

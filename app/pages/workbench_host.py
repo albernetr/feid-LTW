@@ -157,8 +157,18 @@ def _render_batch(context):
 
 # --------------------------------------------------------------------------- agent protocol and model assistant
 
-def _failing(run_doc):
-    return run_doc is not None and (run_doc['status'] == 'error' or any(not a['passed'] for a in run_doc.get('assertions', [])))
+def _failing(execution):
+    """The tab's last execution failed (an error, or a check that did not pass)."""
+    return execution is not None and (execution['outcome'] == 'ERROR'
+                                      or any(not e['passed'] for e in execution.get('evaluations', [])))
+
+
+def _failure(context, within_flow=True):
+    """The ltw.failure/1 of the tab's last execution (execution.failure.get)."""
+    execution = context.run()
+    source = {'record_id': execution['id']} if context.counted() else {'unsaved': execution}
+    return v2_bridge.invoke('execution.failure.get', {**source, 'within_flow': within_flow},
+                            project_id=context.project_id or core.get_active_project_id())['failure']
 
 
 def _import_spec(context, text, import_all, out):
@@ -203,7 +213,7 @@ def _render_agent(context):
             ui.label('Cuando una petición con pruebas falle, aquí aparece el brief listo para pasárselo a un agente.') \
                 .classes('text-xs text-gray-500')
         else:
-            brief = agent.failure_from_run(run_doc)
+            brief = _failure(context, within_flow=False)
             ui.label(f'{brief["title"]} · {brief["diagnosis"]["category"]}').classes('text-sm font-medium')
             with ui.row().classes('gap-1'):
                 ui.button('Copiar brief (Markdown)', icon='content_copy', on_click=lambda: (
@@ -288,7 +298,7 @@ def _llm_section(context):
             if not failing:
                 ui.label('Cuando una petición con pruebas falle, aquí podrás pedirle una explicación al modelo.').classes('text-xs text-gray-500')
             else:
-                brief = agent.failure_from_run(run_doc)
+                brief = _failure(context, within_flow=False)
                 _, user_text = llm.explain_messages(brief)
                 with ui.expansion('Ver exactamente lo que se enviará', icon='visibility').classes('w-full border rounded').props('dense'):
                     ui.code(user_text, language='markdown').classes('w-full').style('max-height:200px;overflow:auto')
@@ -523,21 +533,6 @@ class V1WorkbenchHost:
 
     def modules(self, project_id):
         return {m['id']: m['name'] for m in core.list_project_items('modules', project_id)}
-
-    def placeholders(self, draft):
-        return ws.placeholders(draft)
-
-    def send(self, draft, implementation_id=None, actor_id=None):
-        case, env = ws.build_case(draft)
-        saved = core.get('cases', implementation_id) if implementation_id else None
-        if saved is not None:      # an execution of the saved test: it enters the run history and counts
-            env = core.get('environments', saved.get('environment_id') or '') or env
-            run_doc = core.execute_api(saved, env, None, True, meta={'executed_by': _executed_by(actor_id)})
-        else:
-            run_doc = core.execute_api(case, env, None, False)
-        return {'run': run_doc, 'result': ws._result_of(run_doc), 'key': ws.request_key(draft),
-                'resolved_url': (run_doc.get('request') or {}).get('url'), 'project_id': ws._history_project(draft),
-                'counted': saved is not None}
 
     def render_conversation(self, context):
         chat_page.build(tab={'draft': context.draft(), 'state': context.state()},

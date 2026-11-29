@@ -1114,13 +1114,6 @@ def _delete_case(case_id):
 RUN_RECORD_TYPES = ('suite', 'suite_group')
 _OUTCOMES = {'passed': 'PASSED', 'failed': 'FAILED', 'error': 'ERROR', 'skipped': 'SKIPPED', 'cancelled': 'CANCELLED'}
 _V1_STATUS = {v: k for k, v in _OUTCOMES.items()}
-_EVIDENCE_KINDS = {'screenshot': ('SCREENSHOT', 'image/png'), 'trace': ('TRACE', 'application/zip'),
-                   'video': ('VIDEO', 'video/webm')}
-_EXECUTION_KEYS = {'id', 'case_id', 'started_at', 'finished_at', 'environment_id', 'project_id', 'case_snapshot',
-                   'status', 'error', 'executed_by', 'step_index', 'assertions', 'request', 'response', 'extracted',
-                   'enriched', 'http_status', 'duration_ms', 'error_type', 'network_error', 'steps', 'screenshot',
-                   'trace', 'video'}
-_METRIC_KEYS = ('http_status', 'duration_ms', 'error_type', 'network_error')
 _RUN_KEYS = {'id', 'project_id', 'started_at', 'finished_at', 'status', 'executed_by', 'case_runs', 'item_runs',
              'suite_id', 'group_id', 'parent_run_id'}
 
@@ -1146,55 +1139,13 @@ def _outcome_of(status):
     return _OUTCOMES.get(status)
 
 
-def _evidence_entry(name, kind_key, step_position=None):
-    kind, media_type = _EVIDENCE_KINDS[kind_key]
-    path = ARTIFACTS / Path(name).name
-    return {'id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{name}:{step_position}')), 'kind': kind,
-            'storage_path': Path(name).name, 'media_type': media_type, 'step_position': step_position,
-            'size_bytes': path.stat().st_size if path.is_file() else None}
-
-
 def run_record_parts(item, implementation=None):
-    """A v1 record of type api/ui/screenshot/video as the payload of execution.executions.record (no run)."""
-    status = item.get('status')
-    execution_id = item['id']
-    steps, evaluations, evidence = [], [], []
-    if item.get('request') is not None or item.get('response') is not None:
-        steps.append({'id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{execution_id}:step:0')), 'position': 0,
-                      'outcome': _outcome_of(status), 'request': item.get('request'), 'response': item.get('response'),
-                      'extracted': item.get('extracted') or {}, 'duration_ms': item.get('duration_ms'),
-                      'attributes': {'enriched': item.get('enriched') or []}})
-    for index, result in enumerate(item.get('assertions') or []):
-        evaluations.append({'id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{execution_id}:evaluation:{index}')),
-                            'position': index, 'step_position': 0 if steps else None, 'rule': result.get('rule') or {},
-                            'passed': bool(result.get('passed')), 'actual': result.get('actual')})
-    for index, step in enumerate(item.get('steps') or []):   # a browser test: one entry per action
-        position = step.get('index', index) if isinstance(step.get('index'), int) else index
-        steps.append({'id': str(uuid.uuid5(uuid.NAMESPACE_URL, f'{execution_id}:step:{index}')), 'position': position,
-                      'outcome': 'PASSED' if step.get('passed') else 'FAILED', 'attributes': dict(step)})
-        if step.get('screenshot'):
-            evidence.append(_evidence_entry(step['screenshot'], 'screenshot', position))
-    for key in _EVIDENCE_KINDS:
-        if item.get(key):
-            evidence.append(_evidence_entry(item[key], key))
-    started = _when(item.get('started_at')) or dt.datetime.now(dt.timezone.utc)
-    finished = _when(item.get('finished_at'))
-    duration = item.get('duration_ms')
-    if duration is None and finished:
-        duration = round((finished - started).total_seconds() * 1000, 2)
-    return {
-        'id': execution_id, 'run_id': execution_id, 'execution_status': 'FINISHED' if status else 'RUNNING',
-        'outcome': _outcome_of(status), 'started_at': started, 'finished_at': finished, 'duration_ms': duration,
-        'implementation_id': item.get('case_id'),
-        'implementation_version': implementation.version if implementation else None,
-        'specification_id': implementation.specification_id if implementation else None,
-        'specification_version': implementation.specification_version if implementation else None,
-        'environment_id': item.get('environment_id'), 'executed_by': item.get('executed_by'),
-        'position': item.get('step_index') if isinstance(item.get('step_index'), int) else None,
-        'effective_configuration': item.get('case_snapshot') or {}, 'error_message': item.get('error') or '',
-        'metrics': {k: item[k] for k in _METRIC_KEYS if k in item},
-        'attributes': {k: v for k, v in item.items() if k not in _EXECUTION_KEYS},
-        'steps': steps, 'evaluations': evaluations, 'evidence': evidence}
+    """A v1 record of type api/ui/screenshot/video as the payload of execution.executions.record (no run): one rule,
+    execution.execution_payload (CR-3)."""
+    return _execution.execution_payload(
+        item, implementation_version=implementation.version if implementation else None,
+        specification_id=implementation.specification_id if implementation else None,
+        specification_version=implementation.specification_version if implementation else None)
 
 
 def run_parts(item, target_type=None):
@@ -2903,23 +2854,8 @@ def remove_component_view(component_id, index):
 # --------------------------------------------------------------------------- token refresh
 
 def token_needs_refresh(environment):
-    """True if the environment has a refresh configured and either has no token yet or it is at/past
-    its known expiry (30s safety margin). With no known expiry, a token already present is trusted
-    as-is (refreshing it is then only reactive, on a 401)."""
-    auth = environment.get('auth') or {}
-    refresh = auth.get('refresh')
-    if not refresh or not refresh.get('enabled', True):
-        return False
-    secret_name = auth.get('secret') or auth.get('env_var', '')
-    if not (secret_name and secret_get(secret_name)):
-        return True
-    expires_at = auth.get('token_expires_at')
-    if not expires_at:
-        return False
-    try:
-        return dt.datetime.now(dt.timezone.utc) >= dt.datetime.fromisoformat(expires_at) - dt.timedelta(seconds=30)
-    except ValueError:
-        return False
+    """One rule: execution.token_needs_refresh (CR-3)."""
+    return _execution.token_needs_refresh(environment.get('auth') or {}, secret_get, dt.datetime.now(dt.timezone.utc))
 
 
 def refresh_token(environment, variables=None):
@@ -3169,12 +3105,8 @@ def set_sequence(value):
 
 
 def dynamic_variables():
-    """Valores integrados que no tiene sentido escribir a mano ni dejar fijos en un caso: fecha/hora actuales,
-    un identificador único y un consecutivo. Se resuelven de nuevo en cada envío y tienen la prioridad más baja:
-    una variable del ambiente, del caso o pasada por la suite con el mismo nombre la pisa sin aviso."""
-    stamp = dt.datetime.now(dt.timezone.utc)
-    return {'now_date': stamp.strftime('%Y-%m-%d'), 'now_time': stamp.strftime('%H:%M:%S'), 'now_iso': stamp.isoformat(),
-            'now_epoch': str(int(stamp.timestamp())), 'uuid': uid(), 'seq': str(next_sequence())}
+    """{{now_*}}, {{uuid}} and {{seq}}: one rule, execution.builtin_values (CR-3)."""
+    return _execution.builtin_values(dt.datetime.now(dt.timezone.utc), uid, next_sequence)
 
 
 # --------------------------------------------------------------------------- datasets ({{random:nombre.columna}})
@@ -3509,18 +3441,21 @@ def run_extractions(response, rules):
 
 # --------------------------------------------------------------------------- API execution
 
+class _DynamicPorts:
+    def next_sequence(self):
+        return next_sequence()
+
+    def next_named_sequence(self, name):
+        return next_named_sequence(name)
+
+    def dataset_rows(self, name, project_id):
+        found = [d for d in list_project_items('datasets', project_id) if d['name'].strip().lower() == name.lower()]
+        return list(found[0].get('rows') or []) if found else []
+
+
 def _resolve_dynamic(name, project_id):
-    """{{seq:name}} and {{random:set.column}}: the v1 stores sequences and datasets until they move."""
-    if name.startswith('seq:'):
-        return str(next_named_sequence(name[4:].strip()))
-    dataset_name, _, column = name[len('random:'):].strip().partition('.')
-    row = dataset_sample(dataset_name, project_id)
-    if row is None:
-        return None
-    column = column.strip()
-    if column:
-        return row.get(column)
-    return next(iter(row.values())) if len(row) == 1 else None
+    """{{seq:name}} and {{random:set.column}}: one rule, execution.resolve_dynamic (CR-3)."""
+    return _execution.resolve_dynamic(name, project_id, _DynamicPorts())
 
 
 def http_ports():

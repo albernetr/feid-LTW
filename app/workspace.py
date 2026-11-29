@@ -1,6 +1,5 @@
 """Workspace logic without UI: the request being edited (draft), its persistent history, and conversions to cases."""
 import copy
-import getpass
 import json
 from urllib.parse import parse_qsl, urlsplit
 from . import core
@@ -13,14 +12,6 @@ from feid_quality.shared_kernel.errors import NotFound
 # The history is exploration's (E6.2b-2a): each send is a record of the person's own session in the project (or of
 # the loose one, without project). These keep the v1 names and entry shape.
 MAX_HISTORY = _exploration.MAX_RECORDS          # per session, starred entries are kept
-MAX_BODY_STORED = _exploration.MAX_BODY_STORED
-
-
-def author():
-    try:
-        return getpass.getuser()
-    except Exception:
-        return 'local'
 
 
 # --------------------------------------------------------------------------- draft
@@ -75,18 +66,6 @@ def build_case(draft, name=None, assertions=None):
     return case, env
 
 
-def placeholders(draft):
-    """{{variables}} used by the draft that are neither defined in it nor in its environment."""
-    try:
-        case, env = build_case(draft)
-    except ValueError:
-        return [], []
-    names = core.find_unresolved(case['path'], case['headers'], case['query'], case['body'])
-    names = [n for n in names if not n.startswith('secret:') and not n.startswith('@')]
-    defined = {**(env.get('variables') or {}), **case['variables']}
-    return [n for n in names if n in defined], [n for n in names if n not in defined]
-
-
 def draft_from_case(case, env_id=''):
     d = new_draft()
     d.update({'name': case['name'], 'method': case.get('method', 'GET'), 'env_id': env_id, 'url': case.get('path', ''), 'timeout': case.get('timeout', 20),
@@ -137,14 +116,6 @@ def request_key(draft):
     return f'{draft["method"]} {env["base_url"].rstrip("/")}{path.partition("?")[0]}'
 
 
-def _result_of(run):
-    response = run.get('response') or {}
-    body = response.get('body', '')
-    return {'status': run.get('status'), 'http_status': run.get('http_status'), 'duration_ms': run.get('duration_ms'), 'error': run.get('error'),
-            'headers': response.get('headers') or {}, 'body': body[:MAX_BODY_STORED], 'size': len(body),
-            'assertions': [{'passed': a['passed'], 'actual': a['actual'], 'rule': a['rule']} for a in run.get('assertions', [])]}
-
-
 def _history_project(draft):
     """The project a send belongs to: its environment's, else the active one; None when there is none (loose)."""
     env = core.get('environments', draft['env_id']) if draft.get('env_id') else None
@@ -162,20 +133,6 @@ def _entry(record):
     return {'id': record['id'], 'author': summary.get('author') or '', 'at': at, 'starred': record['starred'],
             'key': summary.get('key'), 'name': summary.get('name') or '', 'draft': record['request'], 'result': result,
             'resolved_url': summary.get('resolved_url'), 'project_id': record.get('project_id'), 'updated_at': at}
-
-
-def record_history(draft, run):
-    """Stores one send. Secrets already used in the run were scrubbed by execute_api; headers are kept as the user typed them
-    ({{secret:...}} references stay references)."""
-    snapshot = copy.deepcopy({k: v for k, v in draft.items() if k != 'source'})
-    result = _result_of(run)
-    summary = {'key': request_key(draft), 'name': draft.get('name') or '', 'author': author(),
-               'resolved_url': (run.get('request') or {}).get('url'),
-               **{k: result[k] for k in ('status', 'http_status', 'duration_ms', 'error')}}
-    response = {k: result[k] for k in ('headers', 'body', 'size', 'assertions')}
-    saved = core._v2().invoke('exploration.records.add', {'request': snapshot, 'response': response, 'summary': summary},
-                              project_id=_history_project(draft))
-    return _entry(saved['record'])
 
 
 def _records(project_id=None, query='', limit=200, include_loose=True):

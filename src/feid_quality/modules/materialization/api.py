@@ -121,3 +121,8 @@ def migrate_workflow(connection: Connection, workflow: TestWorkflow) -> str:
 from .application.authoring import sample_request_for_operation  # noqa: E402
 
 __all__ += ['sample_request_for_operation']
+
+
+from .application.case_view import case_of, data_of as implementation_data  # noqa: E402
+
+__all__ += ['case_of', 'implementation_data']

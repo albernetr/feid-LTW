@@ -250,3 +250,43 @@ def write_evidence_view(record_id: str, html: str) -> str:
 
 
 __all__ += ['write_evidence_view']
+
+
+# --------------------------------------------------------------------------- sending from the workbench (CR-3)
+from .application import execution_payload as _execution_payload  # noqa: E402
+from .application import requests as _requests  # noqa: E402
+from .application import token_refresh as _token_refresh  # noqa: E402
+from .application.requests import DynamicPorts, TRANSIENT_ID  # noqa: E402
+from .application.token_refresh import Refreshed, TokenPorts  # noqa: E402
+from .infrastructure import token_sources as _token_sources  # noqa: E402
+
+__all__ += ['DynamicPorts', 'TRANSIENT_ID', 'resolve_target', 'technical_of', 'request_key', 'result_of', 'placeholders',
+            'builtin_values', 'resolve_dynamic', 'execution_payload', 'evidence_size', 'Refreshed', 'TokenPorts',
+            'token_needs_refresh', 'refresh_token', 'token_request', 'token_command']
+resolve_target = _requests.resolve_target
+technical_of = _requests.technical_of
+request_key = _requests.request_key
+result_of = _requests.result_of
+placeholders = _requests.placeholders
+builtin_values = _requests.builtin_values
+resolve_dynamic = _requests.resolve_dynamic
+token_needs_refresh = _token_refresh.needs_refresh
+refresh_token = _token_refresh.refresh
+token_request = _token_sources.request
+token_command = _token_sources.run_command
+
+
+def evidence_size(name: str) -> int | None:
+    """The size of a file of this installation's evidence folder, or None when it is not there."""
+    path = _data_folder.folder() / 'evidence' / name
+    return path.stat().st_size if path.is_file() else None
+
+
+def execution_payload(item: dict, **versions) -> dict:
+    """One run as the engines answer it, as `execution.executions.record` takes it (application/execution_payload)."""
+    return _execution_payload.build(item, evidence_size, **versions)
+
+from .infrastructure import event_log as _event_log  # noqa: E402
+
+__all__ += ['log_event']
+log_event = _event_log.event

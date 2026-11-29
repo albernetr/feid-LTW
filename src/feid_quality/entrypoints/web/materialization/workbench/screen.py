@@ -26,8 +26,10 @@ import uuid
 
 from nicegui import run, ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
+from feid_quality.entrypoints.web.shared import execution_detail
 
 from . import collections_view, composite_editor, drafts, ui_editor
 from .host import WorkbenchContext, host
@@ -278,7 +280,8 @@ class _Workbench:
                 self.tree_list.refresh()
             return record['id']
         return WorkbenchContext(project_id=self.pid, draft=lambda: tab['draft'], result=lambda: tab['result'],
-                                run=lambda: tab['run'], load=load, refresh=lambda: self.tree_list.refresh(),
+                                run=lambda: tab['run'], counted=lambda: bool(tab.get('counted')), load=load,
+                                refresh=lambda: self.tree_list.refresh(),
                                 state=lambda: tab['state'], mark_saved=lambda i, clean: self.mark_saved(tab, i, clean),
                                 record=lambda: tab.get('record_id'),
                                 explore=explore)
@@ -370,7 +373,9 @@ class _Workbench:
             button.props('loading')
         counted = self.counted_id(tab)
         try:
-            sent = await run.io_bound(self.h.send, draft, counted, self.actor)
+            sent = await run.io_bound(session.in_background(
+                'execution.requests.send', {'request': drafts.request_of(draft), 'implementation_id': counted},
+                project_id=self.pid))
         finally:
             if button is not None:
                 button.props(remove='loading')
@@ -382,7 +387,7 @@ class _Workbench:
                        **{k: result.get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}}
             response = {k: result.get(k) for k in ('headers', 'body', 'size', 'assertions')}
             record_id = self._explore('HTTP', draft, response, summary, sent['project_id'])
-        tab.update(result=result, run=sent['run'], record_id=record_id, previous=previous, conn=None,
+        tab.update(result=result, run=sent['execution'], record_id=record_id, previous=previous, conn=None,
                    counted=sent['counted'],
                    volatile=self.h.volatile_paths(result.get('body') or '') if result.get('status') != 'error' else [])
         if self.W.get('gen_ignore') is not None and not self.W['gen_ignore'].value:
@@ -392,6 +397,14 @@ class _Workbench:
         if self.tree_mode == 'history':
             self.tree_list.refresh()
         self.inspector_view.refresh()
+
+    def show_execution(self):
+        """The detail of the tab's last run: the entry of the history when it counted, the try itself otherwise."""
+        tab, project_id = self.tab, self.pid or session.active_project_id()
+        if tab.get('counted'):
+            execution_detail.show(project_id, tab['run']['id'])
+        else:
+            execution_detail.show(project_id, unsaved=tab['run'])
 
     def _explore(self, kind, draft, response, summary, project_id):
         """Records a try that does not count in the person's own history; answers the record's id."""
@@ -819,7 +832,8 @@ class _Workbench:
             badge('Sin guardar', 'neutral', classes='text-xs')
 
     def _draw_chips(self):
-        defined, missing = self.h.placeholders(self.tab['draft'])
+        found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(self.tab['draft'])})
+        defined, missing = found['defined'], found['missing']
         if not defined and not missing:
             return
         with ui.row().classes('px-3 gap-1 items-center'):
@@ -1058,7 +1072,7 @@ class _Workbench:
                     ok = sum(1 for a in rules if a['passed'])
                     badge(f'{ok}/{len(rules)} pruebas', 'positive' if ok == len(rules) else 'negative', classes='text-xs')
                 if tab['run']:   # only for a fresh send, not a response loaded from history
-                    ui.button('Ver detalle y evidencia', icon='fact_check', on_click=lambda: self.h.show_run(self.tab['run'])) \
+                    ui.button('Ver detalle y evidencia', icon='fact_check', on_click=guard(self.show_execution)) \
                         .props('flat dense size=sm no-caps color=grey-8').mark('wb-evidence')
         available = ['Cuerpo', 'Headers', 'Pruebas', 'Diff'] if result is not None else []
         if tab['conn']:

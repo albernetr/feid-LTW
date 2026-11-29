@@ -20,10 +20,11 @@ class WorkbenchContext:
     project_id: str | None
     draft: Callable[[], dict]
     result: Callable[[], dict | None]       # the last response in the v1 result shape, or None
-    run: Callable[[], dict | None]          # the full run of the last send (not of a response loaded from history)
+    run: Callable[[], dict | None]          # the execution of the last send (not of a response loaded from history)
     load: Callable[[dict], None]            # opens a draft in a new tab (e.g. a case imported from a spec)
     refresh: Callable[[], None]             # redraws the tree (something was saved elsewhere)
     state: Callable[[], dict] = lambda: {}  # the host's own state for the tab (in memory, never remembered)
+    counted: Callable[[], bool] = lambda: False   # whether that execution counted (it is in the run history)
     mark_saved: Callable[[str, bool], None] = lambda implementation_id, clean: None
     # ^ the tab now shows that saved test (as it is in the database); `clean`: what the tab shows is what was saved
     explore: Callable[[str, dict, dict, dict, str | None], str] = lambda kind, request, response, summary, project_id: ''
@@ -63,16 +64,6 @@ class WorkbenchHost(Protocol):
 
     def modules(self, project_id: str) -> dict[str, str]:
         """{id: name} of the project's components (the tree groups saved items by them)."""
-
-    def placeholders(self, draft: dict) -> tuple[list[str], list[str]]:
-        """({{variables}} with a value, the ones without) used by the draft."""
-
-    def send(self, draft: dict, implementation_id: str | None = None, actor_id: str | None = None) -> dict:
-        """Sends the draft once. Blocking: call it from `run.io_bound` (so `actor_id`, who runs it, is taken
-        before). With `implementation_id` (a saved test,
-        unchanged) it is an execution of that test and enters the run history; without it nothing is recorded.
-        Answers {run, result, key, resolved_url, project_id, counted}: the full run, its result in the v1 shape, the
-        method + absolute URL that identifies the request, and the project its exploration record belongs to."""
 
     def render_conversation(self, context: WorkbenchContext) -> None:
         """The whole editor of a conversation tab (E6.2b-2d, option B: the v1 conversation, inside the tab). Its

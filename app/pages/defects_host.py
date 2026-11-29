@@ -173,13 +173,15 @@ def report_from_tab(context):
     draft, run, result = context.draft(), context.run(), context.result()
     source = draft.get('source') or {}
     implementation_id = source.get('id') if source.get('type') == 'implementation' else None
-    counted = bool(run) and bool(run.get('case_id')) and core.get('runs', run['id']) is not None
+    counted = bool(run) and bool(run.get('implementation_id')) and context.counted()
     detection = {'kind': 'EXECUTION' if counted else ('EXPLORATION' if (run or result) else 'MANUAL'),
                  'execution_id': run['id'] if counted else None, 'record_id': None if counted else context.record(),
                  'implementation_id': implementation_id,
                  'environment_id': (run or {}).get('environment_id') or draft.get('env_id') or None}   # where it ran
     if run:
-        brief = agent.failure_from_run(run)
+        source = {'record_id': run['id']} if counted else {'unsaved': run}
+        brief = v2_bridge.invoke('execution.failure.get', {**source, 'within_flow': False},
+                                 project_id=project_id)['failure']
     elif result:
         brief = V1DefectsHost().brief_from_try(draft, result)
     else:

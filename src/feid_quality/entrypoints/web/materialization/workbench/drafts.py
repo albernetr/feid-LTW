@@ -129,6 +129,16 @@ def dict_to_rows(data: dict | None) -> list:
     return [row(str(k), v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)) for k, v in (data or {}).items()]
 
 
+def request_of(draft: dict) -> dict:
+    """An API draft as the request `execution.requests.send` takes."""
+    return {'name': draft.get('name') or '', 'method': draft.get('method') or 'GET', 'url': draft.get('url') or '',
+            'scheme': draft.get('scheme') or 'https', 'environment_id': draft.get('env_id') or None,
+            'headers': rows_to_dict(draft.get('headers') or []), 'query': rows_to_dict(draft.get('query') or []),
+            'body': draft.get('body') or '', 'variables': rows_to_dict(draft.get('variables') or []),
+            'assertions': copy.deepcopy(draft.get('assertions') or []), 'extract': copy.deepcopy(draft.get('extract') or []),
+            'timeout': draft.get('timeout') or 20, 'chat': copy.deepcopy(draft.get('chat'))}
+
+
 def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
     """A draft from the technical part of an HTTP step."""
     draft = new_draft()
