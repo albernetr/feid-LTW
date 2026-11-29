@@ -13,7 +13,10 @@ from feid_quality.modules.execution import api as _execution
 from feid_quality.modules.materialization import api as _materialization
 from feid_quality.shared_kernel.errors import DomainError
 
-from . import core, logs, recorder
+from . import core, logs
+from feid_quality.modules.execution.infrastructure import recorder
+
+recorder.set_data_folder(lambda: core.ROOT)
 
 # The step vocabulary lives in materialization and the engine in execution (E6.3b); these names stay for the v1.
 LOCATOR_KINDS = _materialization.LOCATOR_KINDS
@@ -123,7 +126,8 @@ class _McpDriver:
     show_run/evidence_report no necesiten saber cuál de los dos modos corrió. Sigue en la v1 con el puente."""
 
     def run(self, execution_id, steps, base, hosts, settings, environment, record):
-        from . import mcp_bridge, mcp_client, mcp_steps
+        from feid_quality.modules.execution.infrastructure import mcp_driver as mcp_steps
+        from feid_quality.platform.mcp import bridge as mcp_bridge, client as mcp_client
         port = environment.get('ui_mcp_port') or mcp_bridge.DEFAULT_MCP_PORT
         try:
             session = mcp_client.MCPSession(port)

@@ -1,5 +1,7 @@
 import datetime as dt
-from app import core, automation, mcp_client, mcp_steps
+from app import core, automation
+from feid_quality.modules.execution.infrastructure import mcp_driver as mcp_steps
+from feid_quality.platform.mcp import client as mcp_client
 
 
 def _pid():

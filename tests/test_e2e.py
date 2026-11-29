@@ -2,7 +2,8 @@
 import datetime as dt
 import threading
 import pytest
-from app import core, automation, recorder
+from app import core, automation
+from feid_quality.modules.execution.infrastructure import recorder
 
 
 def _pid():

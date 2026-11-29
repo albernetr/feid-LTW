@@ -3,7 +3,8 @@ cookies capturadas en un contexto nuevo — pensado para proveedores de identida
 navegador/dispositivo concreto. Ver app/recorder.py y automation.execute_ui."""
 import httpx
 import pytest
-from app import core, recorder
+from app import core
+from feid_quality.modules.execution.infrastructure import recorder
 
 
 def test_live_browser_running_true_when_the_cdp_endpoint_answers(monkeypatch):

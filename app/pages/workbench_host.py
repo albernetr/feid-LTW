@@ -17,7 +17,8 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web.materialization.workbench import drafts, screen
 from feid_quality.entrypoints.web.materialization.workbench.host import Extension, set_host
 
-from .. import agent, automation, core, llm, recorder, v2_bridge, workspace as ws
+from .. import agent, automation, core, llm, v2_bridge, workspace as ws
+from feid_quality.modules.execution.infrastructure import recorder
 from feid_quality.entrypoints.web.exploration import chat as chat_page
 from feid_quality.entrypoints.web.materialization import workflows_list as suites_page
 from .common import (capture_screenshot, confirm, current_user_id, frame, guard, protected_page, show_run,

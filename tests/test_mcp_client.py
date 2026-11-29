@@ -3,7 +3,7 @@ respuestas de este test usan la forma real que devuelve `npx @playwright/mcp@lat
 el paquete real durante el diseño de esta función), no una aproximación."""
 import httpx
 import pytest
-from app import mcp_client
+from feid_quality.platform.mcp import client as mcp_client
 
 INITIALIZE_SSE = (
     'event: message\r\n'

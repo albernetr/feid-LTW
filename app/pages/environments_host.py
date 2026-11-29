@@ -2,7 +2,9 @@
 into a v1 engine, and registers their routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.execution.environments import host as _host
 
-from .. import core, mcp_bridge, recorder
+from .. import core
+from feid_quality.modules.execution.infrastructure import recorder
+from feid_quality.platform.mcp import bridge as mcp_bridge
 from .common import fmt_time, frame, require_project, protected_page
 
 

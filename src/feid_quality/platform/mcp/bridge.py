@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 import time
-from . import mcp_client
+from . import client as mcp_client
 
 DEFAULT_MCP_PORT = 8931
 

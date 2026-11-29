@@ -14,7 +14,20 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 import httpx
-from . import core
+
+_data_folder = None   # who owns the data folder tells where the live browser profiles live (set_data_folder)
+
+
+def set_data_folder(provider) -> None:
+    """`provider()` returns the data folder; the live browser keeps one profile per environment there."""
+    global _data_folder
+    _data_folder = provider
+
+
+def _profiles() -> Path:
+    if _data_folder is None:
+        raise RuntimeError('La carpeta de datos del navegador en vivo no está configurada (set_data_folder)')
+    return Path(_data_folder()) / 'ui_browser_profiles'
 
 DEFAULT_LIVE_PORT = 9222
 
@@ -270,7 +283,7 @@ def _chromium_executable():
 
 
 def _live_profile_dir(environment_id):
-    path = core.ROOT / 'ui_browser_profiles' / environment_id
+    path = _profiles() / environment_id
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -320,4 +333,4 @@ def delete_live_profile(environment_id):
     """Borra el perfil en disco del navegador en vivo de este ambiente (si había uno) — p. ej. al eliminar el
     ambiente. No falla si el navegador sigue abierto (carpeta bloqueada): queda para limpiarse después."""
     import shutil
-    shutil.rmtree(core.ROOT / 'ui_browser_profiles' / environment_id, ignore_errors=True)
+    shutil.rmtree(_profiles() / environment_id, ignore_errors=True)

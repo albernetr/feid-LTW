@@ -589,7 +589,7 @@ async def test_environments_edit_requires_saving_before_capturing_a_session(user
 
 
 async def test_environments_edit_captures_and_clears_a_ui_session(user: User, monkeypatch):
-    from app import recorder
+    from feid_quality.modules.execution.infrastructure import recorder
     project = core.create_project('Con sesión')
     core.set_active_project(project['id'])
     env = core.save('environments', {'name': 'qa', 'project_id': project['id'], 'base_url': 'https://qa.example.com', 'variables': {}, 'auth': {'type': 'none'}})
@@ -617,7 +617,7 @@ async def test_environments_edit_requires_saving_before_opening_a_live_browser(u
 
 
 async def test_environments_edit_switches_to_live_browser_mode_and_opens_it(user: User, monkeypatch):
-    from app import recorder
+    from feid_quality.modules.execution.infrastructure import recorder
     project = core.create_project('Con navegador en vivo')
     core.set_active_project(project['id'])
     env = core.save('environments', {'name': 'qa', 'project_id': project['id'], 'base_url': 'https://qa.example.com', 'variables': {}, 'auth': {'type': 'none'}})
@@ -638,7 +638,7 @@ async def test_environments_edit_switches_to_live_browser_mode_and_opens_it(user
 
 
 async def test_environments_edit_switches_to_mcp_extension_mode_and_opens_the_bridge(user: User, monkeypatch):
-    from app import mcp_bridge
+    from feid_quality.platform.mcp import bridge as mcp_bridge
     project = core.create_project('Con puente MCP')
     core.set_active_project(project['id'])
     env = core.save('environments', {'name': 'qa', 'project_id': project['id'], 'base_url': 'https://qa.example.com', 'variables': {}, 'auth': {'type': 'none'}})
@@ -659,7 +659,7 @@ async def test_environments_edit_switches_to_mcp_extension_mode_and_opens_the_br
 
 
 async def test_environments_edit_mcp_bridge_close_reports_when_this_session_never_opened_it(user: User, monkeypatch):
-    from app import mcp_bridge
+    from feid_quality.platform.mcp import bridge as mcp_bridge
     project = core.create_project('Puente MCP sin abrir')
     core.set_active_project(project['id'])
     env = core.save('environments', {'name': 'qa', 'project_id': project['id'], 'base_url': 'https://qa.example.com', 'variables': {}, 'auth': {'type': 'none'}})

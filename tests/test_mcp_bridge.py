@@ -4,7 +4,7 @@ así un sitio con detección de bots (Google y otros) no lo marca como automatiz
 automation.execute_ui."""
 import subprocess
 import pytest
-from app import mcp_bridge, mcp_client
+from feid_quality.platform.mcp import bridge as mcp_bridge, client as mcp_client
 
 
 def test_mcp_server_running_true_when_initialize_succeeds(monkeypatch):

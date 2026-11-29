@@ -2,7 +2,8 @@ import io
 import json
 import zipfile
 import pytest
-from app import core, logs, recorder
+from app import core, logs
+from feid_quality.modules.execution.infrastructure import recorder
 
 
 def _pid():

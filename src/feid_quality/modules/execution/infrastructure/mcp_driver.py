@@ -12,7 +12,7 @@ de accesibilidad no expone data-testid), y `label`/`placeholder` son mejor esfue
 import re
 import time
 from urllib.parse import urlparse
-from . import mcp_client
+from feid_quality.platform.mcp import client as mcp_client
 
 _SNAPSHOT_LINE = re.compile(r'^\s*-?\s*(?P<role>[a-zA-Z][a-zA-Z_]*)(?:\s+"(?P<name>[^"]*)")?.*\[ref=(?P<ref>e\d+)\]')
 _INTERACTIVE_ROLES = {'textbox', 'combobox', 'checkbox', 'radio', 'spinbutton', 'searchbox'}
