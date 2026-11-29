@@ -18,6 +18,7 @@ import httpx
 from . import core, logs
 from feid_quality.modules.exploration.api import interface_id, normalize_path  # noqa: F401  moved (CR-1)
 from feid_quality.modules.exploration.api import template_regex as _template_regex  # noqa: F401  moved (CR-1)
+from feid_quality.modules.exploration.application.observed_summary import module_summaries as _module_summaries  # moved (CR-2)
 
 SENSITIVE_KEY = re.compile(r'pass(word|wd)?|secret|token|authorization|api[_-]?key|cookie|credential|session', re.I)
 MAX_BODY = 5_000_000
@@ -300,20 +301,9 @@ def list_interfaces(project_id=None, module=None):
 
 
 def module_summaries(project_id=None):
-    """One row per observed module: interfaces, calls, pending drift, last activity, owner/company from its tap."""
-    taps = {t['name'].lower(): t for t in core.list_items('taps') if project_id is None or t.get('project_id') == project_id}
-    rows = {}
-    for doc in list_interfaces(project_id):
-        row = rows.setdefault(doc['module'].lower(), {'module': doc['module'], 'interfaces': 0, 'calls': 0, 'drift': 0, 'unbaselined': 0, 'last_seen': ''})
-        row['interfaces'] += 1
-        row['calls'] += doc['count']
-        row['drift'] += len(doc['drift'])
-        row['unbaselined'] += 0 if doc.get('baseline') else 1
-        row['last_seen'] = max(row['last_seen'], doc['last_seen'])
-    for name, tap in taps.items():
-        row = rows.setdefault(name, {'module': tap['name'], 'interfaces': 0, 'calls': 0, 'drift': 0, 'unbaselined': 0, 'last_seen': ''})
-        row['company'], row['owner'] = tap.get('company', ''), tap.get('owner', '')
-    return sorted(rows.values(), key=lambda r: r['module'].lower())
+    """One row per observed module (one rule: feid_quality exploration/application/observed_summary.py)."""
+    taps = [t for t in core.list_items('taps') if project_id is None or t.get('project_id') == project_id]
+    return _module_summaries(list_interfaces(project_id), taps)
 
 
 # --------------------------------------------------------------------------- history source
