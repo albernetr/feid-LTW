@@ -219,8 +219,10 @@ class PlaceholdersInput(_Model):
 
 
 class PlaceholdersOutput(BaseModel):
+    names: list[str] = Field([], description='Todas las {{variables}} que usa, en orden (sin secretos ni referencias a pasos)')
     defined: list[str] = Field(description='{{variables}} usadas que tienen valor (en la petición o en su ambiente)')
     missing: list[str] = Field(description='Las que no tienen valor')
+    problem: str | None = Field(None, description='Por qué todavía no se puede decir (una petición incompleta)')
 
 
 def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> PlaceholdersOutput:
@@ -229,10 +231,13 @@ def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> Placeholde
         environment, path = execution.resolve_target(request['url'], request['scheme'],
                                                      _environment(ctx.connection, request['environment_id']))
         technical = execution.technical_of(request, path)
-    except InvalidValue:   # an incomplete draft: nothing to say yet
-        return PlaceholdersOutput(defined=[], missing=[])
+    except InvalidValue as exc:   # an incomplete draft: nothing to say yet
+        return PlaceholdersOutput(defined=[], missing=[], problem=str(exc))
     defined, missing = execution.placeholders(technical, environment)
-    return PlaceholdersOutput(defined=defined, missing=missing)
+    used = set(defined) | set(missing)
+    names = [n for n in execution.find_unresolved(technical['path'], technical['headers'], technical['query'],
+                                                  technical['body']) if n in used]
+    return PlaceholdersOutput(names=names, defined=defined, missing=missing)
 
 
 # --------------------------------------------------------------------------- running a browser test

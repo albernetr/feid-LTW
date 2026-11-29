@@ -122,6 +122,14 @@ def from_suite(suite: dict) -> dict:
     return draft
 
 
+def pretty(text) -> str:
+    """A body indented when it is JSON, as it came otherwise."""
+    try:
+        return json.dumps(json.loads(text), indent=2, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return text or ''
+
+
 def rows_to_dict(rows: list) -> dict:
     return {r['key'].strip(): str(r['value']) for r in rows if r.get('on', True) and (r.get('key') or '').strip()}
 

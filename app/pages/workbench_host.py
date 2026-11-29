@@ -1,6 +1,6 @@
 """The v1 hosts the workbench, which lives in `feid_quality.entrypoints.web.materialization.workbench` (E6.2b-2b):
 this module supplies what the screen still asks of its host (`WorkbenchHost`) — turning a request or a browser test
-into a saved step, the batch, the agent protocol and model assistant, the
+into a saved step, the agent protocol and model assistant, the
 conversation tab (E6.2b-2d: the v1 conversation drawn inside the tab, its panels in the inspector) and the flow
 enrichment dialog — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it focused on one kind; the flow and suite
 editors (`/suites/edit`, `/suite-groups/edit`) open their tab; `/workspace` and `/lab` redirect to it. Everything
@@ -20,137 +20,7 @@ from .. import agent, automation, core, llm, v2_bridge, workspace as ws
 from feid_quality.entrypoints.web.exploration import chat as chat_page
 from feid_quality.entrypoints.web.materialization import workflows_list as suites_page
 from .common import confirm, frame, guard, protected_page
-from feid_quality.entrypoints.web.materialization.widgets import assertion_rows, status_chip
-
-BATCH_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
-               'status': 'Solo código HTTP'}
-
-
-def _names(case):
-    return [n for n in core.find_unresolved(case['path'], case['headers'], case['query'], case['body'])
-            if not n.startswith(('secret:', '@'))]
-
-
-def _persistent_env(project_id, draft, env):
-    if draft.get('env_id'):
-        return core.environment_for_project(core.get('environments', draft['env_id']), project_id)
-    return core.ensure_environment_for_url(project_id, env['base_url'] + '/')[0]
-
-
-# --------------------------------------------------------------------------- batch
-
-def _render_batch(context):
-    """The same request with several inputs; the batch can be saved as a flow of the active project."""
-    state = {'rows': [{'name': 'fila 1', 'values': {}}], 'results': {}}
-    ui.label('Misma petición con distintas entradas').classes('font-medium')
-    ui.label('Escribe {{variables}} en la petición (p. ej. /api/users/{{id}}) y define un valor por fila.') \
-        .classes('text-xs text-gray-500')
-
-    @ui.refreshable
-    def rows_view():
-        try:
-            case, _ = ws.build_case(context.draft())
-        except ValueError as exc:
-            ui.label(f'Define primero la petición: {exc}').classes('text-amber-700 text-sm')
-            return
-        names = _names(case)
-        if not names:
-            ui.label('La petición no tiene {{variables}} todavía.').classes('text-amber-700 text-sm')
-            return
-        for index, row_ in enumerate(state['rows']):
-            with ui.row().classes('w-full items-center gap-1 no-wrap'):
-                ui.input('Nombre', value=row_['name']).props('outlined dense').classes('w-28') \
-                    .on_value_change(lambda e, r=row_: r.__setitem__('name', e.value))
-                for name in names:
-                    ui.input(name, value=str(row_['values'].get(name, ''))).props('outlined dense').classes('grow') \
-                        .on_value_change(lambda e, r=row_, n=name: r['values'].__setitem__(n, e.value))
-                res = state['results'].get(index)
-                if res:
-                    status_chip(res.get('http_status'), res['status'] == 'error')
-                ui.button(icon='close', on_click=lambda _, i=index: (state['rows'].pop(i), state['results'].clear(),
-                                                                     rows_view.refresh(), results_view.refresh())) \
-                    .props('flat round dense size=sm color=grey')
-
-    @ui.refreshable
-    def results_view():
-        for index, row_ in enumerate(state['rows']):
-            res = state['results'].get(index)
-            if not res:
-                continue
-            with ui.expansion().classes('w-full border rounded mb-1').props('dense') as ex:
-                with ex.add_slot('header'):
-                    with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                        status_chip(res.get('http_status'), res['status'] == 'error')
-                        ui.label(row_['name']).classes('font-medium')
-                        ui.label(f'{res.get("duration_ms", "—")} ms').classes('text-xs text-gray-500')
-                body = (res.get('response') or {}).get('body') or res.get('error') or ''
-                ui.code(screen._pretty(body)[:20000], language='json').classes('w-full')
-    rows_view()
-    with ui.row().classes('gap-1'):
-        ui.button('Agregar fila', icon='add', on_click=lambda: (
-            state['rows'].append({'name': f'fila {len(state["rows"]) + 1}', 'values': {}}), rows_view.refresh())) \
-            .props('flat dense size=sm color=primary no-caps')
-        ui.button('Actualizar columnas', icon='refresh', on_click=lambda: rows_view.refresh()).props('flat dense size=sm no-caps')
-    paste = ui.textarea('Pegar filas: una por línea, valores separados por coma').props('outlined dense autogrow').classes('w-full')
-
-    def load_pasted():
-        case, _ = ws.build_case(context.draft())
-        names = _names(case)
-        rows = [{'name': f'fila {i}', 'values': dict(zip(names, [p.strip() for p in line.split(',')]))}
-                for i, line in enumerate((paste.value or '').splitlines(), 1) if line.strip()]
-        if not rows:
-            raise ValueError('No hay líneas para importar')
-        state['rows'][:] = rows
-        state['results'].clear()
-        rows_view.refresh()
-        results_view.refresh()
-    ui.button('Cargar filas', icon='content_paste', on_click=guard(load_pasted)).props('flat dense size=sm no-caps')
-
-    async def run_batch():
-        base, env = ws.build_case(context.draft())
-        names = _names(base)
-        if not names:
-            raise ValueError('La petición no tiene {{variables}}')
-        state['results'].clear()
-        for index, row_ in enumerate(state['rows']):
-            case = {**base, 'name': row_['name'],
-                    'variables': {**base['variables'], **{n: row_['values'].get(n, '') for n in names}}}
-            state['results'][index] = await run.io_bound(core.execute_api, case, env, None, False)
-        rows_view.refresh()
-        results_view.refresh()
-    ui.button('Ejecutar lote', icon='play_arrow', on_click=guard(run_batch)).props('color=positive dense no-caps') \
-        .mark('wb-batch-run')
-    results_view()
-    ui.separator()
-    suite_name = ui.input('Nombre del flujo', value='Regresión (lote)').props('outlined dense').classes('w-full')
-    batch_mode = ui.select(BATCH_MODES, value='exact').props('outlined dense options-dense').classes('w-full')
-    batch_ignore = ui.input('Ignorar campos (JSONPath, coma)').props('outlined dense').classes('w-full')
-
-    def save_batch():
-        project_id = context.project_id
-        if not project_id:
-            raise ValueError('Elige un proyecto activo para guardar el lote')
-        draft = context.draft()
-        base, env = ws.build_case(draft)
-        names = _names(base)
-        if len(state['results']) != len(state['rows']) or any(r['status'] == 'error' for r in state['results'].values()):
-            raise ValueError('Ejecuta el lote completo (sin errores de conexión) antes de guardarlo')
-        paths = [p.strip() for p in (batch_ignore.value or '').split(',') if p.strip()]
-        rows = [{'name': r['name'], 'variables': {n: r['values'].get(n, '') for n in names},
-                 'status': state['results'][i]['http_status'], 'body': state['results'][i]['response']['body']}
-                for i, r in enumerate(state['rows'])]
-        env_doc = _persistent_env(project_id, draft, env)
-        name = (suite_name.value or 'Lote').strip()
-        cases = core.dataset_cases({**base, 'name': name}, rows, project_id, batch_mode.value, paths)
-        for case in cases:
-            core.save('cases', {**case, 'environment_id': env_doc['id']})
-        suite = core.save_suite(name, env_doc['id'], [c['id'] for c in cases], project_id)
-        context.refresh()
-        ui.notify(f'{len(cases)} casos guardados en el flujo «{suite["name"]}»', type='positive')
-    ui.button('Guardar lote como flujo', icon='playlist_add_check', on_click=guard(save_batch)) \
-        .props('outline dense no-caps')
-    ui.label('Se guarda en el proyecto activo.').classes('text-xs text-gray-500')
-
+from feid_quality.entrypoints.web.materialization.widgets import assertion_rows
 
 # --------------------------------------------------------------------------- agent protocol and model assistant
 
@@ -525,8 +395,7 @@ class V1WorkbenchHost:
         return assertion_rows(get_rules, get_results, get_paths=get_paths)
 
     def extensions(self):
-        return [Extension('batch', 'Lote', 'table_rows', _render_batch, kinds=('api',)),
-                Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',)),
+        return [Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',)),
                 Extension('chat_params', 'Parámetros', 'tune', _chat_panel('params'), kinds=('chat',)),
                 Extension('chat_ai', 'Asistente de IA', 'smart_toy', _chat_panel('ai'), placement='assistant',
                           kinds=('chat',)),

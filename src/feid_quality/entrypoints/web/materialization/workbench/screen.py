@@ -62,13 +62,6 @@ def _status_chip(http_status, error=False):
                  classes='text-xs')
 
 
-def _pretty(text):
-    try:
-        return json.dumps(json.loads(text), indent=2, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return text or ''
-
-
 def _moment(value):
     if isinstance(value, str):
         value = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
@@ -1004,7 +997,7 @@ class _Workbench:
             editor.set_value(draft['body'])
 
         def use_last():
-            draft['body'] = _pretty((tab['result'] or {}).get('body'))
+            draft['body'] = drafts.pretty((tab['result'] or {}).get('body'))
             editor.set_value(draft['body'])
         with ui.row().classes('w-full items-center gap-1'):
             ui.label('Body JSON').classes('font-medium')
@@ -1150,7 +1143,7 @@ class _Workbench:
                     if tab['view'] == 'Árbol' and parsed is not None:
                         ui.json_editor({'content': {'json': parsed}, 'readOnly': True}).classes('w-full')
                     else:
-                        ui.code((_pretty(body) if parsed is not None else body)[:200000] or '(vacío)',
+                        ui.code((drafts.pretty(body) if parsed is not None else body)[:200000] or '(vacío)',
                                 language='json' if parsed is not None else 'text').classes('w-full').mark('wb-resp-body')
                     if tab['volatile']:
                         ui.label('Campos que suelen cambiar: ' + ', '.join(tab['volatile'])).classes('text-xs text-amber-700')

@@ -3129,27 +3129,6 @@ def check_connectivity(url, timeout=5.0):
     return _connectivity.check_connectivity(url, timeout, client_factory=_httpx_client)
 
 
-def dataset_cases(template, rows, project_id, mode='exact', ignore=()):
-    """One deterministic case per parameter row.
-
-    template: case dict using {{placeholders}}; rows: [{'name', 'variables': {..}, 'status': int|None, 'body': text|None}].
-    When a row carries an observed response (status/body) the assertions are snapshotted from it (see snapshot_assertions);
-    otherwise the template's own assertions are used.
-    """
-    if not rows:
-        raise ValueError('Agrega al menos una fila de parámetros')
-    cases = []
-    for index, row in enumerate(rows, 1):
-        variables = {k: v for k, v in (row.get('variables') or {}).items()}
-        item = {k: copy.deepcopy(v) for k, v in template.items() if k not in ('id', 'updated_at')}
-        item.update({'name': f'{template.get("name", "Caso")} · {row.get("name") or index}', 'type': 'api',
-                     'project_id': project_id, 'variables': variables})
-        if row.get('status') is not None:
-            item['assertions'] = snapshot_assertions(row['status'], row.get('body') or '', mode, ignore)
-        cases.append(item)
-    return [save('cases', item) for item in cases]
-
-
 # --------------------------------------------------------------------------- enrichment between steps
 
 EnrichmentError = _execution.EnrichmentError
