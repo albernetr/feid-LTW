@@ -146,6 +146,19 @@ def browser_test_of(draft: dict) -> dict:
             'environment_id': draft.get('env_id') or '', **{k: draft[k] for k in UI_SETTINGS if k in draft}}
 
 
+def parts_input(draft: dict) -> dict:
+    """An API, UI or conversation tab as what `execution.requests.implementation_parts` takes."""
+    kind = kind_of(draft)
+    if kind == 'ui':
+        return {'kind': 'ui', 'test': {'name': draft.get('name') or '', 'steps': copy.deepcopy(draft.get('steps') or []),
+                                       'environment_id': draft.get('env_id') or None,
+                                       **{k: draft[k] for k in UI_SETTINGS if draft.get(k) is not None}}}
+    payload = {'kind': kind, 'request': request_of(draft)}
+    if kind == 'chat':
+        payload['conversation'] = {k: copy.deepcopy(draft.get(k)) for k in CHAT_ATTRIBUTES}
+    return payload
+
+
 def workflow_of(draft: dict) -> dict:
     """A flow tab as what `materialization.workflows.create/update` take; what the flow keeps besides (its
     attributes) is carried from what the tab came from."""

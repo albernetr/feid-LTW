@@ -257,7 +257,7 @@ def destination_dialog(wb):
         ui.label('¿Dónde la guardas?').classes('text-lg font-semibold')
         with ui.column().classes('w-full gap-2'):
             with ui.card().props('flat bordered').classes('w-full cursor-pointer hover:bg-gray-50') \
-                    .on('click', lambda: (dialog.close(), guard(lambda: wb.save(destination='test'))())) \
+                    .on('click', guard(lambda: (dialog.close(), wb.save(destination='test')))) \
                     .mark('wb-destination-test'):
                 ui.label('Como prueba del proyecto').classes('font-medium')
                 ui.label('Con versiones, en flujos y suites, implementa casos de prueba. Sus ejecuciones cuentan.') \

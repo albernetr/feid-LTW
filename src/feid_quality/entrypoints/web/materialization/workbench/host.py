@@ -86,25 +86,6 @@ class WorkbenchHost(Protocol):
     def enrich_dialog(self, steps: list[dict], index: int, on_close) -> None:
         """The dialog with the rules that feed a flow step from earlier steps' responses."""
 
-    def request_key(self, draft: dict) -> str | None: ...
-
-    def history_project(self, draft: dict) -> str | None:
-        """The project a send of this draft is recorded in (its environment's, else the active one), or None."""
-
-    def implementation_parts(self, project_id: str, draft: dict) -> dict:
-        """{title, steps: [{kind, technical}], environment_id, settings, attributes?} to save the draft (API, UI or
-        conversation) as a standalone implementation; a full URL without environment gets a saved one. Raises
-        ValueError with a message to show."""
-
-    def environment_for(self, implementation: dict) -> str:
-        """The environment a saved implementation opens with ('' when the person must choose one)."""
-
-    def prefill_draft(self, method: str, path: str, environment_id: str, module_id: str) -> dict:
-        """A draft for «Probar» from a contract operation: its query and body sampled from the contract."""
-
-    def prefill_ui_draft(self, name: str, url: str, module_id: str) -> dict:
-        """A browser test that starts at a view of a component (its name and route)."""
-
     def render_assertions(self, get_rules: Callable[[], list], get_results: Callable[[], list],
                           get_paths: Callable[[], list]) -> Callable:
         """The assertions editor (with the last result next to each rule); answers its refresh."""

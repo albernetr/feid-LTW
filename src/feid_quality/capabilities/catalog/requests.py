@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import uuid
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +15,7 @@ from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.governance import api as governance
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
+from feid_quality.modules.test_items import api as test_items
 from feid_quality.platform.http.client import http_client
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
@@ -376,6 +378,118 @@ def _snapshot(ctx: CapabilityContext, data: SnapshotInput) -> SnapshotOutput:
         raise InvalidValue(str(exc)) from exc
 
 
+# --------------------------------------------------------------------------- what the bench saves
+
+CHAT_MAPPING = ('message_path', 'thread_request_path', 'thread_response_path', 'reply_path')
+
+
+class ConversationIn(_Model):
+    hu_text: str | None = None
+    feature_id: str | None = Field(None, max_length=36)
+    context_data: object = None
+
+
+class UiTestIn(BrowserTestIn):
+    environment_id: str | None = Field(None, max_length=36, description='Dónde corre por defecto (opcional)')
+
+
+class PartsInput(_Model):
+    kind: str = Field(..., pattern='^(api|ui|chat)$')
+    request: RequestIn | None = Field(None, description='Una petición o una conversación')
+    test: UiTestIn | None = Field(None, description='Una prueba de navegador (su ambiente es opcional)')
+    conversation: ConversationIn | None = Field(None, description='Lo que una conversación guarda además')
+
+
+class PartsOutput(BaseModel):
+    title: str
+    steps: list[dict]
+    environment_id: str | None
+    settings: dict = {}
+    attributes: dict = {}
+
+
+def _project_environment(ctx: CapabilityContext, environment: dict) -> str:
+    """Where a saved request runs: its environment when it is of the project; else the project's one with the same
+    base URL, made (a copy of it, or a new one for that origin) when there is none."""
+    if environment.get('id') != execution.TRANSIENT_ID and environment.get('project_id') == ctx.project_id:
+        return environment['id']
+    base = environment['base_url'].rstrip('/')
+    for found in execution.list_environments(ctx.connection, ctx.project_id):
+        if found.base_url.rstrip('/') == base:
+            return found.id
+    if environment.get('id') == execution.TRANSIENT_ID:
+        values = {'name': urlsplit(base).netloc, 'base_url': base, 'auth': {'type': 'none'}, 'variables': {}}
+    else:
+        values = {'name': environment['name'], 'base_url': environment['base_url'],
+                  'ui_base_url': environment.get('ui_base_url') or '', 'variables': dict(environment.get('variables') or {}),
+                  'auth': dict(environment.get('auth') or {}),
+                  'attributes': {k: v for k, v in environment.items()
+                                 if k not in ('id', 'name', 'project_id', 'base_url', 'ui_base_url', 'variables', 'auth')}}
+    return execution.create_environment(ctx.connection, project_id=ctx.project_id, by=ctx.actor.id, at=utc_now(),
+                                        **values).id
+
+
+def _parts(ctx: CapabilityContext, data: PartsInput) -> PartsOutput:
+    """A bench tab as what `materialization.implementations.create/update` take. Nothing is saved but, when it has
+    none, the project's environment for the request's address."""
+    if data.kind == 'ui':
+        test = data.test
+        if test is None or not test.name.strip():
+            raise InvalidValue('Ponle un nombre a la prueba UI antes de guardarla')
+        problems = materialization.ui_steps_problems(test.steps)
+        if problems:
+            raise InvalidValue('\n'.join(problems))
+        return PartsOutput(title=test.name.strip(), steps=[{'kind': 'UI', 'technical': dict(step)} for step in test.steps
+                                                           if isinstance(step, dict)],
+                           environment_id=test.environment_id or None,
+                           settings={'timeout_ms': int(test.timeout_ms or 10000), 'record_video': bool(test.record_video),
+                                     'record_step_screenshots': bool(test.record_step_screenshots)})
+    if data.request is None:
+        raise InvalidValue('Falta la petición')
+    request = data.request.model_dump()
+    environment, path = execution.resolve_target(request['url'], request['scheme'],
+                                                 _environment(ctx.connection, request['environment_id']))
+    technical = execution.technical_of(request, path)
+    chat = technical.pop('chat', None)
+    attributes = {}
+    title = request['name'].strip() or f'{technical["method"]} {technical["path"]}'
+    if data.kind == 'chat':
+        chat = chat or {}
+        if any(not (chat.get(k) or '').strip() for k in CHAT_MAPPING):
+            raise InvalidValue('Completa el mapeo del chat en «Parámetros» antes de guardar la conversación')
+        if not request['name'].strip():
+            raise InvalidValue('Ponle un nombre a la conversación antes de guardarla')
+        technical['chat'] = chat
+        attributes = {'chat_template': True, **(data.conversation or ConversationIn()).model_dump()}
+    return PartsOutput(title=title, steps=[{'kind': 'CONVERSATION' if data.kind == 'chat' else 'HTTP',
+                                            'technical': technical}],
+                       environment_id=_project_environment(ctx, environment), attributes=attributes)
+
+
+class SampleInput(_Model):
+    component_id: str = Field(..., max_length=36)
+    method: str = Field(..., max_length=16)
+    path: str = Field(..., max_length=4000)
+
+
+class SampleOutput(BaseModel):
+    found: bool = Field(description='Si el contrato del componente declara esa operación')
+    query: dict = {}
+    body: object = None
+
+
+def _sample(ctx: CapabilityContext, data: SampleInput) -> SampleOutput:
+    """What the contract declares for an operation, as a request to start from (its query and body sampled)."""
+    item = test_items.get_item(ctx.connection, data.component_id)
+    operations = (item.definition.get('operations') or []) if item is not None else []
+    operation = next((op for op in operations if op.get('method') == data.method.upper() and op.get('path') == data.path),
+                     None)
+    if operation is None:
+        return SampleOutput(found=False)
+    sample = materialization.sample_request_for_operation(operation)
+    return SampleOutput(found=True, query=sample['query'], body=sample['body'])
+
+
 # --------------------------------------------------------------------------- the browser on the desktop
 
 class AddressInput(_Model):
@@ -446,4 +560,10 @@ CAPABILITIES = [
     Capability('materialization.assertions.snapshot', 'Genera las reglas de una petición desde una respuesta '
                'observada: solo el código, la estructura o el cuerpo exacto (ignorando campos).', EffectClass.READ,
                SnapshotInput, SnapshotOutput, _snapshot),
+    Capability('execution.requests.implementation_parts', 'Una pestaña del banco (petición, prueba UI o '
+               'conversación) como implementación para guardar; sin ambiente propio, le da el del proyecto para esa '
+               'dirección (lo crea si falta).', EffectClass.WRITE, PartsInput, PartsOutput, _parts, requires_project=True),
+    Capability('execution.requests.sample', 'Una petición de ejemplo para una operación del contrato de un '
+               'componente: su query y su body armados desde lo que el contrato declara.', EffectClass.READ,
+               SampleInput, SampleOutput, _sample),
 ]

@@ -306,8 +306,39 @@ class _Workbench:
 
     # ------------------------------------------------------------------ opening
 
+    def _environment_of(self, project_id, environment_id=None):
+        """The environment a tab opens with: the one given, if it still exists; else the project's only one; else ''
+        (the person chooses)."""
+        known = self.h.environments()
+        if environment_id and any(e['id'] == environment_id for e in known):
+            return environment_id
+        mine = [e for e in known if e.get('project_id') == project_id]
+        return mine[0]['id'] if len(mine) == 1 else ''
+
+    def _prefilled(self, method, path, environment_id, component_id):
+        """«Probar» an operation of a component's contract: its query and body sampled from the contract."""
+        draft = {**drafts.new_draft(), 'method': (method or 'GET').upper(), 'url': path or '',
+                 'env_id': environment_id if environment_id and any(e['id'] == environment_id for e in self.h.environments())
+                 else '', 'module_id': component_id or None}
+        if component_id:
+            sample = self.h.invoke('execution.requests.sample', {'component_id': component_id, 'method': draft['method'],
+                                                                 'path': path or ''})
+            if sample['query']:
+                draft['query'] = drafts.dict_to_rows(sample['query'])
+            if sample['body'] is not None:
+                draft['body'] = json.dumps(sample['body'], indent=2, ensure_ascii=False)
+        return draft
+
+    def _prefilled_ui(self, name, url, component_id):
+        """A browser test that starts at a view of a component (its name and route)."""
+        draft = drafts.new_draft('ui')
+        draft.update(name=name or '', module_id=component_id or None, env_id=self._environment_of(self.pid))
+        if url:
+            draft['steps'] = [{'action': 'navigate', 'url': url}]
+        return draft
+
     def open_implementation(self, implementation):
-        env_id = self.h.environment_for(implementation)
+        env_id = self._environment_of(implementation['project_id'], implementation.get('environment_id'))
         self.open_tab(drafts.from_implementation(implementation, env_id))
         if not env_id:
             ui.notify('Elige el ambiente donde quieres ejecutar esta prueba', type='info')
@@ -517,7 +548,8 @@ class _Workbench:
         if kind in drafts.COMPOSITES:
             self._save_composite(tab, kind, project_id, source if editing else None)
             return
-        parts = self.h.implementation_parts(project_id, draft)
+        parts = self.h.invoke('execution.requests.implementation_parts', drafts.parts_input(draft),
+                              project_id=project_id)
         attributes = copy.deepcopy(source.get('attributes') or {}) if editing else {}
         attributes.update(parts.pop('attributes', None) or {})     # what the kind keeps besides its steps
         attributes.pop('module_id', None)
@@ -633,7 +665,7 @@ class _Workbench:
             elif kind == 'new':
                 self.new_tab(values)
             else:
-                self.open_tab(self.h.prefill_ui_draft(*values) if kind == 'ui' else self.h.prefill_draft(*values))
+                self.open_tab(self._prefilled_ui(*values) if kind == 'ui' else self._prefilled(*values))
         if item or prefill:      # what the link asked for is open now: a reload must not open it again
             ui.navigate.history.replace(ROUTE + (f'?focus={self.focus}' if self.focus else ''))
 
