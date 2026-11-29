@@ -1,34 +1,56 @@
-"""Componentes (CR-6): moved from the v1 `app/pages/modules.py` as it was (no redesign). Every call into a v1 engine
-goes through the host (`host.py`), whose Protocol is the exact inventory of what still lives in the v1."""
+"""Componentes (CR-6): the pieces of the solution a project tests — the list, registering one, and the page of one
+component (its identity and classification, where it runs, its catalog of operations and views, the tests that use
+it and the features that depend on it). It talks to capabilities, through the web session."""
 from urllib.parse import quote
 from nicegui import ui, run
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
+from feid_quality.entrypoints.web.shell.frame import frame, require_project
 
 from .host import host
 
-
-MAX_SPEC_BYTES = host().MAX_SPEC_BYTES
-STATUS_LABELS = host().COMPONENT_STATUS_LABELS
+LIST_ROUTE, EDIT_ROUTE = '/modules', '/modules/edit'
 STATUS_COLORS = {'development': 'grey-6', 'qa': 'amber', 'ready': 'teal', 'production': 'positive'}
 RAG_BADGE_COLOR = {'green': 'positive', 'amber': 'warning', 'red': 'negative', 'grey': 'grey-6'}
+_VOCABULARY: dict = {}
 
 
-def _env_note(pid, module):
-    env, created = host().ensure_environment_for_module(pid, module)
-    if not env:
+def _words() -> dict:
+    """{status_labels, http_methods, max_contract_bytes, maturity_labels} (fixed: asked once)."""
+    if not _VOCABULARY:
+        _VOCABULARY.update(session.invoke('test_items.components.vocabulary'))
+    return _VOCABULARY
+
+
+def _invoke(capability, payload, pid):
+    return session.invoke(capability, payload, project_id=pid)
+
+
+def _detail(pid, component_id):
+    """The component with where it runs, the tests that use it, its maturity and the project's environments."""
+    return _invoke('test_items.components.get', {'test_item_id': component_id}, pid)
+
+
+def _record(view):
+    """What the page draws of a component: its catalog (operations, views, contract) with its id and name."""
+    item = view['item']
+    return {**item['definition'], 'id': item['id'], 'name': item['name'], 'project_id': item['project_id']}
+
+
+def _env_note(environment):
+    if not environment:
         return ''
-    host().link_component_environment(module['id'], env['id'])
-    return f' Ambiente «{env["name"]}» {"creado" if created else "reutilizado"} con {env["base_url"]}.'
+    return f' Ambiente «{environment["name"]}» {"creado" if environment["created"] else "reutilizado"} con {environment["base_url"]}.'
 
 
-def _operations_catalog_table(module, operations, marked=True, refreshers=None, subtab_key='automatico', count_label=None):
+def _operations_catalog_table(module, pid, detail, operations, marked=True, refreshers=None, subtab_key='automatico', count_label=None):
     """Tabla filtrable por etiqueta con TODAS las operaciones (del contrato y las agregadas a mano, marcadas
     aparte) — vive en ambas sub-pestañas de Catálogo (Automático y Manual): el catálogo completo siempre debe
     verse, sin importar qué modo de carga estés usando en ese momento; solo cambia qué más te ofrece cada modo."""
     ui.label('Catálogo de operaciones').classes('text-lg font-semibold mt-2')
-    tags_here = host().component_tags(module)
+    tags_here = detail['tags']
     if tags_here:
         ui.label('Son las mismas etiquetas que el contrato ya declara (las que agrupan los endpoints en Swagger UI): '
                  'úsalas para encontrar algo en un catálogo grande sin tener que crear nada nuevo.').classes('text-xs text-gray-500')
@@ -102,7 +124,7 @@ def _operations_catalog_table(module, operations, marked=True, refreshers=None, 
         completamente vacío, la pantalla tiene que pasar al estado «sin catálogo» (otras tarjetas, otro layout),
         algo que no se puede lograr solo actualizando la tabla: ahí sí hace falta recargar, pero preservando la
         pestaña Catálogo."""
-        current = host().get('modules', module['id'])
+        current = _record(_detail(pid, module['id']))
         fresh_ops = current.get('operations') or []
         if not fresh_ops and operations:
             ui.navigate.to(f'/modules/edit?id={module["id"]}&tab=catalogo&subtab={subtab_key}')
@@ -124,7 +146,8 @@ def _operations_catalog_table(module, operations, marked=True, refreshers=None, 
         selected = list(op_table.selected)
 
         def do_delete():
-            host().remove_operations(module['id'], [row['index'] for row in selected])
+            _invoke('test_items.components.operations.remove', {'test_item_id': module['id'],
+                                                                 'indices': [row['index'] for row in selected]}, pid)
             ui.notify(f'{len(selected)} operación(es) eliminada(s)', type='positive')
             refresh_catalog()
         confirm(f'¿Eliminar {len(selected)} operación(es) seleccionada(s) del catálogo? '
@@ -148,7 +171,7 @@ def _operations_catalog_table(module, operations, marked=True, refreshers=None, 
             <q-btn flat dense round size="sm" icon="delete" color="negative" @click="$parent.$emit('deleteOp', props.row)" />
         </q-td>
     ''')
-    backend_envs = [e for e in host().component_environments(module) if host().environment_flags(e)[0]]
+    backend_envs = [e for e in detail['environments'] if e['exposes_backend']]
     try_env = backend_envs[0]['id'] if backend_envs else ''
     op_table.on('createCase', lambda e: ui.navigate.to(f'/cases/edit?module={module["id"]}&op={e.args["index"]}'))
     op_table.on('tryOp', lambda e: ui.navigate.to(
@@ -161,14 +184,14 @@ def _operations_catalog_table(module, operations, marked=True, refreshers=None, 
             ui.label('Editar operación').classes('font-semibold')
             if not current_op.get('manual'):
                 ui.label('Viene del contrato: el cambio se pierde si reimportás el mismo contrato.').classes('text-xs text-amber-700')
-            e_method = ui.select(list(host().HTTP_METHODS), value=current_op['method'], label='Método').props('outlined dense').classes('w-32')
+            e_method = ui.select(_words()['http_methods'], value=current_op['method'], label='Método').props('outlined dense').classes('w-32')
             e_path = ui.input('Ruta', value=current_op['path']).props('outlined dense').classes('w-full')
             e_summary = ui.input('Resumen (opcional)', value=current_op.get('summary', '')).props('outlined dense').classes('w-full')
             with ui.row().classes('justify-end w-full gap-2'):
                 ui.button('Cancelar', on_click=edit_dialog.close).props('flat')
 
                 def confirm_edit():
-                    host().update_operation(module['id'], idx, e_method.value, e_path.value, e_summary.value)
+                    _change_operation(pid, module['id'], idx, e_method.value, e_path.value, e_summary.value)
                     edit_dialog.close()
                     ui.notify('Operación actualizada', type='positive')
                     refresh_catalog()
@@ -180,7 +203,7 @@ def _operations_catalog_table(module, operations, marked=True, refreshers=None, 
         row = e.args
 
         def do_delete():
-            host().remove_operation(module['id'], idx)
+            _remove_operation(pid, module['id'], idx)
             ui.notify('Operación eliminada', type='positive')
             refresh_catalog()
         confirm(f'¿Eliminar {row["method"]} {row["path"]} del catálogo?', do_delete)
@@ -193,6 +216,15 @@ def _operations_catalog_table(module, operations, marked=True, refreshers=None, 
             update_bulk_ui()
             op_table.update()
         tag_filter.on_value_change(refresh_ops)
+
+
+def _change_operation(pid, component_id, index, method, path, summary):
+    _invoke('test_items.components.operations.update', {'test_item_id': component_id, 'index': index, 'method': method,
+                                                         'path': path, 'summary': summary or ''}, pid)
+
+
+def _remove_operation(pid, component_id, index):
+    _invoke('test_items.components.operations.remove', {'test_item_id': component_id, 'indices': [index]}, pid)
 
 
 def _manual_operations_card(module, pid, operations=None, refreshers=None, count_label=None):
@@ -208,7 +240,7 @@ def _manual_operations_card(module, pid, operations=None, refreshers=None, count
         cambiar acá — si no, quedaría mostrando datos viejos hasta recargar."""
         if operations is None:
             return
-        current = host().get('modules', module['id'])
+        current = _record(_detail(pid, module['id']))
         operations[:] = current.get('operations') or []
         if count_label:
             count_label.set_text(f'{len(operations)} operaciones')
@@ -216,7 +248,7 @@ def _manual_operations_card(module, pid, operations=None, refreshers=None, count
             refresh()
 
     def render_manual():
-        current = host().get('modules', module['id'])
+        current = _record(_detail(pid, module['id']))
         manual_ops = [(i, op) for i, op in enumerate(current.get('operations') or []) if op.get('manual')]
         manual_box.clear()
         with manual_box:
@@ -234,14 +266,14 @@ def _manual_operations_card(module, pid, operations=None, refreshers=None, count
                         def edit_op(idx=i, current_op=op):
                             with ui.dialog() as edit_dialog, ui.card().classes('w-96'):
                                 ui.label('Editar endpoint').classes('font-semibold')
-                                e_method = ui.select(list(host().HTTP_METHODS), value=current_op['method'], label='Método').props('outlined dense').classes('w-32')
+                                e_method = ui.select(_words()['http_methods'], value=current_op['method'], label='Método').props('outlined dense').classes('w-32')
                                 e_path = ui.input('Ruta', value=current_op['path']).props('outlined dense').classes('w-full')
                                 e_summary = ui.input('Resumen (opcional)', value=current_op.get('summary', '')).props('outlined dense').classes('w-full')
                                 with ui.row().classes('justify-end w-full gap-2'):
                                     ui.button('Cancelar', on_click=edit_dialog.close).props('flat')
 
                                     def confirm_edit():
-                                        host().update_operation(module['id'], idx, e_method.value, e_path.value, e_summary.value)
+                                        _change_operation(pid, module['id'], idx, e_method.value, e_path.value, e_summary.value)
                                         edit_dialog.close()
                                         ui.notify('Endpoint actualizado', type='positive')
                                         render_manual()
@@ -251,7 +283,7 @@ def _manual_operations_card(module, pid, operations=None, refreshers=None, count
                         ui.button(icon='edit', on_click=edit_op).props('flat dense round size=sm')
 
                         def remove_op(idx=i):
-                            host().remove_operation(module['id'], idx)
+                            _remove_operation(pid, module['id'], idx)
                             ui.notify('Endpoint eliminado', type='positive')
                             render_manual()
                             sync_catalog_table()
@@ -267,12 +299,13 @@ def _manual_operations_card(module, pid, operations=None, refreshers=None, count
         ui.label('Para dejar constancia de que un endpoint existe, aunque todavía no esté en un contrato ni tengas listo el Caso que lo pruebe.') \
             .classes('text-xs text-gray-500')
         with ui.row().classes('items-end gap-3 w-full'):
-            op_method = ui.select(list(host().HTTP_METHODS), value='GET', label='Método').props('outlined dense').classes('w-32').mark('component-op-method')
+            op_method = ui.select(_words()['http_methods'], value='GET', label='Método').props('outlined dense').classes('w-32').mark('component-op-method')
             op_path = ui.input('Ruta', placeholder='/items/{id}').props('outlined dense').classes('grow').mark('component-op-path')
             op_summary = ui.input('Resumen (opcional)').props('outlined dense').classes('grow').mark('component-op-summary')
 
             def add_operation():
-                host().add_manual_operation(module['id'], op_method.value, op_path.value, op_summary.value)
+                _invoke('test_items.components.operations.add', {'test_item_id': module['id'], 'method': op_method.value,
+                                                                  'path': op_path.value or '', 'summary': op_summary.value or ''}, pid)
                 op_path.value = ''
                 op_summary.value = ''
                 ui.notify('Endpoint agregado', type='positive')
@@ -281,20 +314,25 @@ def _manual_operations_card(module, pid, operations=None, refreshers=None, count
             ui.button('Agregar endpoint', icon='add', on_click=guard(add_operation)).props('outline no-caps').mark('component-add-operation')
 
 
-def modules_list():
-    with host().frame('Componentes', '/modules'):
-        if not host().require_project():
-            return
-        pid = host().get_active_project_id()
-        ui.button('Registrar componente', icon='add', on_click=lambda: ui.navigate.to('/modules/edit')).props('color=primary')
+def _modules_of(pid):
+    """{id: name} of the project's «Módulos»."""
+    return {m['id']: m['name'] for m in _invoke('test_items.items.list', {'kind': 'SYSTEM'}, pid)['items']}
 
-        items = host().list_project_items('modules', pid)
+
+def modules_list():
+    with frame('Componentes', LIST_ROUTE):
+        pid = require_project()
+        if not pid:
+            return
+        ui.button('Registrar componente', icon='add', on_click=lambda: ui.navigate.to(EDIT_ROUTE)).props('color=primary')
+
+        items = _invoke('test_items.components.list', {}, pid)['components']
         if not items:
             empty_state('Este proyecto no tiene componentes. Regístralos (nombre, lo que exponen, ambiente); el contrato se importa después si expone backend.')
             return
 
-        all_cases = host().list_project_items('cases', pid)
-        groups = {g['id']: g['name'] for g in host().list_project_items('module_groups', pid)}
+        groups = _modules_of(pid)
+        words = _words()
         columns = [
             {'name': 'name', 'label': 'Nombre', 'field': 'name', 'align': 'left', 'sortable': True},
             {'name': 'kind', 'label': 'Tipo', 'field': 'kind', 'align': 'center'},
@@ -309,17 +347,17 @@ def modules_list():
 
         def rows():
             result = []
-            for m in items:
-                envs = host().component_environments(m)
-                maturity = host().component_maturity(m['id'])
-                result.append({'id': m['id'], 'name': m['name'] + (f' · v{m["version"]}' if m.get('version') else ''),
-                               'kind': host().component_kind_label(m),
-                               'group': ', '.join(groups[gid] for gid in host().component_module_group_ids(m) if gid in groups) or '—',
-                               'status': STATUS_LABELS.get(m.get('status', 'development'), ''), 'status_key': m.get('status', 'development'),
-                               'maturity': f'{maturity["passed"]}/{maturity["with_data"]}' if maturity['with_data'] else host().RAG['grey'],
+            for view in items:
+                m, envs, maturity = view['item'], view['environments'], view['maturity']
+                version = m['definition'].get('version')
+                result.append({'id': m['id'], 'name': m['name'] + (f' · v{version}' if version else ''),
+                               'kind': view['kind_label'],
+                               'group': ', '.join(groups[gid] for gid in m['module_ids'] if gid in groups) or '—',
+                               'status': words['status_labels'].get(view['status'], ''), 'status_key': view['status'],
+                               'maturity': f'{maturity["passed"]}/{maturity["with_data"]}' if maturity['with_data'] else words['maturity_labels']['grey'],
                                'maturity_rag': maturity['rag'],
-                               'operations': len(m.get('operations') or []), 'environment': ', '.join(e['name'] for e in envs) or '—',
-                               'has_env': bool(envs), 'cases': sum(1 for c in all_cases if c.get('module_id') == m['id'])})
+                               'operations': len(m['definition'].get('operations') or []), 'environment': ', '.join(e['name'] for e in envs) or '—',
+                               'has_env': bool(envs), 'cases': view['test_count']})
             return result
 
         table = ui.table(columns=columns, rows=rows(), row_key='id', pagination=15).classes('w-full').mark('modules-table')
@@ -362,18 +400,14 @@ def modules_list():
                 </q-btn>
             </q-td>
         ''')
-        table.on('rowClick', lambda e: ui.navigate.to(f'/modules/edit?id={e.args[1]["id"]}'))
-        table.on('viewModule', lambda e: ui.navigate.to(f'/modules/edit?id={e.args["id"]}'))
+        table.on('rowClick', lambda e: ui.navigate.to(f'{EDIT_ROUTE}?id={e.args[1]["id"]}'))
+        table.on('viewModule', lambda e: ui.navigate.to(f'{EDIT_ROUTE}?id={e.args["id"]}'))
 
         def on_delete(e):
             row = e.args
 
             def attempt():
-                used = [c for c in host().list_items('cases') if c.get('module_id') == row['id']]
-                if used:
-                    ui.notify(f'No se puede eliminar: {len(used)} caso(s) usan este componente', type='negative', multi_line=True)
-                    return
-                host().delete('modules', row['id'])
+                _invoke('test_items.items.delete', {'test_item_id': row['id']}, pid)    # refused while a test uses it
                 ui.notify('Componente eliminado', type='positive')
                 ui.navigate.reload()
             confirm(f'¿Eliminar el componente «{row["name"]}»?', attempt)
@@ -390,36 +424,32 @@ def _register_component_form(pid):
             backend = ui.checkbox('Expone backend (API)', value=True).mark('component-is-backend')
             frontend = ui.checkbox('Expone frontend (UI)', value=False).mark('component-is-frontend')
 
-        envs_here = host().list_project_items('environments', pid)
+        envs_here = _invoke('execution.environments.list', {}, pid)['environments']
         envs_select = ui.select({e['id']: e['name'] for e in envs_here}, label='Ambientes existentes (opcional; puede ser más de uno)',
                                  multiple=True, clearable=True).props('outlined dense use-chips').classes('w-full').mark('component-env')
         new_origin = ui.input('…o un origen nuevo (URL; registra el ambiente de una vez)', placeholder='https://qa.ejemplo.com') \
             .props('outlined dense').classes('w-full').mark('component-new-origin')
-        groups_here = host().list_project_items('module_groups', pid)
-        group_select = ui.select({g['id']: g['name'] for g in groups_here}, label='Módulos (opcional; puede ser más de uno)',
+        groups_here = _modules_of(pid)
+        group_select = ui.select(groups_here, label='Módulos (opcional; puede ser más de uno)',
                                   multiple=True, clearable=True).props('outlined dense use-chips').classes('w-full').mark('component-group')
 
         def register():
-            env_ids = list(envs_select.value or [])
-            origin = (new_origin.value or '').strip()
-            if origin:
-                host().validate_base_url(origin)
-                env, _path = host().ensure_environment_for_url(pid, origin)
-                if env['id'] not in env_ids:
-                    env_ids.append(env['id'])
-            component = host().create_component(name.value, pid, backend.value, frontend.value, env_ids, list(group_select.value or []))
+            component = _invoke('test_items.components.register', {
+                'name': name.value or '', 'exposes_backend': backend.value, 'exposes_frontend': frontend.value,
+                'environment_ids': list(envs_select.value or []), 'module_ids': list(group_select.value or []),
+                'new_origin': (new_origin.value or '').strip()}, pid)['item']
             ui.notify(f'Componente «{component["name"]}» registrado', type='positive')
-            ui.navigate.to(f'/modules/edit?id={component["id"]}')
+            ui.navigate.to(f'{EDIT_ROUTE}?id={component["id"]}')
         ui.button('Registrar componente', icon='add', on_click=guard(register)).props('color=primary').mark('component-create')
 
 
 def module_detail(id: str = '', tab: str = '', subtab: str = ''):
-    with host().frame('Componente' if id else 'Registrar componente', '/modules', wide=True):
+    with frame('Componente' if id else 'Registrar componente', LIST_ROUTE, wide=True):
         with ui.column().classes('w-full p-4 gap-4'):
-            if not host().require_project():
+            pid = require_project()
+            if not pid:
                 return
-            pid = host().get_active_project_id()
-            ui.link('← Volver a Componentes', '/modules').classes('text-sm')
+            ui.link('← Volver a Componentes', LIST_ROUTE).classes('text-sm')
 
             if not id:
                 with ui.column().classes('w-full max-w-6xl mx-auto gap-4'):
@@ -427,31 +457,35 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                     _register_component_form(pid)
                 return
 
-            module = host().get('modules', id)
-            if not module or module.get('project_id') != pid:
+            try:
+                detail = _detail(pid, id)
+            except ValueError:
                 ui.label('Este componente ya no existe en el proyecto activo.').classes('text-amber-700')
                 return
+            module = _record(detail)
+            words = _words()
             is_manual = bool(module.get('manual'))
-            is_backend, is_frontend = host().component_flags(module)
+            is_backend, is_frontend = detail['item']['exposes_backend'], detail['item']['exposes_frontend']
             operations = module.get('operations') or []
             catalog_refreshers = []
 
-            module_cases = [c for c in host().list_project_items('cases', pid) if c.get('module_id') == module['id']]
-            dependent_features = host().component_features(module['id'])
-            envs = host().component_environments(module)
+            module_cases = detail['tests']
+            dependent_features = detail['features']
+            envs = detail['environments']
+            project_envs = detail['project_environments']
 
             # ------------------------------------------------------------ compact header: just orientation (which component), no editing here
             with ui.row().classes('items-center gap-2'):
                 ui.icon('widgets' if is_frontend and not is_backend else ('hub' if is_backend and is_frontend else 'api'), color='primary').classes('text-2xl')
                 ui.label(module['name']).classes('text-xl font-semibold')
-                ui.badge(host().component_kind_label(module), color='teal' if (is_backend and is_frontend) else ('purple' if is_frontend else 'blue-grey'))
+                ui.badge(detail['kind_label'], color='teal' if (is_backend and is_frontend) else ('purple' if is_frontend else 'blue-grey'))
                 if module.get('version'):
                     ui.badge(f'v{module["version"]}', color='grey-6')
                 op_count_label = ui.label(f'{len(operations)} operaciones').classes('text-sm text-gray-500')
                 op_count_label.visible = bool(operations)
-                maturity = host().component_maturity(module['id'])
+                maturity = detail['maturity']
                 with ui.row().classes('items-center gap-1').tooltip('Madurez: casos que pasan en su última corrida (semáforo del Resumen ejecutivo), no una etiqueta manual'):
-                    ui.badge(f'Madurez: {maturity["passed"]}/{maturity["with_data"]}' if maturity['with_data'] else f'Madurez: {host().RAG["grey"]}',
+                    ui.badge(f'Madurez: {maturity["passed"]}/{maturity["with_data"]}' if maturity['with_data'] else f'Madurez: {words["maturity_labels"]["grey"]}',
                              color=RAG_BADGE_COLOR[maturity['rag']])
 
             with ui.tabs().classes('w-full') as tabs:
@@ -480,22 +514,21 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 edit_frontend = ui.checkbox('Expone frontend (UI)', value=is_frontend).mark('component-edit-is-frontend')
 
                             def save_identity():
-                                host().update_component(module['id'], edit_name.value, edit_backend.value, edit_frontend.value, module.get('environment_ids') or [])
+                                _invoke('test_items.components.identify', {'test_item_id': module['id'], 'name': edit_name.value or '',
+                                                                           'exposes_backend': edit_backend.value,
+                                                                           'exposes_frontend': edit_frontend.value}, pid)
                                 ui.notify('Componente actualizado', type='positive')
-                                ui.navigate.to(f'/modules/edit?id={module["id"]}')
+                                ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
                             ui.button('Guardar cambios', icon='save', on_click=guard(save_identity)).props('dense no-caps color=primary mt-2').mark('component-save')
 
                             def remove(m=module):
-                                used = [c for c in host().list_items('cases') if c.get('module_id') == m['id']]
-                                if used:
-                                    raise ValueError(f'No se puede eliminar: {len(used)} caso(s) usan este componente')
-                                host().delete('modules', m['id'])
+                                _invoke('test_items.items.delete', {'test_item_id': m['id']}, pid)    # refused while a test uses it
                                 ui.notify('Componente eliminado', type='positive')
-                                ui.navigate.to('/modules')
+                                ui.navigate.to(LIST_ROUTE)
                             ui.button('Eliminar componente', icon='delete', on_click=lambda: confirm(f'¿Eliminar el componente «{module["name"]}»?', remove)) \
                                 .props('flat dense color=negative mt-2').mark('module-delete')
 
-                            other_projects = [p for p in host().list_projects() if p['id'] != pid]
+                            other_projects = [p for p in session.invoke('projects.list')['projects'] if p['id'] != pid]
                             if other_projects:
                                 def open_move_dialog():
                                     with ui.dialog() as move_dialog, ui.card():
@@ -510,16 +543,17 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                             def confirm_move():
                                                 if not target.value:
                                                     raise ValueError('Elige un proyecto destino')
-                                                _, cleared = host().move_component_to_project(module['id'], target.value)
+                                                moved = _invoke('test_items.components.move', {'test_item_id': module['id'],
+                                                                                               'project_id': target.value}, pid)
                                                 move_dialog.close()
                                                 extra = []
-                                                if cleared['environments']:
-                                                    extra.append(f'{cleared["environments"]} ambiente(s) desligado(s)')
-                                                if cleared['modules']:
-                                                    extra.append(f'{cleared["modules"]} módulo(s) desligado(s)')
+                                                if moved['unlinked_environments']:
+                                                    extra.append(f'{moved["unlinked_environments"]} ambiente(s) desligado(s)')
+                                                if moved['unlinked_modules']:
+                                                    extra.append(f'{moved["unlinked_modules"]} módulo(s) desligado(s)')
                                                 msg = 'Componente movido.' + ((' ' + ', '.join(extra) + '.') if extra else '')
                                                 ui.notify(msg, type='positive', multi_line=True)
-                                                ui.navigate.to('/modules')
+                                                ui.navigate.to(LIST_ROUTE)
                                             ui.button('Mover', icon='drive_file_move', on_click=guard(confirm_move)).props('color=primary')
                                     move_dialog.open()
                                 ui.button('Mover a otro proyecto', icon='drive_file_move', on_click=open_move_dialog) \
@@ -529,17 +563,19 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 ui.icon('account_tree', color='primary')
                                 ui.label('Clasificación').classes('font-semibold')
                             with ui.row().classes('items-end gap-3 w-full'):
-                                groups_here = host().list_project_items('module_groups', pid)
-                                group_select = ui.select({g['id']: g['name'] for g in groups_here}, value=host().component_module_group_ids(module),
+                                groups_here = _modules_of(pid)
+                                group_select = ui.select(groups_here, value=detail['item']['module_ids'],
                                                           label='Módulos', multiple=True, clearable=True) \
                                     .props('outlined dense use-chips').classes('grow').mark('component-classify-group')
-                                status_select = ui.select(STATUS_LABELS, value=module.get('status', 'development'),
+                                status_select = ui.select(words['status_labels'], value=detail['status'],
                                                            label='Estado').props('outlined dense').classes('w-60').mark('component-classify-status')
 
                                 def save_classification():
-                                    host().set_component_classification(module['id'], list(group_select.value or []), status_select.value)
+                                    _invoke('test_items.components.classify', {'test_item_id': module['id'],
+                                                                               'module_ids': list(group_select.value or []),
+                                                                               'status': status_select.value}, pid)
                                     ui.notify('Clasificación actualizada', type='positive')
-                                    ui.navigate.to(f'/modules/edit?id={module["id"]}')
+                                    ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
                                 ui.button('Guardar clasificación', icon='save', on_click=guard(save_classification)).props('dense no-caps color=primary').mark('component-classify-save')
                             if not groups_here:
                                 ui.label('Crea un Módulo para agrupar componentes por dominio o propiedad técnica.').classes('text-xs text-gray-500')
@@ -555,7 +591,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                 # -------------------------------------------------------- Ambientes: el mismo desplegable puede vivir en varios (dev/QA/prod…)
                 with ui.tab_panel(tab_envs):
                     with ui.column().classes('w-full max-w-6xl mx-auto gap-4'):
-                        base = host().module_base_url(module)
+                        base = detail['base_url']
                         with ui.card().classes('w-full'):
                             with ui.row().classes('items-center gap-2'):
                                 ui.icon('dns', color='primary')
@@ -575,9 +611,13 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
 
                                 row_boxes = []
 
+                                def connectivity_of(e):
+                                    return session.in_background('execution.environments.connectivity',
+                                                                 {'environment_id': e['id']}, project_id=pid)
+
                                 def make_verify_one(e, box):
                                     async def verify_one():
-                                        result = await run.io_bound(host().check_connectivity, e['base_url'])
+                                        result = await run.io_bound(connectivity_of(e))
                                         render_conn_result(box, e, result)
                                     return verify_one
 
@@ -586,9 +626,9 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                         with ui.row().classes('items-center gap-2'):
                                             ui.icon('check_circle', color='positive').classes('text-sm')
                                             ui.label(f'«{e["name"]}» · {e["base_url"]}').classes('text-sm text-gray-700')
-                                            flags = host().environment_flags(e)
+                                            flags = (e['exposes_backend'], e['exposes_frontend'])
                                             if flags != (True, True):
-                                                ui.badge(host().environment_kind_label(e), color='purple' if flags == (False, True) else 'blue-grey').props('outline')
+                                                ui.badge(e['kind_label'], color='purple' if flags == (False, True) else 'blue-grey').props('outline')
                                             ui.button('Abrir ambiente', icon='open_in_new', on_click=lambda _, eid=e['id']: ui.navigate.to(f'/environments/edit?id={eid}')) \
                                                 .props('flat dense size=sm no-caps')
                                             verify_button = ui.button('Verificar', icon='wifi_tethering').props('flat dense size=sm no-caps')
@@ -598,7 +638,8 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
 
                                 if len(envs) > 1:
                                     async def verify_all():
-                                        results = await run.io_bound(lambda: [(e, host().check_connectivity(e['base_url'])) for e in envs])
+                                        calls = [(e, connectivity_of(e)) for e in envs]
+                                        results = await run.io_bound(lambda: [(e, call()) for e, call in calls])
                                         for box, (e, result) in zip(row_boxes, results):
                                             render_conn_result(box, e, result)
                                     ui.button('Verificar conexión (todos)', icon='wifi_tethering', on_click=guard(verify_all)) \
@@ -607,9 +648,9 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 ui.label(f'Servidor declarado: {base}').classes('text-sm text-gray-600')
 
                                 def make_env(m=module):
-                                    new_env, created = host().ensure_environment_for_module(pid, m)
-                                    host().link_component_environment(m['id'], new_env['id'])
-                                    ui.notify(f'Ambiente «{new_env["name"]}» {"creado" if created else "ya existía"} con {new_env["base_url"]}', type='positive')
+                                    new_env = _invoke('test_items.components.environment_from_contract',
+                                                      {'test_item_id': m['id']}, pid)['environment']
+                                    ui.notify(f'Ambiente «{new_env["name"]}» {"creado" if new_env["created"] else "ya existía"} con {new_env["base_url"]}', type='positive')
                                     ui.navigate.reload()
                                 ui.button('Crear ambiente con esta URL', icon='add', on_click=guard(make_env)).props('dense no-caps color=primary')
                             else:
@@ -621,26 +662,26 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                             linked_ids = {e['id'] for e in envs}
 
                             def _compatible(e):
-                                env_backend, env_frontend = host().environment_flags(e)
-                                return (is_backend and env_backend) or (is_frontend and env_frontend)
-                            all_envs_here = host().list_project_items('environments', pid)
+                                return (is_backend and e['exposes_backend']) or (is_frontend and e['exposes_frontend'])
+                            all_envs_here = project_envs
                             # "ligar" means "este desplegable vive aquí": un componente solo-backend ligado a un ambiente solo-frontend sería una
                             # afirmación falsa (y "Verificar conexión" confirmaría "arriba" sobre una URL que no es la de este componente). Se ofrecen
                             # los compatibles, más los ya ligados (para poder quitarlos aunque hayan dejado de coincidir); lo excluido se nombra abajo.
                             candidates = [e for e in all_envs_here if e['id'] in linked_ids or _compatible(e)]
                             excluded = [e for e in all_envs_here if e not in candidates]
-                            link_select = ui.select({e['id']: f'{e["name"]} ({host().environment_kind_label(e)})' for e in candidates}, value=[e['id'] for e in envs],
+                            link_select = ui.select({e['id']: f'{e["name"]} ({e["kind_label"]})' for e in candidates}, value=[e['id'] for e in envs],
                                                      label='Ligar ambientes (dev, QA, prod…)', multiple=True, clearable=True) \
                                 .props('outlined dense use-chips').classes('w-full').mark('component-link-envs')
                             if excluded:
-                                names = ', '.join(f'«{e["name"]}» ({host().environment_kind_label(e)})' for e in excluded)
+                                names = ', '.join(f'«{e["name"]}» ({e["kind_label"]})' for e in excluded)
                                 ui.label(f'No se muestra: {names} — este componente no expone lo que ese(os) ambiente(s) sirve(n). '
                                          'Ajusta el tipo en Ambientes o en Identidad si de verdad debería ligarse.').classes('text-xs text-gray-500')
 
                             def save_envs():
-                                host().set_component_environments(module['id'], link_select.value)
+                                _invoke('test_items.components.link_environments', {'test_item_id': module['id'],
+                                                                                    'environment_ids': list(link_select.value or [])}, pid)
                                 ui.notify('Ambientes actualizados', type='positive')
-                                ui.navigate.to(f'/modules/edit?id={module["id"]}')
+                                ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
                             ui.button('Guardar ambientes', icon='save', on_click=guard(save_envs)).props('dense no-caps color=primary mt-1').mark('component-save-envs')
 
                 # -------------------------------------------------------- Operaciones: aviso de frontend + exploración/catálogo del lado backend
@@ -655,12 +696,12 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 # Solo ambientes marcados frontend sirven vistas; un componente full-stack también puede tener
                                 # ambientes backend ligados, y probar una ruta de pantalla contra esos daría un resultado falso
                                 # (ver CHANGELOG): nunca tomar "el primer ambiente ligado" sin filtrar por tipo.
-                                frontend_envs = [e for e in envs if host().environment_flags(e)[1]]
+                                frontend_envs = [e for e in envs if e['exposes_frontend']]
 
                                 views_box = ui.column().classes('w-full gap-2')
 
                                 def render_views():
-                                    views = host().get('modules', module['id']).get('views') or []
+                                    views = _record(_detail(pid, module['id'])).get('views') or []
                                     views_box.clear()
                                     with views_box:
                                         if not views:
@@ -682,7 +723,9 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                             default_view_env = frontend_envs[0]
 
                                         def current_view_env():
-                                            return host().get('environments', view_env_select.value) if view_env_select else default_view_env
+                                            if view_env_select:
+                                                return next((e for e in frontend_envs if e['id'] == view_env_select.value), None)
+                                            return default_view_env
 
                                         def view_target(v):
                                             env = current_view_env()
@@ -729,7 +772,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                                         f'/ui-cases?name={n}&url={p}')).props('flat dense size=sm no-caps')
 
                                                     def remove_view(idx=i):
-                                                        host().remove_component_view(module['id'], idx)
+                                                        _invoke('test_items.components.views.remove', {'test_item_id': module['id'], 'index': idx}, pid)
                                                         ui.notify('Vista eliminada', type='positive')
                                                         render_views()
                                                     ui.button(icon='delete', on_click=remove_view).props('flat dense round size=sm color=negative')
@@ -743,7 +786,8 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                     view_path = ui.input('Ruta (opcional)', placeholder='/login').props('outlined dense').classes('w-48').mark('component-view-path')
 
                                     def add_view():
-                                        host().add_component_view(module['id'], view_name.value, view_path.value)
+                                        _invoke('test_items.components.views.add', {'test_item_id': module['id'], 'views': [
+                                            {'name': view_name.value or '', 'path': view_path.value or ''}]}, pid)
                                         view_name.value = ''
                                         view_path.value = ''
                                         ui.notify('Vista agregada', type='positive')
@@ -778,7 +822,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                         if not result['ok']:
                                             ui.notify(f'No se pudo escanear «{target_env["name"]}»: {result["detail"]}', type='negative', multi_line=True)
                                             return
-                                        existing = {(v.get('path') or '').rstrip('/') for v in (host().get('modules', module['id']).get('views') or [])}
+                                        existing = {(v.get('path') or '').rstrip('/') for v in (_record(_detail(pid, module['id'])).get('views') or [])}
                                         candidates = [v for v in result['views'] if v['path'].rstrip('/') not in existing]
                                         if not candidates:
                                             ui.notify('No se encontraron vistas nuevas (o ya están todas catalogadas).', type='warning')
@@ -796,9 +840,10 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
 
                                                 def confirm_add():
                                                     dialog.close()
-                                                    added = sum(1 for cb, c in checks if cb.value and
-                                                                host().add_component_view(module['id'], c['title'] or c['path'], c['path']))
-                                                    ui.notify(f'{added} vista(s) agregada(s)', type='positive')
+                                                    picked = [{'name': c['title'] or c['path'], 'path': c['path']} for cb, c in checks if cb.value]
+                                                    if picked:
+                                                        _invoke('test_items.components.views.add', {'test_item_id': module['id'], 'views': picked}, pid)
+                                                    ui.notify(f'{len(picked)} vista(s) agregada(s)', type='positive')
                                                     render_views()
                                                 ui.button('Agregar seleccionadas', icon='add', on_click=guard(confirm_add)).props('color=primary')
                                         dialog.open()
@@ -829,7 +874,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 ui.label('Opcional: si este componente tiene un contrato OpenAPI/Swagger publicado, impórtalo para habilitar el catálogo de operaciones '
                                          'y la exploración automática. Nunca cambia el nombre ni la clasificación que ya definiste. Si el contrato declara etiquetas, '
                                          'puedes elegir importar solo algunas en vez de todo el catálogo.').classes('text-xs text-gray-500')
-                                envs_for_attach = host().list_project_items('environments', pid)
+                                envs_for_attach = project_envs
                                 if envs_for_attach:
                                     attach_env = ui.select({'': 'Ninguno (pegar la URL completa)', **{e['id']: e['name'] for e in envs_for_attach}},
                                                             value='', label='Usar la URL base de un ambiente ya registrado (opcional)') \
@@ -842,7 +887,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 def attach_env_base():
                                     if not attach_env or not attach_env.value:
                                         return ''
-                                    env = host().get('environments', attach_env.value)
+                                    env = next((e for e in project_envs if e['id'] == attach_env.value), None)
                                     return (env['base_url'] or '').rstrip('/') if env else ''
 
                                 def update_contract_url_label(e=None):
@@ -863,14 +908,20 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                         return path
                                     return base + ('/' + path.lstrip('/') if path else '')
 
-                                def finish_attach(updated):
-                                    ui.notify(f'Contrato importado: {len(updated["operations"])} operaciones.{_env_note(pid, updated)}', type='positive', multi_line=True)
-                                    ui.navigate.to(f'/modules/edit?id={module["id"]}')
+                                def finish_attach(attached):
+                                    count = len(attached['item']['definition'].get('operations') or [])
+                                    ui.notify(f'Contrato importado: {count} operaciones.{_env_note(attached["environment"])}', type='positive', multi_line=True)
+                                    ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
 
-                                async def offer_tags_then_attach(raw, source_url, attach):
-                                    tags_found = await run.io_bound(host().contract_tags, raw)
+                                def attaching(raw, source_url, tags):
+                                    """The import of the contract (only `tags`; empty: all of it) as a call to run in a thread."""
+                                    return session.in_background('test_items.components.contract.attach', {
+                                        'test_item_id': module['id'], 'raw': raw, 'source_url': source_url,
+                                        'tags': list(tags or [])}, project_id=pid)
+
+                                async def offer_tags_then_attach(raw, source_url, tags_found):
                                     if not tags_found:
-                                        finish_attach(await run.io_bound(attach, None))
+                                        finish_attach(await run.io_bound(attaching(raw, source_url, [])))
                                         return
                                     with ui.dialog() as dialog, ui.card():
                                         ui.label('¿Importar todo el contrato, o solo algunas etiquetas?').classes('font-semibold')
@@ -882,29 +933,26 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
 
                                             async def confirm_attach():
                                                 dialog.close()
-                                                finish_attach(await run.io_bound(attach, list(picked.value or []) or None))
+                                                finish_attach(await run.io_bound(attaching(raw, source_url, picked.value)))
                                             ui.button('Importar', icon='cloud_download', on_click=guard(confirm_attach)).props('color=primary').mark('component-attach-confirm')
                                     dialog.open()
 
                                 async def attach_from_url():
-                                    fetched = await run.io_bound(host().fetch_openapi, resolved_contract_url())
-
-                                    def do_attach(tags):
-                                        return host().attach_contract(module['id'], fetched['raw'], source_url=fetched['source_url'], tags=tags)
-                                    await offer_tags_then_attach(fetched['raw'], fetched['source_url'], do_attach)
+                                    fetched = await run.io_bound(session.in_background(
+                                        'test_items.components.contract.fetch', {'url': resolved_contract_url() or ''}))
+                                    await offer_tags_then_attach(fetched['raw'], fetched['source_url'], fetched['tags'])
                                 ui.button('Importar desde URL', icon='cloud_download', on_click=guard(attach_from_url)).props('color=primary').mark('component-attach-from-url')
 
                                 async def attach_upload(event):
                                     try:
                                         raw = (await read_upload(event)).decode('utf-8')
-
-                                        def do_attach(tags):
-                                            return host().attach_contract(module['id'], raw, tags=tags)
-                                        await offer_tags_then_attach(raw, None, do_attach)
+                                        tags_found = (await run.io_bound(session.in_background(
+                                            'test_items.components.contract.tags', {'raw': raw})))['tags']
+                                        await offer_tags_then_attach(raw, None, tags_found)
                                     except Exception as exc:
                                         ui.notify(str(exc), type='negative', multi_line=True)
                                 ui.upload(label='O arrastra un archivo OpenAPI (.json/.yaml)', on_upload=attach_upload, auto_upload=True,
-                                          max_file_size=MAX_SPEC_BYTES).props('accept=.json,.yaml,.yml flat bordered').classes('w-full')
+                                          max_file_size=words['max_contract_bytes']).props('accept=.json,.yaml,.yml flat bordered').classes('w-full')
                         else:
                             with ui.tabs().classes('w-full') as cat_tabs:
                                 tab_cat_auto = ui.tab('Automático')
@@ -919,15 +967,15 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                         ui.label('Lee el contrato, identifica qué operaciones son seguras de probar (GET), consigue identificadores reales de otros '
                                                  'listados y arma las aserciones a partir de lo que el contrato declara. Solo lecturas: nada que escriba se ejecuta aquí, '
                                                  'y el resultado no se guarda hasta que lo confirmes.').classes('text-xs text-gray-500')
-                                        all_envs_here = host().list_project_items('environments', pid)
-                                        explore_envs = [e for e in all_envs_here if host().environment_flags(e)[0]]  # backend-capable only: exploring an OpenAPI contract needs an API, not a frontend dev server
+                                        all_envs_here = project_envs
+                                        explore_envs = [e for e in all_envs_here if e['exposes_backend']]  # backend-capable only: exploring an OpenAPI contract needs an API, not a frontend dev server
                                         if not explore_envs:
                                             msg = 'Registra un ambiente primero.' if not all_envs_here else \
                                                 'Ninguno de los ambientes del proyecto está marcado como backend; ajústalo en Ambientes.'
                                             ui.label(msg).classes('text-xs text-amber-700')
                                         else:
                                             explore_ids = {e['id'] for e in explore_envs}
-                                            preferred = host().component_environment(module)
+                                            preferred = envs[0] if envs else None
                                             default_env = preferred if preferred and preferred['id'] in explore_ids else explore_envs[0]
                                             env_select = ui.select({e['id']: e['name'] for e in explore_envs}, value=default_env['id'], label='Ambiente').props('outlined dense').classes('w-64')
                                             with ui.row().classes('items-end gap-2'):
@@ -984,13 +1032,13 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                             ui.button('Explorar automáticamente', icon='travel_explore', on_click=guard(explore)).props('dense no-caps color=primary').mark('module-explore')
 
                                     if operations:
-                                        _operations_catalog_table(module, operations, marked=True,
+                                        _operations_catalog_table(module, pid, detail, operations, marked=True,
                                                                    refreshers=catalog_refreshers, subtab_key='automatico', count_label=op_count_label)
 
                                 with ui.tab_panel(tab_cat_manual):
                                     _manual_operations_card(module, pid, operations=operations, refreshers=catalog_refreshers, count_label=op_count_label)
                                     if operations:
-                                        _operations_catalog_table(module, operations, marked=False,
+                                        _operations_catalog_table(module, pid, detail, operations, marked=False,
                                                                    refreshers=catalog_refreshers, subtab_key='manual', count_label=op_count_label)
 
                 # -------------------------------------------------------- Casos y funcionalidades
@@ -1004,10 +1052,10 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 ui.label('Ninguno todavía.').classes('text-sm text-gray-400')
                             else:
                                 for c in module_cases[:8]:
-                                    with ui.row().classes('items-center gap-2 w-full cursor-pointer hover:bg-gray-50').on('click', lambda _, cid=c['id']: ui.navigate.to(f'/cases/edit?id={cid}')):
-                                        ui.badge(c.get('method', ''), color='primary').classes('w-16 justify-center')
-                                        ui.label(c.get('path', '')).classes('font-mono text-sm')
-                                        ui.label(c['name']).classes('text-sm text-gray-600 grow truncate')
+                                    with ui.row().classes('items-center gap-2 w-full cursor-pointer hover:bg-gray-50').on('click', lambda _, cid=c['id']: ui.navigate.to(f'/workbench?item={cid}')):
+                                        ui.badge(c['method'] or 'UI', color='primary').classes('w-16 justify-center')
+                                        ui.label(c['path']).classes('font-mono text-sm')
+                                        ui.label(c['title']).classes('text-sm text-gray-600 grow truncate')
                                 if len(module_cases) > 8:
                                     ui.label(f'y {len(module_cases) - 8} más… revísalos todos en Casos API.').classes('text-xs text-gray-400')
 

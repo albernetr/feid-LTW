@@ -480,32 +480,6 @@ def update_project(project_id, name, description=''):
 # --------------------------------------------------------------------------- módulos (dominio/propiedad: agrupan componentes)
 
 
-COMPONENT_STATUSES = ('development', 'qa', 'ready', 'production')
-COMPONENT_STATUS_LABELS = {'development': 'Desarrollo', 'qa': 'En pruebas (QA)', 'ready': 'Listo para producción', 'production': 'En producción'}
-
-
-def set_component_classification(component_id, module_group_ids=None, status=None):
-    """Liga un componente (manual o importado) a uno o varios Módulos y/o fija su Estado de ciclo de vida.
-    Un componente puede pertenecer a más de un Módulo a la vez (p. ej. un backend compartido entre dos
-    dominios). A diferencia de update_component(), funciona sobre cualquier componente: esto es metadata de
-    clasificación, no datos que el contrato declare."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    ids = list(dict.fromkeys(module_group_ids or []))
-    for group_id in ids:
-        group = get('module_groups', group_id)
-        if group is None:
-            raise ValueError('Módulo inexistente')
-        if component.get('project_id') is not None and group.get('project_id') != component.get('project_id'):
-            raise ValueError('El módulo no pertenece al proyecto activo')
-    if status is not None and status not in COMPONENT_STATUSES:
-        raise ValueError('Estado de componente inválido')
-    component['module_group_ids'] = ids
-    if status is not None:
-        component['status'] = status
-    return save('modules', component)
-
 
 # --------------------------------------------------------------------------- funcionalidades (capacidad de negocio: agrupan suites/flujos)
 
@@ -2322,309 +2296,21 @@ from feid_quality.modules.test_items.application.openapi import (  # noqa: E402,
     looks_like_openapi, normalize_spec_url, parse_openapi, spec_links_in_page)
 
 
-def import_openapi(raw, project_id=None, source_url=None):
-    module = parse_openapi(raw)
-    module['id'] = uid()
-    module['is_backend'] = True    # an OpenAPI/Swagger contract always describes a backend
-    module['is_frontend'] = False
-    module['manual'] = False
-    if source_url:
-        module['source_url'] = source_url
-    if project_id is not None:
-        module['project_id'] = project_id
-    return save('modules', module)
-
 
 from feid_quality.modules.test_items.domain.component import (  # noqa: E402,F401  moved (CR-6)
     component_flags, component_kind_label, component_module_group_ids, component_tags)
 from feid_quality.modules.execution.domain.environment import environment_flags, environment_kind_label  # noqa: E402,F401  moved (CR-7)
 
 
-def create_component(name, project_id, is_backend=True, is_frontend=False, environment_ids=None, module_group_ids=None):
-    """A component with no OpenAPI contract: just an inventory entry (name, what it exposes, optionally linked
-    to one or more environments and Módulos) for a piece of the solution with nothing to import — typically a
-    frontend, a backend you haven't documented yet, or a full-stack component that is both at once. No
-    operations catalog: exploración automática and per-operation case creation don't apply (there is nothing
-    to read). Use import_openapi() instead when there is a contract."""
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre es obligatorio')
-    if not is_backend and not is_frontend:
-        raise ValueError('El componente debe exponer backend, frontend, o ambos')
-    env_ids = _validated_environment_ids(environment_ids, project_id)
-    group_ids = list(dict.fromkeys(module_group_ids or []))
-    for group_id in group_ids:
-        group = get('module_groups', group_id)
-        if group is None:
-            raise ValueError('Módulo inexistente')
-        if project_id is not None and group.get('project_id') != project_id:
-            raise ValueError('El módulo no pertenece al proyecto activo')
-    item = {'name': name, 'is_backend': bool(is_backend), 'is_frontend': bool(is_frontend), 'operations': [], 'servers': [], 'version': '',
-            'manual': True, 'environment_ids': env_ids, 'module_group_ids': group_ids, 'status': 'development'}
-    if project_id is not None:
-        item['project_id'] = project_id
-    return save('modules', item)
-
-
-def _validated_environment_ids(environment_ids, project_id):
-    ids = list(dict.fromkeys(environment_ids or []))   # de-dup, keep order
-    for env_id in ids:
-        env = get('environments', env_id)
-        if env is None:
-            raise ValueError('Ambiente inexistente')
-        if project_id is not None and env.get('project_id') != project_id:
-            raise ValueError('Un ambiente no pertenece al proyecto activo')
-    return ids
-
-
-def update_component(component_id, name, is_backend, is_frontend, environment_ids=None):
-    """Renames a component and/or changes what it exposes, for any component (manual or imported): the display
-    name and the backend/frontend classification are the user's own judgment, not something the contract
-    dictates. Never touches operations/version/servers/source_url — those stay exactly as the contract (or a
-    later re-import) declares them; re-importing the same source always creates a separate record, so renaming
-    here is never silently overwritten."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre es obligatorio')
-    if not is_backend and not is_frontend:
-        raise ValueError('El componente debe exponer backend, frontend, o ambos')
-    env_ids = _validated_environment_ids(environment_ids, component.get('project_id'))
-    component.update({'name': name, 'is_backend': bool(is_backend), 'is_frontend': bool(is_frontend), 'environment_ids': env_ids})
-    component.pop('type', None)
-    return save('modules', component)
-
-
-def move_component_to_project(component_id, project_id):
-    """Moves a component to a different project — the fix for 'se creó bajo el proyecto activo equivocado',
-    ya que hoy no hay selector de proyecto por formulario (el activo del encabezado decide siempre). Bloqueado
-    si el componente ya tiene Casos: moverlos también es una operación mayor, fuera del alcance de deshacer un
-    clic equivocado — hay que moverlos o borrarlos primero. Los Ambientes y Módulos ligados pertenecen al
-    proyecto anterior y no tendrían sentido en el nuevo, así que se desligan (nunca se transfieren)."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    project = get_project(project_id)
-    if project is None:
-        raise ValueError('Proyecto inexistente')
-    if component.get('project_id') == project_id:
-        raise ValueError('El componente ya pertenece a ese proyecto')
-    used = [c for c in list_items('cases') if c.get('module_id') == component_id]
-    if used:
-        raise ValueError(f'No se puede mover: {len(used)} caso(s) lo usan. Muévelos o bórralos primero.')
-    cleared = {'environments': len(component.get('environment_ids') or []), 'modules': len(component.get('module_group_ids') or [])}
-    component['project_id'] = project_id
-    component['environment_ids'] = []
-    component['module_group_ids'] = []
-    return save('modules', component), cleared
-
-
-def set_component_environments(component_id, environment_ids):
-    """Links any component (manual or imported) to the set of environments where it is known to run —
-    typically one per stage of the pipeline (dev/QA/staging/producción), since it's the same deployable
-    promoted across all of them, not a single fixed place."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    component['environment_ids'] = _validated_environment_ids(environment_ids, component.get('project_id'))
-    return save('modules', component)
-
-
-def link_component_environment(component_id, environment_id):
-    """Adds one environment to a component's known environments, idempotently (used right after a contract
-    import registers/reuses an environment, so the link survives instead of relying only on URL matching)."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    ids = list(component.get('environment_ids') or [])
-    if environment_id not in ids:
-        ids.append(environment_id)
-        component['environment_ids'] = ids
-        save('modules', component)
-    return component
-
-
-def component_environments(component):
-    """Every environment this component is known to run in: explicitly linked ones (any component can have
-    several — the same deployable promoted through dev/QA/staging/producción), plus, for components saved
-    before explicit linking existed, any environment whose base_url still matches the contract's declared
-    server (so they keep resolving without needing to be re-linked by hand)."""
-    ids = list(component.get('environment_ids') or ([component['environment_id']] if component.get('environment_id') else []))
-    envs = [e for e in (get('environments', i) for i in ids) if e]
-    base = module_base_url(component)
-    if base and component.get('project_id') is not None:
-        for env in list_project_items('environments', component['project_id']):
-            if env['id'] not in ids and env.get('base_url', '').rstrip('/') == base.rstrip('/'):
-                envs.append(env)
-    return envs
-
-
-def component_environment(component):
-    """The single 'default' environment of a component (first of component_environments()), for call sites
-    that only need one — e.g. preselecting exploración automática. None if it has none linked/resolvable."""
-    envs = component_environments(component)
-    return envs[0] if envs else None
-
-
-def component_features(component_id):
-    """Funcionalidades que dependen de este componente: cualquier Suite con un paso contra un Caso de este
-    componente, a través de su Funcionalidad (si la tiene) — la traza inversa de Funcionalidad → Suite."""
-    cases_here = {c['id'] for c in list_items('cases') if c.get('module_id') == component_id}
-    if not cases_here:
-        return []
-    feature_ids = []
-    for suite in list_items('suites'):
-        if not suite.get('feature_id') or suite['feature_id'] in feature_ids:
-            continue
-        if any(step.get('case_id') in cases_here for step in suite_steps(suite)):
-            feature_ids.append(suite['feature_id'])
-    return [f for f in (get('features', fid) for fid in feature_ids) if f]
-
 
 from feid_quality.modules.test_items.infrastructure import openapi_fetch as _openapi_fetch  # noqa: E402  moved (CR-6)
 from feid_quality.modules.test_items.infrastructure.openapi_fetch import MAX_URL_TEXT_BYTES, _html_to_text  # noqa: E402,F401
 
 
-def fetch_openapi(url, client=None):
-    """Moved to test_items (CR-6); the client comes from `_httpx_client` here, which callers and tests patch."""
-    return _openapi_fetch.fetch_openapi(url, client, client_factory=_httpx_client)
-
 
 def fetch_url_text(url, client=None):
     return _openapi_fetch.fetch_url_text(url, client, client_factory=_httpx_client)
 
-
-def import_openapi_url(url, project_id=None, client=None):
-    fetched = fetch_openapi(url, client)
-    return import_openapi(fetched['raw'], project_id, source_url=fetched['source_url'])
-
-
-def attach_contract(component_id, raw, source_url=None, tags=None):
-    """Enriches an EXISTING component with a contract's operations/version/servers, instead of creating a new
-    record: the component is registered first (name, lo que expone, ambientes) and the contract is an optional,
-    later step — only meaningful for a component that exposes backend. Never touches name, classification,
-    module or environment links: those are the user's own, set at registration time. With `tags`, only keeps
-    the operations that declare at least one of those tags — e.g. importing 10 of a contract's 500 operations
-    instead of all of it; the rest of the contract (version, servers) is still read normally."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    if not component_flags(component)[0]:
-        raise ValueError('Este componente no expone backend; actívalo en Identidad antes de importar un contrato.')
-    parsed = parse_openapi(raw)
-    operations = parsed['operations']
-    wanted = set(tags or [])
-    if wanted:
-        operations = [op for op in operations if wanted & set(op.get('tags') or [])]
-        if not operations:
-            raise ValueError('Ninguna operación del contrato tiene esas etiquetas.')
-    component.update({'operations': operations, 'version': parsed['version'], 'servers': parsed['servers'],
-                      'source_spec': parsed['source_spec'], 'manual': False})
-    if source_url:
-        component['source_url'] = source_url
-    return save('modules', component)
-
-
-def attach_contract_from_url(component_id, url, client=None, tags=None):
-    fetched = fetch_openapi(url, client)
-    return attach_contract(component_id, fetched['raw'], source_url=fetched['source_url'], tags=tags)
-
-
-def add_manual_operation(component_id, method, path, summary=''):
-    """Cataloga un endpoint a mano en un componente backend, sin contrato: antes de escribir un Caso (con sus
-    aserciones), a veces solo hace falta dejar constancia de que el endpoint existe y cómo se llama. Se agrega
-    a la misma lista `operations` que usa un contrato importado, así que la tabla de operaciones y «Crear
-    caso» funcionan igual para ambos — lo único que falta son los detalles que solo un contrato declara
-    (parámetros, schema de respuesta)."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    if not component_flags(component)[0]:
-        raise ValueError('Este componente no expone backend.')
-    method = (method or '').strip().upper()
-    if method not in HTTP_METHODS:
-        raise ValueError('Método HTTP inválido')
-    path = (path or '').strip()
-    if not path:
-        raise ValueError('La ruta es obligatoria')
-    operations = list(component.get('operations') or [])
-    operations.append({'method': method, 'path': path, 'summary': (summary or '').strip(), 'parameters': [], 'requestBody': {},
-                       'responses': {}, 'tags': [], 'manual': True})
-    component['operations'] = operations
-    return save('modules', component)
-
-
-def update_operation(component_id, index, method, path, summary=''):
-    """Edita cualquier operación del catálogo, venga del contrato o agregada a mano. Si viene del contrato, el
-    cambio no persiste al reimportar: `attach_contract` reemplaza todo el catálogo por lo que el contrato diga
-    en ese momento, para que el catálogo siga reflejando fielmente al contrato."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    operations = list(component.get('operations') or [])
-    if not (0 <= index < len(operations)):
-        raise ValueError('Operación inexistente')
-    method = (method or '').strip().upper()
-    if method not in HTTP_METHODS:
-        raise ValueError('Método HTTP inválido')
-    path = (path or '').strip()
-    if not path:
-        raise ValueError('La ruta es obligatoria')
-    operations[index] = {**operations[index], 'method': method, 'path': path, 'summary': (summary or '').strip()}
-    component['operations'] = operations
-    return save('modules', component)
-
-
-def remove_operation(component_id, index):
-    """Quita cualquier operación del catálogo, venga del contrato o agregada a mano. Si viene del contrato,
-    reaparece al reimportarlo (ver `update_operation`): para excluirla de forma permanente, importa solo las
-    etiquetas que sí quieras."""
-    return remove_operations(component_id, [index])
-
-
-def remove_operations(component_id, indices):
-    """Igual que `remove_operation`, pero quita varias de una sola vez (p. ej. limpiar de golpe lo que dejó una
-    exploración o un contrato con ruido) — un único guardado en vez de uno por fila."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    operations = list(component.get('operations') or [])
-    wanted = set(indices)
-    if not wanted or any(not (0 <= i < len(operations)) for i in wanted):
-        raise ValueError('Operación inexistente')
-    component['operations'] = [op for i, op in enumerate(operations) if i not in wanted]
-    return save('modules', component)
-
-
-def add_component_view(component_id, name, path=''):
-    """Cataloga una vista/pantalla a mano en un componente frontend — el equivalente a un endpoint, del lado
-    de la UI: antes de grabar un Caso UI completo, deja constancia de que esa pantalla existe y dónde vive."""
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    if not component_flags(component)[1]:
-        raise ValueError('Este componente no expone frontend.')
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre es obligatorio')
-    views = list(component.get('views') or [])
-    views.append({'name': name, 'path': (path or '').strip()})
-    component['views'] = views
-    return save('modules', component)
-
-
-def remove_component_view(component_id, index):
-    component = get('modules', component_id)
-    if component is None:
-        raise ValueError('Componente inexistente')
-    views = list(component.get('views') or [])
-    if not (0 <= index < len(views)):
-        raise ValueError('Vista inexistente')
-    views.pop(index)
-    component['views'] = views
-    return save('modules', component)
 
 
 # --------------------------------------------------------------------------- token refresh
@@ -2704,25 +2390,8 @@ def refresh_token(environment, variables=None):
     return token
 
 
-from feid_quality.modules.test_items.application.openapi import module_base_url, operation_response_schema  # noqa: E402,F401  moved (CR-6)
+from feid_quality.modules.test_items.application.openapi import operation_response_schema  # noqa: E402,F401  moved (CR-6)
 
-
-def ensure_environment_for_module(project_id, module):
-    """Finds (by exact base_url match) or creates the project's environment for a module's declared server.
-    Unlike ensure_environment_for_url, keeps any path prefix the server declares (e.g. /v1): a whole
-    contract commonly lives under one. Returns (environment, created); (None, False) if the module doesn't
-    resolve to an absolute base URL (relative server with no source_url, or unresolved {variables})."""
-    base = module_base_url(module)
-    if not base:
-        return None, False
-    normalized = base.rstrip('/')
-    for env in list_project_items('environments', project_id):
-        if env.get('base_url', '').rstrip('/') == normalized:
-            return env, False
-    env = save('environments', {'name': module['name'][:60], 'project_id': project_id, 'base_url': normalized,
-                                'auth': {'type': 'none', 'secret': '', 'env_var': '', 'header': 'X-API-Key'}, 'variables': {},
-                                'is_backend': True, 'is_frontend': False})   # always comes from an OpenAPI contract: unambiguously a backend
-    return env, True
 
 
 # --------------------------------------------------------------------------- secrets
@@ -2977,12 +2646,7 @@ def ensure_environment_for_url(project_id, url):
 
 
 
-from feid_quality.modules.execution.infrastructure import connectivity as _connectivity  # noqa: E402  moved (CR-7)
 
-
-def check_connectivity(url, timeout=5.0):
-    """Moved to execution (CR-7); the client comes from `_httpx_client` here, which callers and tests patch."""
-    return _connectivity.check_connectivity(url, timeout, client_factory=_httpx_client)
 
 
 # --------------------------------------------------------------------------- enrichment between steps

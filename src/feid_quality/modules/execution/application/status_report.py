@@ -47,6 +47,23 @@ def _status(item: TestExecution | TestRun) -> str:
     return _STATUS[item.outcome.value]
 
 
+def maturity(executions: list[TestExecution], implementation_ids) -> dict:
+    """How mature a set of tests is (a component's), from how they really behave — the same traffic light as the
+    report, not a label someone sets: the latest decisive execution of each test says whether it passes today, and
+    the colour comes from the share of tests WITH data that pass. {rag, passed, with_data, total}."""
+    wanted = set(implementation_ids)
+    if not wanted:
+        return {'rag': 'grey', 'passed': 0, 'with_data': 0, 'total': 0}
+    latest = {}
+    for found in sorted((e for e in executions if e.implementation_id in wanted and _status(e) in DECISIVE),
+                        key=lambda e: _aware(e.started_at) or dt.datetime.min.replace(tzinfo=dt.timezone.utc)):
+        latest[found.implementation_id] = _status(found)
+    passed, with_data = sum(1 for status in latest.values() if status == 'passed'), len(latest)
+    rate = _rate(passed, with_data)
+    rag = 'grey' if rate is None else ('green' if rate >= GREEN_RATE else ('amber' if rate >= AMBER_RATE else 'red'))
+    return {'rag': rag, 'passed': passed, 'with_data': with_data, 'total': len(wanted)}
+
+
 def _response_ms(execution: TestExecution):
     """The response time the test measured (its metric), not how long the whole execution took."""
     return {**(execution.attributes or {}), **(execution.metrics or {})}.get('duration_ms')

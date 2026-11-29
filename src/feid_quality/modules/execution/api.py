@@ -348,9 +348,10 @@ def record_script(url: str) -> str:
     return _recorder.launch_codegen(url)
 
 
-from .domain.urls import normalize_url  # noqa: E402
+from .domain.urls import normalize_url, split_url, validate_base_url  # noqa: E402
+from .domain.environment import environment_flags, environment_kind_label  # noqa: E402
 
-__all__ += ['normalize_url']
+__all__ += ['normalize_url', 'split_url', 'validate_base_url', 'environment_flags', 'environment_kind_label']
 
 
 # --------------------------------------------------------------------------- the response tools of the workbench (CR-3)

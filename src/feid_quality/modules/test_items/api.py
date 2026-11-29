@@ -45,3 +45,48 @@ def delete_for_project(connection: Connection, project_id: str) -> int:
 from .application.openapi import operation_response_schema  # noqa: E402
 
 __all__ += ['operation_response_schema']
+
+
+# --------------------------------------------------------------------------- a component and its catalog (CR-6)
+
+from .application import components as _components  # noqa: E402
+from .application.openapi import MAX_SPEC_BYTES, contract_tags, module_base_url, parse_openapi  # noqa: E402
+from .domain.component import (  # noqa: E402
+    STATUS_LABELS as COMPONENT_STATUS_LABELS, component_flags, component_tags, with_contract, with_operation,
+    with_operation_changed, with_views, without_operations, without_view)
+
+__all__ += ['register_component', 'identify_component', 'classify_component', 'link_component_environments',
+            'change_component_catalog', 'move_component', 'fetch_contract', 'COMPONENT_STATUS_LABELS',
+            'component_flags', 'component_tags', 'with_contract', 'with_operation', 'with_operation_changed',
+            'with_views', 'without_operations', 'without_view', 'MAX_SPEC_BYTES', 'contract_tags',
+            'module_base_url', 'parse_openapi']
+
+
+def register_component(connection: Connection, **fields) -> TestItem:
+    return _components.register(SqlTestItemRepository(connection), **fields)
+
+
+def identify_component(connection: Connection, item_id: str, **fields) -> TestItem:
+    return _components.identify(SqlTestItemRepository(connection), item_id, **fields)
+
+
+def classify_component(connection: Connection, item_id: str, **fields) -> TestItem:
+    return _components.classify(SqlTestItemRepository(connection), item_id, **fields)
+
+
+def link_component_environments(connection: Connection, item_id: str, **fields) -> TestItem:
+    return _components.link_environments(SqlTestItemRepository(connection), item_id, **fields)
+
+
+def change_component_catalog(connection: Connection, item_id: str, change, **fields) -> TestItem:
+    return _components.change_catalog(SqlTestItemRepository(connection), item_id, change, **fields)
+
+
+def move_component(connection: Connection, item_id: str, **fields) -> tuple[TestItem, dict]:
+    return _components.move(SqlTestItemRepository(connection), item_id, **fields)
+
+
+def fetch_contract(url: str) -> dict:
+    """A contract from a direct link, a GitHub page or a Swagger UI/Redoc page: {raw, source_url, tried}."""
+    from .infrastructure.openapi_fetch import fetch_openapi
+    return fetch_openapi(url)

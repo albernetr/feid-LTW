@@ -21,6 +21,7 @@ from feid_quality.entrypoints.web.shared import assistant_memory, execution_deta
 from feid_quality.entrypoints.web.shared.request_draft import request_of
 
 from .context import Extension
+from feid_quality.shared_kernel.http import HTTP_METHODS as _HTTP_METHODS
 
 
 
@@ -35,7 +36,7 @@ def show_detail(run_doc):
 
 CONTEXT_FILE_EXTENSIONS = ('.md', '.txt', '.csv')
 
-HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+HTTP_METHODS = list(_HTTP_METHODS)
 HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('+ Accept', 'Accept', 'application/json'), ('+ Bearer', 'Authorization', 'Bearer {{secret:TOKEN}}'))
 
 

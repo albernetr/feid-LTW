@@ -37,6 +37,7 @@ from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
 from . import collections_view, composite_editor, conversation, drafts, panels, ui_editor
 from .context import WorkbenchContext
+from feid_quality.shared_kernel.http import HTTP_METHODS as _HTTP_METHODS
 
 ROUTE = '/workbench'
 FOCUS = {'': ('Banco de trabajo', ROUTE), 'api': ('Casos API', '/cases'), 'ui': ('Casos UI', '/ui-cases'),
@@ -45,7 +46,7 @@ FOCUS_LABELS = {'api': ('Solo peticiones API', 'Nueva petición API'), 'ui': ('S
                 'chat': ('Solo conversaciones', 'Nueva conversación')}
 KIND_OF_STEP = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind -> implementation / session kind
 KIND_ICONS_OF_TAB = {'ui': 'web', 'chat': 'forum', 'flow': 'account_tree', 'suite': 'folder_special'}
-HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
+HTTP_METHODS = list(_HTTP_METHODS)
 GENERATE_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
                   'status': 'Solo código HTTP'}
 HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('+ Accept', 'Accept', 'application/json'),

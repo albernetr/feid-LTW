@@ -1,10 +1,11 @@
 """Cleaning the steps of a test case and naming what is materialized from them (CR-9), moved from the v1 `core` as it was."""
 from __future__ import annotations
 
+from feid_quality.shared_kernel.http import HTTP_METHODS  # noqa: F401  (re-exported)
+
 
 STEP_TYPES = ('manual', 'api', 'ui')
 STEP_TECHNICAL_API_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions')
-HTTP_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 
 
 def _clean_step_kv(value):

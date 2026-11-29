@@ -10,7 +10,7 @@ from feid_quality.modules.execution import api as execution
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.artifacts import ArtifactType
 from feid_quality.shared_kernel.effects import EffectClass
-from feid_quality.shared_kernel.errors import NotFound
+from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
@@ -121,8 +121,24 @@ def _delete(ctx: CapabilityContext, data: EnvironmentRef) -> DeleteOutput:
     return DeleteOutput(id=found.id)
 
 
+class ConnectivityOutput(BaseModel):
+    url: str
+    ok: bool
+    steps: list[dict] = Field(description='[{name, ok, ms, detail}]: DNS, TCP, TLS, HTTP')
+
+
+def _connectivity(ctx: CapabilityContext, data: EnvironmentRef) -> ConnectivityOutput:
+    """Whether the environment's base URL answers: DNS, TCP, TLS and HTTP, step by step."""
+    found = _own(ctx, data.environment_id)
+    if not (found.base_url or '').strip():
+        raise InvalidValue('El ambiente no tiene URL base')
+    return ConnectivityOutput(**execution.check_connectivity(found.base_url))
+
+
 _REF = dict(requires_project=True)
 CAPABILITIES = [
+    Capability('execution.environments.connectivity', 'Prueba si la URL base de un ambiente responde: DNS, TCP, TLS '
+               'y HTTP, paso a paso.', EffectClass.EXECUTE, EnvironmentRef, ConnectivityOutput, _connectivity, **_REF),
     Capability('execution.environments.list', 'Lista los ambientes del proyecto, los más recientes primero.',
                EffectClass.READ, ListInput, ListOutput, _list, **_REF),
     Capability('execution.environments.get', 'Devuelve un ambiente.', EffectClass.READ, EnvironmentRef,

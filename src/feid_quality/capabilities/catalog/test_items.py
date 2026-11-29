@@ -122,6 +122,9 @@ class DeleteOutput(BaseModel):
 
 def _delete(ctx: CapabilityContext, data: ItemRef) -> DeleteOutput:
     found = _own(ctx, data.test_item_id)
+    if found.kind is test_items.TestItemKind.COMPONENT:
+        from .components import refuse_if_used       # a component in use is never deleted, whoever asks
+        refuse_if_used(ctx, found.id, 'eliminar')
     test_items.delete_item(ctx.connection, found.id)
     ctx.touch(TEST_ITEM, found.id)
     return DeleteOutput(id=found.id)

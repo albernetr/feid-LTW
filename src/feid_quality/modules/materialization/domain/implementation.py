@@ -14,6 +14,7 @@ import datetime as dt
 import enum
 
 from feid_quality.shared_kernel.errors import InvalidValue
+from feid_quality.shared_kernel.http import HTTP_METHODS  # noqa: F401  (re-exported)
 
 from .assertions import clean_assertions, clean_extractions
 
@@ -25,7 +26,6 @@ class StepKind(str, enum.Enum):
     CONVERSATION = 'CONVERSATION'
 
 
-HTTP_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 # The proof of a trial run (the technical part exactly as it last passed): kept as given, never edited by hand.
 PROOF_KEYS = ('last_run_status', 'last_run_environment_id', 'last_run_snapshot')
 # State of an exploration that started from this implementation (a conversation in progress): kept with it until
