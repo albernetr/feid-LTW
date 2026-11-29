@@ -1,14 +1,9 @@
 """Local suite runner, Playwright UI cases and persistent schedule dispatch."""
 import datetime as dt
-import json
 import os
-import shutil
-import tempfile
 import threading
 import time
-from pathlib import Path
 from urllib.parse import urljoin, urlparse
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from feid_quality.modules.execution import api as _execution
 from feid_quality.modules.materialization import api as _materialization
 from feid_quality.shared_kernel.errors import DomainError
@@ -120,44 +115,9 @@ def discover_views(base_url, start_path=None, max_pages=15, timeout_ms=8000, on_
         return {'ok': False, 'detail': str(exc), 'views': []}
 
 
-class _McpDriver:
-    """Modo «Extensión de Chrome (MCP)»: habla con el puente que abrió Ambientes → «Extensión de Chrome (MCP)»
-    (ver mcp_bridge.py) en vez de con la API de Playwright — mismo contrato que el driver de Playwright, para que
-    show_run/evidence_report no necesiten saber cuál de los dos modos corrió. Sigue en la v1 con el puente."""
-
-    def run(self, execution_id, steps, base, hosts, settings, environment, record):
-        from feid_quality.modules.execution.infrastructure import mcp_driver as mcp_steps
-        from feid_quality.platform.mcp import bridge as mcp_bridge, client as mcp_client
-        port = environment.get('ui_mcp_port') or mcp_bridge.DEFAULT_MCP_PORT
-        try:
-            session = mcp_client.MCPSession(port)
-            session.initialize()
-        except Exception as exc:
-            record['status'] = 'failed'
-            record['error'] = (f'No se pudo conectar al puente MCP (puerto {port}): abrilo primero desde Ambientes → '
-                               f'«Extensión de Chrome (MCP)». ({type(exc).__name__}: {exc})')[:700]
-            return
-        try:
-            mcp_steps.run_mcp_steps(session, steps, base, hosts, settings.get('timeout_ms', 10000), record['steps'])
-            record['status'] = 'passed'
-        except Exception as exc:
-            if record['steps']:
-                record['steps'][-1]['passed'] = False
-            record['status'] = 'failed'
-            record['error'] = f'{type(exc).__name__}: {str(exc)}'[:700]
-        shot = core.ARTIFACTS / (execution_id + '.png')
-        try:
-            mcp_steps.capture_screenshot(session, shot)
-            record['screenshot'] = shot.name
-        except Exception:
-            pass
-
-
 def _ui_driver(mode):
-    if mode == 'mcp':
-        return _McpDriver()
-    return _execution.PlaywrightDriver(lambda: core.ARTIFACTS, core.get_ui_session, live=mode == 'live',
-                                       live_port=recorder.DEFAULT_LIVE_PORT)
+    """One rule: execution.ui_driver (CR-3)."""
+    return _execution.ui_driver(mode, core.get_ui_session)
 
 
 def ui_ports():

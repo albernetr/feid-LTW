@@ -538,29 +538,6 @@ class V1WorkbenchHost:
         chat_page.build(tab={'draft': context.draft(), 'state': context.state()},
                         bench={'saved': context.mark_saved, 'explore': context.explore, 'refresh': context.refresh})
 
-    def run_ui(self, draft, implementation_id=None, actor_id=None):
-        env = core.get('environments', draft.get('env_id') or '')
-        if env is None:
-            raise ValueError('Elige el ambiente donde se ejecuta la prueba')
-        saved = core.get('cases', implementation_id) if implementation_id else None
-        meta = {'executed_by': _executed_by(actor_id)}
-        if saved is not None:
-            run_doc = automation.execute_ui(saved, env, meta=meta)
-        else:
-            case = {'id': None, 'project_id': env.get('project_id') or core.get_active_project_id(), 'type': 'ui',
-                    'name': drafts.title_of(draft), 'steps': draft.get('steps') or [],
-                    **{k: draft[k] for k in drafts.UI_SETTINGS if k in draft}}
-            run_doc = automation.execute_ui(case, env, meta=meta, persist=False)
-        try:
-            duration = round((dt.datetime.fromisoformat(run_doc['finished_at'])
-                              - dt.datetime.fromisoformat(run_doc['started_at'])).total_seconds() * 1000)
-        except (KeyError, TypeError, ValueError):
-            duration = None
-        result = {'status': run_doc.get('status'), 'error': run_doc.get('error'), 'duration_ms': duration,
-                  'steps': [{k: s.get(k) for k in ('index', 'action', 'passed')} for s in run_doc.get('steps') or []]}
-        return {'run': run_doc, 'result': result, 'counted': saved is not None,
-                'project_id': ws._history_project(draft)}
-
     # ------------------------------------------------------------------ flows and suites (E6.2b-2e)
 
     def save_composite(self, project_id, draft, saved_id, expected_updated_at):

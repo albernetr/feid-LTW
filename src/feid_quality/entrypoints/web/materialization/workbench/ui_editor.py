@@ -214,7 +214,7 @@ def draw_result(wb):
         if result.get('duration_ms') is not None:
             ui.label(f'{result["duration_ms"]} ms · {len(steps)} paso(s) ejecutado(s)').classes('text-sm text-gray-600')
         if tab['run']:
-            ui.button('Ver detalle y evidencia', icon='fact_check', on_click=lambda: wb.h.show_run(wb.tab['run'])) \
+            ui.button('Ver detalle y evidencia', icon='fact_check', on_click=guard(wb.show_execution)) \
                 .props('flat dense size=sm no-caps color=grey-8').mark('wb-evidence')
     if result.get('error'):
         ui.label(result['error']).classes('text-sm text-red-700 px-3 whitespace-pre-wrap')

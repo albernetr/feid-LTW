@@ -99,10 +99,6 @@ class WorkbenchHost(Protocol):
     def enrich_dialog(self, steps: list[dict], index: int, on_close) -> None:
         """The dialog with the rules that feed a flow step from earlier steps' responses."""
 
-    def run_ui(self, draft: dict, implementation_id: str | None = None, actor_id: str | None = None) -> dict:
-        """Runs a browser test's steps once (blocking), like `send`. Answers {run, result: {status, error,
-        duration_ms, steps: [{index, action, passed}]}, project_id, counted}."""
-
     def ui_actions(self) -> dict[str, dict]:
         """{action: {label, needs}} of the browser steps vocabulary."""
 

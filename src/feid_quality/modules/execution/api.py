@@ -290,3 +290,41 @@ from .infrastructure import event_log as _event_log  # noqa: E402
 
 __all__ += ['log_event']
 log_event = _event_log.event
+
+
+# --------------------------------------------------------------------------- running a browser test (CR-3)
+from .infrastructure import recorder as _recorder  # noqa: E402
+from .infrastructure.mcp_driver import McpDriver  # noqa: E402
+
+__all__ += ['McpDriver', 'evidence_dir', 'ui_driver', 'ui_session', 'ui_session_secret_name']
+
+
+def ui_session_secret_name(environment_id: str) -> str:
+    """The secret that keeps the UI session someone captured by hand for an environment (cookies, storage)."""
+    return f'LTW_UI_SESSION_{environment_id}'
+
+
+def evidence_dir():
+    folder = _data_folder.folder() / 'evidence'
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def ui_session(read_secret, environment_id: str) -> dict | None:
+    """The UI session someone captured by hand for that environment (cookies and storage), or None."""
+    import json
+    raw = read_secret(ui_session_secret_name(environment_id))
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+def ui_driver(mode: str | None, session_state) -> UiDriver:
+    """The browser a UI test runs in, by the environment's session mode: Playwright with its saved session (None),
+    the live browser left signed in ('live') or the person's own Chrome through the MCP bridge ('mcp')."""
+    if mode == 'mcp':
+        return McpDriver(evidence_dir)
+    return PlaywrightDriver(evidence_dir, session_state, live=mode == 'live', live_port=_recorder.DEFAULT_LIVE_PORT)

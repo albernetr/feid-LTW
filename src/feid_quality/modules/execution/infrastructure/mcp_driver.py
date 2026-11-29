@@ -148,3 +148,37 @@ def capture_screenshot(session, path):
     """Captura la página actual del puente MCP (equivalente a page.screenshot(..., full_page=True) del modo
     nativo) y la guarda en `path` — mismo nombre/carpeta que ya usa el modo nativo, ver execute_ui."""
     session.call_tool('browser_take_screenshot', {'fullPage': True, 'scale': 'css', 'filename': str(path)})
+
+
+class McpDriver:
+    """Mode «Extensión de Chrome (MCP)»: talks to the bridge opened from Ambientes instead of the Playwright API —
+    the same contract as the Playwright driver, so the detail and the evidence do not depend on which mode ran."""
+
+    def __init__(self, evidence_dir) -> None:
+        self._evidence_dir = evidence_dir
+
+    def run(self, execution_id, steps, base, hosts, settings, environment, record):
+        from feid_quality.platform.mcp import bridge as mcp_bridge
+        port = environment.get('ui_mcp_port') or mcp_bridge.DEFAULT_MCP_PORT
+        try:
+            session = mcp_client.MCPSession(port)
+            session.initialize()
+        except Exception as exc:
+            record['status'] = 'failed'
+            record['error'] = (f'No se pudo conectar al puente MCP (puerto {port}): abrilo primero desde Ambientes → '
+                               f'«Extensión de Chrome (MCP)». ({type(exc).__name__}: {exc})')[:700]
+            return
+        try:
+            run_mcp_steps(session, steps, base, hosts, settings.get('timeout_ms', 10000), record['steps'])
+            record['status'] = 'passed'
+        except Exception as exc:
+            if record['steps']:
+                record['steps'][-1]['passed'] = False
+            record['status'] = 'failed'
+            record['error'] = f'{type(exc).__name__}: {str(exc)}'[:700]
+        shot = self._evidence_dir() / (execution_id + '.png')
+        try:
+            capture_screenshot(session, shot)
+            record['screenshot'] = shot.name
+        except Exception:
+            pass

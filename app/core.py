@@ -3202,7 +3202,7 @@ from feid_quality.modules.execution.domain.urls import normalize_url, split_url,
 
 
 def ui_session_secret_name(environment_id):
-    return f'LTW_UI_SESSION_{environment_id}'
+    return _execution.ui_session_secret_name(environment_id)
 
 
 def save_ui_session(environment_id, storage_state):
@@ -3218,13 +3218,8 @@ def save_ui_session(environment_id, storage_state):
 
 
 def get_ui_session(environment_id):
-    raw = secret_get(ui_session_secret_name(environment_id))
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)
-    except ValueError:
-        return None
+    """One rule: execution.ui_session (CR-3)."""
+    return _execution.ui_session(secret_get, environment_id)
 
 
 def clear_ui_session(environment_id):

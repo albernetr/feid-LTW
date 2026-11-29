@@ -426,7 +426,9 @@ class _Workbench:
             ui.label('Ejecutando en Chromium…')
         busy.open()
         try:
-            ran = await run.io_bound(self.h.run_ui, draft, counted, self.actor)
+            ran = await run.io_bound(session.in_background(
+                'execution.ui.run', {'test': drafts.browser_test_of(draft), 'implementation_id': counted},
+                project_id=self.pid))
         finally:
             busy.close()
         result = ran['result']
@@ -435,7 +437,7 @@ class _Workbench:
             summary = {'key': f'UI {drafts.title_of(draft)}', 'name': draft.get('name') or '',
                        **{k: result.get(k) for k in ('status', 'duration_ms', 'error')}}
             record_id = self._explore('UI', draft, {'steps': result.get('steps') or []}, summary, ran['project_id'])
-        tab.update(result=result, run=ran['run'], record_id=record_id, counted=ran['counted'])
+        tab.update(result=result, run=ran['execution'], record_id=record_id, counted=ran['counted'])
         self.response_view.refresh()
         if self.tree_mode == 'history':
             self.tree_list.refresh()

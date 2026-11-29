@@ -202,10 +202,91 @@ def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> Placeholde
     return PlaceholdersOutput(defined=defined, missing=missing)
 
 
+# --------------------------------------------------------------------------- running a browser test
+
+UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
+
+
+class BrowserTestIn(_Model):
+    name: str = Field('', max_length=255)
+    steps: list[dict] = []
+    environment_id: str = Field(..., max_length=36, description='Donde corre la prueba')
+    timeout_ms: int | None = Field(None, gt=0, le=600_000)
+    record_video: bool | None = None
+    record_step_screenshots: bool | None = None
+
+
+class RunUiInput(_Model):
+    test: BrowserTestIn
+    implementation_id: str | None = Field(None, max_length=36, description='La prueba guardada que se ejecuta (cuenta)')
+
+
+class RunUiOutput(BaseModel):
+    result: dict = Field(description='{status, error, duration_ms, steps: [{index, action, passed}]}')
+    project_id: str | None = Field(description='El proyecto donde queda la exploración (o ninguno)')
+    counted: bool
+    execution: ExecutionModel
+
+
+def _run_ui(ctx: CapabilityContext, data: RunUiInput) -> RunUiOutput:
+    """A browser test once: a draft is a try; a saved test, unchanged, counts. Its browser and evidence are those
+    of its environment's session mode."""
+    test = data.test
+    environment = _environment(ctx.connection, test.environment_id)
+    if environment is None:
+        raise NotFound('Elige el ambiente donde se ejecuta la prueba', environment_id=test.environment_id)
+    problems = materialization.ui_steps_problems(test.steps)
+    saved = None
+    if data.implementation_id:
+        saved = materialization.get_implementation(ctx.connection, data.implementation_id)
+        if saved is None or saved.project_id != ctx.project_id or materialization.is_own(saved):
+            raise NotFound('La prueba guardada ya no existe en el proyecto', implementation_id=data.implementation_id)
+        case = materialization.case_of(materialization.implementation_data(saved))
+    else:
+        if problems:
+            raise InvalidValue('\n'.join(problems))
+        case = {'id': None, 'project_id': environment.get('project_id') or ctx.project_id, 'type': 'ui',
+                'name': test.name, 'steps': list(test.steps),
+                **{k: getattr(test, k) for k in UI_SETTINGS if getattr(test, k) is not None}}
+    item = {'id': str(uuid.uuid4()), 'case_id': case['id'], 'case_name': case.get('name', ''), 'type': 'ui',
+            'project_id': case.get('project_id'), 'case_snapshot': case, 'environment_id': environment['id'],
+            'started_at': utc_now().isoformat(), 'steps': [], 'executed_by': ctx.actor.id}
+    ports = execution.UiPorts(
+        driver_for=lambda mode: execution.ui_driver(mode, lambda environment_id: execution.ui_session(
+            governance.read_secret, environment_id)),
+        resolve_secret=governance.read_secret, validate_steps=materialization.ui_steps_problems)
+    settings = {key: case[key] for key in UI_SETTINGS if key in case}
+    outcome = execution.run_ui(item['id'], case.get('steps', []), environment, settings, ports)
+    item.update(outcome.fields)
+    item = execution.scrub(item, outcome.secrets_used)
+    item['finished_at'] = utc_now().isoformat()
+    execution.log_event('run.finished', run_id=item['id'], case=item['case_name'], status=item['status'], type='ui',
+                        persisted=saved is not None)
+    payload = execution.execution_payload(
+        item, implementation_version=saved.version if saved else None,
+        specification_id=saved.specification_id if saved else None,
+        specification_version=saved.specification_version if saved else None)
+    model = ExecutionModel(**payload)
+    if saved is not None:
+        found = execution_from_model(ctx, model)
+        execution.record_execution(ctx.connection, found, execution.standalone_run(found, execution.RunTrigger.MANUAL))
+    try:
+        duration = round((dt.datetime.fromisoformat(item['finished_at'])
+                          - dt.datetime.fromisoformat(item['started_at'])).total_seconds() * 1000)
+    except (KeyError, TypeError, ValueError):
+        duration = None
+    result = {'status': item.get('status'), 'error': item.get('error'), 'duration_ms': duration,
+              'steps': [{k: s.get(k) for k in ('index', 'action', 'passed')} for s in item.get('steps') or []]}
+    return RunUiOutput(result=result, project_id=_history_project(ctx.connection, environment, ctx.project_id),
+                       counted=saved is not None, execution=model)
+
+
 CAPABILITIES = [
     Capability('execution.requests.send', 'Envía una petición del banco de trabajo: un borrador es un intento (no '
                'entra al historial); una prueba guardada sin cambios es una ejecución de esa prueba y cuenta.',
                EffectClass.EXECUTE, SendInput, SendOutput, _send),
+    Capability('execution.ui.run', 'Corre una prueba UI del banco: un borrador es un intento; una prueba guardada sin '
+               'cambios es una ejecución de esa prueba y cuenta.', EffectClass.EXECUTE, RunUiInput, RunUiOutput, _run_ui),
     Capability('execution.requests.placeholders', 'Las {{variables}} que usa una petición, con valor y sin valor.',
                EffectClass.READ, PlaceholdersInput, PlaceholdersOutput, _placeholders),
 ]

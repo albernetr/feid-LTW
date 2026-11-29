@@ -139,6 +139,12 @@ def request_of(draft: dict) -> dict:
             'timeout': draft.get('timeout') or 20, 'chat': copy.deepcopy(draft.get('chat'))}
 
 
+def browser_test_of(draft: dict) -> dict:
+    """A UI draft as the test `execution.ui.run` takes."""
+    return {'name': title_of(draft), 'steps': copy.deepcopy(draft.get('steps') or []),
+            'environment_id': draft.get('env_id') or '', **{k: draft[k] for k in UI_SETTINGS if k in draft}}
+
+
 def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
     """A draft from the technical part of an HTTP step."""
     draft = new_draft()
