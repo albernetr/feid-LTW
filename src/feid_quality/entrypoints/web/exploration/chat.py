@@ -20,32 +20,26 @@ from feid_quality.entrypoints.web.design_system.components import guard
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 
+from feid_quality.entrypoints.web import session as web_session
+from feid_quality.entrypoints.web.shared import execution_detail
+from feid_quality.entrypoints.web.shared.request_draft import request_of
+
 from .chat_host import host
+
+
+def show_detail(run_doc):
+    """The detail of a turn (an execution that was not saved: a live turn is exploration) or of a capture."""
+    project_id = host().get_active_project_id()
+    if run_doc.get('saved'):
+        execution_detail.show(project_id, run_doc['id'])
+    else:
+        execution_detail.show(project_id, unsaved=run_doc['execution'])
 
 
 CONTEXT_FILE_EXTENSIONS = ('.md', '.txt', '.csv')
 
 HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('+ Accept', 'Accept', 'application/json'), ('+ Bearer', 'Authorization', 'Bearer {{secret:TOKEN}}'))
-
-
-def parse_option_labels(raw):
-    """Opciones de respuesta rápida del bot (botones) a una lista de textos para mostrar y tocar. El nombre del
-    campo con el texto cambia de bot en bot, así que se prueba una lista de nombres comunes en orden; un string
-    suelto en la lista (sin envoltorio) se usa tal cual."""
-    if not isinstance(raw, list):
-        return []
-    labels = []
-    for item in raw:
-        if isinstance(item, str) and item.strip():
-            labels.append(item.strip())
-        elif isinstance(item, dict):
-            for key in ('label', 'text', 'title', 'name', 'value', 'id'):
-                value = item.get(key)
-                if isinstance(value, str) and value.strip():
-                    labels.append(value.strip())
-                    break
-    return labels
 
 
 CASE_SOURCES = ('case', 'implementation')     # a saved conversation: the v1 source, or a workbench tab's
@@ -403,12 +397,12 @@ def build(preset_case_id=None, tab=None, bench=None):
         el diálogo tira RuntimeError. No vale la pena que eso tire abajo la captura/grabación ya guardada; el
         ícono de la cámara/video (sin ese refresh de por medio) sí la abre siempre."""
         try:
-            host().show_run(run_doc)
+            show_detail(run_doc)
         except RuntimeError:
             pass
 
     def _reveal_run(run_doc, filename, client):
-        """El diálogo (host().show_run) es más rico, pero si viene de «Hablale al Asistente» el refresh de
+        """El diálogo (show_detail) es más rico, pero si viene de «Hablale al Asistente» el refresh de
         assistant_chat_view (antes de llegar acá) ya dejó el slot de ese turno apuntando a un elemento borrado,
         y abrirlo silenciosamente no hace nada (ver _show_run_if_possible). Con client (ver handle_assistant_message)
         hay una vía que sí funciona ahí: abrir el archivo tal cual en una pestaña nueva — ver Fase B."""
@@ -531,7 +525,7 @@ def build(preset_case_id=None, tab=None, bench=None):
                         .props('flat dense round size=sm color=primary').mark(f'chat-save-turn-{index - 1}') \
                         .tooltip('Guardar este intercambio como caso')
                 if index in S['runs']:
-                    ui.button(icon='fact_check', on_click=lambda _, r=S['runs'][index]: host().show_run(r)) \
+                    ui.button(icon='fact_check', on_click=lambda _, r=S['runs'][index]: show_detail(r)) \
                         .props('flat dense round size=sm color=grey-8').mark(f'chat-evidence-{index}') \
                         .tooltip('Ver detalle y evidencia')
 
@@ -712,7 +706,8 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     async def send_chat_message(box, preset_text=None):
         """preset_text: lo manda tal cual sin tocar la caja de texto — así un botón de opción rápida (ver
-        `turn.get('options')` en chat_view) envía su texto como si lo hubieras tipeado vos."""
+        `turn.get('options')` en chat_view) envía su texto como si lo hubieras tipeado vos. El turno lo arma, lo
+        envía y lo lee `execution.conversations.turn`."""
         text = (preset_text if preset_text is not None else (box.value or '')).strip()
         chat = d.get('chat')
         if not text:
@@ -722,71 +717,31 @@ def build(preset_case_id=None, tab=None, bench=None):
             return
         if preset_text is None:
             box.set_value('')
+        S['messages'].append({'who': 'user', 'text': text})
+        chat_view.refresh()
+        scroll_to_bottom()
+        payload = {'request': request_of(d), 'message': text, 'thread_id': S['thread_id'] or ''}
         try:
-            case, env = host().build_case(d)
-        except ValueError as exc:
+            turn = await run.io_bound(web_session.in_background('execution.conversations.turn', payload,
+                                                            project_id=host()._history_project(d)))
+        except ValueError as exc:     # it could not even be built (no environment, a body that is not JSON…)
             S['messages'].append({'who': 'error', 'text': str(exc)})
             chat_view.refresh()
             scroll_to_bottom()
             return
-        body = case['body'] if isinstance(case['body'], dict) else {}
-        try:
-            host().set_path(body, chat['message_path'], text)
-            if S['thread_id']:
-                host().set_path(body, chat['thread_request_path'], S['thread_id'])
-            else:
-                # Primer turno de una conversación nueva: si el Body base ya trae algo en esa ruta (p. ej.
-                # {{seq:conversacion}} para que el propio chatbot reciba un id armado por nosotros), lo dejamos tal
-                # cual en vez de pisarlo con '' — solo se fuerza a vacío cuando esa ruta no existía en el body.
-                try:
-                    host().extract_path(body, chat['thread_request_path'])
-                except host().PathError:
-                    host().set_path(body, chat['thread_request_path'], '')
-        except ValueError as exc:
-            S['messages'] += [{'who': 'user', 'text': text}, {'who': 'error', 'text': f'No se pudo armar la petición: {exc}'}]
-            chat_view.refresh()
-            scroll_to_bottom()
-            return
-        S['messages'].append({'who': 'user', 'text': text})
-        S['last_request'] = body
-        chat_view.refresh()
-        debug_view.refresh()
-        scroll_to_bottom()
-        run_doc = await run.io_bound(host().execute_api, {**case, 'body': body}, env, None, False)
-        if run_doc is None:
-            # run.io_bound devuelve None (no una excepción) si la llamada se canceló — documentado, no un caso
-            # exótico: puede pasar si este turno viene de un diálogo (p. ej. «Reproducir conversación») que ya
-            # se cerró. Reintentar en el mismo hilo (bloquea un instante, pero es la llamada de respaldo, no el
-            # camino normal) es más simple y correcto que dejar que el turno se pierda en silencio.
-            run_doc = host().execute_api({**case, 'body': body}, env, None, False)
-        run_doc['case_name'] = f'Chat: {text[:60]}'   # para que el título de la evidencia diga algo, no quede vacío
-        if run_doc.get('status') == 'failed' and not run_doc.get('assertions'):
-            # host().execute_api marca «failed» cuando el caso no tiene aserciones (sin ellas, nada quedó confirmado —
-            # ver app/core.py (v1) y tests/test_lab.py). Acá no aplica: un turno de chat en vivo nunca define aserciones
-            # por turno (solo las gana al guardarse como caso con «Guardar este intercambio como caso»), así que una
-            # respuesta HTTP sin error es un turno exitoso, no un fallo.
-            run_doc['status'] = 'passed'
-        if run_doc['status'] == 'error':
-            S['messages'].append({'who': 'error', 'text': run_doc.get('error') or 'Error de conexión'})
-            S['runs'][len(S['messages']) - 1] = run_doc
-            S['last_response'] = run_doc.get('error') or ''
-            chat_view.refresh()
-            debug_view.refresh()
-            scroll_to_bottom()
-            persist_session()
-            explore_turn(text, run_doc)
-            return
-        S['last_request'] = (run_doc.get('request') or {}).get('body', body)   # con {{variables}} ya resueltas, lo que de verdad viajó
-        status = run_doc.get('http_status')
+        if turn is None:
+            # run.io_bound devuelve None (no una excepción) si la llamada se canceló — puede pasar si este turno viene
+            # de un diálogo (p. ej. «Reproducir conversación») que ya se cerró: se repite en este hilo.
+            turn = web_session.invoke('execution.conversations.turn', payload, project_id=host()._history_project(d))
+        run_doc = {**turn['run'], 'execution': turn['execution']}
+        S['last_request'] = turn['sent_body']   # con {{variables}} ya resueltas, lo que de verdad viajó
         raw_body = (run_doc.get('response') or {}).get('body', '')
         try:
             S['last_response'] = json.dumps(json.loads(raw_body), indent=2, ensure_ascii=False)
         except (TypeError, ValueError):
-            S['last_response'] = raw_body
-        try:
-            parsed = json.loads(raw_body)
-        except (TypeError, ValueError):
-            S['messages'].append({'who': 'error', 'text': f'HTTP {status}: la respuesta no es JSON'})
+            S['last_response'] = raw_body or run_doc.get('error') or ''
+        if turn['problem']:
+            S['messages'].append({'who': 'error', 'text': turn['problem']})
             S['runs'][len(S['messages']) - 1] = run_doc
             chat_view.refresh()
             debug_view.refresh()
@@ -794,33 +749,17 @@ def build(preset_case_id=None, tab=None, bench=None):
             persist_session()
             explore_turn(text, run_doc)
             return
-        try:
-            reply = host().extract_path(parsed, chat['reply_path'])
-        except host().PathError:
-            reply = f'(no se encontró «{chat["reply_path"]}» en la respuesta; HTTP {status})'
-        thread_warning = None
-        try:
-            S['thread_id'] = str(host().extract_path(parsed, chat['thread_response_path']))
+        if turn['thread_id'] is not None:
+            S['thread_id'] = turn['thread_id']
             W['thread_label'].refresh()
-        except host().PathError:
-            # Antes se ignoraba en silencio: el hilo se quedaba vacío turno tras turno sin ninguna pista de por qué
-            # (el resto del body sale bien porque no depende de esto). Ahora queda marcado junto al turno.
-            thread_warning = f'No se encontró «{chat["thread_response_path"]}» en la respuesta: el hilo no avanzó, va a salir vacío en el próximo mensaje.'
-        options = []
-        options_path = (chat.get('options_path') or '').strip()
-        if options_path:
-            try:
-                options = parse_option_labels(host().extract_path(parsed, options_path))
-            except host().PathError:
-                pass   # este turno puntual no trajo opciones en esa ruta; no es un error, el resto del turno sale bien igual
-        S['messages'].append({'who': 'bot', 'text': reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False),
-                               'status': status, 'thread_warning': thread_warning, 'options': options})
+        S['messages'].append({'who': 'bot', 'text': turn['reply'], 'status': run_doc.get('http_status'),
+                              'thread_warning': turn['thread_warning'], 'options': turn['options']})
         S['runs'][len(S['messages']) - 1] = run_doc
         chat_view.refresh()
         debug_view.refresh()
         scroll_to_bottom()
         persist_session()
-        explore_turn(text, run_doc, S['messages'][-1]['text'], options)
+        explore_turn(text, run_doc, S['messages'][-1]['text'], turn['options'])
 
     def _build_exploration_path():
         """S['messages'] (lista plana de turnos) → la forma que espera host().save_exploration_tree: un paso por

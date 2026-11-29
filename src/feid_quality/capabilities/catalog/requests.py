@@ -158,11 +158,13 @@ def ui_ports() -> execution.UiPorts:
 def run_once(ctx: CapabilityContext, kind: str, spec: dict, environment: dict, snapshot: dict, *,
              saved: materialization.TestImplementation | None = None, project_id: str | None = None,
              executed_by: str | None = None, variables: dict | None = None, context: dict | None = None,
-             enrich: list | None = None, meta: dict | None = None) -> tuple[dict, ExecutionModel]:
+             enrich: list | None = None, meta: dict | None = None,
+             unchecked_passes: bool = False) -> tuple[dict, ExecutionModel]:
     """One run of a request (`kind` api: `spec` is its technical part) or of a browser test (ui: `spec` holds its
     steps and settings) against an environment, by its engine. Answers the run as the engines describe it (secrets
     scrubbed) and as an execution; recording it is the caller's decision. `saved`: the test of the project it is
-    an execution of. `variables`/`context`/`enrich`/`meta`: what a flow adds to a step."""
+    an execution of. `variables`/`context`/`enrich`/`meta`: what a flow adds to a step. `unchecked_passes`: an
+    answer without any rule to check passes (a conversation turn) instead of failing for lack of evidence."""
     item = {'id': str(uuid.uuid4()), 'case_id': saved.id if saved else None, 'case_name': snapshot.get('name', ''),
             'type': kind, 'started_at': utc_now().isoformat(), 'environment_id': environment['id'],
             'project_id': project_id, 'case_snapshot': snapshot, 'executed_by': executed_by, **(meta or {})}
@@ -175,6 +177,8 @@ def run_once(ctx: CapabilityContext, kind: str, spec: dict, environment: dict, s
         outcome = execution.run_http(spec, environment, _Ports(ctx).http(), variables=variables, context=context,
                                      enrich=enrich, project_id=project_id)
     item.update(outcome.fields)
+    if unchecked_passes and item.get('status') == 'failed' and not item.get('assertions'):
+        item['status'] = 'passed'
     item = execution.scrub(item, outcome.secrets_used)
     item['finished_at'] = utc_now().isoformat()
     execution.log_event('run.finished', run_id=item['id'], case=item['case_name'], status=item['status'], type=kind,
@@ -405,6 +409,45 @@ def _answer_brief(ctx: CapabilityContext, data: AnswerBriefInput) -> AnswerBrief
                                                             FailureReportPorts(ctx.connection), utc_now().isoformat()))
 
 
+# --------------------------------------------------------------------------- a conversation turn
+
+class TurnInput(_Model):
+    request: RequestIn = Field(description='La conversación: su petición base, con el mapeo del chat en `chat`')
+    message: str = Field(..., min_length=1, max_length=20000)
+    thread_id: str = Field('', max_length=1000, description='El hilo que trae la conversación (vacío: la primera)')
+
+
+class TurnOutput(BaseModel):
+    run: dict = Field(description='El turno como lo describen los motores (request, response, status…)')
+    execution: ExecutionModel = Field(description='El turno como ejecución, para su detalle (no se guarda)')
+    sent_body: object = Field(description='El body que viajó, con sus {{variables}} resueltas')
+    reply: str | None
+    thread_id: str | None = Field(description='El hilo que devolvió el bot; None si no vino')
+    thread_warning: str | None
+    options: list[str]
+    problem: str | None = Field(description='Por qué no hubo respuesta del bot (sin conexión, o no es JSON)')
+
+
+def _turn(ctx: CapabilityContext, data: TurnInput) -> TurnOutput:
+    """A live turn is exploration: nothing enters the run history. A turn without rules that got an answer passes."""
+    chat = data.request.chat or {}
+    if not chat:
+        raise InvalidValue('Completa el mapeo del chat en «Parámetros» (panel derecho) y guárdalo antes de conversar')
+    environment, technical = _target(ctx, data.request)
+    technical['body'] = execution.conversation_body(technical['body'], chat, data.message, data.thread_id)
+    technical.pop('chat', None)
+    snapshot = {'name': data.request.name or f'{technical["method"]} {technical["path"]}', 'type': 'api', **technical}
+    item, model = run_once(ctx, 'api', technical, environment, snapshot,
+                           project_id=_history_project(ctx.connection, environment, ctx.project_id),
+                           meta={'case_name': f'Chat: {data.message[:60]}'}, unchecked_passes=True)
+    sent = (item.get('request') or {}).get('body', technical['body'])
+    if item['status'] == 'error':
+        return TurnOutput(run=item, execution=model, sent_body=sent, reply=None, thread_id=None, thread_warning=None,
+                          options=[], problem=item.get('error') or 'Error de conexión')
+    answer = execution.conversation_answer((item.get('response') or {}).get('body', ''), chat, item.get('http_status'))
+    return TurnOutput(run=item, execution=model, sent_body=sent, **answer)
+
+
 # --------------------------------------------------------------------------- what the bench saves
 
 CHAT_MAPPING = ('message_path', 'thread_request_path', 'thread_response_path', 'reply_path')
@@ -593,6 +636,9 @@ CAPABILITIES = [
     Capability('execution.failure.of_answer', 'Por qué falló una respuesta guardada en el historial personal '
                '(ltw.failure/1, sin ejecución detrás): lo enviado, lo recibido y las reglas que no pasaron.',
                EffectClass.READ, AnswerBriefInput, AnswerBriefOutput, _answer_brief),
+    Capability('execution.conversations.turn', 'Envía un turno de una conversación con un chatbot (el mensaje y el '
+               'hilo en el body, según su mapeo) y lee la respuesta, el hilo y las opciones. Es exploración: no entra '
+               'al historial de ejecuciones.', EffectClass.EXECUTE, TurnInput, TurnOutput, _turn),
     Capability('execution.requests.sample', 'Una petición de ejemplo para una operación del contrato de un '
                'componente: su query y su body armados desde lo que el contrato declara.', EffectClass.READ,
                SampleInput, SampleOutput, _sample),

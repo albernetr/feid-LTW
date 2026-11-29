@@ -16,6 +16,7 @@ import copy
 import json
 
 from feid_quality.entrypoints.web.design_system.components import row
+from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
 HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
 FINGERPRINT_VERSION = 3       # bump when EDITABLE or the drafts' defaults change: remembered tabs are re-baselined
@@ -130,22 +131,8 @@ def pretty(text) -> str:
         return text or ''
 
 
-def rows_to_dict(rows: list) -> dict:
-    return {r['key'].strip(): str(r['value']) for r in rows if r.get('on', True) and (r.get('key') or '').strip()}
-
-
 def dict_to_rows(data: dict | None) -> list:
     return [row(str(k), v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)) for k, v in (data or {}).items()]
-
-
-def request_of(draft: dict) -> dict:
-    """An API draft as the request `execution.requests.send` takes."""
-    return {'name': draft.get('name') or '', 'method': draft.get('method') or 'GET', 'url': draft.get('url') or '',
-            'scheme': draft.get('scheme') or 'https', 'environment_id': draft.get('env_id') or None,
-            'headers': rows_to_dict(draft.get('headers') or []), 'query': rows_to_dict(draft.get('query') or []),
-            'body': draft.get('body') or '', 'variables': rows_to_dict(draft.get('variables') or []),
-            'assertions': copy.deepcopy(draft.get('assertions') or []), 'extract': copy.deepcopy(draft.get('extract') or []),
-            'timeout': draft.get('timeout') or 20, 'chat': copy.deepcopy(draft.get('chat'))}
 
 
 def browser_test_of(draft: dict) -> dict:

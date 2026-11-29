@@ -359,3 +359,12 @@ __all__ += ['curl_command', 'describe_rule', 'body_differences', 'check_connecti
 curl_command = _failure_report.curl_command
 describe_rule = _failure_report.describe_rule
 body_differences = _requests.body_differences
+
+
+# --------------------------------------------------------------------------- a conversation turn (CR-3)
+from .application import conversation as _conversation  # noqa: E402
+
+__all__ += ['conversation_body', 'conversation_answer', 'option_labels']
+conversation_body = _conversation.turn_body
+conversation_answer = _conversation.read_answer
+option_labels = _conversation.option_labels

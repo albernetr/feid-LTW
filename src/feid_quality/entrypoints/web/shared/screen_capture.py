@@ -18,10 +18,10 @@ def _run_js(client, code: str, timeout: float):
 
 
 def _keep(kind: str, name: str, content_base64: str, project_id: str | None) -> dict:
-    """{id, <kind>: file, execution}: the capture as the history keeps it."""
+    """{id, <kind>: file, execution, saved}: the capture as the history keeps it."""
     out = session.invoke('execution.captures.record', {'kind': kind, 'name': name or '', 'content_base64': content_base64},
                          project_id=project_id)
-    return {'id': out['execution']['id'], kind: out['file'], 'execution': out['execution']}
+    return {'id': out['execution']['id'], kind: out['file'], 'execution': out['execution'], 'saved': True}
 
 
 async def screenshot(selector: str, name: str, project_id: str | None, client=None) -> dict:

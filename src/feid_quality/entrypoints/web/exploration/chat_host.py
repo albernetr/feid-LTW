@@ -22,7 +22,6 @@ class ChatHost(Protocol):
     dynamic_variable_chips: Any     # v1 `widgets.dynamic_variable_chips`
     ensure_environment_for_url: Any     # v1 `core.ensure_environment_for_url`
     environment_for_project: Any     # v1 `core.environment_for_project`
-    execute_api: Any     # v1 `core.execute_api`
     exploration_tree_for_case: Any     # v1 `core.exploration_tree_for_case`
     extract_path: Any     # v1 `core.extract_path`
     get: Any     # v1 `core.get`
@@ -46,7 +45,6 @@ class ChatHost(Protocol):
     save_exploration_tree: Any     # v1 `core.save_exploration_tree`
     save_suite: Any     # v1 `core.save_suite`
     set_path: Any     # v1 `core.set_path`
-    show_run: Any     # v1 `common.show_run`
     start_screen_recording: Any     # v1 `common.start_screen_recording`
     status: Any     # v1 `llm.status`
     stop_screen_recording: Any     # v1 `common.stop_screen_recording`
