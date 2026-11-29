@@ -1,5 +1,5 @@
-"""What a component and an environment are (backend, frontend or both), their modules and tags (CR-6/CR-7), moved from
-the v1 `core` as they were."""
+"""What a component is (backend, frontend or both), the modules it belongs to and its tags (CR-5/CR-6), read from
+its `definition` — tolerant of records saved before each field existed."""
 from __future__ import annotations
 
 
@@ -27,23 +27,6 @@ def component_module_group_ids(component):
         return list(component['module_group_ids'] or [])
     legacy = component.get('module_group_id')
     return [legacy] if legacy else []
-
-
-def environment_flags(env):
-    """(is_backend, is_frontend): what this environment is meant to be used for. Unset (any environment saved
-    before this existed) defaults to both — unrestricted, exactly the old behavior — so nothing that already
-    worked silently stops being offered; narrowing it (e.g. a pure frontend dev server like :4200 that has no
-    API of its own) is an explicit, opt-in choice."""
-    return bool(env.get('is_backend', True)), bool(env.get('is_frontend', True))
-
-
-def environment_kind_label(env):
-    backend, frontend = environment_flags(env)
-    if backend and frontend:
-        return 'Backend + Frontend'
-    if frontend:
-        return 'Frontend'
-    return 'Backend' if backend else 'Sin uso declarado'
 
 
 def component_tags(component):

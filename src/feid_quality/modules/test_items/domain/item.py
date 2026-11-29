@@ -11,6 +11,8 @@ import enum
 
 from feid_quality.shared_kernel.errors import InvalidValue
 
+from .component import component_flags, component_module_group_ids
+
 MAX_NAME = 255
 
 
@@ -48,3 +50,13 @@ class TestItem:
             raise InvalidValue('El nombre es obligatorio')
         if len(self.name) > MAX_NAME:
             raise InvalidValue(f'El nombre admite hasta {MAX_NAME} caracteres')
+
+    @property
+    def module_ids(self) -> list[str]:
+        """The «Módulos» (SYSTEM items) a component belongs to; none for any other kind."""
+        return component_module_group_ids(self.definition) if self.kind is TestItemKind.COMPONENT else []
+
+    @property
+    def exposes(self) -> tuple[bool, bool]:
+        """(backend, frontend) of a component; (False, False) for any other kind."""
+        return component_flags(self.definition) if self.kind is TestItemKind.COMPONENT else (False, False)

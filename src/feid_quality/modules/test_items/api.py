@@ -6,7 +6,7 @@ import datetime as dt
 from sqlalchemy import Connection
 
 from .application import items as _items
-from .application.components import component_kind_label
+from .domain.component import component_kind_label
 from .domain.item import TestItem, TestItemKind
 from .infrastructure.persistence.item_repository import SqlTestItemRepository
 

@@ -33,3 +33,20 @@ class Environment:
             raise InvalidValue('El ambiente necesita un nombre')
         if len(self.name) > MAX_NAME:
             raise InvalidValue(f'El nombre del ambiente admite hasta {MAX_NAME} caracteres')
+
+
+def environment_flags(env: dict) -> tuple[bool, bool]:
+    """(is_backend, is_frontend): what this environment is meant to be used for. Unset (any environment saved
+    before this existed) defaults to both — unrestricted, exactly the old behavior — so nothing that already
+    worked silently stops being offered; narrowing it (e.g. a pure frontend dev server like :4200 that has no
+    API of its own) is an explicit, opt-in choice."""
+    return bool(env.get('is_backend', True)), bool(env.get('is_frontend', True))
+
+
+def environment_kind_label(env: dict) -> str:
+    backend, frontend = environment_flags(env)
+    if backend and frontend:
+        return 'Backend + Frontend'
+    if frontend:
+        return 'Frontend'
+    return 'Backend' if backend else 'Sin uso declarado'

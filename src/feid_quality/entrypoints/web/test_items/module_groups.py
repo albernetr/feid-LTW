@@ -1,38 +1,63 @@
-"""Módulos (CR-5): moved from the v1 `app/pages/module_groups.py` as it was (no redesign). Every call into a v1 engine
-goes through the host (`host.py`), whose Protocol is the exact inventory of what still lives in the v1."""
+"""Módulos (CR-5): the business domains of a project that group its components — the list, and the page of one
+module with its components. It talks only to capabilities, through the web session."""
+from __future__ import annotations
+
 from nicegui import ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
-from .host import host
+LIST_ROUTE, EDIT_ROUTE = '/module-groups', '/module-groups/edit'
+COMPONENT_ROUTE = '/modules/edit'
+STATUS_LABELS = {'development': 'Desarrollo', 'qa': 'En pruebas (QA)', 'ready': 'Listo para producción',
+                 'production': 'En producción'}
 
 
-def module_groups_list():
-    with host().frame('Módulos', '/module-groups'):
-        if not host().require_project():
+def _items(project_id: str, kind: str) -> list[dict]:
+    return session.invoke('test_items.items.list', {'kind': kind}, project_id=project_id)['items']
+
+
+def _delete(project_id: str, module: dict, on_done) -> None:
+    def remove():
+        session.invoke('test_items.items.delete', {'test_item_id': module['id']}, project_id=project_id)
+        ui.notify('Módulo eliminado', type='positive')
+        on_done()
+    confirm(f'¿Eliminar el módulo «{module["name"]}»?', remove)
+
+
+def _exposes(component: dict) -> tuple[str, str]:
+    """(label, badge color) of what a component exposes."""
+    backend, frontend = component['exposes_backend'], component['exposes_frontend']
+    if backend and frontend:
+        return 'Backend + Frontend', 'teal'
+    return ('Frontend', 'purple') if frontend else ('Backend', 'blue-grey')
+
+
+def module_groups_list() -> None:
+    with frame('Módulos', LIST_ROUTE):
+        project_id = require_project()
+        if not project_id:
             return
-        pid = host().get_active_project_id()
-        ui.label('Agrupan los componentes por dominio o propiedad técnica: quién es dueño y dónde vive cada pieza de la solución.').classes('text-sm text-gray-500')
-        ui.button('Nuevo módulo', icon='add', on_click=lambda: ui.navigate.to('/module-groups/edit')).props('color=primary')
+        ui.label('Agrupan los componentes por dominio o propiedad técnica: quién es dueño y dónde vive cada pieza '
+                 'de la solución.').classes('text-sm text-gray-500')
+        ui.button('Nuevo módulo', icon='add', on_click=lambda: ui.navigate.to(EDIT_ROUTE)).props('color=primary')
 
-        items = host().list_project_items('module_groups', pid)
-        if not items:
-            empty_state('Este proyecto no tiene módulos. Un módulo agrupa componentes relacionados (p. ej. «Pagos», «Identidad»).')
+        modules = _items(project_id, 'SYSTEM')
+        if not modules:
+            empty_state('Este proyecto no tiene módulos. Un módulo agrupa componentes relacionados (p. ej. «Pagos», '
+                        '«Identidad»).')
             return
-
-        all_components = host().list_project_items('modules', pid)
+        components = _items(project_id, 'COMPONENT')
         columns = [
             {'name': 'name', 'label': 'Nombre', 'field': 'name', 'align': 'left', 'sortable': True},
             {'name': 'description', 'label': 'Descripción', 'field': 'description', 'align': 'left'},
             {'name': 'components', 'label': 'Componentes', 'field': 'components', 'align': 'center', 'sortable': True},
             {'name': 'actions', 'label': '', 'field': 'id', 'align': 'right'},
         ]
-
-        def rows():
-            return [{'id': g['id'], 'name': g['name'], 'description': g.get('description', '') or '—',
-                      'components': sum(1 for m in all_components if g['id'] in host().component_module_group_ids(m))} for g in items]
-
-        table = ui.table(columns=columns, rows=rows(), row_key='id', pagination=15).classes('w-full').mark('module-groups-table')
+        rows = [{'id': m['id'], 'name': m['name'], 'description': m['description'] or '—',
+                 'components': sum(1 for c in components if m['id'] in c['module_ids'])} for m in modules]
+        table = ui.table(columns=columns, rows=rows, row_key='id', pagination=15).classes('w-full').mark('module-groups-table')
         table.props('flat bordered')
         table.add_slot('body-cell-components', r'''
             <q-td :props="props">
@@ -50,32 +75,29 @@ def module_groups_list():
                 </q-btn>
             </q-td>
         ''')
-        table.on('rowClick', lambda e: ui.navigate.to(f'/module-groups/edit?id={e.args[1]["id"]}'))
-        table.on('viewGroup', lambda e: ui.navigate.to(f'/module-groups/edit?id={e.args["id"]}'))
-
-        def on_delete(e):
-            row = e.args
-
-            def attempt():
-                host().delete_module_group(row['id'])
-                ui.notify('Módulo eliminado', type='positive')
-                ui.navigate.reload()
-            confirm(f'¿Eliminar el módulo «{row["name"]}»?', attempt)
-        table.on('deleteGroup', on_delete)
-        ui.label('Haz clic en una fila para ver sus componentes; elimina directamente con el icono (solo si no tiene componentes ligados).').classes('text-sm text-gray-500')
+        table.on('rowClick', lambda e: ui.navigate.to(f'{EDIT_ROUTE}?id={e.args[1]["id"]}'))
+        table.on('viewGroup', lambda e: ui.navigate.to(f'{EDIT_ROUTE}?id={e.args["id"]}'))
+        table.on('deleteGroup', lambda e: _delete(project_id, e.args, ui.navigate.reload))
+        ui.label('Haz clic en una fila para ver sus componentes; elimina directamente con el icono (solo si no tiene '
+                 'componentes ligados).').classes('text-sm text-gray-500')
 
 
-def module_group_detail(id: str = ''):
-    with host().frame('Módulo' if id else 'Nuevo módulo', '/module-groups'):
-        if not host().require_project():
+def module_group_detail(id: str = '') -> None:
+    with frame('Módulo' if id else 'Nuevo módulo', LIST_ROUTE):
+        project_id = require_project()
+        if not project_id:
             return
-        pid = host().get_active_project_id()
-        ui.link('← Volver a Módulos', '/module-groups').classes('text-sm')
+        ui.link('← Volver a Módulos', LIST_ROUTE).classes('text-sm')
 
-        current = host().get('module_groups', id) if id else None
-        if id and (current is None or current.get('project_id') != pid):
-            ui.label('Este módulo ya no existe en el proyecto activo.').classes('text-amber-700')
-            return
+        current = None
+        if id:
+            try:
+                current = session.invoke('test_items.items.get', {'test_item_id': id}, project_id=project_id)['item']
+            except ValueError:
+                current = None
+            if current is None or current['kind'] != 'SYSTEM':
+                ui.label('Este módulo ya no existe en el proyecto activo.').classes('text-amber-700')
+                return
 
         with ui.card().classes('w-full'):
             with ui.row().classes('items-center gap-2'):
@@ -83,41 +105,48 @@ def module_group_detail(id: str = ''):
                 ui.label(current['name'] if current else 'Nuevo módulo').classes('text-xl font-semibold')
 
             name = ui.input('Nombre', value=(current or {}).get('name', '')).props('outlined dense').classes('w-full').mark('module-group-name')
-            description = ui.textarea('Descripción (opcional)', value=(current or {}).get('description', '')).props('outlined dense autogrow').classes('w-full')
+            description = ui.textarea('Descripción (opcional)', value=(current or {}).get('description', '')) \
+                .props('outlined dense autogrow').classes('w-full')
 
             def save():
+                values = {'name': name.value or '', 'description': (description.value or '').strip()}
                 if current:
-                    host().update_module_group(current['id'], name.value, description.value or '')
+                    session.invoke('test_items.items.update', {'test_item_id': current['id'], **values},
+                                   project_id=project_id)
                     ui.notify('Módulo actualizado', type='positive')
-                    ui.navigate.to(f'/module-groups/edit?id={current["id"]}')
-                else:
-                    group = host().create_module_group(name.value, pid, description.value or '')
-                    ui.notify('Módulo creado', type='positive')
-                    ui.navigate.to(f'/module-groups/edit?id={group["id"]}')
-            ui.button('Guardar cambios' if current else 'Crear módulo', icon='save', on_click=guard(save)).props('color=primary mt-2').mark('module-group-save')
+                    ui.navigate.to(f'{EDIT_ROUTE}?id={current["id"]}')
+                    return
+                created = session.invoke('test_items.items.create', {'kind': 'SYSTEM', **values},
+                                         project_id=project_id)['item']
+                ui.notify('Módulo creado', type='positive')
+                ui.navigate.to(f'{EDIT_ROUTE}?id={created["id"]}')
+            ui.button('Guardar cambios' if current else 'Crear módulo', icon='save', on_click=guard(save)) \
+                .props('color=primary mt-2').mark('module-group-save')
 
             if current:
-                def remove(g=current):
-                    host().delete_module_group(g['id'])
-                    ui.notify('Módulo eliminado', type='positive')
-                    ui.navigate.to('/module-groups')
-                ui.button('Eliminar módulo', icon='delete', on_click=lambda: confirm(f'¿Eliminar el módulo «{current["name"]}»?', remove)) \
+                ui.button('Eliminar módulo', icon='delete',
+                          on_click=lambda: _delete(project_id, current, lambda: ui.navigate.to(LIST_ROUTE))) \
                     .props('flat dense color=negative mt-2').mark('module-group-delete')
 
         if not current:
             return
-
-        components = [m for m in host().list_project_items('modules', pid) if current['id'] in host().component_module_group_ids(m)]
+        members = [c for c in _items(project_id, 'COMPONENT') if current['id'] in c['module_ids']]
         with ui.card().classes('w-full'):
             with ui.row().classes('items-center gap-2'):
                 ui.icon('widgets', color='primary')
-                ui.label(f'Componentes de este módulo ({len(components)})').classes('font-semibold')
-            if not components:
+                ui.label(f'Componentes de este módulo ({len(members)})').classes('font-semibold')
+            if not members:
                 ui.label('Ninguno todavía. Liga un componente desde su propio detalle.').classes('text-sm text-gray-400')
-            else:
-                for m in components:
-                    backend, frontend = host().component_flags(m)
-                    with ui.row().classes('items-center gap-2 w-full cursor-pointer hover:bg-gray-50').on('click', lambda _, mid=m['id']: ui.navigate.to(f'/modules/edit?id={mid}')):
-                        ui.badge(host().component_kind_label(m), color='teal' if (backend and frontend) else ('purple' if frontend else 'blue-grey'))
-                        ui.label(m['name']).classes('text-sm text-gray-700 grow truncate')
-                        ui.label(host().COMPONENT_STATUS_LABELS.get(m.get('status', 'development'), '')).classes('text-xs text-gray-500')
+            for component in members:
+                label, color = _exposes(component)
+                with ui.row().classes('items-center gap-2 w-full cursor-pointer hover:bg-gray-50') \
+                        .on('click', lambda _, cid=component['id']: ui.navigate.to(f'{COMPONENT_ROUTE}?id={cid}')):
+                    ui.badge(label, color=color)
+                    ui.label(component['name']).classes('text-sm text-gray-700 grow truncate')
+                    status = component['definition'].get('status', 'development')
+                    ui.label(STATUS_LABELS.get(status, '')).classes('text-xs text-gray-500')
+
+
+def register() -> None:
+    protected_page(LIST_ROUTE)(module_groups_list)
+    protected_page(EDIT_ROUTE)(module_group_detail)

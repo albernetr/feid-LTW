@@ -1,4 +1,4 @@
-"""What Módulos y Componentes needs from whoever mounts it (CR-5/CR-6): the page frame and, until each piece moves, the v1
+"""What Componentes needs from whoever mounts it (CR-6): the page frame and, until each piece moves, the v1
 engines it still calls — this Protocol is their exact inventory. Today the host is the v1
 (`app/pages/test_items_host.py`); a method disappears from here when its engine moves to a capability."""
 from __future__ import annotations
@@ -30,9 +30,7 @@ class TestItemsHost(Protocol):
     def component_tags(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def contract_tags(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def create_component(self, *args, **kwargs) -> Any: ...     # v1 `core`
-    def create_module_group(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def delete(self, *args, **kwargs) -> Any: ...     # v1 `core`
-    def delete_module_group(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def discover(self, *args, **kwargs) -> Any: ...     # v1 `explorer`
     def discover_views(self, *args, **kwargs) -> Any: ...     # v1 `automation`
     def ensure_environment_for_module(self, *args, **kwargs) -> Any: ...     # v1 `core`
@@ -61,7 +59,6 @@ class TestItemsHost(Protocol):
     def set_component_classification(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def set_component_environments(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def update_component(self, *args, **kwargs) -> Any: ...     # v1 `core`
-    def update_module_group(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def update_operation(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def validate_base_url(self, *args, **kwargs) -> Any: ...     # v1 `core`
 
@@ -76,5 +73,5 @@ def set_host(value: TestItemsHost) -> None:
 
 def host() -> TestItemsHost:
     if _host is None:
-        raise RuntimeError('Módulos y Componentes: la pantalla no tiene anfitrión; móntala desde quien la aloja (hoy, la v1)')
+        raise RuntimeError('Componentes: la pantalla no tiene anfitrión; móntala desde quien la aloja (hoy, la v1)')
     return _host

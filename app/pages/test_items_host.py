@@ -1,4 +1,4 @@
-"""The v1 hosts Módulos y Componentes, which lives in `feid_quality.entrypoints.web.test_items` (CR-5/CR-6): it forwards each call the screens make
+"""The v1 hosts Componentes, which lives in `feid_quality.entrypoints.web.test_items` (CR-6): it forwards each call the screens make
 into a v1 engine, and registers their routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.test_items import host as _host
 
@@ -74,16 +74,8 @@ class V1TestItemsHost:
         return core.create_component(*args, **kwargs)
 
     @staticmethod
-    def create_module_group(*args, **kwargs):
-        return core.create_module_group(*args, **kwargs)
-
-    @staticmethod
     def delete(*args, **kwargs):
         return core.delete(*args, **kwargs)
-
-    @staticmethod
-    def delete_module_group(*args, **kwargs):
-        return core.delete_module_group(*args, **kwargs)
 
     @staticmethod
     def discover(*args, **kwargs):
@@ -198,10 +190,6 @@ class V1TestItemsHost:
         return core.update_component(*args, **kwargs)
 
     @staticmethod
-    def update_module_group(*args, **kwargs):
-        return core.update_module_group(*args, **kwargs)
-
-    @staticmethod
     def update_operation(*args, **kwargs):
         return core.update_operation(*args, **kwargs)
 
@@ -211,10 +199,8 @@ class V1TestItemsHost:
 
 
 _host.set_host(V1TestItemsHost())
-from feid_quality.entrypoints.web.test_items import components, module_groups  # noqa: E402  (after the host: they read it at import)
+from feid_quality.entrypoints.web.test_items import components  # noqa: E402  (after the host: they read it at import)
 
 
-protected_page('/module-groups')(module_groups.module_groups_list)
-protected_page('/module-groups/edit')(module_groups.module_group_detail)
 protected_page('/modules')(components.modules_list)
 protected_page('/modules/edit')(components.module_detail)

@@ -31,6 +31,9 @@ class TestItemOut(BaseModel):
     name: str
     description: str
     definition: dict
+    module_ids: list[str] = Field(description='Solo un componente: los módulos a los que pertenece')
+    exposes_backend: bool = Field(description='Solo un componente: expone un backend')
+    exposes_frontend: bool = Field(description='Solo un componente: expone un frontend')
     revision: int
     created_by: str
     created_at: dt.datetime
@@ -39,8 +42,11 @@ class TestItemOut(BaseModel):
 
 
 def _out(i: test_items.TestItem) -> TestItemOut:
-    values = {k: getattr(i, k) for k in TestItemOut.model_fields}
+    derived = {'module_ids', 'exposes_backend', 'exposes_frontend'}
+    values = {k: getattr(i, k) for k in TestItemOut.model_fields if k not in derived}
     values['kind'] = i.kind.value
+    values['module_ids'] = i.module_ids
+    values['exposes_backend'], values['exposes_frontend'] = i.exposes
     return TestItemOut(**values)
 
 

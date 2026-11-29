@@ -501,44 +501,6 @@ def _set_project_setting(project_id, key, value):
 
 # --------------------------------------------------------------------------- módulos (dominio/propiedad: agrupan componentes)
 
-def _module_group_name_taken(name, project_id, exclude_id=None):
-    return any(g['id'] != exclude_id and g.get('project_id') == project_id and g['name'].strip().lower() == name.lower()
-               for g in list_items('module_groups'))
-
-
-def create_module_group(name, project_id, description=''):
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre del módulo es obligatorio')
-    if _module_group_name_taken(name, project_id):
-        raise ValueError(f'Ya existe un módulo llamado «{name}» en este proyecto')
-    item = {'name': name, 'description': (description or '').strip()}
-    if project_id is not None:
-        item['project_id'] = project_id
-    return save('module_groups', item)
-
-
-def update_module_group(group_id, name, description=''):
-    group = get('module_groups', group_id)
-    if group is None:
-        raise ValueError('Módulo inexistente')
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre del módulo es obligatorio')
-    if _module_group_name_taken(name, group.get('project_id'), exclude_id=group_id):
-        raise ValueError(f'Ya existe un módulo llamado «{name}» en este proyecto')
-    group.update({'name': name, 'description': (description or '').strip()})
-    return save('module_groups', group)
-
-
-def delete_module_group(group_id):
-    if get('module_groups', group_id) is None:
-        raise ValueError('Módulo inexistente')
-    linked = [m for m in list_items('modules') if group_id in component_module_group_ids(m)]
-    if linked:
-        raise ValueError(f'No se puede eliminar: tiene {len(linked)} componente(s) ligado(s). Desvincúlalos primero.')
-    delete('module_groups', group_id)
-
 
 COMPONENT_STATUSES = ('development', 'qa', 'ready', 'production')
 COMPONENT_STATUS_LABELS = {'development': 'Desarrollo', 'qa': 'En pruebas (QA)', 'ready': 'Listo para producción', 'production': 'En producción'}
@@ -2646,8 +2608,9 @@ def import_openapi(raw, project_id=None, source_url=None):
     return save('modules', module)
 
 
-from feid_quality.modules.test_items.application.components import (  # noqa: E402,F401  moved (CR-6)
-    component_flags, component_kind_label, component_module_group_ids, component_tags, environment_flags, environment_kind_label)
+from feid_quality.modules.test_items.domain.component import (  # noqa: E402,F401  moved (CR-6)
+    component_flags, component_kind_label, component_module_group_ids, component_tags)
+from feid_quality.modules.execution.domain.environment import environment_flags, environment_kind_label  # noqa: E402,F401  moved (CR-7)
 
 
 def create_component(name, project_id, is_backend=True, is_frontend=False, environment_ids=None, module_group_ids=None):

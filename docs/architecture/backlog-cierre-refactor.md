@@ -18,7 +18,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-2 | — | Resumen | 🟡 | El reporte de estatus (`ltw.status/1`) ya se calcula en `execution` (`execution.status_report.get`/`.export`). Su anfitrión aún aporta las interfaces observadas, el estado del programador y el detalle de una corrida |
 | CR-3 | — | Banco de trabajo | 🟡 | Pantalla v2; su anfitrión (852 líneas) sigue en la v1: ejecuta, dibuja el chat y la IA |
 | CR-4 | Proyecto | Proyectos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-4») |
-| CR-5 | Proyecto | Módulos | 🟡 | Datos v2 (`TestItem` SYSTEM, capacidades `test_items.items.*`). La pantalla tiene anfitrión: la regla de nombre único y la clasificación siguen en `core` |
+| CR-5 | Proyecto | Módulos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-5») |
 | CR-6 | Proyecto | Componentes (contratos OpenAPI) | 🟡 | Datos v2 (`TestItem` COMPONENT). Su anfitrión llama 49 funciones de la v1: importar y adjuntar contratos, operaciones y vistas en `core`, la exploración automática (`explorer`), las sondas de vistas (`automation`) y la madurez (`reporting`) |
 | CR-7 | Proyecto | Ambientes | 🟡 | Datos v2 (`Environment` de `execution`). Su anfitrión llama 29 funciones de la v1: secretos, renovación de token y sesión UI en `core`, el navegador en vivo (`recorder`) y el puente MCP |
 | CR-8 | Especificación | Historias de usuario | 🟡 | Pantalla y datos v2. Siguen en la v1 la IA, importar, exportar y cobertura (401 líneas). Además se perdieron los paneles (ver CR-31) |
@@ -71,6 +71,18 @@ Borrado de la v1: `app/pages/projects_host.py`, el Protocolo `projects/host.py` 
 Verificado en vivo en la copia: lista con contenido por proyecto, crear (queda activo), prefijo, deshabilitar (deja de ser activo), habilitar, seleccionar desde la ficha y desde la lista, borrado en cascada con confirmación por nombre. Por script: proyecto vacío, archivado no seleccionable, borrado seguro negado y archivo de evidencia borrado tras la cascada.
 
 Pruebas v1 por reescribir en la batería final (usan funciones borradas): `tests/test_core.py` (cascada, adopción, `project_stats`, prefijos), `tests/test_pages.py` (diálogo de cascada y prefijos), `tests/test_agent.py`, `tests/test_e2e.py`, `tests/test_integrations.py`.
+
+## Cierre de CR-5 (2026-11-29)
+
+Decisiones:
+
+- **Reglas en `test_items`**: un módulo (`TestItem` SYSTEM) tiene nombre obligatorio y único en el proyecto, sin distinguir mayúsculas; no se elimina mientras tenga componentes ligados. Las dos reglas viven en el caso de uso (`test_items/application/items.py`), no en la pantalla ni en `core`.
+- **Qué es un componente** (qué expone y a qué módulos pertenece) es dominio: `test_items/domain/component.py`, y `TestItem.module_ids`/`.exposes` lo leen de su `definition`. `test_items.items.*` lo devuelve como `module_ids`, `exposes_backend` y `exposes_frontend`. Lo equivalente de un ambiente pasa a `execution/domain/environment.py`.
+- La pantalla (`entrypoints/web/test_items/module_groups.py`) habla solo con `test_items.items.*` y registra sus rutas desde la v2.
+
+Borrado de la v1: las rutas de Módulos del anfitrión de Componentes, tres nombres de su Protocolo y de `core` `create_module_group`, `update_module_group`, `delete_module_group` y `_module_group_name_taken`.
+
+Verificado en vivo en la copia: lista con conteo de componentes, borrado negado con componente ligado, nombre duplicado negado (en minúsculas), crear, editar descripción, eliminar, identificador inexistente y detalle con su componente.
 
 ## Ajustes después del cierre
 
