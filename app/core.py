@@ -2033,41 +2033,6 @@ def materialize_suite_variants(suite, count):
     return created
 
 
-# --------------------------------------------------------------------------- árboles de exploración (Chat → Fase 4:
-# ramificar en las opciones que el bot ofreció y no se tomaron, para poder correrlas todas después)
-
-from feid_quality.modules.exploration.application.conversation_tree import (  # noqa: E402,F401  moved (CR-15)
-    _match_tree_child, _merge_exploration_path, pending_branches)
-
-
-def save_exploration_tree(case_id, project_id, path, suite_id=None, name=None, instructions=None, data_goals=None):
-    """Upsert por `case_id` (un árbol por caso de chat, que va creciendo con cada corrida): fusiona `path` dentro
-    del árbol existente para ese caso, o crea uno nuevo si no había. `suite_id`, si se pasa, se marca en el nodo
-    HOJA de este camino — ese recorrido completo ya quedó guardado como ese Flujo. `path` vacío no hace nada."""
-    if not path:
-        return None
-    existing = next((t for t in list_project_items('exploration_trees', project_id) if t.get('case_id') == case_id), None)
-    tree = existing or {'project_id': project_id, 'case_id': case_id, 'name': name or 'Árbol de exploración',
-                         'instructions': '', 'data_goals': [],
-                         'root': {'message': None, 'option': None, 'bot_reply': None, 'options_offered': [], 'suite_id': None, 'children': []}}
-    if existing:
-        tree = copy.deepcopy(existing)
-    if name:
-        tree['name'] = name
-    if instructions:
-        tree['instructions'] = instructions
-    if data_goals:
-        tree['data_goals'] = data_goals
-    leaf = _merge_exploration_path(tree['root'], path)
-    if suite_id:
-        leaf['suite_id'] = suite_id
-    return save('exploration_trees', tree)
-
-
-def exploration_tree_for_case(case_id, project_id):
-    return next((t for t in list_project_items('exploration_trees', project_id) if t.get('case_id') == case_id), None)
-
-
 # --------------------------------------------------------------------------- suite groups ("Suites": grupos de Flujos/Casos)
 
 # --------------------------------------------------------------------------- integrations (Jira / Azure DevOps)

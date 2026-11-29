@@ -364,7 +364,11 @@ body_differences = _requests.body_differences
 # --------------------------------------------------------------------------- a conversation turn (CR-3)
 from .application import conversation as _conversation  # noqa: E402
 
-__all__ += ['conversation_body', 'conversation_answer', 'option_labels']
+__all__ += ['conversation_body', 'conversation_answer', 'option_labels', 'saved_turn_body', 'saved_turn_checks',
+            'thread_from']
 conversation_body = _conversation.turn_body
+saved_turn_body = _conversation.saved_turn_body
+saved_turn_checks = _conversation.saved_turn_checks
+thread_from = _conversation.thread_from
 conversation_answer = _conversation.read_answer
 option_labels = _conversation.option_labels

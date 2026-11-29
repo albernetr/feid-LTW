@@ -448,6 +448,53 @@ def _turn(ctx: CapabilityContext, data: TurnInput) -> TurnOutput:
     return TurnOutput(run=item, execution=model, sent_body=sent, **answer)
 
 
+class SaveTurnInput(_Model):
+    request: RequestIn = Field(description='La conversación (su petición base y el mapeo del chat)')
+    message: str = Field(..., min_length=1, max_length=20000)
+    http_status: int = Field(200, description='El código que obtuvo ese turno (lo que su prueba comprueba)')
+    turn_number: int = Field(..., ge=1)
+    workflow_id: str | None = Field(None, max_length=36, description='El flujo de esta conversación, si ya tiene uno')
+    workflow_title: str = Field('Conversación de prueba', max_length=250)
+
+
+class SaveTurnOutput(BaseModel):
+    implementation_id: str
+    workflow_id: str
+    workflow_title: str
+
+
+def _save_turn(ctx: CapabilityContext, data: SaveTurnInput) -> SaveTurnOutput:
+    """A turn becomes a test of the project and a step of the conversation's flow, its thread carried from the
+    step before; the flow is made with the first turn saved."""
+    from . import materialization as implementations
+    from . import workflows
+    chat = data.request.chat or {}
+    if not chat:
+        raise InvalidValue('Completa el mapeo del chat en «Parámetros» antes de guardar un turno')
+    environment, technical = _target(ctx, data.request)
+    technical.pop('chat', None)
+    technical['body'] = execution.saved_turn_body(technical['body'], chat, data.message)
+    technical['assertions'] = execution.saved_turn_checks(chat, data.http_status)
+    environment_id = _project_environment(ctx, environment)
+    test = implementations._create(ctx, implementations.CreateInput(
+        title=f'Turno {data.turn_number}: {data.message[:40]}', steps=[{'kind': 'HTTP', 'technical': technical}],
+        environment_id=environment_id)).implementation
+    current = materialization.get_workflow(ctx.connection, data.workflow_id) if data.workflow_id else None
+    if current is not None and current.project_id != ctx.project_id:
+        current = None
+    steps = [{'id': s.id, 'alias': s.alias, 'implementation_id': s.implementation_id, 'environment_id': s.environment_id,
+              'enrich': list(s.enrich)} for s in sorted(current.steps, key=lambda s: s.position)] if current else []
+    steps.append({'alias': f'turno{data.turn_number}', 'implementation_id': test.id,
+                  'enrich': execution.thread_from(steps[-1]['alias'], chat) if steps else []})
+    values = {'title': data.workflow_title.strip() or 'Conversación de prueba', 'environment_id': environment_id,
+              'steps': steps, 'attributes': {**(current.attributes if current else {}), 'chat': chat}}
+    if current is None:
+        flow = workflows._create(ctx, workflows.CreateInput(**values)).workflow
+    else:
+        flow = workflows._update(ctx, workflows.UpdateInput(workflow_id=current.id, **values)).workflow
+    return SaveTurnOutput(implementation_id=test.id, workflow_id=flow.id, workflow_title=flow.title)
+
+
 # --------------------------------------------------------------------------- what the bench saves
 
 CHAT_MAPPING = ('message_path', 'thread_request_path', 'thread_response_path', 'reply_path')
@@ -639,6 +686,10 @@ CAPABILITIES = [
     Capability('execution.conversations.turn', 'Envía un turno de una conversación con un chatbot (el mensaje y el '
                'hilo en el body, según su mapeo) y lee la respuesta, el hilo y las opciones. Es exploración: no entra '
                'al historial de ejecuciones.', EffectClass.EXECUTE, TurnInput, TurnOutput, _turn),
+    Capability('execution.conversations.save_turn', 'Guarda un turno de una conversación como prueba del proyecto y '
+               'como paso del flujo de esa conversación (el hilo viene del paso anterior); el primero crea el flujo.',
+               EffectClass.WRITE, SaveTurnInput, SaveTurnOutput, _save_turn,
+               events=('test_implementation.saved', 'test_workflow.saved'), requires_project=True),
     Capability('execution.requests.sample', 'Una petición de ejemplo para una operación del contrato de un '
                'componente: su query y su body armados desde lo que el contrato declara.', EffectClass.READ,
                SampleInput, SampleOutput, _sample),

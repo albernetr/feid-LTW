@@ -100,21 +100,24 @@ def build(preset_case_id=None, tab=None, bench=None):
             raise ValueError('Elige un proyecto activo arriba a la derecha antes de guardar')
         return project_id
 
-    def persistent_env(project_id, env):
-        if d['env_id']:
-            return host().environment_for_project(host().get('environments', d['env_id']), project_id)
-        return host().ensure_environment_for_url(project_id, env['base_url'] + '/')[0]
+    def conversation_project():
+        """The project of the saved conversation the screen shows (else the active one)."""
+        return (d.get('source') or {}).get('project_id') or host().get_active_project_id()
 
     def persist_session():
         """Guarda la transcripción (mensajes, hilo, suite en progreso) en el caso, para poder retomarla más tarde
-        tal como quedó — no solo la configuración del mapeo, que ya se guarda aparte al activarla."""
+        tal como quedó — no solo la configuración del mapeo, que ya se guarda aparte al activarla. No crea una
+        versión nueva del caso (materialization.implementations.keep_session)."""
         source = d.get('source') or {}
         if source.get('type') not in CASE_SOURCES:
             return
-        existing = host().get('cases', source['id'])
-        if existing is None:
+        try:
+            saved = web_session.invoke('materialization.implementations.keep_session', {
+                'implementation_id': source['id'],
+                'chat_session': {'thread_id': S['thread_id'], 'messages': S['messages'], 'suite_id': S['suite_id']}},
+                project_id=conversation_project())['implementation']
+        except ValueError:      # the conversation was deleted meanwhile
             return
-        saved = host().save('cases', {**existing, 'chat_session': {'thread_id': S['thread_id'], 'messages': S['messages'], 'suite_id': S['suite_id']}})
         if bench is not None:
             bench['saved'](saved['id'], False)   # the tab keeps pointing at the conversation as it is now
 
@@ -352,25 +355,34 @@ def build(preset_case_id=None, tab=None, bench=None):
                 d['chat']['options_path'] = (options_path.value or '').strip()
                 d['hu_text'] = hu_text.value.strip()
                 d['feature_id'] = feature_id.value
-                project_id = resolve_project()
-                base, env = host().build_case(d)
-                env_doc = persistent_env(project_id, env)
                 source = d.get('source') or {}
-                existing = host().get('cases', source['id']) if source.get('type') in CASE_SOURCES else None
-                item = {k: v for k, v in base.items() if k not in ('id', 'updated_at')}
-                item.update({'project_id': project_id, 'environment_id': env_doc['id'], 'chat_template': True,
-                             'hu_text': d['hu_text'], 'feature_id': d['feature_id'], 'context_data': d.get('context_data')})
-                if existing is not None:
-                    item['id'] = existing['id']
-                    item['chat_session'] = existing.get('chat_session')
-                saved = host().save('cases', item)
+                existing_id = source['id'] if source.get('type') in CASE_SOURCES else None
+                project_id = conversation_project() if existing_id else resolve_project()
+                parts = web_session.invoke('execution.requests.implementation_parts', {
+                    'kind': 'chat', 'request': request_of(d),
+                    'conversation': {'hu_text': d['hu_text'], 'feature_id': d['feature_id'],
+                                     'context_data': d.get('context_data')}}, project_id=project_id)
+                if existing_id:
+                    current = web_session.invoke('materialization.implementations.get', {'implementation_id': existing_id},
+                                                 project_id=project_id)['implementation']
+                    for step, kept in zip(parts['steps'], current['steps']):
+                        step['id'] = kept['id']      # a step keeps its identity while it is edited
+                    saved = web_session.invoke('materialization.implementations.update', {
+                        'implementation_id': existing_id, 'title': parts['title'], 'steps': parts['steps'],
+                        'environment_id': parts['environment_id'],
+                        'attributes': {**current['attributes'], **parts['attributes']}}, project_id=project_id)['implementation']
+                else:
+                    saved = web_session.invoke('materialization.implementations.create', {
+                        'title': parts['title'], 'steps': parts['steps'], 'environment_id': parts['environment_id'],
+                        'attributes': parts['attributes']}, project_id=project_id)['implementation']
                 if bench is not None:
                     bench['saved'](saved['id'], True)    # the tab now shows the saved conversation
                     bench['refresh']()
                 else:
-                    d['source'] = {'type': 'case', 'id': saved['id'], 'updated_at': saved.get('updated_at')}
+                    d['source'] = {'type': 'case', 'id': saved['id'], 'project_id': saved['project_id'],
+                                   'updated_at': str(saved.get('updated_at'))}
                     sync_url()
-                ui.notify(f'Plantilla «{saved["name"]}» guardada: la vas a encontrar en «Plantilla» la próxima vez', type='positive')
+                ui.notify(f'Plantilla «{saved["title"]}» guardada: la vas a encontrar en «Plantilla» la próxima vez', type='positive')
                 W['params_view'].refresh()
                 W['template_picker'].refresh()
                 if 'left_panel' in W:
@@ -762,11 +774,11 @@ def build(preset_case_id=None, tab=None, bench=None):
         explore_turn(text, run_doc, S['messages'][-1]['text'], turn['options'])
 
     def _build_exploration_path():
-        """S['messages'] (lista plana de turnos) → la forma que espera host().save_exploration_tree: un paso por
+        """S['messages'] (lista plana de turnos) → la forma que espera exploration.conversations.record_path: un paso por
         turno de usuario, con la opción que tomó (si el bot le había ofrecido alguna justo antes) y, de su propia
         respuesta, el texto y las opciones que ESA MISMA respuesta ofrece — para el turno siguiente, no para
         este (`options_offered` vive en el paso «padre» de la decisión, no en el elegido, para que
-        host().pending_branches lo encuentre ahí)."""
+        sus ramas pendientes lo encuentren ahí)."""
         path, prev_offered = [], []
         for turn in S['messages']:
             if turn['who'] == 'user':
@@ -783,37 +795,21 @@ def build(preset_case_id=None, tab=None, bench=None):
     def save_turn_as_case(turn_index):
         """Convierte UN intercambio (el mensaje que escribiste + lo que respondió el bot) en un caso, y lo agrega
         como paso a la suite de esta conversación — encadenado al turno guardado anterior, igual que cualquier otra
-        suite. No hace falta esperar a terminar de conversar: cada intercambio se puede grabar en el momento.
-        `host().save_suite` no acepta crear una suite vacía (exige al menos un caso desde el principio), así que el
-        primer turno la crea con su propio paso y los siguientes la actualizan agregando el suyo."""
+        suite. No hace falta esperar a terminar de conversar: cada intercambio se puede grabar en el momento. El
+        primer turno guardado crea el flujo y los siguientes le agregan su paso (execution.conversations.save_turn)."""
         turn = S['messages'][turn_index]
         if turn['who'] != 'user' or turn.get('saved'):
             return
-        chat = d['chat']
-        base, env = host().build_case(d)
         project_id = resolve_project()
-        env_doc = persistent_env(project_id, env)
-        existing_suite = host().get('suites', S['suite_id']) if S.get('suite_id') else None
-        steps = host().suite_steps(existing_suite) if existing_suite else []
-        prev_alias = steps[-1]['alias'] if steps else None
         status = 200
         if turn_index + 1 < len(S['messages']) and S['messages'][turn_index + 1]['who'] == 'bot':
             status = S['messages'][turn_index + 1].get('status') or 200
-        body = copy.deepcopy(base['body']) if isinstance(base['body'], dict) else {}
-        host().set_path(body, chat['message_path'], turn['text'])
-        host().set_path(body, chat['thread_request_path'], '')
         turn_number = sum(1 for t in S['messages'][:turn_index + 1] if t['who'] == 'user')
-        item = {k: v for k, v in base.items() if k not in ('id', 'updated_at')}
-        item.update({'name': f'Turno {turn_number}: {turn["text"][:40]}', 'project_id': project_id, 'environment_id': env_doc['id'], 'body': body, 'chat': None,
-                     'assertions': [{'type': 'status', 'expected': status}, {'type': 'json_exists', 'path': chat['reply_path']},
-                                    {'type': 'json_exists', 'path': chat['thread_response_path']}]})
-        saved_case = host().save('cases', item)
-        alias = f'turno{turn_number}'
-        enrich = [] if prev_alias is None else [{'action': 'set', 'target': 'body', 'path': chat['thread_request_path'],
-                                                  'source': {'type': 'step', 'step': prev_alias, 'path': chat['thread_response_path']}}]
-        steps.append({'case_id': saved_case['id'], 'alias': alias, 'enrich': enrich})
-        suite = host().save_suite((suite_name.value or 'Conversación de prueba').strip(), env_doc['id'], [s['case_id'] for s in steps], project_id,
-                                id=(existing_suite['id'] if existing_suite else None), steps=steps, chat=chat)
+        saved = web_session.invoke('execution.conversations.save_turn', {
+            'request': request_of(d), 'message': turn['text'], 'http_status': status, 'turn_number': turn_number,
+            'workflow_id': S.get('suite_id'), 'workflow_title': (suite_name.value or 'Conversación de prueba').strip()},
+            project_id=project_id)
+        suite = {'id': saved['workflow_id'], 'name': saved['workflow_title']}
         S['suite_id'] = suite['id']
         turn['saved'], turn['turn_number'] = True, turn_number
         persist_session()
@@ -827,7 +823,9 @@ def build(preset_case_id=None, tab=None, bench=None):
         if source.get('type') in CASE_SOURCES:
             # El árbol de exploración (Fase 4) vive del lado del caso de chat, no del Flujo puntual — un mismo
             # caso puede terminar con varios Flujos (uno por rama), todos colgando del mismo árbol.
-            host().save_exploration_tree(source['id'], project_id, _build_exploration_path(), suite_id=suite['id'])
+            web_session.invoke('exploration.conversations.record_path', {
+                'implementation_id': source['id'], 'path': _build_exploration_path(), 'workflow_id': suite['id']},
+                project_id=project_id)
 
     def save_all_pending(name):
         pending = [i for i, t in enumerate(S['messages']) if t['who'] == 'user' and not t.get('saved')]
@@ -1228,14 +1226,14 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     # ------------------------------------------------------------ árbol de exploración (Fase 4): cada vez que una
     # conversación conducida por IA (o cualquier guardado turno a turno) pasa por un punto donde el bot ofreció
-    # opciones, lo que NO se tomó queda anotado — ver host().save_exploration_tree, llamado desde save_turn_as_case
+    # opciones, lo que NO se tomó queda anotado — ver exploration.conversations.record_path, llamado desde save_turn_as_case
     # — como rama pendiente de ese mismo árbol (uno por caso de chat, acumulado entre corridas). «Ejecutar todas
     # las ramificaciones» retoma cada una (reproduce fijo hasta el punto de bifurcación, manda la alternativa, y
     # sigue con el modelo libre) y la guarda como un Flujo propio — en cola, una por vez, nunca en paralelo.
     async def run_tree_branches(tree, max_branches, max_turns, dialog=None):
         if S['ai_run'] or S['replay']:
             raise ValueError('Ya hay una conversación en curso en esta pantalla — esperá a que termine.')
-        pending = host().pending_branches(tree['root'])[:max_branches]
+        pending = tree['pending'][:max_branches]
         if not pending:
             ui.notify('No hay ramas pendientes para ejecutar', type='info')
             return
@@ -1253,15 +1251,16 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     def exploration_tree_dialog():
         source = d.get('source') or {}
-        if source.get('type') != 'case':
+        if source.get('type') not in CASE_SOURCES:
             ui.notify('Guardá este chat como caso («Guardar configuración» en Parámetros) para tener un árbol de exploración', type='info')
             return
-        project_id = host().get_active_project_id()
-        tree = host().exploration_tree_for_case(source['id'], project_id) if project_id else None
+        found = web_session.invoke('exploration.conversations.for_implementation', {'implementation_id': source['id']},
+                                   project_id=conversation_project())
+        tree = found['tree']
         if not tree:
             ui.notify('Todavía no se guardó ningún turno desde esta conversación — no hay árbol para mostrar', type='info')
             return
-        pending = host().pending_branches(tree['root'])
+        pending = tree['pending'] = [(branch['path'], branch['option']) for branch in found['pending']]
         with ui.dialog() as dialog, ui.card().classes('w-[640px] max-w-full'):
             ui.label('Árbol de exploración').classes('text-lg font-semibold')
             ui.label(f'{len(pending)} rama(s) sin explorar — opciones que el bot ofreció y todavía no se probaron.').classes('text-sm text-gray-600')

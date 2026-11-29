@@ -303,6 +303,21 @@ def _delete(ctx: CapabilityContext, data: ImplementationRef) -> DeleteOutput:
     return DeleteOutput(id=found.id, title=found.title)
 
 
+# --------------------------------------------------------------------------- a conversation's session
+
+class SessionInput(_Input):
+    implementation_id: str = Field(..., max_length=36)
+    chat_session: dict = Field(description='{thread_id, messages, suite_id}: la transcripción para retomarla')
+
+
+def _keep_session(ctx: CapabilityContext, data: SessionInput) -> WriteOutput:
+    """The transcript of a saved conversation, kept to resume it as it was. It is not a change of the test: no new
+    version."""
+    current = _implementation(ctx, data.implementation_id)
+    return _update(ctx, UpdateInput(implementation_id=current.id,
+                                    attributes={**current.attributes, 'chat_session': data.chat_session}))
+
+
 # --------------------------------------------------------------------------- browser-test steps
 
 class _NoInput(_Input):
@@ -357,6 +372,9 @@ CAPABILITIES = [
                WriteOutput, _update, events=_EVENTS, **_REF),
     Capability('materialization.implementations.delete', 'Elimina una implementación suelta.', EffectClass.WRITE,
                ImplementationRef, DeleteOutput, _delete, events=_EVENTS, **_REF),
+    Capability('materialization.implementations.keep_session', 'Guarda la transcripción de una conversación guardada '
+               'para retomarla (no crea una versión nueva).', EffectClass.WRITE, SessionInput, WriteOutput,
+               _keep_session, events=_EVENTS, **_REF),
     Capability('materialization.ui_steps.vocabulary', 'Las acciones y los localizadores de los pasos de una prueba de '
                'navegador.', EffectClass.READ, _NoInput, VocabularyOutput, _vocabulary),
     Capability('materialization.ui_steps.from_codegen', 'Traduce un script de Playwright Codegen a pasos de una prueba '

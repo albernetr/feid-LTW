@@ -32,6 +32,29 @@ def turn_body(body, chat: dict, message: str, thread_id: str) -> dict:
     return body
 
 
+def saved_turn_body(body, chat: dict, message: str) -> dict:
+    """The body of a turn kept as a test: its message, and an empty thread that its flow fills from the step before."""
+    body = copy.deepcopy(body) if isinstance(body, dict) else {}
+    try:
+        set_path(body, chat['message_path'], message)
+        set_path(body, chat['thread_request_path'], '')
+    except ValueError as exc:
+        raise InvalidValue(f'No se pudo armar la petición: {exc}') from exc
+    return body
+
+
+def saved_turn_checks(chat: dict, http_status: int) -> list[dict]:
+    """What a turn kept as a test checks: the code it got, and that a reply and a thread come back."""
+    return [{'type': 'status', 'expected': http_status}, {'type': 'json_exists', 'path': chat['reply_path']},
+            {'type': 'json_exists', 'path': chat['thread_response_path']}]
+
+
+def thread_from(step_alias: str, chat: dict) -> list[dict]:
+    """The rule that carries the thread from the step before into this one."""
+    return [{'action': 'set', 'target': 'body', 'path': chat['thread_request_path'],
+             'source': {'type': 'step', 'step': step_alias, 'path': chat['thread_response_path']}}]
+
+
 def option_labels(raw) -> list[str]:
     """Quick reply options as texts to show and send. The field with the text changes from bot to bot, so common
     names are tried in order; a plain string in the list is used as it is."""

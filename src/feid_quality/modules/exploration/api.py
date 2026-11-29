@@ -200,3 +200,10 @@ def observed_modules(connection: Connection, project_id: str) -> list[dict]:
     interfaces = [dict(i.attributes) for i in list_interfaces(connection, project_id)]
     taps = [{**t.attributes, 'name': t.name} for t in list_taps(connection, project_id)]
     return _module_summaries(interfaces, taps)
+
+
+# --------------------------------------------------------------------------- the map of a bot's paths (CR-3)
+from .application.conversation_tree import _merge_exploration_path as merge_conversation_path  # noqa: E402
+from .application.conversation_tree import pending_branches  # noqa: E402
+
+__all__ += ['merge_conversation_path', 'pending_branches']

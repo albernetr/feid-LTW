@@ -351,3 +351,101 @@ CAPABILITIES += [
                'llamadas, cambios pendientes y sin línea base.', EffectClass.READ, ObservedModulesInput,
                ObservedModulesOutput, _observed_modules, requires_project=True),
 ]
+
+
+# --------------------------------------------------------------------------- the map of a bot's paths (CR-3)
+# One tree per saved conversation: each path explored is merged into it; what the bot offered and nobody took is a
+# branch still pending.
+
+CONVERSATION = ArtifactType.CONVERSATION_EXPLORATION.value
+EMPTY_ROOT = {'message': None, 'option': None, 'bot_reply': None, 'options_offered': [], 'suite_id': None, 'children': []}
+
+
+class PathStep(_Input):
+    message: str
+    option: str | None = None
+    bot_reply: str = ''
+    options_offered: list[str] = []
+
+
+class RecordPathInput(_Input):
+    implementation_id: str = Field(..., max_length=36, description='La conversación guardada del árbol')
+    path: list[PathStep] = Field(description='Un recorrido, turno a turno desde el primero')
+    workflow_id: str | None = Field(None, max_length=36, description='El flujo que quedó guardado de ese recorrido')
+    name: str | None = Field(None, max_length=255)
+    instructions: str | None = None
+    data_goals: list | None = None
+
+
+class TreeOut(BaseModel):
+    id: str
+    name: str
+    implementation_id: str
+    instructions: str
+    data_goals: list
+    root: dict
+
+
+class TreeOutput(BaseModel):
+    tree: TreeOut | None
+    pending: list[dict] = Field([], description='[{path: [nodos hasta el que ofreció], option}] sin explorar')
+
+
+def _tree_of(ctx: CapabilityContext, implementation_id: str):
+    return next((t for t in exploration.list_conversations(ctx.connection, ctx.project_id)
+                 if t.attributes.get('case_id') == implementation_id), None)
+
+
+def _tree_output(found) -> TreeOutput:
+    if found is None:
+        return TreeOutput(tree=None)
+    root = found.attributes.get('root') or dict(EMPTY_ROOT)
+    return TreeOutput(tree=TreeOut(id=found.id, name=found.name, implementation_id=found.attributes.get('case_id'),
+                                   instructions=found.attributes.get('instructions') or '',
+                                   data_goals=found.attributes.get('data_goals') or [], root=root),
+                      pending=[{'path': path, 'option': option} for path, option in exploration.pending_branches(root)])
+
+
+def _record_path(ctx: CapabilityContext, data: RecordPathInput) -> TreeOutput:
+    """Merges the path into the conversation's tree (made the first time); the leaf of the path keeps the flow it
+    was saved as. An empty path changes nothing."""
+    found = _tree_of(ctx, data.implementation_id)
+    if not data.path:
+        return _tree_output(found)
+    attributes = dict(found.attributes) if found else {'case_id': data.implementation_id, 'instructions': '',
+                                                        'data_goals': [], 'root': dict(EMPTY_ROOT, children=[])}
+    root = attributes['root']
+    leaf = exploration.merge_conversation_path(root, [s.model_dump() for s in data.path])
+    if data.workflow_id:
+        leaf['suite_id'] = data.workflow_id
+    if data.instructions:
+        attributes['instructions'] = data.instructions
+    if data.data_goals:
+        attributes['data_goals'] = data.data_goals
+    name = data.name or (found.name if found else 'Árbol de exploración')
+    if found is None:
+        found = exploration.create_conversation(ctx.connection, by=ctx.actor.id, at=utc_now(), id=None, name=name,
+                                                attributes=attributes, project_id=ctx.project_id)
+    else:
+        found = exploration.update_conversation(ctx.connection, found.id, by=ctx.actor.id, at=utc_now(), name=name,
+                                                attributes=attributes)
+    ctx.touch(CONVERSATION, found.id, found.revision)
+    return _tree_output(found)
+
+
+class TreeRef(_Input):
+    implementation_id: str = Field(..., max_length=36)
+
+
+def _tree(ctx: CapabilityContext, data: TreeRef) -> TreeOutput:
+    return _tree_output(_tree_of(ctx, data.implementation_id))
+
+
+CAPABILITIES += [
+    Capability('exploration.conversations.record_path', 'Suma un recorrido de una conversación guardada a su árbol de '
+               'exploración (lo crea la primera vez); la hoja queda con el flujo en que se guardó.', EffectClass.WRITE,
+               RecordPathInput, TreeOutput, _record_path, requires_project=True),
+    Capability('exploration.conversations.for_implementation', 'El árbol de exploración de una conversación guardada '
+               'y sus ramas pendientes (opciones que el bot ofreció y nadie tomó).', EffectClass.READ, TreeRef,
+               TreeOutput, _tree, requires_project=True),
+]
