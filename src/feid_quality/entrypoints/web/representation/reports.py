@@ -1,4 +1,7 @@
-"""Sección "Reportes": catálogo centralizado (ver app/report_catalog.py) para exportar uno, varios o todos los
+"""Moved from the v1 `app/pages/reports.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`reports_host.py`), whose Protocol is the exact inventory of what still lives there.
+
+Sección "Reportes": catálogo centralizado (ver app/report_catalog.py) para exportar uno, varios o todos los
 registros de cualquier tipo en un solo documento — complementa (no reemplaza) los botones de exportar por fila
 que ya existen en Historias/Suites/Casos API/evidencia de una corrida.
 
@@ -6,16 +9,17 @@ Fase 4 de Reportería: además de la Plantilla de salida (spec_templates) de sie
 propios (Historia de usuario/Caso de prueba) puede generarse con un Diseño visual (report_layouts, ver
 app/pages/report_designer.py) -- mismo botón Vista previa/Generar, el mismo documento de siempre, solo que
 armado con layout_to_blocks en vez de spec_report/report_tree. Esto es lo que de verdad conecta el
-diseñador con un reporte real (no solo con su propia vista previa interna)."""
+diseñador con un reporte real (no solo con su propia vista previa interna).
+"""
 import re
 import tempfile
 from pathlib import Path
 from nicegui import ui, run
-from .. import core, report_catalog, v2_bridge, v2_render
-from feid_quality.modules.representation.domain import document_blocks as rd
-from feid_quality.modules.representation.infrastructure.renderers import render as report_render
-from .common import frame, guard, empty_state, require_project, protected_page, open_evidence_in_new_tab, CONTENT_TYPES
 from feid_quality.entrypoints.web.representation.designer.nodes import custom_field_type_catalog
+from feid_quality.entrypoints.web.design_system.components import empty_state, guard
+
+from .reports_host import host
+
 
 FORMAT_OPTIONS = {'html': 'HTML', 'pdf': 'PDF', 'docx': 'Word', 'md': 'Markdown'}
 # Un Diseño visual (report_layouts) solo tiene sentido para un tipo de reporte con registros PROPIOS reales
@@ -32,13 +36,13 @@ async def _render_catalog_doc(doc, fmt):
     if fmt == 'pdf':
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / 'r.pdf'
-            await run.io_bound(report_render.render_pdf_from_html, report_render.render_html(doc), target)
-            return target.read_bytes(), CONTENT_TYPES['pdf']
+            await run.io_bound(host().report_render.render_pdf_from_html, host().report_render.render_html(doc), target)
+            return target.read_bytes(), host().CONTENT_TYPES['pdf']
     if fmt == 'docx':
-        return await run.io_bound(report_render.render_docx, doc), CONTENT_TYPES['docx']
+        return await run.io_bound(host().report_render.render_docx, doc), host().CONTENT_TYPES['docx']
     if fmt == 'md':
-        return report_render.render_markdown(doc).encode('utf-8'), CONTENT_TYPES['md']
-    return report_render.render_html(doc).encode('utf-8'), CONTENT_TYPES['html']
+        return host().report_render.render_markdown(doc).encode('utf-8'), host().CONTENT_TYPES['md']
+    return host().report_render.render_html(doc).encode('utf-8'), host().CONTENT_TYPES['html']
 
 
 async def _download_catalog_doc(doc, fmt):
@@ -48,11 +52,11 @@ async def _download_catalog_doc(doc, fmt):
 
 
 def _preview_catalog_doc(doc):
-    html_text = report_render.render_html(doc)
-    view_id = core.uid()
+    html_text = host().report_render.render_html(doc)
+    view_id = host().uid()
     filename = f'{view_id}-catalog-report.html'
-    (core.ARTIFACTS / filename).write_text(html_text, encoding='utf-8')
-    open_evidence_in_new_tab(view_id, filename)
+    (host().ARTIFACTS / filename).write_text(html_text, encoding='utf-8')
+    host().open_evidence_in_new_tab(view_id, filename)
 
 
 def _source_select(pid, rt):
@@ -61,12 +65,12 @@ def _source_select(pid, rt):
     aparte, para no duplicar el layout del formulario. None si no hay ninguna opción para ofrecer."""
     options = {}
     if rt.uses_template:
-        for t in core.visible_templates('output', 'report', pid):
+        for t in host().visible_templates('output', 'report', pid):
             options[f'tpl:{t["id"]}'] = f'Plantilla: {t["name"]}'
     layout_applies_to = LAYOUT_APPLIES_TO_BY_REPORT_KEY.get(rt.key)
     if layout_applies_to:
         target = {'user_story': 'USER_STORY', 'test_case': 'TEST_CASE'}[layout_applies_to]
-        for layout in v2_bridge.invoke('representation.documents.list', {'target': target}, project_id=pid)['documents']:
+        for layout in host().invoke('representation.documents.list', {'target': target}, project_id=pid)['documents']:
             options[f'layout:{layout["key"]}'] = f'Diseño visual: {layout["name"]}'
     if not options:
         return None
@@ -79,9 +83,9 @@ def _resolved_source(select):
         return None, None
     kind, _, item_id = select.value.partition(':')
     if kind == 'layout':   # a Designer document (E5.4)
-        return None, v2_bridge.invoke('representation.documents.get', {'key': item_id},
-                                      project_id=core.get_active_project_id())
-    return core.get_output_template(item_id), None   # the active project's documents
+        return None, host().invoke('representation.documents.get', {'key': item_id},
+                                      project_id=host().get_active_project_id())
+    return host().get_output_template(item_id), None   # the active project's documents
 
 
 def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):
@@ -105,7 +109,7 @@ def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):
     applies_to = {'USER_STORY': 'user_story', 'TEST_CASE': 'test_case'}.get(layout['target'])
     field_types = {}
     for key in layout.get('schema_refs') or []:
-        template = core.get_input_template(key)
+        template = host().get_input_template(key)
         if template:
             for field_key, field_type in custom_field_type_catalog(template.get('body')).items():
                 field_types.setdefault(field_key, field_type)
@@ -114,9 +118,9 @@ def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):
     def regions(record):
         """The one engine, through its capability, with the data photo of `record` (E5.4)."""
         if record['id'] not in rendered:
-            rendered[record['id']] = v2_bridge.invoke('representation.documents.render', {
+            rendered[record['id']] = host().invoke('representation.documents.render', {
                 'key': layout['key'], 'target': applies_to, 'field_types': field_types,
-                'snapshot': v2_render.snapshot(record, applies_to, pid, with_records=True)}, project_id=pid)
+                'snapshot': host().snapshot(record, applies_to, pid, with_records=True)}, project_id=pid)
         return rendered[record['id']]
 
     def header_for(record):
@@ -127,21 +131,21 @@ def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):
         return regions(record)['footer']
 
     if len(items) == 1:
-        return rd.doc(layout['name'], header_for(items[0]) + body_for(items[0]) + footer_for(items[0]))
+        return host().rd.doc(layout['name'], header_for(items[0]) + body_for(items[0]) + footer_for(items[0]))
 
     if header_mode == 'single':
         blocks = header_for(items[0])
         for item in items:
-            blocks.append(rd.heading(rt.label_fn(item), level=1))
+            blocks.append(host().rd.heading(rt.label_fn(item), level=1))
             blocks += body_for(item)
         blocks += footer_for(items[-1])
-        return rd.doc(layout['name'], blocks, meta=f'{len(items)} ítem(s) combinados')
+        return host().rd.doc(layout['name'], blocks, meta=f'{len(items)} ítem(s) combinados')
 
     blocks = []
     for item in items:
-        blocks.append(rd.heading(rt.label_fn(item), level=1))
+        blocks.append(host().rd.heading(rt.label_fn(item), level=1))
         blocks += header_for(item) + body_for(item) + footer_for(item)
-    return rd.doc(layout['name'], blocks, meta=f'{len(items)} ítem(s) combinados')
+    return host().rd.doc(layout['name'], blocks, meta=f'{len(items)} ítem(s) combinados')
 
 
 def _generate_controls(doc_for, pid, rt):
@@ -226,18 +230,20 @@ def _report_type_page(rt):
     Historias/Casos de prueba/Plantillas son rutas separadas dentro de "Especificación"."""
     route = f'/reports/{rt.slug}'
 
-    @protected_page(route)
     def _page():
-        with frame(f'Reporte · {rt.label}', route):
-            if not require_project():
+        with host().frame(f'Reporte · {rt.label}', route):
+            if not host().require_project():
                 return
-            pid = core.get_active_project_id()
+            pid = host().get_active_project_id()
             if rt.scope == 'project':
                 _project_section(rt, pid)
             else:
                 _items_section(rt, pid)
     _page.__name__ = f'reports_{rt.key}_page'
+    _page.route = route   # the host registers it
     return _page
 
 
-REPORT_TYPE_PAGES = [_report_type_page(rt) for rt in report_catalog.REPORT_TYPES]
+def report_type_pages():
+    """One page per report type, each with its own route (`page.route`)."""
+    return [_report_type_page(rt) for rt in host().REPORT_TYPES]

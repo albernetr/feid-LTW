@@ -1,15 +1,21 @@
-"""Visor interactivo de reportes de Especificación (Historia de usuario o Caso de prueba sueltos): a diferencia
+"""Moved from the v1 `app/pages/spec_viewer.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`spec_viewer_host.py`), whose Protocol is the exact inventory of what still lives there.
+
+Visor interactivo de reportes de Especificación (Historia de usuario o Caso de prueba sueltos): a diferencia
 de los formatos descargables (HTML/PDF/Word/Markdown — siempre una lista vertical simple), acá las secciones
-que la plantilla de salida marcó como `as_tab=True` (ver core.py) se vuelven pestañas propias — reusando
+que la plantilla de salida marcó como `as_tab=True` (ver core.py de la v1) se vuelven pestañas propias — reusando
 LITERALMENTE el mismo mecanismo de pestañas/vista dividida que ya construyó Historias de usuario para su panel
-central (Fase 6), factorizado en common.tabbed_split_view."""
+central (Fase 6), factorizado en common.tabbed_split_view.
+"""
 from nicegui import ui
-from .. import core, spec_report
-from .common import frame, require_project, protected_page, remembered, tabbed_split_view, doc_typography, live_doc_html, typography_button
+from feid_quality.entrypoints.web.design_system.components.documents import doc_typography, live_doc_html, typography_button
+from feid_quality.entrypoints.web.design_system.components.preferences import remembered
+
+from .spec_viewer_host import host
 
 
 def _output_templates(pid):
-    return core.visible_templates('output', 'report', pid)
+    return host().visible_templates('output', 'report', pid)
 
 
 def _split_tab_groups(sections):
@@ -25,10 +31,10 @@ def _split_tab_groups(sections):
 
 
 def _render_viewer(title, back_label, back_route, build_data):
-    with frame(title, back_route, full_width=True, doc_style=True):
-        if not require_project():
+    with host().frame(title, back_route, full_width=True, doc_style=True):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
+        pid = host().get_active_project_id()
         compact, set_compact = remembered('spec_viewer_compact', default=True)
         mode, set_mode = remembered('spec_viewer_mode', default='tabs')
         templates = _output_templates(pid)
@@ -68,40 +74,38 @@ def _render_viewer(title, back_label, back_route, build_data):
 
             @ui.refreshable
             def body():
-                template = core.get_output_template(template_select.value)
+                template = host().get_output_template(template_select.value)
                 data = build_data(template)
                 typography = doc_typography()[0]
                 tab_sections, rest_sections = _split_tab_groups(data['sections'])
                 panels = [('document', 'Documento', 'description',
-                          (lambda rest=rest_sections: ui.html(live_doc_html(spec_report.render_sections_html(rest), typography), sanitize=False).classes('w-full')))]
+                          (lambda rest=rest_sections: ui.html(live_doc_html(host().render_sections_html(rest), typography), sanitize=False).classes('w-full')))]
                 for i, section in enumerate(tab_sections):
                     panels.append((f'tab{i}', section.get('label') or f'Sección {i + 1}', 'tab',
-                                   (lambda section=section: ui.html(live_doc_html(spec_report.render_sections_html(section['children']), typography), sanitize=False).classes('w-full'))))
+                                   (lambda section=section: ui.html(live_doc_html(host().render_sections_html(section['children']), typography), sanitize=False).classes('w-full'))))
                 with ui.element('div').classes('w-full').style('height: calc(100vh - 170px)' if compact else ''):
-                    tabbed_split_view(panels, mode=mode_box['value'], max_open=max(len(panels), 1), compact=compact)
+                    host().tabbed_split_view(panels, mode=mode_box['value'], max_open=max(len(panels), 1), compact=compact)
             template_select.on_value_change(lambda e: body.refresh())
             body()
 
 
-@protected_page('/stories/view')
 def story_viewer(id: str = ''):
-    story = core.get_story(id)
+    story = host().get_story(id)
     if not story:
-        with frame('Historia de usuario', '/stories', doc_style=True):
+        with host().frame('Historia de usuario', '/stories', doc_style=True):
             ui.link('← Volver a Historias de usuario', '/stories').classes('text-sm')
             ui.label('Esta historia ya no existe.').classes('text-amber-700')
         return
     _render_viewer(story['title'], '← Volver a la historia', f'/stories/edit?id={story["id"]}',
-                   lambda tpl: spec_report.build_story_report_data(story, tpl))
+                   lambda tpl: host().build_story_report_data(story, tpl))
 
 
-@protected_page('/test-specs/view')
 def test_spec_viewer(id: str = ''):
-    spec = core.get_test_case_spec(id)
+    spec = host().get_test_case_spec(id)
     if not spec:
-        with frame('Caso de prueba', '/test-specs', doc_style=True):
+        with host().frame('Caso de prueba', '/test-specs', doc_style=True):
             ui.link('← Volver a Casos de prueba', '/test-specs').classes('text-sm')
             ui.label('Este caso de prueba ya no existe.').classes('text-amber-700')
         return
     _render_viewer(spec['title'], '← Volver al caso de prueba', f'/test-specs/edit?id={spec["id"]}',
-                   lambda tpl: spec_report.build_test_case_report_data(spec, tpl))
+                   lambda tpl: host().build_test_case_report_data(spec, tpl))

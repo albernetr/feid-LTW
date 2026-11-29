@@ -1,18 +1,21 @@
+"""Moved from the v1 `app/pages/features.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`features_host.py`), whose Protocol is the exact inventory of what still lives there.
+"""
 from nicegui import ui
-from .. import core
-from .common import frame, guard, confirm, empty_state, require_project, status_badge, fmt_time, protected_page
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+
+from .features_host import host
 
 
-@protected_page('/features')
 def features_list():
-    with frame('Funcionalidades', '/features'):
-        if not require_project():
+    with host().frame('Funcionalidades', '/features'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
+        pid = host().get_active_project_id()
         ui.label('Capacidades de negocio que puede cruzar varios componentes/módulos. Cada una se valida con uno o más Flujos.').classes('text-sm text-gray-500')
         ui.button('Nueva funcionalidad', icon='add', on_click=lambda: ui.navigate.to('/features/edit')).props('color=primary')
 
-        items = core.list_project_items('features', pid)
+        items = host().list_project_items('features', pid)
         if not items:
             empty_state('Este proyecto no tiene funcionalidades. Crea una (p. ej. «Checkout») y liga los Flujos que la validan.')
             return
@@ -27,7 +30,7 @@ def features_list():
         def rows():
             result = []
             for f in items:
-                health = core.feature_health(f['id'])
+                health = host().feature_health(f['id'])
                 result.append({'id': f['id'], 'name': f['name'], 'external_ref': f.get('external_ref', '') or '—',
                                'health': f'{health["passing"]}/{health["total"]}' if health['total'] else 'sin flujos',
                                'has_data': health['total'] > 0, 'all_pass': health['total'] and health['passing'] == health['total']})
@@ -58,7 +61,7 @@ def features_list():
             row = e.args
 
             def attempt():
-                core.delete_feature(row['id'])
+                host().delete_feature(row['id'])
                 ui.notify('Funcionalidad eliminada', type='positive')
                 ui.navigate.reload()
             confirm(f'¿Eliminar la funcionalidad «{row["name"]}»?', attempt)
@@ -66,15 +69,14 @@ def features_list():
         ui.label('Haz clic en una fila para ver sus flujos y su salud; elimina directamente con el icono (solo si no tiene flujos ligados).').classes('text-sm text-gray-500')
 
 
-@protected_page('/features/edit')
 def feature_detail(id: str = ''):
-    with frame('Funcionalidad' if id else 'Nueva funcionalidad', '/features'):
-        if not require_project():
+    with host().frame('Funcionalidad' if id else 'Nueva funcionalidad', '/features'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
+        pid = host().get_active_project_id()
         ui.link('← Volver a Funcionalidades', '/features').classes('text-sm')
 
-        current = core.get('features', id) if id else None
+        current = host().get('features', id) if id else None
         if id and (current is None or current.get('project_id') != pid):
             ui.label('Esta funcionalidad ya no existe en el proyecto activo.').classes('text-amber-700')
             return
@@ -91,18 +93,18 @@ def feature_detail(id: str = ''):
 
             def save():
                 if current:
-                    core.update_feature(current['id'], name.value, description.value or '', external_ref.value or '')
+                    host().update_feature(current['id'], name.value, description.value or '', external_ref.value or '')
                     ui.notify('Funcionalidad actualizada', type='positive')
                     ui.navigate.to(f'/features/edit?id={current["id"]}')
                 else:
-                    feature = core.create_feature(name.value, pid, description.value or '', external_ref.value or '')
+                    feature = host().create_feature(name.value, pid, description.value or '', external_ref.value or '')
                     ui.notify('Funcionalidad creada', type='positive')
                     ui.navigate.to(f'/features/edit?id={feature["id"]}')
             ui.button('Guardar cambios' if current else 'Crear funcionalidad', icon='save', on_click=guard(save)).props('color=primary mt-2').mark('feature-save')
 
             if current:
                 def remove(f=current):
-                    core.delete_feature(f['id'])
+                    host().delete_feature(f['id'])
                     ui.notify('Funcionalidad eliminada', type='positive')
                     ui.navigate.to('/features')
                 ui.button('Eliminar funcionalidad', icon='delete', on_click=lambda: confirm(f'¿Eliminar la funcionalidad «{current["name"]}»?', remove)) \
@@ -111,7 +113,7 @@ def feature_detail(id: str = ''):
         if not current:
             return
 
-        health = core.feature_health(current['id'])
+        health = host().feature_health(current['id'])
         with ui.card().classes('w-full'):
             with ui.row().classes('items-center gap-2'):
                 ui.icon('playlist_play', color='primary')
@@ -125,8 +127,8 @@ def feature_detail(id: str = ''):
                     suite, last = row['suite'], row['last_run']
                     with ui.row().classes('items-center gap-2 w-full cursor-pointer hover:bg-gray-50').on('click', lambda _, sid=suite['id']: ui.navigate.to(f'/suites/edit?id={sid}')):
                         if last:
-                            status_badge(last['status'])
-                            ui.label(fmt_time(last.get('started_at'))).classes('text-xs text-gray-400')
+                            host().status_badge(last['status'])
+                            ui.label(host().fmt_time(last.get('started_at'))).classes('text-xs text-gray-400')
                         else:
                             ui.badge('Sin ejecutar', color='grey-5')
                         ui.label(suite['name']).classes('text-sm text-gray-700 grow truncate')

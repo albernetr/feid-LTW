@@ -1,14 +1,16 @@
+"""Moved from the v1 `app/pages/suites.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`workflows_list_host.py`), whose Protocol is the exact inventory of what still lives there.
+"""
 import asyncio
 import json
 from nicegui import ui, run
-from .. import core, automation
-from .common import frame, guard, confirm, empty_state, require_project, kv_editor, show_run, status_badge, parse_value, show_value, protected_page, current_user_id
-from .widgets import assertion_rows, json_box, dynamic_variable_chips
-from ..core import HTTP_METHODS
+from feid_quality.entrypoints.web.design_system.components import confirm, dict_editor as kv_editor, empty_state, guard
+
+from .workflows_list_host import host
 
 
 async def run_suite(suite):
-    token = automation.new_cancel_token()
+    token = host().new_cancel_token()
     progress = []
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
         ui.label(f'Ejecutando «{suite["name"]}»').classes('text-lg font-semibold')
@@ -22,11 +24,11 @@ async def run_suite(suite):
     dialog.open()
     timer = ui.timer(0.5, lambda: status.set_text(f'{len(progress)} de {len(suite["case_ids"])} casos terminados'))
     try:
-        result = await run.io_bound(automation.execute_suite, suite, token, progress.append, executed_by=current_user_id())
+        result = await run.io_bound(host().execute_suite, suite, token, progress.append, executed_by=host().current_user_id())
     finally:
         timer.cancel()
         dialog.close()
-    show_run(result)
+    host().show_run(result)
     return result
 
 
@@ -63,9 +65,9 @@ def _show_batch_result(summary, label):
         with ui.column().classes('w-full gap-1').style('max-height:300px;overflow:auto'):
             for index, run_doc in enumerate(summary['runs'], 1):
                 with ui.row().classes('items-center gap-2'):
-                    status_badge(run_doc['status'])
+                    host().status_badge(run_doc['status'])
                     ui.label(label(index, run_doc)).classes('text-sm')
-                    ui.button('Ver', on_click=lambda _, r=run_doc: show_run(r)).props('flat dense size=sm')
+                    ui.button('Ver', on_click=lambda _, r=run_doc: host().show_run(r)).props('flat dense size=sm')
         ui.button('Cerrar', on_click=result_dialog.close).props('color=primary')
     result_dialog.open()
 
@@ -73,7 +75,7 @@ def _show_batch_result(summary, label):
 async def run_many_suites(ids, title):
     if not ids:
         raise ValueError('No hay flujos para ejecutar')
-    token = automation.new_cancel_token()
+    token = host().new_cancel_token()
     progress = {'done': 0, 'passed': 0}
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
         ui.label(title).classes('text-lg font-semibold')
@@ -92,7 +94,7 @@ async def run_many_suites(ids, title):
             progress['passed'] += 1
     timer = ui.timer(0.5, lambda: status.set_text(f'{progress["done"]} de {len(ids)} flujo(s) terminados · {progress["passed"]} pasaron'))
     try:
-        summary = await run.io_bound(automation.execute_suites, ids, token, on_run, executed_by=current_user_id())
+        summary = await run.io_bound(host().execute_suites, ids, token, on_run, executed_by=host().current_user_id())
     finally:
         timer.cancel()
         dialog.close()
@@ -104,7 +106,7 @@ def _ask_steps(suite):
     Los que queden destildados no se ejecutan, pero su última respuesta registrada sigue disponible para encadenar
     los pasos que sí corren (retest parcial). Devuelve el set de alias elegidos, o None si cancelan."""
     result = asyncio.get_running_loop().create_future()
-    steps = core.suite_steps(suite)
+    steps = host().suite_steps(suite)
     checks = {}
     with ui.dialog() as dialog, ui.card().classes('w-96'):
         ui.label(f'Pasos a correr de «{suite["name"]}»').classes('text-lg font-semibold')
@@ -134,7 +136,7 @@ async def run_suite_partial(suite):
         return
     if not only:
         raise ValueError('Elegí al menos un paso')
-    token = automation.new_cancel_token()
+    token = host().new_cancel_token()
     progress = []
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
         ui.label(f'Ejecutando «{suite["name"]}» ({len(only)} paso(s) seleccionados)').classes('text-lg font-semibold')
@@ -146,13 +148,13 @@ async def run_suite_partial(suite):
             status.set_text('Cancelando tras el caso en curso…')
         ui.button('Cancelar ejecución', icon='stop', on_click=cancel).props('outline color=negative')
     dialog.open()
-    timer = ui.timer(0.5, lambda: status.set_text(f'{len(progress)} de {len(core.suite_steps(suite))} paso(s) terminados'))
+    timer = ui.timer(0.5, lambda: status.set_text(f'{len(progress)} de {len(host().suite_steps(suite))} paso(s) terminados'))
     try:
-        result = await run.io_bound(automation.execute_suite, suite, token, progress.append, only, executed_by=current_user_id())
+        result = await run.io_bound(host().execute_suite, suite, token, progress.append, only, executed_by=host().current_user_id())
     finally:
         timer.cancel()
         dialog.close()
-    show_run(result)
+    host().show_run(result)
     return result
 
 
@@ -160,7 +162,7 @@ async def run_suite_many(suite):
     count = await _ask_count(f'Ejecutar «{suite["name"]}» varias veces', 'Cada corrida vuelve a sortear sus Sorteos y sus {{random:…}} de forma independiente. Queda registrada en el Historial, no se guarda nada nuevo.', 'Ejecutar')
     if not count:
         return
-    token = automation.new_cancel_token()
+    token = host().new_cancel_token()
     progress = {'done': 0, 'passed': 0}
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
         ui.label(f'Ejecutando «{suite["name"]}» × {count}').classes('text-lg font-semibold')
@@ -179,7 +181,7 @@ async def run_suite_many(suite):
             progress['passed'] += 1
     timer = ui.timer(0.5, lambda: status.set_text(f'{progress["done"]} de {count} corridas · {progress["passed"]} pasaron'))
     try:
-        summary = await run.io_bound(automation.execute_suite_many, suite, count, token, on_run, executed_by=current_user_id())
+        summary = await run.io_bound(host().execute_suite_many, suite, count, token, on_run, executed_by=host().current_user_id())
     finally:
         timer.cancel()
         dialog.close()
@@ -190,22 +192,22 @@ async def generate_suite_variants(suite):
     count = await _ask_count(f'Generar copias de «{suite["name"]}»', 'Crea N flujos nuevos, cada uno con sus Sorteos ya resueltos a valores fijos — quedan como flujos propios, editables y re-ejecutables.', 'Generar')
     if not count:
         return
-    created = await run.io_bound(core.materialize_suite_variants, suite, count)
+    created = await run.io_bound(host().materialize_suite_variants, suite, count)
     ui.notify(f'{len(created)} flujo(s) generado(s)', type='positive')
     ui.navigate.reload()
 
 
 def feature_name(suite):
-    feature = core.get('features', suite.get('feature_id')) if suite.get('feature_id') else None
+    feature = host().get('features', suite.get('feature_id')) if suite.get('feature_id') else None
     return feature['name'] if feature else None
 
 
 def flow_summary(suite):
     """'Identidad → Pedidos' when the suite crosses environments (modules)."""
     names = []
-    default = core.get('environments', suite.get('environment_id'))
-    for step in core.suite_steps(suite):
-        env = core.get('environments', step['environment_id']) if step.get('environment_id') else default
+    default = host().get('environments', suite.get('environment_id'))
+    for step in host().suite_steps(suite):
+        env = host().get('environments', step['environment_id']) if step.get('environment_id') else default
         name = env['name'] if env else 'ambiente eliminado'
         if not names or names[-1] != name:
             names.append(name)
@@ -213,15 +215,14 @@ def flow_summary(suite):
     return ' → '.join(names), enriched
 
 
-@protected_page('/suites')
 def suites_list():
-    with frame('Flujos', '/suites'):
-        if not require_project():
+    with host().frame('Flujos', '/suites'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
+        pid = host().get_active_project_id()
         with ui.row().classes('items-center gap-2'):
             ui.button('Nuevo flujo', icon='add', on_click=lambda: ui.navigate.to('/suites/edit')).props('color=primary')
-            items = core.list_project_items('suites', pid)
+            items = host().list_project_items('suites', pid)
             selected = {}
 
             async def run_all():
@@ -237,12 +238,12 @@ def suites_list():
                 ids = [sid for sid, picked in selected.items() if picked]
                 if not ids:
                     raise ValueError('Marca al menos un flujo')
-                blocked = [s for s in items if s['id'] in ids and [x for x in core.list_items('schedules') if x.get('suite_id') == s['id']]]
+                blocked = [s for s in items if s['id'] in ids and [x for x in host().list_items('schedules') if x.get('suite_id') == s['id']]]
                 if blocked:
                     raise ValueError('No se puede eliminar: ' + ', '.join(f'«{s["name"]}»' for s in blocked) + ' tiene(n) programación(es)')
                 def do_delete():
                     for sid in ids:
-                        core.delete('suites', sid)
+                        host().delete('suites', sid)
                     ui.navigate.reload()
                 confirm(f'¿Eliminar {len(ids)} flujo(s) seleccionados?', do_delete)
             if items:
@@ -260,16 +261,16 @@ def suites_list():
                     with ui.column().classes('gap-0 grow'):
                         with ui.row().classes('items-center gap-2'):
                             ui.label(suite['name']).classes('font-semibold')
-                            last = core.last_run_for_suite(suite['id'])
+                            last = host().last_run_for_suite(suite['id'])
                             if last:
-                                status_badge(last['status'])
+                                host().status_badge(last['status'])
                             fname = feature_name(suite)
                             if fname:
                                 ui.badge(fname, color='pink')
                         policy = 'se detiene al primer fallo' if suite.get('on_failure') == 'stop' else 'continúa tras fallos'
                         ui.label(f'{len(suite["case_ids"])} casos · {route} · {policy} · {suite.get("retries", 0)} reintento(s)'
                                  + (f' · {enriched} paso(s) enriquecido(s)' if enriched else '')
-                                 + (f' · creado por {core.user_display_name(suite["created_by"])}' if suite.get('created_by') else '')).classes('text-sm text-gray-500')
+                                 + (f' · creado por {host().user_display_name(suite["created_by"])}' if suite.get('created_by') else '')).classes('text-sm text-gray-500')
                     ui.button(icon='play_arrow', on_click=guard(lambda s=suite: run_suite(s))).props('flat round color=positive').tooltip('Ejecutar')
                     ui.button(icon='checklist', on_click=guard(lambda s=suite: run_suite_partial(s))).props('flat round color=positive').tooltip('Ejecutar solo algunos pasos (retest parcial)')
                     ui.button(icon='repeat', on_click=guard(lambda s=suite: run_suite_many(s))).props('flat round color=positive').tooltip('Ejecutar N veces (datos aleatorios distintos en cada una)')
@@ -279,15 +280,15 @@ def suites_list():
                     def duplicate(s=suite):
                         copy_item = {k: v for k, v in s.items() if k not in ('id', 'updated_at')}
                         copy_item['name'] = s['name'] + ' (copia)'
-                        core.save('suites', copy_item)
+                        host().save('suites', copy_item)
                         ui.navigate.reload()
                     ui.button(icon='content_copy', on_click=guard(duplicate)).props('flat round').tooltip('Duplicar')
 
                     def remove(s=suite):
-                        used = [x for x in core.list_items('schedules') if x.get('suite_id') == s['id']]
+                        used = [x for x in host().list_items('schedules') if x.get('suite_id') == s['id']]
                         if used:
                             raise ValueError(f'No se puede eliminar: tiene {len(used)} programación(es)')
-                        core.delete('suites', s['id'])
+                        host().delete('suites', s['id'])
                         ui.navigate.reload()
                     ui.button(icon='delete', on_click=lambda _, s=suite, r=remove: confirm(f'¿Eliminar el flujo «{s["name"]}»?', r)).props('flat round color=negative')
 
@@ -312,8 +313,8 @@ def enrichment_dialog(steps, index, on_close):
             for op in ops:
                 with ui.card().classes('w-full').props('flat bordered'):
                     with ui.row().classes('w-full items-center gap-2 no-wrap'):
-                        ui.select(core.ENRICH_ACTIONS, value=op['action'], on_change=lambda e, o=op: (o.__setitem__('action', e.value), rows.refresh())).props('outlined dense').classes('w-48')
-                        ui.select(core.ENRICH_TARGETS, value=op['target'], on_change=lambda e, o=op: (o.__setitem__('target', e.value), rows.refresh())).props('outlined dense').classes('w-32')
+                        ui.select(host().ENRICH_ACTIONS, value=op['action'], on_change=lambda e, o=op: (o.__setitem__('action', e.value), rows.refresh())).props('outlined dense').classes('w-48')
+                        ui.select(host().ENRICH_TARGETS, value=op['target'], on_change=lambda e, o=op: (o.__setitem__('target', e.value), rows.refresh())).props('outlined dense').classes('w-32')
                         if op['target'] != 'path':
                             ui.input(TARGET_HINT[op['target']] + (' (opcional si combinas)' if op['action'] == 'merge' else ''), value=op.get('path', '')) \
                                 .props('outlined dense').classes('grow').on_value_change(lambda e, o=op: o.__setitem__('path', e.value))
@@ -331,11 +332,11 @@ def enrichment_dialog(steps, index, on_close):
                             rows.refresh()
                         with ui.row().classes('w-full items-center gap-2 no-wrap'):
                             ui.label('←').classes('text-gray-500')
-                            ui.select(core.SOURCE_TYPES, value=source.get('type', 'literal'), on_change=change_type).props('outlined dense').classes('w-64')
+                            ui.select(host().SOURCE_TYPES, value=source.get('type', 'literal'), on_change=change_type).props('outlined dense').classes('w-64')
                             kind = source.get('type', 'literal')
                             if kind == 'literal':
-                                ui.input('Valor (número, true/false, JSON o texto)', value=show_value(source.get('value', ''))).props('outlined dense').classes('grow') \
-                                    .on_value_change(lambda e, s=source: s.__setitem__('value', parse_value(e.value)))
+                                ui.input('Valor (número, true/false, JSON o texto)', value=host().show_value(source.get('value', ''))).props('outlined dense').classes('grow') \
+                                    .on_value_change(lambda e, s=source: s.__setitem__('value', host().parse_value(e.value)))
                             elif kind == 'step':
                                 if previous:
                                     ui.select(previous, value=source.get('step'), label='Paso').props('outlined dense').classes('w-48') \
@@ -360,13 +361,13 @@ def enrichment_dialog(steps, index, on_close):
 
         def preview():
             output.clear()
-            problems = core.validate_enrichment(ops, previous)
+            problems = host().validate_enrichment(ops, previous)
             with output:
                 if problems:
                     for problem in problems:
                         ui.label(problem).classes('text-red-700 text-sm')
                     return
-                result = core.preview_step(steps, index)
+                result = host().preview_step(steps, index)
                 ui.label(f'{result["method"]} {result["request"]["path"]}').classes('font-mono')
                 if result['request']['headers']:
                     ui.code(json.dumps(result['request']['headers'], indent=2, ensure_ascii=False), language='json').classes('w-full')

@@ -168,7 +168,7 @@ def delete_environments_for_project(connection: Connection, project_id: str) -> 
 
 # --------------------------------------------------------------------------- records moved from the v1
 
-from feid_quality.shared_kernel import records as _records  # noqa: E402
+from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
 from .domain.records import Dataset  # noqa: E402,F401
 from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
 
@@ -183,15 +183,15 @@ def list_datasets(connection: Connection, project_id: str | None = None) -> list
 
 
 def create_dataset(connection: Connection, **fields) -> Dataset:
-    return _records.create(_record_repos.datasets(connection), Dataset, **fields)
+    return _shared_records.create(_record_repos.datasets(connection), Dataset, **fields)
 
 
 def update_dataset(connection: Connection, record_id: str, **fields) -> Dataset:
-    return _records.change(_record_repos.datasets(connection), record_id, **fields)
+    return _shared_records.change(_record_repos.datasets(connection), record_id, **fields)
 
 
 def delete_dataset(connection: Connection, record_id: str) -> Dataset:
-    return _records.remove(_record_repos.datasets(connection), record_id)
+    return _shared_records.remove(_record_repos.datasets(connection), record_id)
 
 
 def delete_datasets_for_project(connection: Connection, project_id: str) -> int:

@@ -1,17 +1,22 @@
+"""Moved from the v1 `app/pages/portable.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`portable_host.py`), whose Protocol is the exact inventory of what still lives there.
+"""
 import tempfile
 import time
 from pathlib import Path
 from nicegui import ui
-from .. import core, logs
-from .common import frame, guard, read_upload, protected_page, confirm_with_phrase
+from feid_quality.entrypoints.web.design_system.components import guard
+from feid_quality.entrypoints.web.design_system.components.editors import read_upload
+
+from .portable_host import host
+
 
 MAX_ZIP = 50_000_000
 
 
-@protected_page('/portable')
 def portable():
-    with frame('Importar y exportar', '/portable'):
-        pid = core.get_active_project_id()
+    with host().frame('Importar y exportar', '/portable'):
+        pid = host().get_active_project_id()
         export_dir = Path(tempfile.gettempdir()) / 'ltw-exports'
         export_dir.mkdir(exist_ok=True)
 
@@ -20,8 +25,8 @@ def portable():
             ui.label('Los secretos, variables sensibles y headers de autorización nunca se exportan. Las programaciones viajan desactivadas.').classes('text-sm text-gray-500')
             scope = ui.select({'workspace': 'Todo el workspace', 'project': 'Solo el proyecto activo', 'suites': 'Flujos seleccionados', 'cases': 'Casos seleccionados'},
                               value='project' if pid else 'workspace', label='Qué exportar').props('outlined dense').classes('w-72')
-            suites = {s['id']: s['name'] for s in core.list_project_items('suites', pid)}
-            cases = {c['id']: c['name'] for c in core.list_project_items('cases', pid)}
+            suites = {s['id']: s['name'] for s in host().list_project_items('suites', pid)}
+            cases = {c['id']: c['name'] for c in host().list_project_items('cases', pid)}
             pick_suites = ui.select(suites, multiple=True, label='Flujos', value=[]).props('outlined dense use-chips').classes('w-full')
             pick_suites.bind_visibility_from(scope, 'value', lambda v: v == 'suites')
             pick_cases = ui.select(cases, multiple=True, label='Casos', value=[]).props('outlined dense use-chips').classes('w-full')
@@ -34,17 +39,17 @@ def portable():
                 if scope.value == 'project':
                     if not pid:
                         raise ValueError('No hay proyecto activo')
-                    core.export_workspace(target, project_id=pid)
+                    host().export_workspace(target, project_id=pid)
                 elif scope.value == 'suites':
                     if not pick_suites.value:
                         raise ValueError('Elige al menos un flujo')
-                    core.export_workspace(target, suite_ids=pick_suites.value)
+                    host().export_workspace(target, suite_ids=pick_suites.value)
                 elif scope.value == 'cases':
                     if not pick_cases.value:
                         raise ValueError('Elige al menos un caso')
-                    core.export_workspace(target, case_ids=pick_cases.value)
+                    host().export_workspace(target, case_ids=pick_cases.value)
                 else:
-                    core.export_workspace(target, include_runs=bool(with_runs.value))
+                    host().export_workspace(target, include_runs=bool(with_runs.value))
                 ui.download(target)
             ui.button('Exportar (.zip)', icon='download', on_click=guard(export)).props('color=primary')
 
@@ -68,7 +73,7 @@ def portable():
                     ui.notify(str(exc), type='negative', multi_line=True)
 
             def show_preview():
-                preview = core.preview_import(pending['path'], strategy.value)
+                preview = host().preview_import(pending['path'], strategy.value)
                 preview_box.clear()
                 with preview_box:
                     ui.label(f'Vista previa ({preview["scope"]}) — estrategia: {strategy.value}').classes('font-semibold')
@@ -85,7 +90,7 @@ def portable():
                             ui.label(warning).classes('text-sm')
 
                     def apply():
-                        counts = core.import_workspace(pending['path'], strategy.value)
+                        counts = host().import_workspace(pending['path'], strategy.value)
                         ui.notify('Importación completada: ' + ', '.join(f'{k} {v}' for k, v in counts.items() if v), type='positive')
                         preview_box.clear()
                         ui.navigate.reload()
@@ -99,7 +104,7 @@ def portable():
 
             def diagnostics():
                 target = export_dir / f'diagnostico-{time.strftime("%Y%m%d-%H%M%S")}.zip'
-                logs.diagnostic_package(target)
+                host().diagnostic_package(target)
                 ui.download(target)
             ui.button('Descargar diagnóstico', icon='bug_report', on_click=guard(diagnostics)).props('outline')
 
@@ -111,10 +116,10 @@ def portable():
             keep_evidence = ui.checkbox('Conservar evidencias (capturas y trazas)', value=False)
 
             def do_reset():
-                core.reset_workspace(remove_evidence=not keep_evidence.value)
+                host().reset_workspace(remove_evidence=not keep_evidence.value)
                 ui.notify('Workspace reiniciado: empiezas de cero.', type='positive')
                 ui.navigate.to('/')
 
             def open_reset_dialog():
-                confirm_with_phrase('Esto borra TODO el workspace y no se puede deshacer.', 'REINICIAR', do_reset, 'Borrar todo y reiniciar')
+                host().confirm_with_phrase('Esto borra TODO el workspace y no se puede deshacer.', 'REINICIAR', do_reset, 'Borrar todo y reiniciar')
             ui.button('Reiniciar workspace (borra todo)', icon='delete_forever', on_click=open_reset_dialog).props('outline color=negative')

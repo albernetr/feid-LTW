@@ -1,12 +1,18 @@
-"""Configuraciones → Base de datos: qué backend de almacenamiento está activo ahora mismo (SQLite local o
+"""Moved from the v1 `app/pages/storage_settings.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`storage_host.py`), whose Protocol is the exact inventory of what still lives there.
+
+Configuraciones → Base de datos: qué backend de almacenamiento está activo ahora mismo (SQLite local o
 Azure SQL), establecer una conexión de Azure SQL como activa (o volver a SQLite) con confirmación, y probar
 credenciales antes de comprometerse a nada. «Dual»: los datos de conexión de Azure SQL quedan guardados aunque
 SQLite esté activo, listos para reactivar sin volver a escribirlos. El cambio se guarda y pide reiniciar la
-aplicación — nunca se aplica en caliente (ver manual, capítulo 15.4)."""
+aplicación — nunca se aplica en caliente (ver manual, capítulo 15.4).
+"""
 import os
 from nicegui import run, ui
-from .. import assistant_memory, assistant_memory_config, azure_sql_backend, core, storage_config, storage_sync
-from .common import frame, guard, confirm, confirm_with_phrase, protected_page, team_config_card
+from feid_quality.entrypoints.web.design_system.components import confirm, guard
+
+from .storage_host import host
+
 
 SYNC_TABLE_LABELS = {'projects': 'Proyectos', 'module_groups': 'Grupos de módulos', 'modules': 'Componentes',
                      'environments': 'Ambientes', 'cases': 'Casos', 'features': 'Funcionalidades', 'suites': 'Flujos',
@@ -17,35 +23,34 @@ SYNC_DIRECTIONS = {'sqlite_to_azure': 'SQLite → Azure SQL', 'azure_to_sqlite':
 ACTIVATE_PHRASE = 'CONFIRMAR'
 
 
-@protected_page('/storage')
 def storage_settings():
-    with frame('Base de datos', '/storage'):
+    with host().frame('Base de datos', '/storage'):
         env_driven = bool(os.environ.get('LTW_BACKEND', '').strip())
-        active = storage_config.active_backend()
+        active = host().active_backend()
 
         with ui.card().classes('w-full'):
             ui.label('Backend activo').classes('text-lg font-semibold')
             if active == 'azure_sql':
                 try:
-                    cfg = azure_sql_backend._config()
+                    cfg = host()._config()
                     ui.label(f'Azure SQL — servidor «{cfg["server"]}», base «{cfg["database"]}», usuario «{cfg["user"]}»').classes('text-sm')
-                except azure_sql_backend.AzureSqlConfigError as exc:
+                except host().AzureSqlConfigError as exc:
                     ui.label(f'Azure SQL, pero falta configuración: {exc}').classes('text-sm text-red-700')
 
                 async def test_active():
                     try:
-                        await run.io_bound(azure_sql_backend.test_connection)
+                        await run.io_bound(host().test_connection)
                         ui.notify('Conexión correcta', type='positive')
                     except Exception as exc:
-                        ui.notify(azure_sql_backend.describe_error(exc), type='negative', multi_line=True)
+                        ui.notify(host().describe_error(exc), type='negative', multi_line=True)
                 with ui.row().classes('gap-2'):
                     ui.button('Probar conexión activa', icon='bolt', on_click=guard(test_active)).props('outline').mark('storage-test-active')
                     if not env_driven:
                         def do_deactivate():
-                            storage_config.set_active('sqlite')
+                            host().set_active('sqlite')
                             ui.notify('Guardado. Cerrá la ventana y volvé a ejecutar scripts\\run.bat (o python run.py) para que tome efecto.',
                                      type='positive', multi_line=True)
-                        ui.button('Volver a SQLite', icon='undo', on_click=lambda: confirm_with_phrase(
+                        ui.button('Volver a SQLite', icon='undo', on_click=lambda: host().confirm_with_phrase(
                             'Esto cambia el backend activo a SQLite (hace falta reiniciar para que tome efecto).',
                             ACTIVATE_PHRASE, do_deactivate, 'Guardar y pedir reinicio')).props('outline color=warning').mark('storage-deactivate')
             else:
@@ -79,25 +84,25 @@ def storage_settings():
             async def probe():
                 config = read_form()
                 try:
-                    await run.io_bound(azure_sql_backend.test_connection, config)
+                    await run.io_bound(host().test_connection, config)
                     ui.notify('Conexión correcta', type='positive')
                 except Exception as exc:
-                    ui.notify(azure_sql_backend.describe_error(exc), type='negative', multi_line=True)
+                    ui.notify(host().describe_error(exc), type='negative', multi_line=True)
 
             async def establish(activate):
                 config = read_form()
                 try:
-                    await run.io_bound(azure_sql_backend.test_connection, config)   # no guarda nada si la conexión falla
+                    await run.io_bound(host().test_connection, config)   # no guarda nada si la conexión falla
                 except Exception as exc:
-                    raise ValueError(azure_sql_backend.describe_error(exc)) from exc
-                storage_config.set_azure_sql(config['server'], config['database'], config['user'], config['password'],
+                    raise ValueError(host().describe_error(exc)) from exc
+                host().set_azure_sql(config['server'], config['database'], config['user'], config['password'],
                                              port=config['port'], activate=activate)
                 msg = ('Guardado y activado. ' if activate else 'Guardado (SQLite sigue activo). ') + \
                       'Cerrá la ventana y volvé a ejecutar scripts\\run.bat (o python run.py) para que tome efecto.'
                 ui.notify(msg, type='positive', multi_line=True)
 
             def open_establish_dialog(activate):
-                confirm_with_phrase(
+                host().confirm_with_phrase(
                     'Esto guarda esta conexión de Azure SQL' + (' y la activa (hace falta reiniciar para que tome efecto).' if activate else ' (no la activa: SQLite sigue en uso hasta que la actives).'),
                     ACTIVATE_PHRASE, lambda: establish(activate), 'Guardar')
 
@@ -110,7 +115,7 @@ def storage_settings():
             ui.label('Sincronizar bases de datos').classes('text-lg font-semibold')
             ui.label('Copia datos de un backend al otro, a demanda — no cambia cuál backend está activo ni reemplaza «Establecer/Activar» de arriba. '
                       '«Fusionar» nunca sobrescribe lo que ya existe en el destino, solo agrega lo que falta; «Reemplazar» sí sobrescribe las coincidencias.').classes('text-sm text-gray-500')
-            if storage_config.azure_sql_connection_config() is None:
+            if host().azure_sql_connection_config() is None:
                 ui.label('Todavía no hay una conexión de Azure SQL guardada — establecela arriba primero.').classes('text-sm text-amber-700')
             else:
                 with ui.row().classes('w-full gap-3 items-end flex-wrap'):
@@ -121,7 +126,7 @@ def storage_settings():
 
                 async def do_preview():
                     preview_box.clear()
-                    summary = await run.io_bound(storage_sync.preview_sync, direction.value, strategy.value)
+                    summary = await run.io_bound(host().preview_sync, direction.value, strategy.value)
                     with preview_box:
                         rows = [(table, counts) for table, counts in summary.items() if counts['total']]
                         if not rows:
@@ -130,7 +135,7 @@ def storage_settings():
                             ui.label(f'{SYNC_TABLE_LABELS.get(table, table)}: {counts["total"]} ({counts["new"]} nuevo(s), {counts["existing"]} coincidente(s))')
 
                 async def do_sync():
-                    summary = await run.io_bound(storage_sync.sync, direction.value, strategy.value)
+                    summary = await run.io_bound(host().sync, direction.value, strategy.value)
                     written = sum(summary.values())
                     ui.notify(f'Sincronizado: {written} registro(s) escritos.' if written else 'No había nada para sincronizar.', type='positive')
                     preview_box.clear()
@@ -138,7 +143,7 @@ def storage_settings():
                 def open_sync_dialog():
                     label = SYNC_DIRECTIONS[direction.value]
                     if strategy.value == 'replace':
-                        confirm_with_phrase(f'Esto puede sobrescribir datos reales en el destino ({label}, reemplazando coincidencias).',
+                        host().confirm_with_phrase(f'Esto puede sobrescribir datos reales en el destino ({label}, reemplazando coincidencias).',
                                             ACTIVATE_PHRASE, do_sync, 'Sincronizar')
                     else:
                         confirm(f'¿Sincronizar {label}? «Fusionar» nunca sobrescribe lo que ya existe en el destino.', do_sync, 'Sincronizar')
@@ -152,13 +157,13 @@ def storage_settings():
             ui.label('Configurala una sola vez acá; después, «Guardar en mi carpeta» (en el detalle de una corrida o en '
                       '«Evidencia de la conversación» del Chat) la usa a demanda, nunca sola. También la puede usar «Hablale '
                       'al Asistente» cuando le pidas guardar algo ahí.').classes('text-sm text-gray-500')
-            current = core.evidence_folder()
+            current = host().evidence_folder()
             if current:
                 ui.label(f'Carpeta actual: {current}').classes('text-sm')
             folder_input = ui.input('Ruta de la carpeta', value=current or '').props('outlined dense').classes('w-full').mark('evidence-folder-path')
 
             def save_folder():
-                saved = core.set_evidence_folder(folder_input.value)
+                saved = host().set_evidence_folder(folder_input.value)
                 folder_input.set_value(saved)
                 ui.notify('Carpeta de evidencia guardada', type='positive')
             ui.button('Guardar', icon='save', on_click=guard(save_folder)).props('outline').mark('evidence-folder-save')
@@ -169,7 +174,7 @@ def storage_settings():
                       'Chat) cuando «Recordar esta conversación» está activado — independiente del backend de '
                       'datos de arriba.').classes('text-sm text-gray-500')
             mem_env_driven = bool(os.environ.get('LTW_ASSISTANT_MEMORY_BACKEND', '').strip())
-            mem_active = assistant_memory_config.active_backend()
+            mem_active = host().active_backend()
             if mem_env_driven:
                 ui.label('Fijado por la variable de entorno LTW_ASSISTANT_MEMORY_BACKEND: para cambiarlo, cambiá '
                           'esa variable y reiniciá — esta pantalla no puede anularla.').classes('text-xs text-amber-700')
@@ -178,14 +183,14 @@ def storage_settings():
                                                label='Backend de memoria').props('outlined dense').classes('w-64').mark('assistant-memory-backend-select')
 
                 def save_mem_backend():
-                    assistant_memory_config.set_active(mem_backend_select.value)
+                    host().set_active(mem_backend_select.value)
                     ui.notify('Guardado y en efecto ya mismo — a diferencia del backend de datos, este no necesita reiniciar.',
                              type='positive', multi_line=True)
                     ui.navigate.reload()
                 ui.button('Guardar', icon='save', on_click=guard(save_mem_backend)).props('outline').mark('assistant-memory-backend-save')
 
             ui.separator().classes('my-2')
-            memory_adapter = assistant_memory.get_adapter()
+            memory_adapter = host().get_adapter()
             threads = sorted(memory_adapter.list_threads(), key=lambda r: r.get('updated_at') or '', reverse=True)
             if not threads:
                 ui.label('No hay hilos guardados todavía.').classes('text-sm text-gray-400')
@@ -207,9 +212,9 @@ def storage_settings():
                     memory_adapter.clear_all()
                     ui.notify('Memoria del Asistente limpiada', type='positive')
                     ui.navigate.reload()
-                ui.button('Limpiar todo', icon='delete_forever', on_click=lambda: confirm_with_phrase(
+                ui.button('Limpiar todo', icon='delete_forever', on_click=lambda: host().confirm_with_phrase(
                     'Esto borra TODO el historial de TODOS los hilos del Asistente (Historias de usuario, Casos '
                     'de prueba, Chat) — no se puede deshacer.', ACTIVATE_PHRASE, clear_all_threads, 'Borrar todo')) \
                     .props('outline color=negative').mark('assistant-memory-clear-all')
 
-        team_config_card()
+        host().team_config_card()

@@ -27,7 +27,7 @@ def _delete_environment(env_id, env_name, on_done):
             ui.notify(f'No se puede eliminar: lo usan {len(affected)} flujo(s){detail}', type='negative', multi_line=True)
             return
         host().secret_delete(host().ui_session_secret_name(env_id))   # sesión guardada para Casos UI, si había una
-        host().delete_live_profile(env_id)   # perfil del navegador en vivo, si había uno (ver host().launch_live_browser)
+        host().delete_live_profile(env_id)   # perfil del navegador en vivo, si había uno (ver recorder.launch_live_browser de la v1)
         host().delete('environments', env_id)
         ui.notify('Ambiente eliminado', type='positive')
         on_done()

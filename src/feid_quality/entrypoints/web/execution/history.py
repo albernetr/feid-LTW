@@ -1,16 +1,19 @@
+"""Moved from the v1 `app/pages/runs.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`history_host.py`), whose Protocol is the exact inventory of what still lives there.
+"""
 from nicegui import ui
-from .. import core
-from .common import frame, guard, confirm, empty_state, fmt_time, show_run, STATUS_LABEL, protected_page
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+
+from .history_host import host
 
 
-@protected_page('/runs')
 def runs_page():
-    with frame('Historial de ejecuciones', '/runs'):
-        pid = core.get_active_project_id()
-        all_runs = [r for r in core.list_items('runs') if not pid or r.get('project_id') in (pid, None)]
+    with host().frame('Historial de ejecuciones', '/runs'):
+        pid = host().get_active_project_id()
+        all_runs = [r for r in host().list_items('runs') if not pid or r.get('project_id') in (pid, None)]
 
         with ui.row().classes('items-center gap-3'):
-            status = ui.select({'': 'Todos los estados', **STATUS_LABEL}, value='', label='Estado').props('outlined dense').classes('w-48')
+            status = ui.select({'': 'Todos los estados', **host().STATUS_LABEL}, value='', label='Estado').props('outlined dense').classes('w-48')
             kind = ui.select({'': 'Todos los tipos', 'api': 'API', 'ui': 'UI', 'suite': 'Flujo', 'suite_group': 'Suite'}, value='', label='Tipo').props('outlined dense').classes('w-44')
             text = ui.input('Buscar por nombre').props('outlined dense clearable').classes('w-60')
 
@@ -33,9 +36,9 @@ def runs_page():
                           f'{len(run.get("case_runs", []))} casos' if run['type'] == 'suite' else
                           f'{len(run.get("item_runs", []))} miembro(s)' if run['type'] == 'suite_group' else run.get('error', '')[:80])
                 type_label = {'suite': 'FLUJO', 'suite_group': 'SUITE'}.get(run['type'], run['type'].upper())
-                result.append({'id': run['id'], 'started': fmt_time(run.get('started_at')), 'type': type_label, 'name': label,
-                               'status': STATUS_LABEL.get(run['status'], run['status']), 'detail': detail,
-                               'executed_by': core.user_display_name(run.get('executed_by'))})
+                result.append({'id': run['id'], 'started': host().fmt_time(run.get('started_at')), 'type': type_label, 'name': label,
+                               'status': host().STATUS_LABEL.get(run['status'], run['status']), 'detail': detail,
+                               'executed_by': host().user_display_name(run.get('executed_by'))})
             return result
         if not all_runs:
             empty_state('Todavía no hay ejecuciones.')
@@ -49,7 +52,7 @@ def runs_page():
                 table.update()
             for control in (status, kind, text):
                 control.on_value_change(refresh)
-            table.on('rowClick', lambda e: show_run(core.get('runs', e.args[1]['id'])))
+            table.on('rowClick', lambda e: host().show_run(host().get('runs', e.args[1]['id'])))
             ui.label('Haz clic en una fila para ver el detalle, capturas y trazas.').classes('text-sm text-gray-500')
 
         with ui.card().classes('w-full'):
@@ -59,7 +62,7 @@ def runs_page():
                 days = ui.number('Conservar (días)', value=30, min=0, max=3650, precision=0).props('outlined dense').classes('w-44')
 
                 def purge():
-                    result = core.purge_evidence(int(days.value or 0))
+                    result = host().purge_evidence(int(days.value or 0))
                     ui.notify(f'Eliminadas {result["runs"]} ejecuciones y {result["files"]} archivos', type='positive')
                     ui.navigate.reload()
                 ui.button('Purgar ahora', icon='cleaning_services', on_click=lambda: confirm(

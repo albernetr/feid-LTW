@@ -18,7 +18,8 @@ from feid_quality.entrypoints.web.materialization.workbench import drafts, scree
 from feid_quality.entrypoints.web.materialization.workbench.host import Extension, set_host
 
 from .. import agent, automation, core, llm, recorder, v2_bridge, workspace as ws
-from . import chat_page, suites as suites_page
+from . import chat_page
+from feid_quality.entrypoints.web.materialization import workflows_list as suites_page
 from .common import (capture_screenshot, confirm, current_user_id, frame, guard, protected_page, show_run,
                      start_screen_recording, stop_screen_recording)
 from .widgets import assertion_rows, kv_rows, status_chip

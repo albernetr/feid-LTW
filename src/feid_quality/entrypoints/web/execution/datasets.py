@@ -1,13 +1,19 @@
-"""Conjuntos de datos: valores de referencia (nombres, RFCs, situación laboral, rangos de sueldo…) para usarlos
+"""Moved from the v1 `app/pages/datasets.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`datasets_host.py`), whose Protocol is the exact inventory of what still lives there.
+
+Conjuntos de datos: valores de referencia (nombres, RFCs, situación laboral, rangos de sueldo…) para usarlos
 como {{random:nombre}} / {{random:nombre.columna}} en cualquier caso — cada aparición sortea una fila al azar del
 conjunto, de nuevo en cada envío. Se crean subiendo un .txt/.csv/.json, o a mano (columna por columna, fila por
 fila) — y, una vez creados, siempre se pueden editar acá, vinieron de un archivo o no. Para que varios campos de
 la misma conversación compartan la fila sorteada (la misma persona en todo el flujo), un Flujo declara un
-«Sorteo» con este conjunto (ver /suites/edit) en vez de referenciarlo directo como {{random:...}}."""
+«Sorteo» con este conjunto (ver /suites/edit) en vez de referenciarlo directo como {{random:...}}.
+"""
 import random
 from nicegui import ui
-from .. import core
-from .common import frame, guard, confirm, empty_state, require_project, read_upload, protected_page
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components.editors import read_upload
+
+from .datasets_host import host
 
 
 def dataset_grid_editor(columns, rows):
@@ -72,12 +78,11 @@ def dataset_grid_editor(columns, rows):
     return view
 
 
-@protected_page('/datasets')
 def datasets_page():
-    with frame('Conjuntos de datos', '/datasets'):
-        if not require_project():
+    with host().frame('Conjuntos de datos', '/datasets'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
+        pid = host().get_active_project_id()
         view = {'mode': 'list', 'id': None}   # 'list' | 'edit'
 
         def edit_dataset(dataset_id):
@@ -89,7 +94,7 @@ def datasets_page():
             content.refresh()
 
         def dataset_editor(dataset_id):
-            dataset = core.get('datasets', dataset_id)
+            dataset = host().get('datasets', dataset_id)
             ui.button('← Volver a la lista', on_click=back_to_list).props('flat dense no-caps').classes('mb-1')
             if dataset is None:
                 ui.label('Ese conjunto ya no existe.').classes('text-amber-700')
@@ -103,7 +108,7 @@ def datasets_page():
 
                 def save():
                     clean_rows = [r for r in rows if any((v or '').strip() for v in r.values())]
-                    core.save_dataset(name_input.value, pid, columns, clean_rows, id=dataset['id'])
+                    host().save_dataset(name_input.value, pid, columns, clean_rows, id=dataset['id'])
                     ui.notify('Conjunto actualizado', type='positive')
                     back_to_list()
                 with ui.row().classes('gap-2 mt-2'):
@@ -122,7 +127,7 @@ def datasets_page():
                 async def on_upload(event):
                     try:
                         raw = await read_upload(event)
-                        columns, rows = core.parse_dataset_file(event.file.name, raw)
+                        columns, rows = host().parse_dataset_file(event.file.name, raw)
                     except ValueError as exc:
                         preview_box.clear()
                         ui.notify(str(exc), type='negative', multi_line=True)
@@ -143,13 +148,13 @@ def datasets_page():
                             ui.label(f'… y {len(pending["rows"]) - 10} fila(s) más.').classes('text-xs text-gray-500')
 
                         def save():
-                            core.save_dataset(name_input.value, pid, pending['columns'], pending['rows'])
+                            host().save_dataset(name_input.value, pid, pending['columns'], pending['rows'])
                             ui.notify(f'Conjunto «{name_input.value}» guardado', type='positive')
                             pending.clear()
                             preview_box.clear()
                             table_view.refresh()
                         ui.button('Guardar conjunto', icon='save', on_click=guard(save)).props('color=primary')
-                ui.upload(label='Elige o arrastra un archivo', on_upload=on_upload, auto_upload=True, max_file_size=core.MAX_DATASET_BYTES) \
+                ui.upload(label='Elige o arrastra un archivo', on_upload=on_upload, auto_upload=True, max_file_size=host().MAX_DATASET_BYTES) \
                     .props('accept=.txt,.csv,.json flat bordered').classes('w-full')
                 preview_box
 
@@ -161,7 +166,7 @@ def datasets_page():
 
                 def save_manual():
                     clean_rows = [r for r in manual['rows'] if any((v or '').strip() for v in r.values())]
-                    core.save_dataset(manual_name.value, pid, manual['columns'], clean_rows)
+                    host().save_dataset(manual_name.value, pid, manual['columns'], clean_rows)
                     ui.notify(f'Conjunto «{manual_name.value}» guardado', type='positive')
                     manual_name.set_value('')
                     manual['columns'][:] = ['valor']
@@ -171,7 +176,7 @@ def datasets_page():
 
             @ui.refreshable
             def table_view():
-                items = core.list_project_items('datasets', pid)
+                items = host().list_project_items('datasets', pid)
                 if not items:
                     empty_state('No hay conjuntos de datos todavía. Subí uno o creá uno a mano, arriba.')
                     return
@@ -196,7 +201,7 @@ def datasets_page():
                             ui.button(icon='edit', on_click=lambda _, d=dataset: edit_dataset(d['id'])).props('flat round dense').tooltip('Editar')
 
                             def remove(d=dataset):
-                                core.delete('datasets', d['id'])
+                                host().delete('datasets', d['id'])
                                 table_view.refresh()
                             ui.button(icon='delete', on_click=lambda _, d=dataset, r=remove: confirm(
                                 f'¿Eliminar «{d["name"]}»? Cualquier {{{{random:{d["name"]}}}}} o Sorteo que lo use dejará de resolver.', r)) \

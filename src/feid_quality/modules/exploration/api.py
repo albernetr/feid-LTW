@@ -103,7 +103,7 @@ def delete_item(connection: Connection, item_id: str, **fields) -> CollectionIte
 
 # --------------------------------------------------------------------------- records moved from the v1
 
-from feid_quality.shared_kernel import records as _records  # noqa: E402
+from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
 from .domain.records import Tap, ObservedInterface, ConversationExploration  # noqa: E402,F401
 from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
 
@@ -118,15 +118,15 @@ def list_taps(connection: Connection, project_id: str | None = None) -> list[Tap
 
 
 def create_tap(connection: Connection, **fields) -> Tap:
-    return _records.create(_record_repos.taps(connection), Tap, **fields)
+    return _shared_records.create(_record_repos.taps(connection), Tap, **fields)
 
 
 def update_tap(connection: Connection, record_id: str, **fields) -> Tap:
-    return _records.change(_record_repos.taps(connection), record_id, **fields)
+    return _shared_records.change(_record_repos.taps(connection), record_id, **fields)
 
 
 def delete_tap(connection: Connection, record_id: str) -> Tap:
-    return _records.remove(_record_repos.taps(connection), record_id)
+    return _shared_records.remove(_record_repos.taps(connection), record_id)
 
 
 def delete_taps_for_project(connection: Connection, project_id: str) -> int:
@@ -143,15 +143,15 @@ def list_interfaces(connection: Connection, project_id: str | None = None) -> li
 
 
 def create_interface(connection: Connection, **fields) -> ObservedInterface:
-    return _records.create(_record_repos.interfaces(connection), ObservedInterface, **fields)
+    return _shared_records.create(_record_repos.interfaces(connection), ObservedInterface, **fields)
 
 
 def update_interface(connection: Connection, record_id: str, **fields) -> ObservedInterface:
-    return _records.change(_record_repos.interfaces(connection), record_id, **fields)
+    return _shared_records.change(_record_repos.interfaces(connection), record_id, **fields)
 
 
 def delete_interface(connection: Connection, record_id: str) -> ObservedInterface:
-    return _records.remove(_record_repos.interfaces(connection), record_id)
+    return _shared_records.remove(_record_repos.interfaces(connection), record_id)
 
 
 def delete_interfaces_for_project(connection: Connection, project_id: str) -> int:
@@ -168,15 +168,15 @@ def list_conversations(connection: Connection, project_id: str | None = None) ->
 
 
 def create_conversation(connection: Connection, **fields) -> ConversationExploration:
-    return _records.create(_record_repos.conversations(connection), ConversationExploration, **fields)
+    return _shared_records.create(_record_repos.conversations(connection), ConversationExploration, **fields)
 
 
 def update_conversation(connection: Connection, record_id: str, **fields) -> ConversationExploration:
-    return _records.change(_record_repos.conversations(connection), record_id, **fields)
+    return _shared_records.change(_record_repos.conversations(connection), record_id, **fields)
 
 
 def delete_conversation(connection: Connection, record_id: str) -> ConversationExploration:
-    return _records.remove(_record_repos.conversations(connection), record_id)
+    return _shared_records.remove(_record_repos.conversations(connection), record_id)
 
 
 def delete_conversations_for_project(connection: Connection, project_id: str) -> int:

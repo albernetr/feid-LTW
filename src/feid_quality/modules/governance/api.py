@@ -94,7 +94,7 @@ def delete_policy(connection: Connection, policy_id: str) -> None:
 
 # --------------------------------------------------------------------------- records moved from the v1
 
-from feid_quality.shared_kernel import records as _records  # noqa: E402
+from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
 from .domain.records import ModelProfile, UserAccount, Setting  # noqa: E402,F401
 from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
 
@@ -109,15 +109,15 @@ def list_model_profiles(connection: Connection, project_id: str | None = None) -
 
 
 def create_model_profile(connection: Connection, **fields) -> ModelProfile:
-    return _records.create(_record_repos.model_profiles(connection), ModelProfile, **fields)
+    return _shared_records.create(_record_repos.model_profiles(connection), ModelProfile, **fields)
 
 
 def update_model_profile(connection: Connection, record_id: str, **fields) -> ModelProfile:
-    return _records.change(_record_repos.model_profiles(connection), record_id, **fields)
+    return _shared_records.change(_record_repos.model_profiles(connection), record_id, **fields)
 
 
 def delete_model_profile(connection: Connection, record_id: str) -> ModelProfile:
-    return _records.remove(_record_repos.model_profiles(connection), record_id)
+    return _shared_records.remove(_record_repos.model_profiles(connection), record_id)
 
 
 def delete_model_profiles_for_project(connection: Connection, project_id: str) -> int:
@@ -134,15 +134,15 @@ def list_users(connection: Connection, project_id: str | None = None) -> list[Us
 
 
 def create_user(connection: Connection, **fields) -> UserAccount:
-    return _records.create(_record_repos.users(connection), UserAccount, **fields)
+    return _shared_records.create(_record_repos.users(connection), UserAccount, **fields)
 
 
 def update_user(connection: Connection, record_id: str, **fields) -> UserAccount:
-    return _records.change(_record_repos.users(connection), record_id, **fields)
+    return _shared_records.change(_record_repos.users(connection), record_id, **fields)
 
 
 def delete_user(connection: Connection, record_id: str) -> UserAccount:
-    return _records.remove(_record_repos.users(connection), record_id)
+    return _shared_records.remove(_record_repos.users(connection), record_id)
 
 
 def delete_users_for_project(connection: Connection, project_id: str) -> int:
@@ -159,15 +159,15 @@ def list_settings(connection: Connection, project_id: str | None = None) -> list
 
 
 def create_setting(connection: Connection, **fields) -> Setting:
-    return _records.create(_record_repos.settings(connection), Setting, **fields)
+    return _shared_records.create(_record_repos.settings(connection), Setting, **fields)
 
 
 def update_setting(connection: Connection, record_id: str, **fields) -> Setting:
-    return _records.change(_record_repos.settings(connection), record_id, **fields)
+    return _shared_records.change(_record_repos.settings(connection), record_id, **fields)
 
 
 def delete_setting(connection: Connection, record_id: str) -> Setting:
-    return _records.remove(_record_repos.settings(connection), record_id)
+    return _shared_records.remove(_record_repos.settings(connection), record_id)
 
 
 def delete_settings_for_project(connection: Connection, project_id: str) -> int:

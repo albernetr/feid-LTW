@@ -1,28 +1,33 @@
-"""Observer: what really enters and leaves each component."""
+"""Moved from the v1 `app/pages/observer_page.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`observer_host.py`), whose Protocol is the exact inventory of what still lives there.
+
+Observer: what really enters and leaves each component.
+"""
 import json
 from nicegui import ui
-from .. import core, observer as obs
-from .common import frame, guard, confirm, empty_state, require_project, fmt_time, protected_page
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+
+from .observer_host import host
+
 
 STATE_COLOR = {'sin línea base': 'grey', 'sin cambios': 'positive'}
 
 
 def state_badge(doc):
-    state = obs.interface_state(doc)
+    state = host().interface_state(doc)
     return ui.badge(state, color=STATE_COLOR.get(state, 'negative'))
 
 
-@protected_page('/observer')
 def observer_page():
-    with frame('Observador de interfaces', '/observer'):
-        if not require_project():
+    with host().frame('Observador de interfaces', '/observer'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
+        pid = host().get_active_project_id()
         ui.label('Qué entra y qué sale de cada componente, aprendido del tráfico real (solo JSON). Pon un tap entre quien llama y el componente, '
                  'o aprende de las ejecuciones ya registradas. Fija una línea base y el observador avisa de cambios sin anuncio.').classes('text-gray-600')
 
-        summaries = obs.module_summaries(pid)
-        interfaces = obs.list_interfaces(pid)
+        summaries = host().module_summaries(pid)
+        interfaces = host().list_interfaces(pid)
         if summaries:
             with ui.row().classes('gap-3 flex-wrap'):
                 for row in summaries:
@@ -43,7 +48,7 @@ def observer_page():
                             ui.badge('sin cambios', color='positive')
 
         # ------------------------------------------------------------ taps
-        taps = core.list_project_items('taps', pid)
+        taps = host().list_project_items('taps', pid)
         with ui.expansion('Nuevo tap (proxy de observación)', icon='compare_arrows', value=not taps).classes('w-full border rounded'):
             ui.label('Un tap escucha en tu equipo (127.0.0.1) y reenvía todo al componente destino sin modificarlo, registrando el JSON. '
                      'Apunta al tap el componente que llama, en lugar de apuntar directo al destino.').classes('text-sm text-gray-600')
@@ -52,7 +57,7 @@ def observer_page():
                 company = ui.input('Empresa / equipo (opcional)').props('outlined dense').classes('w-52')
                 owner = ui.input('Responsable (opcional)').props('outlined dense').classes('w-52')
             with ui.row().classes('w-full gap-3 items-start no-wrap'):
-                port = ui.number('Puerto local', value=9101 + len(core.list_items('taps')), min=1024, max=65535, precision=0).props('outlined dense').classes('w-36')
+                port = ui.number('Puerto local', value=9101 + len(host().list_items('taps')), min=1024, max=65535, precision=0).props('outlined dense').classes('w-36')
                 scheme = ui.select(['https', 'http'], value='https', label='Protocolo').props('outlined dense').classes('w-28')
                 target = ui.input('Dirección del componente destino', placeholder='componente.ejemplo.com:8443/base').props('outlined dense').classes('grow')
 
@@ -62,49 +67,49 @@ def observer_page():
                         if value.startswith(candidate + '://') and scheme.value != candidate:
                             scheme.set_value(candidate)
                 target.on_value_change(follow)
-            contracts = core.list_project_items('modules', pid)
+            contracts = host().list_project_items('modules', pid)
             contract = ui.select({'': 'Sin contrato', **{m['id']: m['name'] for m in contracts}}, value='', label='Contrato OpenAPI del componente (opcional: normaliza las rutas)').props('outlined dense').classes('w-96')
 
             def create_tap():
                 tap = {'name': (name.value or '').strip(), 'company': (company.value or '').strip(), 'owner': (owner.value or '').strip(), 'project_id': pid,
-                       'listen_port': int(port.value or 0), 'target': core.normalize_url(target.value, scheme.value), 'module_id': contract.value or None}
-                obs.validate_tap(tap)
-                core.save('taps', tap)
+                       'listen_port': int(port.value or 0), 'target': host().normalize_url(target.value, scheme.value), 'module_id': contract.value or None}
+                host().validate_tap(tap)
+                host().save('taps', tap)
                 ui.notify('Tap creado. Pulsa «Iniciar» para empezar a observar.', type='positive')
                 ui.navigate.reload()
             ui.button('Crear tap', icon='add', on_click=guard(create_tap)).props('color=primary')
 
         for tap in taps:
-            running = obs.tap_running(tap['id'])
+            running = host().tap_running(tap['id'])
             with ui.card().classes('w-full').props('flat bordered'):
                 with ui.row().classes('items-center gap-3 w-full no-wrap'):
                     ui.icon('podcasts', color='positive' if running else 'grey')
                     with ui.column().classes('gap-0 grow'):
                         ui.label(f'{tap["name"]}' + (f' · {tap["company"]}' if tap.get('company') else '')).classes('font-semibold')
                         ui.label(f'http://127.0.0.1:{tap["listen_port"]}  →  {tap["target"]}').classes('font-mono text-sm text-gray-600')
-                    calls = ui.label(f'{obs.tap_calls(tap["id"])} llamadas' if running else 'detenido').classes('text-sm text-gray-500')
+                    calls = ui.label(f'{host().tap_calls(tap["id"])} llamadas' if running else 'detenido').classes('text-sm text-gray-500')
                     if running:
-                        ui.timer(2.0, lambda c=calls, t=tap: c.set_text(f'{obs.tap_calls(t["id"])} llamadas'))
+                        ui.timer(2.0, lambda c=calls, t=tap: c.set_text(f'{host().tap_calls(t["id"])} llamadas'))
 
                     def toggle(t=tap):
-                        if obs.tap_running(t['id']):
-                            obs.stop_tap(t['id'])
+                        if host().tap_running(t['id']):
+                            host().stop_tap(t['id'])
                         else:
-                            obs.start_tap(t['id'])
+                            host().start_tap(t['id'])
                         ui.navigate.reload()
                     ui.button('Detener' if running else 'Iniciar', icon='stop' if running else 'play_arrow', on_click=guard(toggle)) \
                         .props('outline dense color=' + ('negative' if running else 'positive'))
 
                     def remove(t=tap):
-                        obs.stop_tap(t['id'])
-                        core.delete('taps', t['id'])
+                        host().stop_tap(t['id'])
+                        host().delete('taps', t['id'])
                         ui.navigate.reload()
                     ui.button(icon='delete', on_click=lambda _, t=tap, r=remove: confirm(f'¿Eliminar el tap «{t["name"]}»? El catálogo aprendido se conserva.', r)).props('flat round dense color=negative')
 
         # ------------------------------------------------------------ history
         with ui.row().classes('items-center gap-3'):
             def learn():
-                count = obs.observe_runs(pid)
+                count = host().observe_runs(pid)
                 ui.notify(f'{count} ejecución(es) nuevas aprendidas del historial' if count else 'No hay ejecuciones nuevas que aprender', type='positive' if count else 'info')
                 if count:
                     ui.navigate.reload()
@@ -127,7 +132,7 @@ def observer_page():
 
         def rows():
             return [{'id': i['id'], 'module': i['module'], 'method': i['method'], 'path': i['path_template'], 'count': i['count'],
-                     'codes': ', '.join(f'{k}×{v}' for k, v in sorted(i['statuses'].items())), 'seen': fmt_time(i['last_seen']), 'state': obs.interface_state(i)}
+                     'codes': ', '.join(f'{k}×{v}' for k, v in sorted(i['statuses'].items())), 'seen': host().fmt_time(i['last_seen']), 'state': host().interface_state(i)}
                     for i in interfaces if (not filter_module.value or i['module'] == filter_module.value) and (text.value or '').lower() in i['path_template'].lower()]
         table = ui.table(columns=columns, rows=rows(), row_key='id', pagination=15).classes('w-full').props('flat bordered')
         table.add_slot('body-cell-state', '''<q-td :props="props"><q-badge :color="props.value==='sin cambios'?'positive':(props.value==='sin línea base'?'grey':'negative')">{{ props.value }}</q-badge></q-td>''')
@@ -143,24 +148,23 @@ def observer_page():
 
 def _field_rows(section):
     fields = section['fields']
-    required = set(obs.required_paths(section))
+    required = set(host().required_paths(section))
     rows = []
     for path in sorted(fields):
         info = fields[path]
-        parent = obs.parent_path(path)
+        parent = host().parent_path(path)
         base = fields[parent]['count'] if parent in fields else section['total']
         rows.append({'path': path, 'types': ' / '.join(sorted(info['types'])), 'presence': f'{info["count"]}/{base}' + (f' ({round(100 * info["count"] / base)}%)' if base else ''),
                      'required': '✓' if path in required else '', 'examples': ', '.join(json.dumps(e, ensure_ascii=False) for e in info['examples'])})
     return rows
 
 
-@protected_page('/observer/interface')
 def interface_detail(id: str = ''):
-    with frame('Interfaz observada', '/observer'):
-        if not require_project():
+    with host().frame('Interfaz observada', '/observer'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
-        doc = core.get('interfaces', id) if id else None
+        pid = host().get_active_project_id()
+        doc = host().get('interfaces', id) if id else None
         if doc is None:
             ui.label('La interfaz no existe.')
             return
@@ -170,22 +174,22 @@ def interface_detail(id: str = ''):
             ui.label(f'· {doc["module"]}').classes('text-gray-600')
             state_badge(doc)
         ui.label(f'{doc["count"]} llamadas · promedio {doc["avg_ms"]} ms · códigos {", ".join(f"{k}×{v}" for k, v in sorted(doc["statuses"].items()))}'
-                 f' · desde {fmt_time(doc["first_seen"])} hasta {fmt_time(doc["last_seen"])}'
+                 f' · desde {host().fmt_time(doc["first_seen"])} hasta {host().fmt_time(doc["last_seen"])}'
                  + (f' · {doc["non_json"]} respuesta(s) no JSON (no analizadas)' if doc['non_json'] else '')
                  + (f' · parámetros de query: {", ".join(doc["query_params"])}' if doc['query_params'] else '')).classes('text-sm text-gray-600')
 
         def baseline():
-            obs.set_baseline(doc['id'])
+            host().set_baseline(doc['id'])
             ui.notify('Línea base fijada: estos son los formatos aceptados', type='positive')
             ui.navigate.reload()
 
         def make_case():
-            case, env = obs.create_case_from_sample(doc, pid)
-            holes = core.find_unresolved(case.get('body'))
+            case, env = host().create_case_from_sample(doc, pid)
+            holes = host().find_unresolved(case.get('body'))
             ui.notify(f'Caso «{case["name"]}» creado en el ambiente «{env["name"]}»' + (f'. Completa las variables: {", ".join(holes)}' if holes else ''), type='positive', multi_line=True)
 
         def remove():
-            core.delete('interfaces', doc['id'])
+            host().delete('interfaces', doc['id'])
             ui.navigate.to('/observer')
         with ui.row().classes('gap-2'):
             ui.button('Aceptar cambios y fijar línea base' if doc.get('baseline') and doc['drift'] else 'Fijar línea base', icon='flag', on_click=guard(baseline)).props('color=primary')
@@ -211,21 +215,21 @@ def interface_detail(id: str = ''):
                             ui.label('Con una sola observación no se puede saber qué campos son obligatorios.').classes('text-xs text-amber-700')
                         ui.table(columns=columns, rows=_field_rows(section), row_key='path').classes('w-full').props('flat dense')
                         with ui.expansion('JSON Schema observado').classes('w-full'):
-                            ui.code(json.dumps(obs.observed_schema(section), indent=2, ensure_ascii=False), language='json').classes('w-full')
+                            ui.code(json.dumps(host().observed_schema(section), indent=2, ensure_ascii=False), language='json').classes('w-full')
             with ui.tab_panel(tab_changes):
                 if not doc.get('baseline'):
                     ui.label('Fija una línea base para empezar a detectar cambios: lo observado hasta ahora pasa a ser «lo conocido».').classes('text-gray-600')
                 else:
-                    ui.label(f'Línea base fijada el {fmt_time(doc["baseline"]["at"])} con {doc["baseline"]["count"]} llamadas.').classes('text-sm text-gray-600')
+                    ui.label(f'Línea base fijada el {host().fmt_time(doc["baseline"]["at"])} con {doc["baseline"]["count"]} llamadas.').classes('text-sm text-gray-600')
                     if not doc['drift']:
                         ui.label('Sin cambios respecto a la línea base.').classes('text-green-800')
                 for event in sorted(doc['drift'], key=lambda e: e['last_seen'], reverse=True):
                     with ui.row().classes('items-start gap-2 no-wrap'):
                         ui.icon('warning', color='negative')
-                        ui.label(f'[{event["where"]}] {event["kind"]}: {event["detail"]} — {event["count"]} vez/veces, última {fmt_time(event["last_seen"])}').classes('text-sm')
+                        ui.label(f'[{event["where"]}] {event["kind"]}: {event["detail"]} — {event["count"]} vez/veces, última {host().fmt_time(event["last_seen"])}').classes('text-sm')
             with ui.tab_panel(tab_samples):
                 for sample in reversed(doc['samples']):
-                    with ui.expansion(f'{fmt_time(sample["at"])} · {sample["path"]}{"?" + sample["query"] if sample.get("query") else ""} · {sample["status"]}').classes('w-full border rounded'):
+                    with ui.expansion(f'{host().fmt_time(sample["at"])} · {sample["path"]}{"?" + sample["query"] if sample.get("query") else ""} · {sample["status"]}').classes('w-full border rounded'):
                         ui.label('Los valores sensibles aparecen como ***.').classes('text-xs text-gray-500')
                         if sample['request'] is not None:
                             ui.label('Solicitud').classes('font-medium')
@@ -234,7 +238,7 @@ def interface_detail(id: str = ''):
                             ui.label('Respuesta').classes('font-medium')
                             ui.code(json.dumps(sample['response'], indent=2, ensure_ascii=False), language='json').classes('w-full')
             with ui.tab_panel(tab_contract):
-                modules = core.list_project_items('modules', pid)
+                modules = host().list_project_items('modules', pid)
                 if not modules:
                     ui.label('Importa el contrato OpenAPI del componente (menú Componentes) para compararlo con lo observado.').classes('text-gray-600')
                 else:
@@ -243,7 +247,7 @@ def interface_detail(id: str = ''):
 
                     def compare():
                         out.clear()
-                        result = obs.compare_with_contract(doc, core.get('modules', pick.value))
+                        result = host().compare_with_contract(doc, host().get('modules', pick.value))
                         with out:
                             if not result['issues']:
                                 ui.label('Lo observado coincide con el contrato.').classes('text-green-800')
