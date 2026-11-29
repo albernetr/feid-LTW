@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from nicegui import app
 
 from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.projects import screen as projects
 from feid_quality.entrypoints.web.shell.home import screen as home
 from feid_quality.entrypoints.web.test_items import module_groups
@@ -29,5 +30,6 @@ def evidence_file(record_id: str, filename: str) -> FileResponse:
 def register() -> None:
     app.get(EVIDENCE_ROUTE)(evidence_file)
     home.register()
+    summary.register()
     projects.register()
     module_groups.register()

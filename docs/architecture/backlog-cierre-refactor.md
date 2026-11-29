@@ -15,7 +15,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | ID | Sección | Entrada | Estado | Qué queda |
 |---|---|---|---|---|
 | CR-1 | — | Inicio | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-1»); pasa `tools/architecture/check_v2_entries.py` |
-| CR-2 | — | Resumen | 🟡 | El reporte de estatus (`ltw.status/1`) ya se calcula en `execution` (`execution.status_report.get`/`.export`). Su anfitrión aún aporta las interfaces observadas, el estado del programador y el detalle de una corrida |
+| CR-2 | — | Resumen | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-2»); pasa `tools/architecture/check_v2_entries.py` |
 | CR-3 | — | Banco de trabajo | 🟡 | Pantalla v2; su anfitrión (852 líneas) sigue en la v1: ejecuta, dibuja el chat y la IA |
 | CR-4 | Proyecto | Proyectos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-4») |
 | CR-5 | Proyecto | Módulos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-5») |
@@ -53,6 +53,16 @@ Al inventariar (2026-11-28): 3 entradas listas, 14 parciales y 13 que faltan del
 - **Pantallas**: `app/pages` ya no tiene pantallas; solo anfitriones y `common` (el marco, CR-30). Cada pantalla vive en `entrypoints/web` y su anfitrión lista los nombres de la v1 que aún usa.
 - **Motores ya movidos**: MCP (`platform/mcp`, `execution/infrastructure/mcp_driver`), la grabadora (`execution/infrastructure/recorder`), los contratos OpenAPI (`test_items/application/openapi`, `test_items/infrastructure/openapi_fetch`). Además salió de `core` su lógica pura, que `core` re-exporta: URLs y conectividad (`execution/domain/urls`, `execution/infrastructure/connectivity`), autoría desde una respuesta (`materialization/application/authoring`), tipo y etiquetas de componentes (`test_items/application/components`), contraseñas y paquete de Importar/Exportar (`governance/application`), lectura de conjuntos de datos (`execution/application/datasets`), árbol de una conversación (`exploration/application/conversation_tree`), grilla de plantillas (`representation/application/layout_grid`) y limpieza de pasos (`test_design/application/step_cleaning`). `core.py` pasó de 5.038 a 4.120 líneas y `app/` de 21.875 a 15.111.
 - **Lo que falta** para borrar `app/`: los motores que siguen en la v1 — `core.py` (lógica de componentes, ambientes, token, secretos, usuarios, variables, ejecución), `automation`, `explorer`, `observer`, `llm` y `assistant_memory*`, `agent` (CR-28), los reportes (`spec_report`, `evidence_report`, `report_catalog`, `reporting`), `integrations`, `workspace`, `azure_sql_backend`/`storage_sync`, y el marco `common.py`. Cada nombre que un anfitrión todavía pide es una tarea concreta: cuando su motor pasa a una capacidad, sale del Protocolo.
+
+## Cierre de CR-2 (2026-11-29)
+
+- **El reporte de estatus reúne todo lo que necesita**: `execution.status_report.get`/`.export` ya no reciben el Observador ni el estado del programador de quien los llama (lo daba la v1); los obtienen ellos mismos: `exploration.observed_modules` (la agregación por componente observado pasa a `exploration/application/observed_summary.py`, idéntica a la v1 en 200 casos sintéticos) y `execution.scheduler_running` (el lock en la carpeta de datos). La línea de comandos `--status-report` deja de calcularlos.
+- **La pantalla** habla solo con capacidades y abre el detalle de un flujo o de una corrida con `shared/execution_detail`.
+- **Llamadas en segundo plano**: `session.in_background(...)` toma a la persona del navegador antes de pasar la llamada a un hilo (`v2_bridge.background_invoke`, antes `blocking` del anfitrión de Integraciones). Corrige un error de CR-1: el detalle de una ejecución llamaba capacidades en un hilo y la auditoría las registraba como «v1-local»; ahora registra a la persona.
+
+Borrado de la v1: `app/pages/summary_host.py` y su Protocolo.
+
+Verificado en vivo en la copia: Resumen (semáforo, indicadores, tendencia, flujos, qué falla, inestables, lentos, Observador y programaciones), periodo de 7/14/30 días, copiar resumen, detalle de un flujo y de uno de sus pasos, y guardar la evidencia desde ahí (auditada con la persona). Por script: el programador vivo (lock de prueba) llega al reporte.
 
 ## Cierre de CR-1 (2026-11-29)
 

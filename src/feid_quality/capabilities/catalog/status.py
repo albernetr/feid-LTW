@@ -9,6 +9,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field
 
 from feid_quality.modules.execution import api as execution
+from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
@@ -22,22 +23,11 @@ report = execution.status_report
 rd, charts = representation.blocks, representation.charts
 
 
-class ObservedModule(BaseModel):
-    model_config = ConfigDict(extra='ignore')
-    module: str = Field(..., max_length=255)
-    drift: int = 0
-    unbaselined: int = 0
-    company: str = ''
-    owner: str = ''
-
-
 class ReportInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     days: int = Field(14, ge=1, le=365)
     notes: str = Field('', max_length=20000)
     title: str = Field('', max_length=255)
-    observer: list[ObservedModule] = Field([], description='Los componentes observados (hoy los da la v1)')
-    scheduler_running: bool = False
 
 
 class ReportOutput(BaseModel):
@@ -64,7 +54,8 @@ def _collect(ctx: CapabilityContext, data: ReportInput) -> dict:
         executions=execution.list_executions(ctx.connection, ctx.project_id),
         runs=execution.list_runs(ctx.connection, ctx.project_id), workflows=workflows, suites=suites,
         schedules=execution.list_schedules(ctx.connection, ctx.project_id),
-        observer=[m.model_dump() for m in data.observer], scheduler_running=data.scheduler_running,
+        observer=exploration.observed_modules(ctx.connection, ctx.project_id),
+        scheduler_running=execution.scheduler_running(),
         days=data.days, notes=data.notes, title=data.title)
     found['trend_svg'] = charts.trend_svg(found['trend'])
     for row in found['suites'] + found['suite_groups']:

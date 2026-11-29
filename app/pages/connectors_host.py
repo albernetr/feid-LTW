@@ -9,10 +9,7 @@ from .. import core, v2_bridge
 from .common import frame, protected_page
 
 
-def blocking(capability_id, payload=None, *, project_id=None):
-    """A capability to run in a thread: the person is taken now (a thread has no session)."""
-    actor = v2_bridge.current_actor()
-    return lambda: v2_bridge.invoke(capability_id, payload, project_id=project_id, actor=actor)
+blocking = v2_bridge.background_invoke   # the same in the v2 web: session.in_background
 
 
 class V1ConnectorsHost:

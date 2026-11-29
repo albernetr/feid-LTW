@@ -187,3 +187,16 @@ def delete_conversations_for_project(connection: Connection, project_id: str) ->
 from .domain.interfaces import interface_id, normalize_path, template_regex  # noqa: E402
 
 __all__ += ['interface_id', 'normalize_path', 'template_regex']
+
+
+# --------------------------------------------------------------------------- what the Observer saw (CR-2, CR-16)
+from .application.observed_summary import module_summaries as _module_summaries  # noqa: E402
+
+__all__ += ['observed_modules']
+
+
+def observed_modules(connection: Connection, project_id: str) -> list[dict]:
+    """One row per observed module of the project (see application/observed_summary.py)."""
+    interfaces = [dict(i.attributes) for i in list_interfaces(connection, project_id)]
+    taps = [{**t.attributes, 'name': t.name} for t in list_taps(connection, project_id)]
+    return _module_summaries(interfaces, taps)

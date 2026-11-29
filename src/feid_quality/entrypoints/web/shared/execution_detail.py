@@ -173,8 +173,8 @@ def _verdict(record: dict, project_id: str, state: dict) -> None:
         state['busy'] = True
         verdict_view.refresh()
         try:
-            answer = await run.io_bound(session.invoke, 'execution.verdict.ask', {'record_id': record['id']},
-                                        project_id=project_id)
+            answer = await run.io_bound(session.in_background('execution.verdict.ask', {'record_id': record['id']},
+                                                              project_id=project_id))
             state['verdict'] = {'passed': answer['passed'], 'reasoning': answer['reasoning']}
         except ValueError as exc:
             ui.notify(str(exc), type='negative', multi_line=True)
@@ -199,26 +199,24 @@ def _verdict(record: dict, project_id: str, state: dict) -> None:
     verdict_view()
 
 
-def _export(project_id: str, record: dict, fmt: str, verdict: dict | None) -> dict:
-    return session.invoke('execution.evidence_report.export', {'record_id': record['id'], 'format': fmt, 'verdict': verdict},
-                          project_id=project_id)
-
-
 def _evidence_actions(record: dict, project_id: str, state: dict) -> None:
     async def download(fmt):
-        found = await run.io_bound(_export, project_id, record, fmt, state['verdict'])
+        found = await run.io_bound(session.in_background(
+            'execution.evidence_report.export', {'record_id': record['id'], 'format': fmt, 'verdict': state['verdict']},
+            project_id=project_id))
         ui.download(base64.b64decode(found['content_base64']), found['filename'])
         ui.notify('Evidencia generada', type='positive')
 
     async def view_in_tab():
-        found = await run.io_bound(session.invoke, 'execution.evidence_report.view',
-                                   {'record_id': record['id'], 'verdict': state['verdict']}, project_id=project_id)
+        found = await run.io_bound(session.in_background(
+            'execution.evidence_report.view', {'record_id': record['id'], 'verdict': state['verdict']},
+            project_id=project_id))
         open_in_new_tab(found['record_id'], found['file'])
 
     async def save_to_folder():
-        saved = await run.io_bound(session.invoke, 'execution.evidence_report.save',
-                                   {'record_id': record['id'], 'format': 'html', 'verdict': state['verdict']},
-                                   project_id=project_id)
+        saved = await run.io_bound(session.in_background(
+            'execution.evidence_report.save', {'record_id': record['id'], 'format': 'html', 'verdict': state['verdict']},
+            project_id=project_id))
         ui.notify(f'Evidencia guardada en {saved["path"]}', type='positive', multi_line=True)
 
     with ui.row().classes('items-center gap-2'):
@@ -250,9 +248,10 @@ def _send_to_ticket(record: dict, project_id: str, state: dict) -> None:
             ticket_value = (ticket.value or '').strip()
             if not ticket_value:
                 raise ValueError('Indica el ticket o work item de destino')
-            await run.io_bound(session.invoke, 'execution.evidence_report.attach',
-                               {'record_id': record['id'], 'format': kind.value, 'verdict': state['verdict'],
-                                'destination_id': target.value, 'ticket': ticket_value}, project_id=project_id)
+            await run.io_bound(session.in_background(
+                'execution.evidence_report.attach',
+                {'record_id': record['id'], 'format': kind.value, 'verdict': state['verdict'],
+                 'destination_id': target.value, 'ticket': ticket_value}, project_id=project_id))
             ui.notify('Evidencia enviada', type='positive')
             dialog.close()
         with ui.row().classes('gap-2 justify-end w-full'):

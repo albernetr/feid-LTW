@@ -284,7 +284,7 @@ def cli(argv):
     The report itself lives in the v2 (`execution.status_report.export`, CR-2); without --project it is the active
     project's."""
     import base64
-    from . import automation, observer, v2_bridge
+    from . import v2_bridge
     args = list(argv)
 
     def take(flag, default=None):
@@ -322,9 +322,8 @@ def cli(argv):
     if kind not in ('html', 'pdf', 'md', 'json'):
         print('Formato no reconocido (html, md, json o pdf)', file=sys.stderr)
         return 2
-    out = v2_bridge.invoke('execution.status_report.export', {
-        'days': days, 'notes': notes or '', 'format': kind, 'scheduler_running': automation.scheduler_active(),
-        'observer': observer.module_summaries(project_id)}, project_id=project_id)
+    out = v2_bridge.invoke('execution.status_report.export', {'days': days, 'notes': notes or '', 'format': kind},
+                           project_id=project_id)
     Path(destination).write_bytes(base64.b64decode(out['content_base64']))
     print(f'{RAG[out["rag"]]}: {out["headline"]}\nReporte: {destination}')
     return {'green': 0, 'grey': 0, 'amber': 1, 'red': 1}[out['rag']]

@@ -27,7 +27,7 @@ STATUS_LABEL = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancel
 # here use the same ones.
 from feid_quality.entrypoints.web import session  # noqa: E402
 
-session.configure(v2_bridge.invoke, data_folder=lambda: core.ROOT)   # the v2 web uses the runtime and folder the v1 opened
+session.configure(v2_bridge.invoke, data_folder=lambda: core.ROOT, background=v2_bridge.background_invoke)   # the v2 web uses the runtime and folder the v1 opened
 from feid_quality.entrypoints.web.shell.frame import (  # noqa: E402,F401
     ARIA_SCRIPT, DOC_CSS, HTML2CANVAS_SCRIPT, ICON_LABELS, NAV, NAV_GROUPS, frame, protected_page, require_project)
 from feid_quality.entrypoints.web.shell.frame import sign_out as logout  # noqa: E402,F401

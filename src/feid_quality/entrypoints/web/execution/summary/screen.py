@@ -1,15 +1,15 @@
 """Resumen ejecutivo (CR-2), for product owners and managers: traffic light, trend, what fails and since when, and
-the status report as a file. Moved from the v1 as it was (no redesign); it talks only to capabilities (R4) and asks
-the host for what still lives in the v1."""
+the status report as a file. It talks only to capabilities, through the web session."""
 from __future__ import annotations
 
 import base64
 
 from nicegui import run, ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import guard
-
-from .host import host
+from feid_quality.entrypoints.web.shared import execution_detail
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 ROUTE = '/resumen'
 RANGES = (7, 14, 30, 90)
@@ -35,19 +35,17 @@ def _arrow(delta) -> str:
 
 
 def summary_page() -> None:
-    h = host()
-    with h.frame('Resumen ejecutivo', ROUTE):
-        if not h.require_project():
+    with frame('Resumen ejecutivo', ROUTE):
+        pid = require_project()
+        if not pid:
             return
-        pid = h.active_project_id()
         state = {'days': 14, 'notes': ''}
 
         def payload() -> dict:
-            return {'days': state['days'], 'notes': state['notes'], 'observer': h.observed_modules(pid),
-                    'scheduler_running': h.scheduler_active()}
+            return {'days': state['days'], 'notes': state['notes']}
 
         def current() -> dict:
-            return h.invoke('execution.status_report.get', payload(), project_id=pid)['report']
+            return session.invoke('execution.status_report.get', payload(), project_id=pid)['report']
 
         @ui.refreshable
         def view():
@@ -102,7 +100,7 @@ def summary_page() -> None:
                         ui.space()
                         ui.label(_fmt(s['last_run'])).classes('text-xs text-gray-500')
                         if s['run_id']:
-                            ui.button('Detalle', on_click=guard(lambda r=s['run_id']: h.show_run(r))) \
+                            ui.button('Detalle', on_click=guard(lambda r=s['run_id']: execution_detail.show(pid, r))) \
                                 .props('flat dense size=sm')
 
             with ui.card().classes('w-full'):
@@ -119,7 +117,7 @@ def summary_page() -> None:
                                 .classes('text-xs text-gray-500')
                             if f['detail']:
                                 ui.label(f['detail']).classes('text-sm text-gray-700')
-                        ui.button('Detalle', on_click=guard(lambda r=f['run_id']: h.show_run(r))).props('flat dense size=sm')
+                        ui.button('Detalle', on_click=guard(lambda r=f['run_id']: execution_detail.show(pid, r))).props('flat dense size=sm')
 
             with ui.row().classes('w-full gap-4 items-start'):
                 with ui.card().classes('grow basis-80'):
@@ -162,8 +160,8 @@ def summary_page() -> None:
             ui.space()
 
             async def download(kind):
-                out = await run.io_bound(h.run_blocking('execution.status_report.export', {**payload(), 'format': kind},
-                                                        project_id=pid))
+                out = await run.io_bound(session.in_background('execution.status_report.export',
+                                                               {**payload(), 'format': kind}, project_id=pid))
                 ui.download(base64.b64decode(out['content_base64']), out['filename'])
                 ui.notify('Reporte generado', type='positive')
 
@@ -183,3 +181,7 @@ def summary_page() -> None:
             .props('outlined dense autogrow').classes('w-full')
         notes.on_value_change(lambda e: state.__setitem__('notes', e.value or ''))
         view()
+
+
+def register() -> None:
+    protected_page(ROUTE)(summary_page)

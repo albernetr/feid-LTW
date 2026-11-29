@@ -92,6 +92,12 @@ def invoke(capability_id: str, payload: dict | None = None, *, project_id: str |
         raise ValueError(exc.message) from exc
 
 
+def background_invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None):
+    """A capability to run in a thread: the person is taken now (a thread has no browser session)."""
+    actor = current_actor()
+    return lambda: invoke(capability_id, payload, project_id=project_id, actor=actor)
+
+
 # --------------------------------------------------------------------------- one-time migration
 
 def _ledger_path():

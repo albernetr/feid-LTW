@@ -13,14 +13,18 @@ from feid_quality.capabilities import CapabilityError
 Invoke = Callable[..., dict]
 
 _invoke: Invoke | None = None
+_background: Callable[..., Callable[[], dict]] | None = None
 _data_folder: Callable[[], Path] | None = None
 EVIDENCE = 'evidence'   # inside the data folder: what executions keep (screenshots, traces, videos, views)
 
 
-def configure(invoke: Invoke, *, data_folder: Callable[[], Path]) -> None:
-    """`data_folder`: where the installation keeps its data, asked each time (it can change while running)."""
-    global _invoke, _data_folder
-    _invoke, _data_folder = invoke, data_folder
+def configure(invoke: Invoke, *, data_folder: Callable[[], Path],
+              background: Callable[..., Callable[[], dict]]) -> None:
+    """`data_folder`: where the installation keeps its data, asked each time (it can change while running).
+    `background(capability_id, payload, project_id=)`: the same call, bound now to the person on this browser, to
+    run later in a thread (a thread has no browser session)."""
+    global _invoke, _background, _data_folder
+    _invoke, _background, _data_folder = invoke, background, data_folder
 
 
 def data_folder() -> Path:
@@ -41,6 +45,20 @@ def invoke(capability_id: str, payload: dict | None = None, *, project_id: str |
         return _invoke(capability_id, payload, project_id=project_id)
     except CapabilityError as exc:
         raise ValueError(exc.message) from exc
+
+
+def in_background(capability_id: str, payload: dict | None = None, *, project_id: str | None = None):
+    """A call to hand to `run.io_bound`: whoever is on this browser now stays its actor in the thread."""
+    if _background is None:
+        raise RuntimeError('La web no está configurada: falta session.configure(...) al arrancar')
+    call = _background(capability_id, payload, project_id=project_id)
+
+    def run_it() -> dict:
+        try:
+            return call()
+        except CapabilityError as exc:
+            raise ValueError(exc.message) from exc
+    return run_it
 
 
 # --------------------------------------------------------------------------- the person on this browser
