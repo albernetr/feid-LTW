@@ -196,6 +196,21 @@ def suite_of(draft: dict) -> dict:
             'attributes': copy.deepcopy((draft.get('source') or {}).get('attributes') or {})}
 
 
+def from_spec_case(item: dict, environment: dict | None = None) -> dict:
+    """A case of an ltw.spec/1 as a draft; `environment`: the spec's environment, for the full URL."""
+    draft = new_draft()
+    draft.update({'name': item['name'], 'method': item['method'], 'timeout': item.get('timeout', 20),
+                  'url': (environment['base_url'].rstrip('/') if environment else '') + item['path'],
+                  'body': json.dumps(item['body'], indent=2, ensure_ascii=False) if item.get('body') is not None else '',
+                  'headers': dict_to_rows(item.get('headers')), 'query': dict_to_rows(item.get('query')),
+                  'variables': dict_to_rows(item.get('variables')),
+                  'assertions': copy.deepcopy(item.get('assertions') or []),
+                  'extract': copy.deepcopy(item.get('extract') or [])})
+    if draft['url'].startswith('http://'):
+        draft['scheme'] = 'http'
+    return draft
+
+
 def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
     """A draft from the technical part of an HTTP step."""
     draft = new_draft()

@@ -76,36 +76,6 @@ def draft_from_case(case, env_id=''):
     return d
 
 
-def draft_to_spec(draft, environment=None):
-    """The draft as an `ltw.spec/1` (what an agent would send): shows the format by example."""
-    case, env = build_case(draft)
-    item = {'name': case['name'], 'method': case['method'], 'path': case['path'], 'assertions': case['assertions'] or [{'type': 'status', 'expected': 200}]}
-    for key in ('headers', 'query', 'variables'):
-        if case[key]:
-            item[key] = case[key]
-    if case['body'] is not None:
-        item['body'] = case['body']
-    if case['extract']:
-        item['extract'] = case['extract']
-    spec = {'format': 'ltw.spec/1', 'name': case['name'], 'environments': [{'name': env.get('name') or 'destino', 'base_url': env['base_url']}], 'cases': [item]}
-    if (env.get('auth') or {}).get('type', 'none') != 'none':
-        spec['environments'][0]['auth'] = {k: v for k, v in env['auth'].items() if v}
-    return spec
-
-
-def draft_from_spec_case(item, environment=None):
-    """First case of a spec as a draft (environment: the spec's environment dict, used to build the full URL)."""
-    d = new_draft()
-    d.update({'name': item['name'], 'method': item['method'], 'timeout': item.get('timeout', 20),
-              'url': (environment['base_url'].rstrip('/') if environment else '') + item['path'],
-              'body': json.dumps(item['body'], indent=2, ensure_ascii=False) if item.get('body') is not None else '',
-              'headers': dict_to_rows(item.get('headers')), 'query': dict_to_rows(item.get('query')), 'variables': dict_to_rows(item.get('variables')),
-              'assertions': copy.deepcopy(item.get('assertions') or []), 'extract': copy.deepcopy(item.get('extract') or [])})
-    if d['url'].startswith('http://'):
-        d['scheme'] = 'http'
-    return d
-
-
 # --------------------------------------------------------------------------- history
 
 def request_key(draft):

@@ -9,11 +9,9 @@ Three doors, same data: the CLI (`python run.py --run spec.json`), a token-prote
 and the Workspace UI. Everything here is plain JSON and works without a browser.
 """
 import copy
-import hashlib
 import hmac
 import json
 import re
-import secrets as _secrets
 import shutil
 import sys
 import tempfile
@@ -23,10 +21,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from feid_quality.entrypoints.worker.runs import run_to_end
 
+from feid_quality.modules.materialization import api as _materialization
+
 from . import core, v2_bridge
 
 FORMAT_SPEC, FORMAT_REPORT, FORMAT_FAILURE = 'ltw.spec/1', 'ltw.report/1', 'ltw.failure/1'
-METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 BODY_EXCERPT = 4000
 AGENT_PROJECT = 'Agente'
 
@@ -37,111 +36,21 @@ class SpecError(ValueError):
         self.errors = errors
 
 
-# --------------------------------------------------------------------------- the spec schema
+# --------------------------------------------------------------------------- ltw.spec/1 (CR-3: the v2)
 
-_ASSERTION = {'type': 'object', 'required': ['type'], 'additionalProperties': False, 'properties': {
-    'type': {'enum': sorted(core.ASSERTION_TYPES)}, 'path': {'type': 'string'}, 'name': {'type': 'string'}, 'expected': {},
-    'schema': {'type': 'object'}, 'ignore': {'type': 'array', 'items': {'type': 'string'}}}}
-_SOURCE = {'type': 'object', 'required': ['type'], 'additionalProperties': False, 'properties': {
-    'type': {'enum': sorted(core.SOURCE_TYPES)}, 'value': {}, 'step': {'type': 'string'}, 'path': {'type': 'string'}, 'name': {'type': 'string'}}}
-_ENRICH = {'type': 'object', 'required': ['action', 'target'], 'additionalProperties': False, 'properties': {
-    'action': {'enum': sorted(core.ENRICH_ACTIONS)}, 'target': {'enum': sorted(core.ENRICH_TARGETS)}, 'path': {'type': 'string'}, 'source': _SOURCE}}
-_STRING_MAP = {'type': 'object', 'additionalProperties': {'type': 'string'}}
-_CASE = {'type': 'object', 'required': ['name', 'method', 'path'], 'additionalProperties': False, 'properties': {
-    'name': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'method': {'enum': METHODS}, 'path': {'type': 'string', 'minLength': 1},
-    'headers': _STRING_MAP, 'query': _STRING_MAP, 'body': {}, 'variables': {'type': 'object'}, 'environment': {'type': 'string'},
-    'timeout': {'type': 'number', 'minimum': 1, 'maximum': 300}, 'assertions': {'type': 'array', 'items': _ASSERTION},
-    'extract': {'type': 'array', 'items': {'type': 'object', 'required': ['name'], 'additionalProperties': False, 'properties': {
-        'name': {'type': 'string'}, 'source': {'enum': ['json', 'header', 'status', 'regex']}, 'path': {'type': 'string'}}}},
-    'tags': {'type': 'array', 'items': {'type': 'string'}}, 'notes': {'type': 'string'},
-    'code_hints': {'type': 'object', 'description': 'Where the code behind this case lives (files, symbol, repo, owner...). Echoed in failures.',
-                   'properties': {'files': {'type': 'array', 'items': {'type': 'string'}}, 'symbol': {'type': 'string'}, 'repo': {'type': 'string'},
-                                  'owner': {'type': 'string'}, 'notes': {'type': 'string'}}}}}
-_ENV = {'type': 'object', 'required': ['name', 'base_url'], 'additionalProperties': False, 'properties': {
-    'name': {'type': 'string', 'minLength': 1}, 'base_url': {'type': 'string', 'pattern': '^https?://'}, 'variables': {'type': 'object'},
-    'auth': {'type': 'object', 'additionalProperties': False, 'properties': {
-        'type': {'enum': ['none', 'bearer', 'api_key']}, 'secret': {'type': 'string', 'description': 'NAME of a stored secret / environment variable, never its value'},
-        'env_var': {'type': 'string'}, 'header': {'type': 'string'}}}}}
-_STEP = {'type': 'object', 'required': ['case'], 'additionalProperties': False, 'properties': {
-    'case': {'type': 'string'}, 'alias': {'type': 'string', 'pattern': core.ALIAS_RE.pattern}, 'environment': {'type': 'string'},
-    'enrich': {'type': 'array', 'items': _ENRICH}}}
-_SUITE = {'type': 'object', 'required': ['name', 'steps'], 'additionalProperties': False, 'properties': {
-    'name': {'type': 'string', 'minLength': 1}, 'environment': {'type': 'string'}, 'on_failure': {'enum': ['continue', 'stop']},
-    'retries': {'type': 'integer', 'minimum': 0, 'maximum': 5}, 'retry_delay_s': {'type': 'number', 'minimum': 0, 'maximum': 300},
-    'variables': {'type': 'object'}, 'steps': {'type': 'array', 'minItems': 1, 'items': _STEP}}}
-SPEC_SCHEMA = {
-    '$schema': 'https://json-schema.org/draft/2020-12/schema', '$id': 'https://local-test-workspace/ltw.spec.1.schema.json',
-    'title': 'ltw.spec/1', 'type': 'object', 'required': ['format', 'cases'], 'additionalProperties': False,
-    'properties': {'format': {'const': FORMAT_SPEC}, 'name': {'type': 'string'}, 'description': {'type': 'string'},
-                   'project': {'type': 'string', 'description': 'Project to upsert into (default "Agente")'},
-                   'default_environment': {'type': 'string'}, 'environments': {'type': 'array', 'items': _ENV},
-                   'cases': {'type': 'array', 'minItems': 1, 'items': _CASE}, 'suites': {'type': 'array', 'items': _SUITE}}}
+def spec_schema():
+    return v2_bridge.invoke('agents.specs.schema')['json_schema']
 
 
-def _path(error):
-    text = '$'
-    for part in error.absolute_path:
-        text += f'[{part}]' if isinstance(part, int) else f'.{part}'
-    return text
-
-
-def validate_spec(spec, known_environments=()):
-    """{'valid': bool, 'errors': [{'path','message'}], 'warnings': [...]} - precise enough for an agent to fix the spec itself."""
-    import jsonschema
-    errors, warnings = [], []
-    if not isinstance(spec, dict):
-        return {'valid': False, 'errors': [{'path': '$', 'message': 'La especificación debe ser un objeto JSON'}], 'warnings': []}
-    for error in sorted(jsonschema.Draft202012Validator(SPEC_SCHEMA).iter_errors(spec), key=lambda e: list(map(str, e.absolute_path))):
-        errors.append({'path': _path(error), 'message': error.message[:300]})
-    if errors:
-        return {'valid': False, 'errors': errors, 'warnings': warnings}
-    env_names = [e['name'] for e in spec.get('environments', [])]
-    known = set(env_names) | set(known_environments)
-    case_names = [c['name'] for c in spec['cases']]
-    for label, names in (('environments', env_names), ('cases', case_names), ('suites', [s['name'] for s in spec.get('suites', [])])):
-        for name in {n for n in names if names.count(n) > 1}:
-            errors.append({'path': f'$.{label}', 'message': f'El nombre «{name}» está repetido'})
-    if spec.get('default_environment') and spec['default_environment'] not in known:
-        errors.append({'path': '$.default_environment', 'message': f'El ambiente «{spec["default_environment"]}» no existe'})
-    for index, case in enumerate(spec['cases']):
-        where = f'$.cases[{index}]'
-        if case.get('environment') and case['environment'] not in known:
-            errors.append({'path': f'{where}.environment', 'message': f'El ambiente «{case["environment"]}» no está definido en environments'})
-        if not case['path'].startswith(('/', '{{')):
-            errors.append({'path': f'{where}.path', 'message': 'La ruta debe empezar con «/» (o con una {{variable}})'})
-        for number, rule in enumerate(case.get('assertions', [])):
-            problem = core.validate_assertion_rule(rule)
-            if problem:
-                errors.append({'path': f'{where}.assertions[{number}]', 'message': problem})
-        if not case.get('assertions'):
-            warnings.append({'path': f'{where}.assertions', 'message': 'Sin aserciones el caso nunca pasa; agrega al menos una (p. ej. status)'})
-        for header, value in (case.get('headers') or {}).items():
-            if header.lower() in core.SENSITIVE_HEADERS and '{{' not in value:
-                warnings.append({'path': f'{where}.headers.{header}', 'message': 'Valor literal en un header sensible: usa {{secret:NOMBRE}} para no escribir credenciales en la especificación'})
-    for index, suite in enumerate(spec.get('suites', [])):
-        where = f'$.suites[{index}]'
-        if suite.get('environment') and suite['environment'] not in known:
-            errors.append({'path': f'{where}.environment', 'message': f'El ambiente «{suite["environment"]}» no existe'})
-        if not (suite.get('environment') or spec.get('default_environment') or env_names or known_environments):
-            errors.append({'path': where, 'message': 'La suite necesita un ambiente (defínelo en environments)'})
-        aliases = []
-        for number, step in enumerate(suite['steps']):
-            at = f'{where}.steps[{number}]'
-            if step['case'] not in case_names:
-                errors.append({'path': f'{at}.case', 'message': f'El caso «{step["case"]}» no existe en cases'})
-            if step.get('environment') and step['environment'] not in known:
-                errors.append({'path': f'{at}.environment', 'message': f'El ambiente «{step["environment"]}» no existe'})
-            alias = step.get('alias') or core.slugify_alias(step['case'], aliases)
-            if alias in aliases:
-                errors.append({'path': f'{at}.alias', 'message': f'El alias «{alias}» está repetido en la suite'})
-            for problem in core.validate_enrichment(step.get('enrich') or [], aliases):
-                errors.append({'path': f'{at}.enrich', 'message': problem})
-            aliases.append(alias)
-    return {'valid': not errors, 'errors': errors, 'warnings': warnings}
+def validate_spec(spec, project_id=None, known_environments=()):
+    """{'valid', 'errors': [{'path', 'message'}], 'warnings'} (agents.specs.validate); with a project, its
+    environments count as known, and so do `known_environments`."""
+    return v2_bridge.invoke('agents.specs.validate', {'spec': spec, 'known_environments': list(known_environments)},
+                            project_id=project_id)
 
 
 def spec_digest(spec):
-    return hashlib.sha256(json.dumps(spec, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    return _materialization.spec_digest(spec)
 
 
 # --------------------------------------------------------------------------- ltw.spec_bundle/1: Especificación
@@ -242,49 +151,18 @@ def export_spec_bundle(project_name):
 
 # --------------------------------------------------------------------------- spec -> workspace
 
-def _default_env_name(spec):
-    return spec.get('default_environment') or (spec['environments'][0]['name'] if spec.get('environments') else None)
-
-
-def _find_by_name(table, project_id, name):
-    return next((i for i in core.list_project_items(table, project_id) if i.get('name') == name), None)
-
-
 def import_spec(spec, project_id, overrides=None):
-    """Upserts (by name) environments, cases and suites into the project. Idempotent: sending an updated spec updates in place."""
-    overrides = overrides or {}
-    known = [e['name'] for e in core.list_project_items('environments', project_id)]
-    report = validate_spec(spec, known)
+    """Upserts (by name) environments, cases and suites into the project (agents.specs.import). Answers the v1
+    records by name."""
+    report = validate_spec(spec, project_id)
     if not report['valid']:
         raise SpecError(report['errors'])
-    envs, cases, suites = {}, {}, {}
-    for env in core.list_project_items('environments', project_id):
-        envs[env['name']] = env
-    for item in spec.get('environments', []):
-        url = overrides.get('env_urls', {}).get(item['name']) or overrides.get('base_url') or item['base_url']
-        existing = _find_by_name('environments', project_id, item['name'])
-        auth = {'type': 'none', 'secret': '', 'env_var': '', 'header': 'X-API-Key', **(item.get('auth') or {})}
-        doc = {**(existing or {}), 'name': item['name'], 'project_id': project_id, 'base_url': url.rstrip('/'), 'auth': auth,
-               'variables': item.get('variables') or {}}
-        envs[item['name']] = core.save('environments', doc)
-    default_env = _default_env_name(spec)
-    for item in spec['cases']:
-        existing = _find_by_name('cases', project_id, item['name'])
-        doc = {**(existing or {}), 'name': item['name'], 'type': 'api', 'project_id': project_id, 'method': item['method'], 'path': item['path'],
-               'headers': item.get('headers') or {}, 'query': item.get('query') or {}, 'body': item.get('body'), 'variables': item.get('variables') or {},
-               'timeout': item.get('timeout', 20), 'assertions': item.get('assertions') or [], 'extract': item.get('extract') or [],
-               'tags': item.get('tags') or [], 'notes': item.get('notes', ''), 'code_hints': item.get('code_hints') or {}, 'source': 'agent'}
-        doc['environment_id'] = (envs.get(item.get('environment') or default_env) or {}).get('id')
-        cases[item['name']] = core.save('cases', doc)
-    for item in spec.get('suites', []):
-        env = envs[item.get('environment') or default_env or next(iter(envs))]
-        steps = [{'case_id': cases[s['case']]['id'], 'alias': s.get('alias') or '', 'environment_id': envs[s['environment']]['id'] if s.get('environment') else None,
-                  'enrich': s.get('enrich') or []} for s in item['steps']]
-        existing = _find_by_name('suites', project_id, item['name'])
-        suites[item['name']] = core.save_suite(item['name'], env['id'], [], project_id, id=(existing or {}).get('id'), steps=steps,
-                                              on_failure=item.get('on_failure', 'continue'), retries=item.get('retries', 0),
-                                              retry_delay_s=item.get('retry_delay_s', 0), variables=item.get('variables'))
-    return {'environments': envs, 'cases': cases, 'suites': suites, 'warnings': report['warnings']}
+    out = v2_bridge.invoke('agents.specs.import', {'spec': spec, 'overrides': {
+        'base_url': (overrides or {}).get('base_url'), 'env_urls': (overrides or {}).get('env_urls') or {}}},
+        project_id=project_id)
+    return {'environments': {n: core.get('environments', i) for n, i in out['environments'].items()},
+            'cases': {n: core.get('cases', i) for n, i in out['cases'].items()},
+            'suites': {n: core.get('suites', i) for n, i in out['suites'].items()}, 'warnings': out['warnings']}
 
 
 def ensure_project(name):
@@ -586,7 +464,7 @@ def run_spec(spec, project_name=None, overrides=None, only=None, ltw_command=Non
             else:
                 results.append({'case': entry.get('case_name') or entry.get('alias'), 'alias': entry.get('alias'), 'status': entry['status'], 'suite': suite_run['suite_name'],
                                 'http_status': None, 'duration_ms': None, 'environment': None, 'run_id': None})
-    default_env = _default_env_name(spec)
+    default_env = _materialization.spec_default_environment(spec)
     for item in spec['cases']:
         if item['name'] in in_suite or (only and item['name'] not in only):
             continue
@@ -635,19 +513,12 @@ def failure_for_run_id(run_id):
 # --------------------------------------------------------------------------- API token
 
 def agent_token():
-    """Token for the local HTTP API: LTW_AGENT_TOKEN, or one generated once and kept in the workspace."""
-    import os
-    token = os.environ.get('LTW_AGENT_TOKEN') or core.get_setting('agent_token')
-    if not token:
-        token = _secrets.token_urlsafe(24)
-        core.set_setting('agent_token', token)
-    return token
+    """Token for the local HTTP API (agents.token.get): LTW_AGENT_TOKEN, or one made once and kept in the settings."""
+    return v2_bridge.invoke('agents.token.get')['token']
 
 
 def rotate_agent_token():
-    token = _secrets.token_urlsafe(24)
-    core.set_setting('agent_token', token)
-    return token
+    return v2_bridge.invoke('agents.token.rotate')['token']
 
 
 def check_token(header_value):
@@ -705,7 +576,7 @@ def register_api(app):
 
     @app.get('/agent/v1/schema')
     def schema():
-        return JSONResponse(SPEC_SCHEMA)
+        return JSONResponse(spec_schema())
 
     @app.post('/agent/v1/validate')
     async def validate(request: Request, authorization: str = Header(None)):
@@ -793,7 +664,7 @@ def cli(argv):
             return value
         return default
     if '--schema' in args:
-        print(json.dumps(SPEC_SCHEMA, indent=2, ensure_ascii=False))
+        print(json.dumps(spec_schema(), indent=2, ensure_ascii=False))
         return 0
     validate_path, run_path = take('--validate'), take('--run')
     report_path, md_path, junit_path = take('--report'), take('--md'), take('--junit')

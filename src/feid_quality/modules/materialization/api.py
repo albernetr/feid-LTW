@@ -128,3 +128,15 @@ __all__ += ['sample_request_for_operation', 'json_paths', 'snapshot_assertions',
 from .application.case_view import case_of, data_of as implementation_data  # noqa: E402
 
 __all__ += ['case_of', 'implementation_data']
+
+
+# --------------------------------------------------------------------------- ltw.spec/1, the agents' protocol (CR-3)
+from .application import spec_protocol as _spec_protocol  # noqa: E402
+
+__all__ += ['SPEC_FORMAT', 'SPEC_SCHEMA', 'SPEC_METHODS', 'validate_spec', 'spec_digest', 'spec_default_environment']
+SPEC_FORMAT = _spec_protocol.FORMAT
+SPEC_SCHEMA = _spec_protocol.SCHEMA
+SPEC_METHODS = _spec_protocol.METHODS
+validate_spec = _spec_protocol.validate
+spec_digest = _spec_protocol.digest
+spec_default_environment = _spec_protocol.default_environment

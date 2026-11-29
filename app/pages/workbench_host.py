@@ -1,133 +1,30 @@
 """The v1 hosts the workbench, which lives in `feid_quality.entrypoints.web.materialization.workbench` (E6.2b-2b):
 this module supplies what the screen still asks of its host (`WorkbenchHost`) — turning a request or a browser test
-into a saved step, the agent protocol and model assistant, the
+into a saved step, the model assistant, the
 conversation tab (E6.2b-2d: the v1 conversation drawn inside the tab, its panels in the inspector) and the flow
 enrichment dialog — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it focused on one kind; the flow and suite
 editors (`/suites/edit`, `/suite-groups/edit`) open their tab; `/workspace` and `/lab` redirect to it. Everything
 here disappears with `app/`."""
 import datetime as dt
 import json
-import os
 from contextlib import contextmanager
 from urllib.parse import urlencode
 
 from nicegui import run, ui
 
-from feid_quality.entrypoints.web.materialization.workbench import drafts, screen
+from feid_quality.entrypoints.web.materialization.workbench import drafts, panels, screen
 from feid_quality.entrypoints.web.materialization.workbench.host import Extension, set_host
 
-from .. import agent, automation, core, llm, v2_bridge, workspace as ws
+from .. import agent, automation, core, llm, v2_bridge
 from feid_quality.entrypoints.web.exploration import chat as chat_page
 from feid_quality.entrypoints.web.materialization import workflows_list as suites_page
-from .common import confirm, frame, guard, protected_page
+from .common import frame, guard, protected_page
 from feid_quality.entrypoints.web.materialization.widgets import assertion_rows
 
 # --------------------------------------------------------------------------- agent protocol and model assistant
 
-def _failing(execution):
-    """The tab's last execution failed (an error, or a check that did not pass)."""
-    return execution is not None and (execution['outcome'] == 'ERROR'
-                                      or any(not e['passed'] for e in execution.get('evaluations', [])))
-
-
-def _failure(context, within_flow=True):
-    """The ltw.failure/1 of the tab's last execution (execution.failure.get)."""
-    execution = context.run()
-    source = {'record_id': execution['id']} if context.counted() else {'unsaved': execution}
-    return v2_bridge.invoke('execution.failure.get', {**source, 'within_flow': within_flow},
-                            project_id=context.project_id or core.get_active_project_id())['failure']
-
-
-def _import_spec(context, text, import_all, out):
-    try:
-        spec = json.loads(text)
-    except ValueError as exc:
-        raise ValueError(f'No es JSON válido: {exc}')
-    result = agent.validate_spec(spec)
-    out.clear()
-    with out:
-        for e in result['errors']:
-            ui.label(f'✗ {e["path"]}: {e["message"]}').classes('text-sm text-red-700')
-        for w in result['warnings']:
-            ui.label(f'⚠ {w["path"]}: {w["message"]}').classes('text-sm text-amber-700')
-        if result['valid']:
-            ui.label('✓ Especificación válida').classes('text-sm text-green-800')
-    if not result['valid']:
-        return
-    if import_all:
-        if not context.project_id:
-            raise ValueError('Elige un proyecto activo para importar')
-        imported = agent.import_spec(spec, context.project_id)
-        context.refresh()
-        ui.notify(f'Importado: {len(imported["cases"])} caso(s), {len(imported["suites"])} suite(s), '
-                  f'{len(imported["environments"])} ambiente(s)', type='positive')
-        return
-    environments = spec.get('environments') or []
-    wanted = spec['cases'][0].get('environment') or spec.get('default_environment') or (environments[0]['name'] if environments else None)
-    environment = next((e for e in environments if e['name'] == wanted), None)
-    context.load(ws.draft_from_spec_case(spec['cases'][0], environment))
-    ui.notify('Primer caso abierto en una pestaña nueva', type='positive')
-
-
-def _render_agent(context):
-    base = f'http://127.0.0.1:{os.environ.get("LTW_PORT", "8080")}'
-    ui.label('Protocolo para agentes').classes('font-medium')
-    ui.label('Otro agente puede entregar casos en formato ltw.spec/1 y recibir los fallos como ltw.failure/1, con todo '
-             'lo necesario para ir directo al código.').classes('text-xs text-gray-500')
-    run_doc = context.run()
-    with ui.expansion('Brief del último fallo', icon='bug_report', value=_failing(run_doc)).classes('w-full border rounded'):
-        if not _failing(run_doc):
-            ui.label('Cuando una petición con pruebas falle, aquí aparece el brief listo para pasárselo a un agente.') \
-                .classes('text-xs text-gray-500')
-        else:
-            brief = _failure(context, within_flow=False)
-            ui.label(f'{brief["title"]} · {brief["diagnosis"]["category"]}').classes('text-sm font-medium')
-            with ui.row().classes('gap-1'):
-                ui.button('Copiar brief (Markdown)', icon='content_copy', on_click=lambda: (
-                    ui.clipboard.write(brief['brief_markdown']), ui.notify('Brief copiado', type='positive'))) \
-                    .props('dense size=sm no-caps')
-                ui.button('Descargar failure.json', icon='download', on_click=lambda: ui.download(
-                    json.dumps(brief, indent=2, ensure_ascii=False).encode('utf-8'), 'failure.ltw.json')) \
-                    .props('flat dense size=sm no-caps')
-            ui.code(brief['brief_markdown'], language='markdown').classes('w-full').style('max-height:260px;overflow:auto')
-    with ui.expansion('Esta petición como especificación', icon='description').classes('w-full border rounded'):
-        try:
-            spec_text = json.dumps(ws.draft_to_spec(context.draft()), indent=2, ensure_ascii=False)
-        except ValueError as exc:
-            spec_text = None
-            ui.label(f'Completa la petición para exportarla: {exc}').classes('text-xs text-amber-700')
-        if spec_text:
-            with ui.row().classes('gap-1'):
-                ui.button('Copiar', icon='content_copy', on_click=lambda: (
-                    ui.clipboard.write(spec_text), ui.notify('Especificación copiada', type='positive'))).props('dense size=sm no-caps')
-                ui.button('Descargar', icon='download', on_click=lambda: ui.download(spec_text.encode('utf-8'), 'caso.ltw.json')) \
-                    .props('flat dense size=sm no-caps')
-            ui.code(spec_text, language='json').classes('w-full').style('max-height:260px;overflow:auto')
-    with ui.expansion('Importar una especificación', icon='upload').classes('w-full border rounded'):
-        spec_input = ui.textarea('Pega aquí un ltw.spec/1').props('outlined dense autogrow input-class=font-mono').classes('w-full')
-        out = ui.column().classes('w-full gap-0')
-        with ui.row().classes('gap-1'):
-            ui.button('Validar y cargar el primer caso', icon='input',
-                      on_click=guard(lambda: _import_spec(context, spec_input.value, False, out))).props('dense size=sm no-caps')
-            ui.button('Importar todo al proyecto', icon='playlist_add',
-                      on_click=guard(lambda: _import_spec(context, spec_input.value, True, out))).props('outline dense size=sm no-caps')
-        ui.label('Se importa en el proyecto activo.').classes('text-xs text-gray-500')
-    with ui.expansion('API local y línea de comandos', icon='terminal').classes('w-full border rounded'):
-        token = agent.agent_token()
-        ui.label('Token (cabecera Authorization: Bearer …)').classes('text-xs text-gray-500')
-        with ui.row().classes('items-center gap-1 w-full no-wrap'):
-            shown = ui.input(value=token, password=True, password_toggle_button=True).props('outlined dense readonly').classes('grow')
-            ui.button(icon='content_copy', on_click=lambda: (ui.clipboard.write(shown.value), ui.notify('Token copiado', type='positive'))) \
-                .props('flat round dense size=sm')
-
-            def rotate():
-                shown.set_value(agent.rotate_agent_token())
-                ui.notify('Token regenerado: el anterior deja de valer', type='warning')
-            ui.button(icon='autorenew', on_click=lambda: confirm('El token actual dejará de funcionar. ¿Regenerarlo?', rotate, 'Regenerar')) \
-                .props('flat round dense size=sm').tooltip('Regenerar')
-        ui.code(f'curl -s -X POST {base}/agent/v1/run \\\n  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \\\n'
-                f'  --data @spec.json\n\npython run.py --run spec.json --report report.json --md fallos.md', language='bash').classes('w-full')
-        ui.label('Detalle del formato en AGENTS.md. Esquema: GET /agent/v1/schema').classes('text-xs text-gray-500')
+def _render_ai(context):
+    """The model assistant on the tab's request (its own stage, E6.5): explain the last failure, generate cases."""
     _llm_section(context)
 
 
@@ -140,7 +37,7 @@ def _llm_section(context):
     def view():
         state = llm.status()
         run_doc = context.run()
-        failing = _failing(run_doc)
+        failing = panels.failing(run_doc)
         with ui.row().classes('items-center gap-2 mt-2'):
             ui.icon('psychology', color='primary' if state['ready'] else 'grey')
             ui.label('Asistente con modelo de lenguaje').classes('font-medium')
@@ -165,7 +62,7 @@ def _llm_section(context):
             if not failing:
                 ui.label('Cuando una petición con pruebas falle, aquí podrás pedirle una explicación al modelo.').classes('text-xs text-gray-500')
             else:
-                brief = _failure(context, within_flow=False)
+                brief = panels.failure_of(context)
                 _, user_text = llm.explain_messages(brief)
                 with ui.expansion('Ver exactamente lo que se enviará', icon='visibility').classes('w-full border rounded').props('dense'):
                     ui.code(user_text, language='markdown').classes('w-full').style('max-height:200px;overflow:auto')
@@ -191,9 +88,9 @@ def _llm_section(context):
                     text = json.dumps(result['spec'], indent=2, ensure_ascii=False)
                     out['col'] = ui.column().classes('w-full gap-0')
                     with ui.row().classes('gap-1'):
-                        ui.button('Cargar el primer caso', icon='input', on_click=guard(lambda: _import_spec(context, text, False, out['col']))) \
+                        ui.button('Cargar el primer caso', icon='input', on_click=guard(lambda: panels.import_spec(context, text, False, out['col']))) \
                             .props('dense size=sm no-caps')
-                        ui.button('Importar todo al proyecto', icon='playlist_add', on_click=guard(lambda: _import_spec(context, text, True, out['col']))) \
+                        ui.button('Importar todo al proyecto', icon='playlist_add', on_click=guard(lambda: panels.import_spec(context, text, True, out['col']))) \
                             .props('outline dense size=sm no-caps')
                     ui.code(text, language='json').classes('w-full').style('max-height:260px;overflow:auto')
                 else:
@@ -395,7 +292,7 @@ class V1WorkbenchHost:
         return assertion_rows(get_rules, get_results, get_paths=get_paths)
 
     def extensions(self):
-        return [Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',)),
+        return [Extension('ai', 'Asistente IA', 'psychology', _render_ai, kinds=('api',)),
                 Extension('chat_params', 'Parámetros', 'tune', _chat_panel('params'), kinds=('chat',)),
                 Extension('chat_ai', 'Asistente de IA', 'smart_toy', _chat_panel('ai'), placement='assistant',
                           kinds=('chat',)),

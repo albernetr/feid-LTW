@@ -4,11 +4,13 @@ place; everything goes through capabilities."""
 from __future__ import annotations
 
 import copy
+import json
+import os
 
 from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import guard
+from feid_quality.entrypoints.web.design_system.components import confirm, guard
 from feid_quality.entrypoints.web.materialization.widgets import status_chip
 from feid_quality.entrypoints.web.shared import execution_detail, screen_capture
 from feid_quality.entrypoints.web.shared.defect_report import report_dialog
@@ -244,9 +246,126 @@ def _render_batch(context: WorkbenchContext) -> None:
     ui.label('Se guarda en el proyecto activo.').classes('text-xs text-gray-500')
 
 
+# --------------------------------------------------------------------------- the agents' protocol
+
+def failing(execution: dict | None) -> bool:
+    """The tab's last execution failed (an error, or a check that did not pass)."""
+    return execution is not None and (execution['outcome'] == 'ERROR'
+                                      or any(not e['passed'] for e in execution.get('evaluations', [])))
+
+
+def failure_of(context: WorkbenchContext) -> dict:
+    """The ltw.failure/1 of the tab's last execution, on its own (not within a flow)."""
+    execution = context.run()
+    ref = {'record_id': execution['id']} if context.counted() else {'unsaved': execution}
+    return session.invoke('execution.failure.get', {**ref, 'within_flow': False},
+                          project_id=context.project_id or session.active_project_id())['failure']
+
+
+def import_spec(context: WorkbenchContext, text: str, import_all: bool, out) -> None:
+    """Validates a pasted ltw.spec/1; then imports it into the active project, or opens its first case in a tab."""
+    try:
+        spec = json.loads(text or '')
+    except ValueError as exc:
+        raise ValueError(f'No es JSON válido: {exc}')
+    result = session.invoke('agents.specs.validate', {'spec': spec}, project_id=context.project_id)
+    out.clear()
+    with out:
+        for e in result['errors']:
+            ui.label(f'✗ {e["path"]}: {e["message"]}').classes('text-sm text-red-700')
+        for w in result['warnings']:
+            ui.label(f'⚠ {w["path"]}: {w["message"]}').classes('text-sm text-amber-700')
+        if result['valid']:
+            ui.label('✓ Especificación válida').classes('text-sm text-green-800')
+    if not result['valid']:
+        return
+    if import_all:
+        if not context.project_id:
+            raise ValueError('Elige un proyecto activo para importar')
+        imported = session.invoke('agents.specs.import', {'spec': spec}, project_id=context.project_id)
+        context.refresh()
+        ui.notify(f'Importado: {len(imported["cases"])} caso(s), {len(imported["suites"])} suite(s), '
+                  f'{len(imported["environments"])} ambiente(s)', type='positive')
+        return
+    environments = spec.get('environments') or []
+    wanted = spec['cases'][0].get('environment') or spec.get('default_environment') or \
+        (environments[0]['name'] if environments else None)
+    environment = next((e for e in environments if e['name'] == wanted), None)
+    context.load(drafts.from_spec_case(spec['cases'][0], environment))
+    ui.notify('Primer caso abierto en una pestaña nueva', type='positive')
+
+
+def _render_agent(context: WorkbenchContext) -> None:
+    base = f'http://127.0.0.1:{os.environ.get("LTW_PORT", "8080")}'
+    ui.label('Protocolo para agentes').classes('font-medium')
+    ui.label('Otro agente puede entregar casos en formato ltw.spec/1 y recibir los fallos como ltw.failure/1, con todo '
+             'lo necesario para ir directo al código.').classes('text-xs text-gray-500')
+    execution = context.run()
+    with ui.expansion('Brief del último fallo', icon='bug_report', value=failing(execution)).classes('w-full border rounded'):
+        if not failing(execution):
+            ui.label('Cuando una petición con pruebas falle, aquí aparece el brief listo para pasárselo a un agente.') \
+                .classes('text-xs text-gray-500')
+        else:
+            brief = failure_of(context)
+            ui.label(f'{brief["title"]} · {brief["diagnosis"]["category"]}').classes('text-sm font-medium')
+            with ui.row().classes('gap-1'):
+                ui.button('Copiar brief (Markdown)', icon='content_copy', on_click=lambda: (
+                    ui.clipboard.write(brief['brief_markdown']), ui.notify('Brief copiado', type='positive'))) \
+                    .props('dense size=sm no-caps')
+                ui.button('Descargar failure.json', icon='download', on_click=lambda: ui.download(
+                    json.dumps(brief, indent=2, ensure_ascii=False).encode('utf-8'), 'failure.ltw.json')) \
+                    .props('flat dense size=sm no-caps')
+            ui.code(brief['brief_markdown'], language='markdown').classes('w-full').style('max-height:260px;overflow:auto')
+    with ui.expansion('Esta petición como especificación', icon='description').classes('w-full border rounded'):
+        try:
+            spec_text = json.dumps(session.invoke('agents.specs.from_request', {'request': drafts.request_of(context.draft())})
+                                   ['spec'], indent=2, ensure_ascii=False)
+        except ValueError as exc:
+            spec_text = None
+            ui.label(f'Completa la petición para exportarla: {exc}').classes('text-xs text-amber-700')
+        if spec_text:
+            with ui.row().classes('gap-1'):
+                ui.button('Copiar', icon='content_copy', on_click=lambda: (
+                    ui.clipboard.write(spec_text), ui.notify('Especificación copiada', type='positive'))) \
+                    .props('dense size=sm no-caps')
+                ui.button('Descargar', icon='download', on_click=lambda: ui.download(spec_text.encode('utf-8'), 'caso.ltw.json')) \
+                    .props('flat dense size=sm no-caps')
+            ui.code(spec_text, language='json').classes('w-full').style('max-height:260px;overflow:auto')
+    with ui.expansion('Importar una especificación', icon='upload').classes('w-full border rounded'):
+        pasted = ui.textarea('Pega aquí un ltw.spec/1').props('outlined dense autogrow input-class=font-mono').classes('w-full')
+        out = ui.column().classes('w-full gap-0')
+        with ui.row().classes('gap-1'):
+            ui.button('Validar y cargar el primer caso', icon='input',
+                      on_click=guard(lambda: import_spec(context, pasted.value, False, out))).props('dense size=sm no-caps')
+            ui.button('Importar todo al proyecto', icon='playlist_add',
+                      on_click=guard(lambda: import_spec(context, pasted.value, True, out))).props('outline dense size=sm no-caps')
+        ui.label('Se importa en el proyecto activo.').classes('text-xs text-gray-500')
+    with ui.expansion('API local y línea de comandos', icon='terminal').classes('w-full border rounded'):
+        token = session.invoke('agents.token.get')['token']
+        ui.label('Token (cabecera Authorization: Bearer …)').classes('text-xs text-gray-500')
+        with ui.row().classes('items-center gap-1 w-full no-wrap'):
+            shown = ui.input(value=token, password=True, password_toggle_button=True).props('outlined dense readonly') \
+                .classes('grow')
+            ui.button(icon='content_copy', on_click=lambda: (ui.clipboard.write(shown.value),
+                                                             ui.notify('Token copiado', type='positive'))) \
+                .props('flat round dense size=sm')
+
+            def rotate():
+                shown.set_value(session.invoke('agents.token.rotate')['token'])
+                ui.notify('Token regenerado: el anterior deja de valer', type='warning')
+            ui.button(icon='autorenew', on_click=lambda: confirm('El token actual dejará de funcionar. ¿Regenerarlo?',
+                                                                 rotate, 'Regenerar')) \
+                .props('flat round dense size=sm').tooltip('Regenerar')
+        ui.code(f'curl -s -X POST {base}/agent/v1/run \\\n  -H "Authorization: Bearer <token>" -H "Content-Type: '
+                f'application/json" \\\n  --data @spec.json\n\npython run.py --run spec.json --report report.json '
+                f'--md fallos.md', language='bash').classes('w-full')
+        ui.label('Detalle del formato en AGENTS.md. Esquema: GET /agent/v1/schema').classes('text-xs text-gray-500')
+
+
 EXTENSIONS = [
     Extension('capture', 'Capturas', 'photo_camera', _render_capture, placement='toolbar', kinds=('api', 'ui')),
     Extension('defect', 'Reportar defecto', 'bug_report', _render_report_defect, placement='toolbar',
               kinds=('api', 'ui')),
     Extension('batch', 'Lote', 'table_rows', _render_batch, kinds=('api',)),
+    Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',)),
 ]
