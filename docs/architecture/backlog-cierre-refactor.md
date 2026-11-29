@@ -26,27 +26,34 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-9 | Especificación | Casos de prueba | 🟡 | Pantalla y datos v2. Siguen en la v1 la IA, la automatización y exportar (406 líneas). Además se perdieron los paneles (ver CR-31) |
 | CR-10 | Especificación | Diseñador de plantillas | ✅ | Un anfitrión mínimo (69 líneas) |
 | CR-11 | Pruebas | Casos API / Casos UI | 🟡 | Son el banco enfocado en su tipo; mismo estado que el banco (CR-3) |
-| CR-12 | Pruebas | Funcionalidades | ❌ | Todo v1 |
-| CR-13 | Pruebas | Flujos | 🟡 | El editor está en el banco y los datos son v2; el listado es v1 (393 líneas) |
-| CR-14 | Pruebas | Suites | 🟡 | El editor está en el banco y los datos son v2; el listado es v1 (152 líneas) |
-| CR-15 | Pruebas | Conversaciones | 🟡/❌ | Es una pestaña del banco, pero el motor del chat y sus hilos son v1 (1.779 líneas) |
-| CR-16 | Automatización | Observador | ❌ | Todo v1: pantalla, observador y tablas de captura e interfaces |
-| CR-17 | Automatización | Programaciones | 🟡 | Datos y orquestador v2; pantalla v1 (78 líneas) |
-| CR-18 | Automatización | Variables y secuencias | ❌ | Todo v1 |
-| CR-19 | Automatización | Conjuntos de datos | ❌ | Todo v1 |
+| CR-12 | Pruebas | Funcionalidades | 🔵 | 2026-11-29: una funcionalidad es un registro `Feature` de `projects` (tabla `features`, capacidades `projects.features.*`); pantalla en `entrypoints/web/projects/features.py` (anfitrión: 11 nombres de la v1) |
+| CR-13 | Pruebas | Flujos | 🔵 | 2026-11-29: el listado pasa a `entrypoints/web/materialization/workflows_list.py` (anfitrión: 26 nombres de la v1: correr flujos y lotes en `core`/`automation`) |
+| CR-14 | Pruebas | Suites | 🔵 | 2026-11-29: el listado pasa a `entrypoints/web/test_design/suites_list.py` (anfitrión: 16 nombres de la v1) |
+| CR-15 | Pruebas | Conversaciones | 🔵 | 2026-11-29: la pantalla de conversaciones pasa a `entrypoints/web/exploration/chat.py` y sus árboles son registros `ConversationExploration` de `exploration`; el motor del chat y la IA siguen en la v1 (anfitrión: 45 nombres: `llm`, `workspace`, `core`) |
+| CR-16 | Automatización | Observador | 🔵 | 2026-11-29: taps e interfaces observadas son registros de `exploration` (tablas `taps`, `observed_interfaces`); pantalla en `entrypoints/web/exploration/observer.py`; el proxy y el aprendizaje (`observer.py`) siguen en la v1 (anfitrión: 26 nombres) |
+| CR-17 | Automatización | Programaciones | 🔵 | 2026-11-29: pantalla en `entrypoints/web/execution/schedules_list.py` (anfitrión: 17 nombres de la v1) |
+| CR-18 | Automatización | Variables y secuencias | 🔵 | 2026-11-29: un consecutivo es un registro `Sequence` de `projects`; pantalla en `entrypoints/web/projects/sequences.py` (anfitrión: 7 nombres) |
+| CR-19 | Automatización | Conjuntos de datos | 🔵 | 2026-11-29: un conjunto de datos es un registro `Dataset` de `execution`; pantalla en `entrypoints/web/execution/datasets.py` (anfitrión: 9 nombres) |
 | CR-20 | Automatización | Integraciones | ✅ | Queda en la v1 «Enviar evidencia a un ticket» (263 líneas) |
-| CR-21 | Resultados | Historial | 🟡 | Datos v2; pantalla v1 (66 líneas) |
+| CR-21 | Resultados | Historial | 🔵 | 2026-11-29: pantalla en `entrypoints/web/execution/history.py` (anfitrión: 9 nombres) |
 | CR-22 | Resultados | Defectos | ✅ | — |
-| CR-23 | Resultados | Importar / Exportar | ❌ | Pantalla y lógica v1, que lee los datos v2 a través de `core.py` |
-| CR-24 | Reportes | Los 6 reportes | 🟡 | Se dibujan con el motor de documentos v2 (E5.3); la pantalla y lo que arma cada reporte son v1 (unas 1.700 líneas) |
-| CR-25 | Configuraciones | Modelos de IA | ❌ | Todo v1 |
-| CR-26 | Configuraciones | Base de datos (Azure SQL) | ❌ | Todo v1 |
-| CR-27 | Fuera del menú | Inicio de sesión y usuarios | ❌ | Todo v1 |
+| CR-23 | Resultados | Importar / Exportar | 🔵 | 2026-11-29: pantalla en `entrypoints/web/governance/portable.py`; importar y exportar escriben y leen la base nueva a través de `core` (anfitrión: 9 nombres) |
+| CR-24 | Reportes | Los 6 reportes | 🔵 | 2026-11-29: pantalla en `entrypoints/web/representation/reports.py` y el visor en `representation/spec_viewer.py`; lo que arma cada reporte (`spec_report`, `evidence_report`, `report_catalog`, `reporting`) sigue en la v1 (anfitriones: 15 y 11 nombres) |
+| CR-25 | Configuraciones | Modelos de IA | 🔵 | 2026-11-29: un perfil de modelo es un registro `ModelProfile` de `governance` (tabla `model_profiles`; se unificará con `Connector` en la etapa de IA); pantalla en `entrypoints/web/governance/models.py`; el cliente de IA (`llm.py`) sigue en la v1 (anfitrión: 17 nombres) |
+| CR-26 | Configuraciones | Base de datos (Azure SQL) | 🔵 | 2026-11-29: pantalla en `entrypoints/web/governance/storage.py`; el backend Azure SQL y la sincronización (`azure_sql_backend`, `storage_sync`) siguen en la v1 (anfitrión: 16 nombres) |
+| CR-27 | Fuera del menú | Inicio de sesión y usuarios | 🔵 | 2026-11-29: usuarios y ajustes son registros `UserAccount` y `Setting` de `governance` (las contraseñas y el token de agentes no salen en las capacidades); pantallas en `shell/login.py` y `governance/users.py` (anfitriones: 6 y 4 nombres) |
 | CR-28 | Fuera del menú | API y protocolo de agentes (`ltw.spec/1`) | ❌ | Todo v1 (828 líneas) |
-| CR-29 | Fuera del menú | Asistente, memoria y MCP | ❌ | Todo v1 (unas 1.400 líneas) |
+| CR-29 | Fuera del menú | Asistente, memoria y MCP | 🟡 | 2026-11-29: el cliente MCP y su puente pasan a `platform/mcp`, el conductor UI por MCP a `execution/infrastructure/mcp_driver`; el asistente y su memoria (`assistant_memory*`) siguen en la v1 |
 | CR-30 | Cierre | Marco y menú, `core.py`, borrar `app/` | ❌ | `common.py` pasa a `shell/`; vaciar `core.py` (4.781 líneas); borrar `app/`; correr la batería completa y actualizar las pruebas que dependen de la v1 |
 
 Al inventariar: 3 entradas listas, 14 parciales y 13 que faltan del todo, contando las de fuera del menú y sin contar los reportes por separado.
+
+## Avance del 2026-11-29
+
+- **Datos**: ya no queda ninguna tabla en la base de la v1. Todo lo que `core.ALL_TABLES` nombraba vive en la base nueva, en su módulo, con capacidades y una migración única (las de proyectos inexistentes quedan informadas y sin tocar).
+- **Pantallas**: `app/pages` ya no tiene pantallas; solo anfitriones y `common` (el marco, CR-30). Cada pantalla vive en `entrypoints/web` y su anfitrión lista los nombres de la v1 que aún usa.
+- **Motores ya movidos**: MCP (`platform/mcp`, `execution/infrastructure/mcp_driver`), la grabadora (`execution/infrastructure/recorder`), los contratos OpenAPI (`test_items/application/openapi`, `test_items/infrastructure/openapi_fetch`).
+- **Lo que falta** para borrar `app/`: los motores que siguen en la v1 — `core.py` (lógica de componentes, ambientes, token, secretos, usuarios, variables, ejecución), `automation`, `explorer`, `observer`, `llm` y `assistant_memory*`, `agent` (CR-28), los reportes (`spec_report`, `evidence_report`, `report_catalog`, `reporting`), `integrations`, `workspace`, `azure_sql_backend`/`storage_sync`, y el marco `common.py`. Cada nombre que un anfitrión todavía pide es una tarea concreta: cuando su motor pasa a una capacidad, sale del Protocolo.
 
 ## Ajustes después del cierre
 
