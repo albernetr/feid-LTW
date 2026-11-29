@@ -1,8 +1,8 @@
 """Capability descriptors, one file per context. Each handler is a thin adapter over the module facade."""
-from . import (defects, environments, execution, exploration, governance, materialization, projects, records, representation, requirements, schedules, status,
-               suites, test_design, test_items, workflows)
+from . import (defects, environments, execution, exploration, governance, history, materialization, projects, records, representation, requirements,
+               schedules, status, suites, test_design, test_items, workflows)
 
 ALL = [*governance.CAPABILITIES, *projects.CAPABILITIES, *test_items.CAPABILITIES, *environments.CAPABILITIES, *representation.CAPABILITIES, *requirements.CAPABILITIES,
        *test_design.CAPABILITIES, *materialization.CAPABILITIES,
-       *workflows.CAPABILITIES, *suites.CAPABILITIES, *execution.CAPABILITIES,
+       *workflows.CAPABILITIES, *suites.CAPABILITIES, *execution.CAPABILITIES, *history.CAPABILITIES,
        *schedules.CAPABILITIES, *status.CAPABILITIES, *exploration.CAPABILITIES, *defects.CAPABILITIES, *records.CAPABILITIES]

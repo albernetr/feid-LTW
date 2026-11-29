@@ -2,7 +2,7 @@
 
 Inventario del 2026-11-28 (después de E6.4b): por cada entrada del menú, de qué depende su pantalla y en qué base guarda sus datos. El refactor se cierra cuando todo está en ✅ y `app/` se puede borrar.
 
-Leyenda (desde el 2026-11-29, regla estricta):
+Leyenda (desde el 2026-11-29, regla estricta; la decide `python tools/architecture/check_v2_entries.py`, no una opinión):
 
 - ✅ **Listo**: la pantalla, sus datos y su lógica son v2. La pantalla solo habla con capacidades a través de la sesión web (`entrypoints/web/session.py`), registra sus rutas desde la v2 (`entrypoints/web/routes.py`) y no tiene anfitrión v1. El código v1 que la servía se borró en el mismo commit.
 - 🟡 **Parcial**: algo ya es v2 (pantalla, datos o parte de la lógica), pero todavía depende de la v1: tiene anfitrión (`app/pages/*_host.py`) o llama motores de la v1.
@@ -14,7 +14,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 
 | ID | Sección | Entrada | Estado | Qué queda |
 |---|---|---|---|---|
-| CR-1 | — | Inicio | 🟡 | Pantalla v2 sobre capacidades. Su anfitrión aún aporta los conteos de componentes y ambientes, si el programador está activo, la carpeta de datos y el detalle de una ejecución |
+| CR-1 | — | Inicio | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-1»); pasa `tools/architecture/check_v2_entries.py` |
 | CR-2 | — | Resumen | 🟡 | El reporte de estatus (`ltw.status/1`) ya se calcula en `execution` (`execution.status_report.get`/`.export`). Su anfitrión aún aporta las interfaces observadas, el estado del programador y el detalle de una corrida |
 | CR-3 | — | Banco de trabajo | 🟡 | Pantalla v2; su anfitrión (852 líneas) sigue en la v1: ejecuta, dibuja el chat y la IA |
 | CR-4 | Proyecto | Proyectos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-4») |
@@ -53,6 +53,24 @@ Al inventariar (2026-11-28): 3 entradas listas, 14 parciales y 13 que faltan del
 - **Pantallas**: `app/pages` ya no tiene pantallas; solo anfitriones y `common` (el marco, CR-30). Cada pantalla vive en `entrypoints/web` y su anfitrión lista los nombres de la v1 que aún usa.
 - **Motores ya movidos**: MCP (`platform/mcp`, `execution/infrastructure/mcp_driver`), la grabadora (`execution/infrastructure/recorder`), los contratos OpenAPI (`test_items/application/openapi`, `test_items/infrastructure/openapi_fetch`). Además salió de `core` su lógica pura, que `core` re-exporta: URLs y conectividad (`execution/domain/urls`, `execution/infrastructure/connectivity`), autoría desde una respuesta (`materialization/application/authoring`), tipo y etiquetas de componentes (`test_items/application/components`), contraseñas y paquete de Importar/Exportar (`governance/application`), lectura de conjuntos de datos (`execution/application/datasets`), árbol de una conversación (`exploration/application/conversation_tree`), grilla de plantillas (`representation/application/layout_grid`) y limpieza de pasos (`test_design/application/step_cleaning`). `core.py` pasó de 5.038 a 4.120 líneas y `app/` de 21.875 a 15.111.
 - **Lo que falta** para borrar `app/`: los motores que siguen en la v1 — `core.py` (lógica de componentes, ambientes, token, secretos, usuarios, variables, ejecución), `automation`, `explorer`, `observer`, `llm` y `assistant_memory*`, `agent` (CR-28), los reportes (`spec_report`, `evidence_report`, `report_catalog`, `reporting`), `integrations`, `workspace`, `azure_sql_backend`/`storage_sync`, y el marco `common.py`. Cada nombre que un anfitrión todavía pide es una tarea concreta: cuando su motor pasa a una capacidad, sale del Protocolo.
+
+## Cierre de CR-1 (2026-11-29)
+
+Inicio ya no tiene anfitrión: habla solo con capacidades a través de la sesión web y registra su ruta desde la v2. Para eso pasó a la v2 todo lo que abre su botón «Detalle»:
+
+- **Detalle de una ejecución** (`entrypoints/web/shared/execution_detail.py`, compartido por las pantallas que lo abran): lo lee `execution.records.get` (la vista de una entrada del historial, `execution/application/record_view.py`, con las etiquetas de aserciones y pasos UI ya resueltas).
+- **Reporte de evidencia** (`ltw.evidence/1`, `execution/application/evidence_report.py`): `execution.evidence_report.export` (html, pdf, docx, md), `.view` (para abrirlo en una pestaña), `.save` (a la carpeta de evidencia del equipo) y `execution.team_folder.save` (el video). Comparado con la v1 en las 135 entradas del historial de la copia: idéntico en HTML y Markdown.
+- **Veredicto de IA**: el acceso al modelo pasa a `governance` (`application/model_access.py`: configuración, estado, una llamada y la redacción de secretos; `governance.model.status`) y el caso de uso a `execution/application/verdict.py` (`execution.verdict.criterion`, `.ask`). El mensaje al modelo es idéntico al de la v1 en las 76 corridas API/UI de la copia.
+- **Brief para agente** (`ltw.failure/1`, `execution/application/failure_report.py`, `execution.failure.get`): idéntico a la v1 en las 76 corridas (con y sin el contexto del flujo). Los nombres de interfaces observadas pasan a `exploration/domain/interfaces.py`.
+- **Enviar evidencia a un ticket** (`execution.evidence_report.destinations`, `.attach`) por los clientes de `platform/trackers`. **Cambio de comportamiento, a propósito**: respeta la política de la instalación de E6.4b (la evidencia solo sale hacia un gestor que lo permite); la v1 no la miraba.
+- **Reportar defecto**: el diálogo pasa a `shared/defect_report.py`; la pantalla de Defectos lo importa de ahí.
+- **Archivos de evidencia**: la ruta `/evidence/...` la sirve la v2 (`entrypoints/web/routes.py`) con la regla de `platform/files/evidence_folder.resolve`, que también usa `core.evidence_path`.
+- **Carpeta de datos**: `bootstrap.build_runtime(data_dir=...)` se la dice a `execution` (lock del programador, perfiles del navegador en vivo, evidencias); `execution.scheduler.status` dice si el programador está vivo.
+- **Secretos** (`governance`: `domain/secrets.py`, `application/secrets.py`, `infrastructure/secrets.py`): traídos de la rama `wip/cr-7` porque el veredicto los necesita; sus capacidades llegan con CR-7.
+
+Verificado en vivo en la copia: Inicio (conteos, programador, últimas ejecuciones, carpeta), detalle de una corrida fallida y de una UI con su captura, brief para agente, guardar en la carpeta del equipo (sin carpeta: el mensaje; con carpeta: el archivo), ver en pestaña nueva, enviar al simulador local de Azure DevOps (sin secreto: el mensaje; con secreto: el PDF quedó adjunto al work item) y reportar defecto (DEF-004 con su evidencia). El veredicto no se pidió: el modelo de la copia es un servicio en la nube y no se le envían datos sin permiso.
+
+Deuda que queda a la vista: la v1 conserva su detalle (`common.show_run`) y sus motores (`evidence_report`, `agent.failure_*`, `llm.judge_run`) porque aún los usan Resumen, Historial, Defectos, el banco y Conversaciones. Cada una, al cerrarse, pasa a `shared/execution_detail`; cuando no quede ninguna, esos motores de la v1 se borran.
 
 ## Cierre de CR-4 (2026-11-29)
 

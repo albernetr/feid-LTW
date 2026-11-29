@@ -256,3 +256,26 @@ CAPABILITIES += [
                'los defectos del proyecto, y si deja salir la evidencia.', EffectClass.WRITE, DestinationInput,
                DestinationOutput, _set_destination, requires_project=True),
 ]
+
+
+# --------------------------------------------------------------------------- the AI model connection (CR-1, CR-25)
+
+class ModelStatusOutput(BaseModel):
+    ready: bool
+    local: bool | None
+    problem: str | None
+    summary: str
+
+
+class _NoModelInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+def _model_status(ctx: CapabilityContext, data: _NoModelInput) -> ModelStatusOutput:
+    return ModelStatusOutput(**governance.model_status(ctx.connection))
+
+
+CAPABILITIES += [
+    Capability('governance.model.status', 'Si el modelo de IA conectado se puede usar ahora y, si no, por qué.',
+               EffectClass.READ, _NoModelInput, ModelStatusOutput, _model_status),
+]

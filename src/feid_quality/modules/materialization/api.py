@@ -116,3 +116,8 @@ def delete_workflows_for_project(connection: Connection, project_id: str) -> lis
 
 def migrate_workflow(connection: Connection, workflow: TestWorkflow) -> str:
     return _workflows.migrate(SqlWorkflowRepository(connection), workflow)
+
+
+from .application.authoring import sample_request_for_operation  # noqa: E402
+
+__all__ += ['sample_request_for_operation']

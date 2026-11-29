@@ -8,8 +8,6 @@ The catalog learns each interface's shape (fields, types, optionality, examples)
 reports drift (new fields, type changes, missing required fields, new status codes) and compares the observation
 with the OpenAPI contract. Sensitive values are masked before anything is stored.
 """
-import copy
-import hashlib
 import json
 import re
 import threading
@@ -18,6 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qsl
 import httpx
 from . import core, logs
+from feid_quality.modules.exploration.api import interface_id, normalize_path  # noqa: F401  moved (CR-1)
+from feid_quality.modules.exploration.api import template_regex as _template_regex  # noqa: F401  moved (CR-1)
 
 SENSITIVE_KEY = re.compile(r'pass(word|wd)?|secret|token|authorization|api[_-]?key|cookie|credential|session', re.I)
 MAX_BODY = 5_000_000
@@ -27,7 +27,6 @@ MAX_EXAMPLES = 3
 HOP_BY_HOP = {'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailers', 'transfer-encoding',
               'upgrade', 'host', 'content-length', 'content-encoding'}
 _LOCK = threading.RLock()
-_UUID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
 
 
 # --------------------------------------------------------------------------- shape helpers
@@ -174,31 +173,6 @@ def observed_schema(section):
 
 # --------------------------------------------------------------------------- paths
 
-def _template_regex(template):
-    parts = []
-    for segment in template.strip('/').split('/'):
-        parts.append('[^/]+' if re.fullmatch(r'\{[^/]+\}', segment) else re.escape(segment))
-    return re.compile('^/' + '/'.join(parts) + '/?$')
-
-
-def normalize_path(path, templates=()):
-    """'/api/users/42' -> '/api/users/{id}' (uses the contract's templates when known)."""
-    path = urlsplit(path).path or '/'
-    for template in sorted(templates, key=lambda t: t.count('{')):
-        if _template_regex(template).match(path):
-            return template
-    out = []
-    for segment in path.split('/'):
-        if re.fullmatch(r'\d+', segment):
-            out.append('{id}')
-        elif _UUID.match(segment):
-            out.append('{uuid}')
-        elif re.fullmatch(r'[0-9a-fA-F]{16,}', segment):
-            out.append('{hash}')
-        else:
-            out.append(segment)
-    return '/'.join(out) or '/'
-
 
 def _parse_json(text):
     if text is None or not str(text).strip():
@@ -215,9 +189,6 @@ def _bounded(value, limit=20000):
 
 
 # --------------------------------------------------------------------------- catalog
-
-def interface_id(project_id, module, method, template):
-    return hashlib.sha1(f'{project_id}|{module.strip().lower()}|{method.upper()}|{template}'.encode()).hexdigest()
 
 
 def _new_interface(project_id, module, method, template, origin):

@@ -1,0 +1,298 @@
+"""Why a run failed, self-contained and agent-ready (`ltw.failure/1`, AGENTS.md): what was sent, what was expected,
+what came back, a heuristic diagnosis, where to look and how to reproduce — plus the same as a ready-to-paste brief.
+Built from the entry's view (record_view); what lives in other modules (the environment, the contract operations,
+the observed traffic) arrives through `FailurePorts`."""
+from __future__ import annotations
+
+import json
+import re
+from typing import Protocol
+from urllib.parse import urlencode, urlsplit
+
+FORMAT = 'ltw.failure/1'
+BODY_EXCERPT = 4000
+
+
+class FailurePorts(Protocol):
+    def rule_label(self, rule_type: str) -> str: ...
+
+    def environment(self, environment_id: str | None) -> dict:
+        """{name, base_url} or {}."""
+
+    def operations(self, project_id: str) -> list[tuple[dict, dict]]:
+        """(component, operation) of every component of the project, each operation {method, path, responses…}."""
+
+    def path_matches(self, template: str, path: str) -> bool: ...
+
+    def response_schema(self, operation: dict, status: str): ...
+
+    def sample_request(self, operation: dict) -> dict:
+        """{query, body} the contract declares for the operation."""
+
+    def observed_drift(self, project_id: str, environment_name: str, method: str, path: str) -> list[dict]:
+        """The drift observed in the traffic of that interface: [{kind, where, detail, count}]."""
+
+
+def curl_command(method, url, headers=None, body=None, query=None) -> str:
+    """Reproduction command. Redacted header values become environment variables to fill in."""
+    parts = ['curl', '-sS', '-i', '-X', method]
+    for key, value in (headers or {}).items():
+        shown = f'${{{re.sub(r"[^A-Z0-9]", "_", key.upper())}}}' if value == '[REDACTED]' else value
+        parts += ['-H', f'{key}: {shown}']
+    target = url
+    if query:
+        target += ('&' if '?' in url else '?') + urlencode(query)
+    if body is not None:
+        parts += ['-H', 'Content-Type: application/json', '--data-raw', json.dumps(body, ensure_ascii=False)]
+    parts.append(target)
+    return ' '.join(part if re.fullmatch(r"[\w@%+=:,./${}-]+", part) else "'" + part.replace("'", "'\\''") + "'"
+                    for part in parts)
+
+
+def describe_rule(rule: dict, ports: FailurePorts) -> str:
+    detail = ' '.join(str(json.dumps(rule[k], ensure_ascii=False))[:80] for k in ('path', 'name', 'expected')
+                      if rule.get(k) not in (None, ''))
+    if rule.get('type') == 'json_schema':
+        detail = 'el schema esperado'
+    if rule.get('type') == 'json_matches':
+        detail = f'(ignorando {", ".join(rule.get("ignore") or []) or "nada"})'
+    return f'{ports.rule_label(rule.get("type"))} {detail}'.strip()
+
+
+def kind_of(view: dict) -> str:
+    if view['status'] == 'error':
+        text = (view['error'] or '').lower()
+        if 'variables sin resolver' in text:
+            return 'unresolved_variable'
+        if 'enriquecimiento' in text:
+            return 'enrichment'
+        if view['network_error'] or any(w in text for w in ('connect', 'timed out', 'timeout', 'refused',
+                                                             'getaddrinfo', 'ssl')):
+            return 'connection'
+        return 'error'
+    if any(not a['passed'] for a in view['assertions']):
+        return 'assertion'
+    return 'extraction' if view['error'] else 'assertion'
+
+
+def diagnose(view: dict, kind: str, case_name: str | None = None) -> dict:
+    status = view['http_status']
+    body = (view['response'] or {}).get('body', '')
+    hints, category = [], 'unknown'
+    if kind == 'connection':
+        category, hints = 'network', ['El servicio no respondió: ¿está levantado y escuchando en esa URL/puerto?',
+                                      'Revisa base_url del ambiente y que el servicio arranque sin errores.']
+    elif kind == 'unresolved_variable':
+        category, hints = 'test_setup', ['Falta un dato de la prueba (variable). No es un fallo del servicio: define la '
+                                         'variable en el caso, el ambiente o la suite.']
+    elif kind == 'enrichment':
+        category, hints = 'flow', ['Un paso anterior no devolvió lo que este paso necesita: el servicio previo cambió '
+                                   'su respuesta o falló antes.']
+    elif status in (401, 403):
+        category, hints = 'auth', ['El servicio rechazó las credenciales: revisa que el secreto/token del ambiente sea '
+                                   'válido y que el endpoint requiera ese esquema.']
+    elif status == 404:
+        category, hints = 'not_found', ['La ruta o el recurso no existe: ¿cambió la ruta, falta registrar el endpoint o '
+                                        'el dato de prueba?']
+    elif status in (400, 422):
+        category, hints = 'validation', ['El servicio rechazó la entrada: compara el body enviado con lo que valida el '
+                                         'endpoint (campos obligatorios, tipos).']
+    elif status and status >= 500:
+        category, hints = 'server_error', ['Error interno del servicio: busca la excepción en sus logs en el momento de '
+                                           'la ejecución.']
+        if re.search(r'traceback|exception|stack|at .+\(.+:\d+\)', body, re.I):
+            hints.append('La respuesta incluye una traza: úsala para ubicar el archivo y la línea.')
+    elif kind == 'assertion':
+        kinds = {a['rule']['type'] for a in view['assertions'] if not a['passed']}
+        if kinds & {'json_schema', 'json_type', 'json_exists', 'json_matches'}:
+            category, hints = 'contract_mismatch', ['La respuesta cambió de forma respecto a lo esperado '
+                                                    '(campos/tipos): ¿cambio intencional del contrato o regresión?']
+        else:
+            category, hints = 'data_mismatch', ['La respuesta es válida pero con valores distintos a los esperados.']
+    # An auto-explored case keeps a real id captured when it was explored: when that record goes away in the
+    # service, the case starts failing on its own — worth knowing before assuming a regression.
+    if case_name and case_name.startswith('[auto-explorado]') and category in ('not_found', 'validation'):
+        hints.append('Este caso es auto-explorado: el ID que usa se capturó de un dato real al momento de explorar. '
+                     'Si ese registro ya no existe o cambió en el servicio, el caso queda obsoleto por sí solo — '
+                     'antes de tratarlo como una regresión, confirma que el dato de origen siga vigente.')
+    return {'category': category, 'hints': hints, 'heuristic': True}
+
+
+def _operation(view: dict, ports: FailurePorts):
+    """The contract operation behind the request (method + templated path), if a component of the project has one."""
+    request = view['request'] or {}
+    if not request:
+        return None
+    path = urlsplit(request.get('url', '')).path
+    for component, operation in ports.operations(view['project_id']):
+        if operation['method'] == request.get('method') and ports.path_matches(operation['path'], path):
+            return component, operation
+    return None
+
+
+def _contract_hint(view: dict, ports: FailurePorts):
+    match = _operation(view, ports)
+    if not match:
+        return None
+    component, operation = match
+    status = str(view['http_status'] or '')
+    responses = operation.get('responses', {})
+    codes = [c for c in responses if str(c).startswith('2')]
+    declared = {str(c) for c in responses}
+    schema = ports.response_schema(operation, status if status in declared else (codes[0] if codes else '200'))
+    return {'module': component.get('name'), 'operation': f'{operation["method"]} {operation["path"]}',
+            'summary': operation.get('summary', ''), 'declared_status_codes': sorted(str(c) for c in responses),
+            'expected_response_schema': schema}
+
+
+def _corrected_request_example(view: dict, category: str, ports: FailurePorts):
+    """Query/body the contract declares, merged over what was sent: only fills in what is missing, never overwrites
+    a sent value, never guesses business values. Only for a rejected request (validation)."""
+    if category != 'validation':
+        return None
+    match = _operation(view, ports)
+    if not match:
+        return None
+    sample = ports.sample_request(match[1])
+    request = view['request'] or {}
+    sent_query, sent_body = request.get('query') or {}, request.get('body')
+    query = {**sample['query'], **sent_query}
+    body = sent_body
+    if sample['body'] is not None:
+        body = {**sample['body'], **sent_body} if isinstance(sent_body, dict) else \
+            (sample['body'] if sent_body is None else sent_body)
+    if query == sent_query and body == sent_body:
+        return None
+    return {'query': query, 'body': body}
+
+
+def _observed_drift(view: dict, ports: FailurePorts) -> list[dict]:
+    request = view['request'] or {}
+    environment = ports.environment(view['environment_id'])
+    if not request or not environment:
+        return []
+    drift = ports.observed_drift(view['project_id'], environment.get('name', ''), request.get('method', ''),
+                                 urlsplit(request.get('url', '')).path)
+    return [{'kind': d['kind'], 'where': d['where'], 'detail': d['detail'], 'times': d['count']} for d in drift[:5]]
+
+
+def body_excerpt(text):
+    try:
+        parsed = json.loads(text)
+        shown = json.dumps(parsed, ensure_ascii=False)
+        return parsed if len(shown) <= BODY_EXCERPT else shown[:BODY_EXCERPT] + '…[truncado]'
+    except (TypeError, ValueError):
+        return (text or '')[:BODY_EXCERPT] + ('…[truncado]' if len(text or '') > BODY_EXCERPT else '')
+
+
+def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_command: str | None = None) -> dict:
+    """`flow_run`: the view of the flow run this run was a step of, if any."""
+    snapshot = view['snapshot'] or {}
+    request, response = view['request'] or {}, view['response'] or {}
+    kind = kind_of(view)
+    environment = ports.environment(view['environment_id'])
+    failing = [{'assertion': describe_rule(a['rule'], ports), 'rule': a['rule'], 'actual': a['actual']}
+               for a in view['assertions'] if not a['passed']]
+    passing = sum(1 for a in view['assertions'] if a['passed'])
+    status = view['http_status']
+    label = f'{snapshot.get("method", request.get("method", "?"))} {snapshot.get("path", request.get("url", ""))}'
+    name = view['name'] or snapshot.get('name') or ''
+    title = (label if (not name or name.startswith(label)) else f'{name}: {label}') + ' → ' + \
+        (str(status) if status else 'sin respuesta')
+    goal_rules = [describe_rule(r, ports) for r in snapshot.get('assertions', [])]
+    diagnosis = diagnose(view, kind, name)
+    previous, step = [], None
+    if flow_run:
+        for index, entry in enumerate(flow_run['children']):
+            if entry.get('run_id') == view['id']:
+                step = {'suite': flow_run['name'], 'index': index + 1, 'alias': entry.get('alias')}
+                break
+            previous.append({'alias': entry.get('alias'), 'case': entry.get('case_name'), 'status': entry.get('status'),
+                             'environment': entry.get('environment')})
+    failure = {
+        'format': FORMAT, 'id': view['id'], 'at': view['finished_at'] or view['started_at'], 'kind': kind,
+        'title': title,
+        'case': {'name': view['name'] or snapshot.get('name'), 'method': snapshot.get('method'),
+                 'path': snapshot.get('path'), 'tags': snapshot.get('tags') or [], 'notes': snapshot.get('notes') or ''},
+        'suite_step': step, 'previous_steps': previous,
+        'environment': {'name': environment.get('name'), 'base_url': environment.get('base_url')},
+        'request': {'method': request.get('method'), 'url': request.get('url'), 'headers': request.get('headers') or {},
+                    'query': request.get('query') or {}, 'body': request.get('body')} if request else None,
+        'enrichment_applied': view['enriched'],
+        'expected': {'rules': goal_rules, 'failed': failing, 'passed_count': passing},
+        'response': {'status': status, 'duration_ms': view['duration_ms'], 'headers': response.get('headers') or {},
+                     'body': body_excerpt(response.get('body', ''))} if response else None,
+        'error': view['error'] or None,
+        'diagnosis': diagnosis,
+        'where_to_look': {'code_hints': snapshot.get('code_hints') or {}, 'contract': _contract_hint(view, ports),
+                          'observed_drift': _observed_drift(view, ports)},
+        'corrected_request_example': _corrected_request_example(view, diagnosis['category'], ports),
+        'repro': {'curl': curl_command(request['method'], request['url'], request.get('headers'), request.get('body'),
+                                       request.get('query')) if request else None,
+                  'ltw': rerun_command},
+        'fix_goal': 'Hacer que la prueba pase sin debilitar sus aserciones: ' +
+                    ('; '.join(goal_rules) if goal_rules else 'la petición debe responder correctamente') + '.',
+    }
+    failure['brief_markdown'] = brief_markdown(failure)
+    return failure
+
+
+def brief_markdown(f: dict) -> str:
+    """The same failure as a ready-to-paste brief for an agent (or a person)."""
+    lines = [f'# Fallo de prueba: {f["title"]}', '',
+             f'`{f["format"]}` · run `{f["id"]}` · tipo **{f["kind"]}** · diagnóstico (heurístico): '
+             f'**{f["diagnosis"]["category"]}**', '', '## Objetivo', f['fix_goal'], '']
+    if f.get('suite_step'):
+        lines += [f'Paso {f["suite_step"]["index"]} («{f["suite_step"]["alias"]}») de la suite «{f["suite_step"]["suite"]}». '
+                  'Pasos previos: ' + (', '.join(f'{p["alias"]}={p["status"]}' for p in f['previous_steps']) or 'ninguno')
+                  + '.', '']
+    if f.get('request'):
+        lines += ['## Qué se envió', '```http', f'{f["request"]["method"]} {f["request"]["url"]}']
+        lines += [f'{k}: {v}' for k, v in (f['request']['headers'] or {}).items()]
+        if f['request'].get('body') is not None:
+            lines += ['', json.dumps(f['request']['body'], indent=2, ensure_ascii=False)]
+        lines += ['```', '']
+        if f['enrichment_applied']:
+            lines += ['Enriquecimiento aplicado: ' + '; '.join(f['enrichment_applied']), '']
+    lines += ['## Esperado vs obtenido']
+    for item in f['expected']['failed']:
+        lines.append(f'- ✗ {item["assertion"]} → obtenido: `{json.dumps(item["actual"], ensure_ascii=False)[:300]}`')
+    if not f['expected']['failed'] and f.get('error'):
+        lines.append(f'- ✗ {f["error"]}')
+    lines += [f'- ({f["expected"]["passed_count"]} aserción(es) sí pasaron)', '']
+    if f.get('response'):
+        body = f['response']['body']
+        lines += [f'## Respuesta recibida (HTTP {f["response"]["status"]}, {f["response"]["duration_ms"]} ms)', '```json',
+                  body if isinstance(body, str) else json.dumps(body, indent=2, ensure_ascii=False), '```', '']
+    lines += ['## Diagnóstico (heurístico, no definitivo)'] + [f'- {h}' for h in f['diagnosis']['hints']] + ['']
+    if f.get('corrected_request_example'):
+        example = f['corrected_request_example']
+        lines += ['## Ejemplo de petición corregida',
+                  'Según el contrato, para esta operación falta(n) en la petición enviada. Query/body completados con lo '
+                  'que declara el contrato (`example`/`default`/`enum` si los hay, si no un valor de relleno según el '
+                  'tipo) — **no son valores de negocio reales**: reemplaza los que correspondan (ids, nombres) antes de '
+                  'reenviar.', '```json', json.dumps({k: v for k, v in example.items() if v}, indent=2, ensure_ascii=False),
+                  '```', '']
+    where = f['where_to_look']
+    lines += ['## Dónde mirar']
+    hints = where.get('code_hints') or {}
+    if hints:
+        lines += [f'- Pista del autor de la prueba: {json.dumps(hints, ensure_ascii=False)}']
+    if where.get('contract'):
+        c = where['contract']
+        lines += [f'- Contrato: componente «{c["module"]}», operación `{c["operation"]}` ({c["summary"]}); códigos '
+                  f'declarados: {", ".join(c["declared_status_codes"])}']
+    for drift in where.get('observed_drift') or []:
+        lines += [f'- Cambio observado en el tráfico: {drift["kind"]} — {drift["detail"]} ({drift["times"]} veces)']
+    if not hints and not where.get('contract') and not where.get('observed_drift'):
+        lines += [f'- Sin pistas de código en la especificación: busca el handler de `{f["case"]["method"]} '
+                  f'{f["case"]["path"]}` en el servicio «{f["environment"]["name"]}».']
+    lines += ['', '## Cómo reproducir']
+    if f['repro'].get('curl'):
+        lines += ['```bash', f['repro']['curl'], '```']
+    if f['repro'].get('ltw'):
+        lines += ['```bash', f['repro']['ltw'], '```']
+    lines += ['', '## Reglas', '- Corrige el **servicio**; no debilites ni borres las aserciones para que pase, salvo que '
+              'el contrato haya cambiado a propósito (en ese caso dilo explícitamente).',
+              '- Después de corregir, vuelve a ejecutar el comando de arriba y confirma que el caso pasa.']
+    return '\n'.join(lines)

@@ -196,3 +196,57 @@ def delete_dataset(connection: Connection, record_id: str) -> Dataset:
 
 def delete_datasets_for_project(connection: Connection, project_id: str) -> int:
     return _record_repos.datasets(connection).delete_for_project(project_id)
+
+
+# --------------------------------------------------------------------------- an entry of the history, to read (CR-1)
+from .application import record_view as _record_view  # noqa: E402
+
+__all__ += ['execution_view', 'run_view', 'HISTORY_RUN_TYPES']
+
+execution_view = _record_view.of_execution
+run_view = _record_view.of_run
+HISTORY_RUN_TYPES = tuple(_record_view.KINDS_OF_RUN)   # the runs that are an entry of the history themselves
+
+from .application import evidence_report as _evidence_report  # noqa: E402
+
+__all__ += ['EVIDENCE_FORMAT', 'evidence_report']
+EVIDENCE_FORMAT = _evidence_report.FORMAT
+evidence_report = _evidence_report.build
+
+from .application import verdict as _verdict  # noqa: E402
+
+__all__ += ['verdict_messages', 'read_verdict', 'UnusableVerdict']
+verdict_messages = _verdict.messages
+read_verdict = _verdict.read_answer
+UnusableVerdict = _verdict.UnusableAnswer
+
+from .application import failure_report as _failure_report  # noqa: E402
+from .application.failure_report import FailurePorts  # noqa: E402
+
+__all__ += ['FAILURE_FORMAT', 'FailurePorts', 'failure_report', 'failure_brief']
+FAILURE_FORMAT = _failure_report.FORMAT
+failure_report = _failure_report.build
+failure_brief = _failure_report.brief_markdown
+
+from .infrastructure import data_folder as _data_folder  # noqa: E402
+
+__all__ += ['configure_data_folder', 'scheduler_running']
+configure_data_folder = _data_folder.configure
+
+
+def scheduler_running() -> bool:
+    """Whether a live scheduler holds this installation's lock (the scheduled runs only happen while it does)."""
+    return scheduler_active(_data_folder.folder())
+
+
+def write_evidence_view(record_id: str, html: str) -> str:
+    """Keeps the HTML evidence of an entry in this installation's evidence folder, to be opened at
+    /evidence/<record_id>/<file>; returns the file's name."""
+    folder = _data_folder.folder() / 'evidence'
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f'{record_id}-view.html'
+    (folder / name).write_text(html, encoding='utf-8')
+    return name
+
+
+__all__ += ['write_evidence_view']

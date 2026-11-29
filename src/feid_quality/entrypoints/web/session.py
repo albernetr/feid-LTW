@@ -3,6 +3,7 @@ on this browser and the project they work on. Whoever starts the application con
 the invoke it hands in decides who the actor is and runs the capability pipeline."""
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable
 
 from nicegui import app
@@ -12,11 +13,24 @@ from feid_quality.capabilities import CapabilityError
 Invoke = Callable[..., dict]
 
 _invoke: Invoke | None = None
+_data_folder: Callable[[], Path] | None = None
+EVIDENCE = 'evidence'   # inside the data folder: what executions keep (screenshots, traces, videos, views)
 
 
-def configure(invoke: Invoke) -> None:
-    global _invoke
-    _invoke = invoke
+def configure(invoke: Invoke, *, data_folder: Callable[[], Path]) -> None:
+    """`data_folder`: where the installation keeps its data, asked each time (it can change while running)."""
+    global _invoke, _data_folder
+    _invoke, _data_folder = invoke, data_folder
+
+
+def data_folder() -> Path:
+    if _data_folder is None:
+        raise RuntimeError('La web no está configurada: falta session.configure(...) al arrancar')
+    return Path(_data_folder())
+
+
+def evidence_folder() -> Path:
+    return data_folder() / EVIDENCE
 
 
 def invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None) -> dict:

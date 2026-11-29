@@ -163,3 +163,21 @@ CAPABILITIES = [
     Capability('execution.schedules.delete', 'Elimina una programación.', EffectClass.WRITE, ScheduleRef,
                DeleteOutput, _delete, **_REF),
 ]
+
+
+class SchedulerStatusInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class SchedulerStatusOutput(BaseModel):
+    running: bool = Field(description='Las programaciones solo corren mientras haya un programador vivo')
+
+
+def _scheduler_status(ctx: CapabilityContext, data: SchedulerStatusInput) -> SchedulerStatusOutput:
+    return SchedulerStatusOutput(running=execution.scheduler_running())
+
+
+CAPABILITIES += [
+    Capability('execution.scheduler.status', 'Si el programador de esta instalación está vivo.', EffectClass.READ,
+               SchedulerStatusInput, SchedulerStatusOutput, _scheduler_status),
+]

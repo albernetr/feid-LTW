@@ -40,3 +40,8 @@ def delete_item(connection: Connection, item_id: str) -> TestItem:
 
 def delete_for_project(connection: Connection, project_id: str) -> int:
     return SqlTestItemRepository(connection).delete_for_project(project_id)
+
+
+from .application.openapi import operation_response_schema  # noqa: E402
+
+__all__ += ['operation_response_schema']

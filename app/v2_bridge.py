@@ -45,7 +45,7 @@ def runtime() -> Runtime:
             if storage_config.active_backend() != backend:
                 import logging
                 logging.getLogger(__name__).warning('La base nueva sigue en SQLite local: Azure SQL espera la prueba Q-020')
-            current = build_runtime(default_database_url(core.ROOT, backend), evidence_dir=core.ARTIFACTS)
+            current = build_runtime(default_database_url(core.ROOT, backend), data_dir=core.ROOT)
             _runtimes[key] = current
             _migrate_once(current)
         return current

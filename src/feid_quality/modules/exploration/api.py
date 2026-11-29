@@ -181,3 +181,9 @@ def delete_conversation(connection: Connection, record_id: str) -> ConversationE
 
 def delete_conversations_for_project(connection: Connection, project_id: str) -> int:
     return _record_repos.conversations(connection).delete_for_project(project_id)
+
+
+# --------------------------------------------------------------------------- naming an observed interface (CR-1, CR-16)
+from .domain.interfaces import interface_id, normalize_path, template_regex  # noqa: E402
+
+__all__ += ['interface_id', 'normalize_path', 'template_regex']

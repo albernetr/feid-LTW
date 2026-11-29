@@ -1,6 +1,8 @@
 """Public facade of `governance`: the only thing other modules and `capabilities` may import (R2)."""
 from __future__ import annotations
 
+import datetime as dt
+
 from sqlalchemy import Connection
 
 from .application import audit as _audit
@@ -172,3 +174,60 @@ def delete_setting(connection: Connection, record_id: str) -> Setting:
 
 def delete_settings_for_project(connection: Connection, project_id: str) -> int:
     return _record_repos.settings(connection).delete_for_project(project_id)
+
+
+# --------------------------------------------------------------------------- secrets (CR-1, CR-7)
+from .application import secrets as _secrets  # noqa: E402
+from .infrastructure.secrets import KeyringVault, SettingSecretRegistry  # noqa: E402
+
+_vault = KeyringVault()
+
+__all__ += ['secret_names', 'store_secret', 'forget_secret', 'read_secret']
+
+
+def secret_names(connection: Connection) -> list[str]:
+    return _secrets.names(SettingSecretRegistry(connection))
+
+
+def store_secret(connection: Connection, name: str, value: str, *, by: str, at: dt.datetime) -> str:
+    return _secrets.store(_vault, SettingSecretRegistry(connection), name, value, by=by, at=at)
+
+
+def forget_secret(connection: Connection, name: str, *, by: str, at: dt.datetime) -> None:
+    _secrets.forget(_vault, SettingSecretRegistry(connection), name, by=by, at=at)
+
+
+def read_secret(name: str) -> str | None:
+    """The value, for an engine that must use it (a token refresh, a request). Never for a screen or an output."""
+    return _secrets.read(_vault, name)
+
+
+# --------------------------------------------------------------------------- the AI model connection (CR-1, CR-25)
+from .application import model_access as _model_access  # noqa: E402
+from .application.model_access import ModelUnavailable  # noqa: E402
+from .infrastructure.model_client import HttpModelClient  # noqa: E402
+from feid_quality.platform.llm.transport import MAX_OUTPUT_TOKENS  # noqa: E402
+
+_model_client = HttpModelClient()
+
+__all__ += ['ModelUnavailable', 'MAX_OUTPUT_TOKENS', 'model_connection', 'model_status', 'ask_model',
+            'redact_secrets']
+
+
+def model_connection(connection: Connection) -> dict:
+    setting = get_setting(connection, _model_access.SETTING)
+    return _model_access.connection(setting.attributes.get('value') if setting else None)
+
+
+def model_status(connection: Connection) -> dict:
+    return _model_access.status(model_connection(connection), _model_client, read_secret)
+
+
+def ask_model(connection: Connection, system: str, user: str, *, max_tokens: int = MAX_OUTPUT_TOKENS) -> str:
+    """One round trip; ModelUnavailable when it may not be used or does not answer."""
+    return _model_access.ask(model_connection(connection), _model_client, read_secret, system, user,
+                             max_tokens=max_tokens)
+
+
+def redact_secrets(connection: Connection, text: str) -> str:
+    return _model_access.redact(text, secret_names(connection), read_secret)

@@ -1,0 +1,450 @@
+"""Reading one entry of the history (CR-1, CR-21): an execution or the run of a flow or a suite, with the labels a
+person reads (what each check and each UI step is, who ran it) already resolved."""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import re
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from feid_quality.modules.execution import api as execution
+from feid_quality.modules.exploration import api as exploration
+from feid_quality.modules.governance import api as governance
+from feid_quality.modules.materialization import api as materialization
+from feid_quality.modules.projects import api as projects
+from feid_quality.modules.representation import api as representation
+from feid_quality.modules.test_items import api as test_items
+from feid_quality.platform import trackers
+from feid_quality.platform.files import evidence_folder
+from feid_quality.platform.persistence.schema import utc_now
+from feid_quality.shared_kernel.artifacts import ArtifactType
+from feid_quality.shared_kernel.effects import EffectClass
+from feid_quality.shared_kernel.errors import NotFound, PreconditionFailed
+
+from ..context import CapabilityContext
+from .governance import tracker_client
+from ..descriptor import Capability
+
+EXECUTION, RUN = ArtifactType.TEST_EXECUTION.value, ArtifactType.TEST_RUN.value
+
+
+class RecordRef(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    record_id: str = Field(..., max_length=36, description='Una ejecución, o la corrida de un flujo o una suite')
+
+
+class RecordOut(BaseModel):
+    id: str
+    project_id: str
+    run_id: str
+    kind: str = Field(description='api | ui | screenshot | video | suite (flujo) | suite_group (suite)')
+    name: str
+    status: str | None
+    started_at: str
+    finished_at: str | None
+    executed_by: str | None
+    executed_by_name: str = ''
+    error: str = ''
+    implementation_id: str | None
+    environment_id: str | None
+    workflow_id: str | None
+    workflow_name: str | None
+    alias: str | None
+    http_status: int | None
+    network_error: bool = False
+    duration_ms: float | None
+    request: dict | None
+    response: dict | None
+    enriched: list[str]
+    extracted: dict
+    assertions: list[dict] = Field(description='{rule, passed, actual, label}')
+    steps: list[dict] = Field(description='Pasos UI: {index, action, passed, screenshot?, label}')
+    evidence: dict = Field(description='{screenshot?, trace?, video?}: nombres de archivo en la carpeta de evidencias')
+    children: list[dict] = Field(description='Lo que corrió un flujo o una suite, con `recorded` si su detalle existe')
+    snapshot: dict
+
+
+def user_name(connection, user_id: str | None) -> str:
+    user = governance.get_user(connection, user_id) if user_id else None
+    if user is None:
+        return user_id or ''
+    a = user.attributes
+    return f'{a.get("first_name", "")} {a.get("last_name", "")}'.strip() or a.get('email', '') or user_id
+
+
+def record_view(connection, project_id: str, record_id: str) -> dict:
+    """The entry with its labels; NotFound when it is not an entry of the project's history."""
+    found = execution.get_execution(connection, record_id)
+    if found is not None and found.project_id == project_id:
+        view = execution.execution_view(found)
+    else:
+        run = execution.get_run(connection, record_id)
+        if run is None or run.project_id != project_id or run.target_type.value not in execution.HISTORY_RUN_TYPES:
+            raise NotFound('Esa ejecución ya no está en el historial', record_id=record_id)
+        view = execution.run_view(run)
+    for item in view['assertions']:
+        item['label'] = materialization.ASSERTION_TYPES.get(item['rule'].get('type'), {}).get('label') \
+            or item['rule'].get('type', '')
+    for step in view['steps']:
+        step['label'] = materialization.STEP_ACTIONS.get(step.get('action'), {}).get('label', step.get('action', ''))
+    for child in view['children']:
+        child_id = child.get('run_id')
+        child['recorded'] = bool(child_id) and (execution.get_execution(connection, child_id) is not None
+                                                or execution.get_run(connection, child_id) is not None)
+    view['executed_by_name'] = user_name(connection, view['executed_by'])
+    return view
+
+
+def _get(ctx: CapabilityContext, data: RecordRef) -> RecordOut:
+    view = record_view(ctx.connection, ctx.project_id, data.record_id)
+    ctx.touch(RUN if view['kind'] in ('suite', 'suite_group') else EXECUTION, view['id'])
+    return RecordOut(**view)
+
+
+# --------------------------------------------------------------------------- its evidence, as a document (ltw.evidence/1)
+
+STATUS_ES = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
+STATUS_COLOR = {'passed': '#16a34a', 'failed': '#dc2626', 'error': '#d97706', 'cancelled': '#9ca3af',
+                'skipped': '#9ca3af'}
+MEDIA = {'html': 'text/html', 'pdf': 'application/pdf', 'md': 'text/markdown',
+         'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+TEAM_FOLDER_SETTING = 'evidence_folder'   # chosen in Configuraciones → Base de datos
+
+
+def _step_blocks(step: dict, depth: int = 0) -> dict:
+    rd = representation.blocks
+    status = step.get('status')
+    children = [rd.heading(step.get('name') or 'Paso', level=2 + depth),
+                rd.badge(STATUS_ES.get(status, status or ''), STATUS_COLOR.get(status, '#6b7280'))]
+    if step.get('duration_ms') is not None:
+        children.append(rd.text(f'{step["duration_ms"]} ms'))
+    if step.get('error'):
+        children.append(rd.text(f'Error: {step["error"]}'))
+    if 'request' in step:
+        sent = step['request']
+        children.append(rd.text(f'{sent.get("method") or ""} {sent.get("url") or ""}'
+                                + (f' · HTTP {step["http_status"]}' if step.get('http_status') else '')))
+        if sent.get('query'):
+            children += [rd.text('Query:'), rd.code(json.dumps(sent['query'], indent=2, ensure_ascii=False), 'json')]
+        if sent.get('body') is not None:
+            body = sent['body'] if isinstance(sent['body'], str) else json.dumps(sent['body'], indent=2, ensure_ascii=False)
+            children += [rd.text('Body enviado:'), rd.code(body, 'json')]
+        if (step.get('response') or {}).get('body'):
+            children += [rd.text('Respuesta:'), rd.code(str(step['response']['body'])[:4000], 'json')]
+        if step.get('assertions'):
+            children.append(rd.checks([{'label': a['label'], 'ok': a['passed'], 'detail': a.get('actual')}
+                                       for a in step['assertions']]))
+    if step.get('ui_steps'):
+        children.append(rd.checks([{'label': u['label'], 'ok': u['passed']} for u in step['ui_steps']]))
+    if step.get('screenshot'):
+        children.append(rd.text(f'Captura: {step["screenshot"]}'))
+    if step.get('substeps'):
+        children.append(rd.group([_step_blocks(s, depth + 1) for s in step['substeps']], indent=True))
+    return rd.group(children)
+
+
+def evidence_blocks(data: dict) -> list:
+    """Verdict (if any), status, summary and steps: the order of the default evidence template."""
+    rd = representation.blocks
+    blocks = []
+    verdict = data.get('llm_verdict')
+    if verdict:
+        title = '✅ El modelo considera que pasa' if verdict['pass'] else '❌ El modelo considera que no pasa'
+        blocks += [rd.heading('Veredicto del modelo', level=2),
+                   rd.banner('#16a34a' if verdict['pass'] else '#dc2626', title, [verdict['reasoning']])]
+    status = data['status']
+    blocks += [rd.heading('Estado', level=2), rd.badge(STATUS_ES.get(status, status or ''), STATUS_COLOR.get(status, '#6b7280'))]
+    s = data['summary']
+    blocks += [rd.heading('Resumen', level=2),
+               rd.cards([{'value': s['total'], 'label': 'Pasos'}, {'value': s['passed'], 'label': 'Pasaron'},
+                         {'value': s['failed'], 'label': 'Fallaron'}, {'value': s['skipped'], 'label': 'Omitidos'}])]
+    if data['steps']:
+        blocks += [rd.heading('Pasos', level=2)] + [_step_blocks(step) for step in data['steps']]
+    return blocks
+
+
+class VerdictIn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    passed: bool
+    reasoning: str = Field('', max_length=20000)
+
+
+class EvidenceInput(RecordRef):
+    format: str = Field('html', pattern='^(html|pdf|docx|md)$')
+    verdict: VerdictIn | None = Field(None, description='El veredicto del modelo para esta entrada, si se pidió')
+
+
+class EvidenceOutput(BaseModel):
+    filename: str
+    media_type: str
+    content_base64: str
+
+
+def _evidence(ctx: CapabilityContext, data: EvidenceInput) -> tuple[str, bytes]:
+    view = record_view(ctx.connection, ctx.project_id, data.record_id)
+
+    def lookup(record_id: str):
+        try:
+            return record_view(ctx.connection, ctx.project_id, record_id)
+        except NotFound:
+            return None
+    verdict = {'pass': data.verdict.passed, 'reasoning': data.verdict.reasoning} if data.verdict else None
+    generated = utc_now().isoformat()
+    report = execution.evidence_report(view, lookup, generated, verdict)
+    meta = f'Corrida {report["run_id"]} · generada {generated}' + \
+        (f' · inicio {report["started_at"]}' if report.get('started_at') else '')
+    content = representation.export_document(report['title'], {'body': evidence_blocks(report)}, data.format, meta=meta)
+    stem = re.sub(r'[\\/:*?"<>|]+', '_', report['title'] or view['id']).replace(' ', '_')
+    return f'{stem}.{data.format}', content
+
+
+def _export(ctx: CapabilityContext, data: EvidenceInput) -> EvidenceOutput:
+    filename, content = _evidence(ctx, data)
+    return EvidenceOutput(filename=filename, media_type=MEDIA[data.format],
+                          content_base64=base64.b64encode(content).decode('ascii'))
+
+
+class SavedOutput(BaseModel):
+    path: str
+
+
+class ViewOutput(BaseModel):
+    record_id: str
+    file: str = Field(description='Abrirlo en /evidence/<record_id>/<file>')
+
+
+def _view(ctx: CapabilityContext, data: EvidenceInput) -> ViewOutput:
+    """The HTML evidence kept next to the entry's own files, to open it in a new tab."""
+    _, content = _evidence(ctx, data.model_copy(update={'format': 'html'}))
+    return ViewOutput(record_id=data.record_id, file=execution.write_evidence_view(data.record_id, content.decode('utf-8')))
+
+
+def team_folder(connection) -> Path:
+    setting = governance.get_setting(connection, TEAM_FOLDER_SETTING)
+    folder = (setting.attributes.get('value') if setting else None) or ''
+    if not folder:
+        raise PreconditionFailed('Todavía no configuraste una carpeta de evidencia (Configuraciones → Base de datos)')
+    return Path(folder)
+
+
+def _save(ctx: CapabilityContext, data: EvidenceInput) -> SavedOutput:
+    """The evidence (as html by default) into the team's evidence folder; never over an existing file."""
+    filename, content = _evidence(ctx, data)
+    local = dt.datetime.now().astimezone()   # the person reads the file name: their own clock
+    stamped = f'{Path(filename).stem}-{local.strftime("%Y%m%d-%H%M%S")}{Path(filename).suffix}'
+    try:
+        return SavedOutput(path=str(evidence_folder.save_unique(team_folder(ctx.connection), stamped, content)))
+    except ValueError as exc:
+        raise PreconditionFailed(str(exc)) from exc
+
+
+class TeamFileInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    filename: str = Field(..., max_length=255)
+    content_base64: str = Field(..., max_length=200_000_000)
+
+
+def _save_team_file(ctx: CapabilityContext, data: TeamFileInput) -> SavedOutput:
+    """A file the person keeps (an execution's video, a capture) into the team's evidence folder."""
+    try:
+        content = base64.b64decode(data.content_base64, validate=True)
+    except ValueError as exc:
+        raise PreconditionFailed('El contenido del archivo no es base64 válido') from exc
+    try:
+        return SavedOutput(path=str(evidence_folder.save_unique(team_folder(ctx.connection), data.filename, content)))
+    except ValueError as exc:
+        raise PreconditionFailed(str(exc)) from exc
+
+
+# --------------------------------------------------------------------------- the AI's verdict on a case run
+
+NO_CRITERION = 'inferido del caso y sus aserciones (sin Funcionalidad ligada)'
+
+
+class CriterionOutput(BaseModel):
+    text: str = Field(description='Contra qué se evalúa (vacío: el modelo lo infiere)')
+    source: str = Field(description='De dónde sale el criterio, para decírselo a la persona')
+
+
+def criterion(connection, view: dict) -> CriterionOutput:
+    """Today the only explicit criterion of an API/UI case run is the Funcionalidad of the flow it was a step of."""
+    workflow = materialization.get_workflow(connection, view['workflow_id']) if view['workflow_id'] else None
+    feature_id = (workflow.attributes.get('feature_id') if workflow else None)
+    feature = projects.get_feature(connection, feature_id) if feature_id else None
+    description = str((feature.attributes.get('description') if feature else '') or '').strip()
+    if feature and description:
+        return CriterionOutput(text=description, source=f'Funcionalidad «{feature.name}»')
+    return CriterionOutput(text='', source=NO_CRITERION)
+
+
+def _criterion(ctx: CapabilityContext, data: RecordRef) -> CriterionOutput:
+    return criterion(ctx.connection, record_view(ctx.connection, ctx.project_id, data.record_id))
+
+
+class VerdictOutput(BaseModel):
+    passed: bool
+    reasoning: str
+    criterion_source: str
+
+
+def _verdict(ctx: CapabilityContext, data: RecordRef) -> VerdictOutput:
+    """Asks the connected model; nothing is stored (the verdict can go into the evidence when it is exported)."""
+    view = record_view(ctx.connection, ctx.project_id, data.record_id)
+    if view['kind'] not in ('api', 'ui'):
+        raise PreconditionFailed('El veredicto del modelo es para la corrida de un Caso API o UI')
+    found = criterion(ctx.connection, view)
+    system, user = execution.verdict_messages(view, found.text)
+    try:
+        raw = governance.ask_model(ctx.connection, system, governance.redact_secrets(ctx.connection, user))
+        answer = execution.read_verdict(raw)
+    except (governance.ModelUnavailable, execution.UnusableVerdict) as exc:
+        raise PreconditionFailed(str(exc)) from exc
+    return VerdictOutput(passed=answer['pass'], reasoning=answer['reasoning'], criterion_source=found.source)
+
+
+# --------------------------------------------------------------------------- why a run failed (ltw.failure/1)
+
+class _FailurePorts:
+    """What a failure report reads from other modules: the environment, the contract operations of the project's
+    components and the drift the Observer saw in that interface's traffic."""
+
+    def __init__(self, connection) -> None:
+        self._connection = connection
+
+    def rule_label(self, rule_type):
+        return materialization.ASSERTION_TYPES.get(rule_type, {}).get('label', rule_type)
+
+    def environment(self, environment_id):
+        found = execution.get_environment(self._connection, environment_id) if environment_id else None
+        return {'name': found.name, 'base_url': found.base_url} if found else {}
+
+    def operations(self, project_id):
+        return [({'name': c.name}, operation)
+                for c in test_items.list_items(self._connection, project_id, test_items.TestItemKind.COMPONENT)
+                for operation in c.definition.get('operations', [])]
+
+    def path_matches(self, template, path):
+        return bool(exploration.template_regex(template).match(path))
+
+    def response_schema(self, operation, status):
+        return test_items.operation_response_schema(operation, status)
+
+    def sample_request(self, operation):
+        return materialization.sample_request_for_operation(operation)
+
+    def observed_drift(self, project_id, environment_name, method, path):
+        template = exploration.normalize_path(path)
+        found = exploration.get_interface(self._connection,
+                                          exploration.interface_id(project_id, environment_name, method, template))
+        return list((found.attributes.get('drift') if found else None) or [])
+
+
+class FailureOutput(BaseModel):
+    failure: dict = Field(description='ltw.failure/1, con brief_markdown listo para pegar')
+
+
+class FailureInput(RecordRef):
+    within_flow: bool = Field(True, description='Incluir su lugar dentro del flujo que la corrió (y los pasos previos)')
+
+
+def failure_of(connection, project_id: str, record_id: str, within_flow: bool = True) -> dict:
+    view = record_view(connection, project_id, record_id)
+    if view['kind'] not in ('api', 'ui'):
+        raise PreconditionFailed('Ejecución inexistente o sin detalle de petición')
+    flow_run = None
+    if within_flow and view['workflow_id'] and view['run_id'] != view['id']:
+        parent = execution.get_run(connection, view['run_id'])
+        if parent is not None and parent.target_type.value == 'WORKFLOW':
+            flow_run = execution.run_view(parent)
+    return execution.failure_report(view, _FailurePorts(connection), flow_run)
+
+
+def _failure(ctx: CapabilityContext, data: FailureInput) -> FailureOutput:
+    return FailureOutput(failure=failure_of(ctx.connection, ctx.project_id, data.record_id, data.within_flow))
+
+
+# --------------------------------------------------------------------------- its evidence, into a ticket
+
+class DestinationOut(BaseModel):
+    id: str = Field(description='La integración del proyecto (su política hacia un gestor)')
+    name: str
+    platform: str
+
+
+class DestinationsOutput(BaseModel):
+    destinations: list[DestinationOut]
+
+
+def _destinations(ctx: CapabilityContext, data: BaseModel) -> DestinationsOutput:
+    return DestinationsOutput(destinations=[
+        DestinationOut(id=policy.id, name=policy.settings.get('v1_name') or connector.name,
+                       platform=governance.PROVIDER_LABELS.get(connector.provider, connector.provider))
+        for connector, policy in governance.project_policies(ctx.connection, ctx.project_id)])
+
+
+class AttachInput(EvidenceInput):
+    destination_id: str = Field(..., max_length=36)
+    ticket: str = Field(..., min_length=1, max_length=64, description='La clave de Jira (PROJ-123) o el número del '
+                                                                      'work item de Azure DevOps')
+
+
+class AttachOutput(BaseModel):
+    filename: str
+    ticket: str
+
+
+def _attach(ctx: CapabilityContext, data: AttachInput) -> AttachOutput:
+    """Sends the evidence to a ticket of the project's tracker, only if the installation lets evidence go there."""
+    found = governance.get_policy(ctx.connection, data.destination_id)
+    if found is None or found[1].project_id != ctx.project_id:
+        raise NotFound('Esa integración ya no existe en el proyecto', destination_id=data.destination_id)
+    connector, policy = found
+    access = governance.connector_access(ctx.connection, connector, ctx.project_id)
+    if not access.allowed:
+        raise PreconditionFailed(access.reason)
+    if governance.EVIDENCE not in access.data_policy.allowed_data:
+        raise PreconditionFailed(f'La instalación no deja salir evidencia hacia «{connector.name}» (Integraciones).')
+    filename, content = _evidence(ctx, data)
+    ticket = data.ticket.strip()
+    try:
+        tracker_client(connector).attach(policy.settings.get('target'), ticket, filename, content, MEDIA[data.format])
+    except trackers.TrackerError as exc:
+        raise PreconditionFailed(str(exc)) from exc
+    return AttachOutput(filename=filename, ticket=ticket)
+
+
+class _NoInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+CAPABILITIES = [
+    Capability('execution.records.get', 'Una entrada del historial lista para leer: lo enviado y recibido, lo '
+               'verificado, sus pasos, su evidencia y, si es un flujo o una suite, lo que corrió.', EffectClass.READ,
+               RecordRef, RecordOut, _get, requires_project=True),
+    Capability('execution.evidence_report.export', 'La evidencia de una entrada del historial como archivo (html, pdf, '
+               'docx o md), paso a paso.', EffectClass.READ, EvidenceInput, EvidenceOutput, _export,
+               requires_project=True),
+    Capability('execution.evidence_report.save', 'Guarda la evidencia de una entrada en la carpeta de evidencia del '
+               'equipo, sin pisar archivos.', EffectClass.WRITE, EvidenceInput, SavedOutput, _save,
+               requires_project=True),
+    Capability('execution.evidence_report.view', 'Deja la evidencia en HTML junto a los archivos de la entrada, para '
+               'abrirla en una pestaña.', EffectClass.WRITE, EvidenceInput, ViewOutput, _view, requires_project=True),
+    Capability('execution.team_folder.save', 'Guarda un archivo (un video, una captura) en la carpeta de evidencia del '
+               'equipo, sin pisar archivos.', EffectClass.WRITE, TeamFileInput, SavedOutput, _save_team_file),
+    Capability('execution.verdict.criterion', 'Contra qué evaluaría el modelo una corrida (y de dónde sale ese '
+               'criterio).', EffectClass.READ, RecordRef, CriterionOutput, _criterion, requires_project=True),
+    Capability('execution.verdict.ask', 'Pide al modelo de IA conectado un veredicto razonado sobre la corrida de un '
+               'Caso API o UI. No guarda nada.', EffectClass.SUGGEST, RecordRef, VerdictOutput, _verdict,
+               requires_project=True),
+    Capability('execution.failure.get', 'Por qué falló una corrida (ltw.failure/1): lo enviado, lo esperado, lo '
+               'recibido, un diagnóstico heurístico, dónde mirar y cómo reproducirlo.', EffectClass.READ, FailureInput,
+               FailureOutput, _failure, requires_project=True),
+    Capability('execution.evidence_report.destinations', 'A qué gestores (Jira, Azure DevOps) puede enviar evidencia el '
+               'proyecto.', EffectClass.READ, _NoInput, DestinationsOutput, _destinations, requires_project=True),
+    Capability('execution.evidence_report.attach', 'Adjunta la evidencia de una entrada a un ticket o work item del '
+               'gestor, si la instalación deja salir evidencia hacia él.', EffectClass.EXECUTE, AttachInput,
+               AttachOutput, _attach, requires_project=True),
+]

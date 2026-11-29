@@ -8,6 +8,7 @@ from sqlalchemy import Engine, MetaData
 
 from feid_quality.capabilities import CapabilityPipeline, CapabilityRegistry
 from feid_quality.capabilities import catalog
+from feid_quality.modules.execution import api as execution
 from feid_quality.platform.config.data_dir import feid_quality_data_dir
 from feid_quality.platform.files import evidence_folder
 from feid_quality.platform.messaging.outbox import EventBus
@@ -16,6 +17,8 @@ from feid_quality.platform.persistence.location import database_url
 from feid_quality.platform.persistence.migrate import upgrade_to_head
 from feid_quality.platform.persistence.schema import METADATA
 from feid_quality.platform.persistence.storage_config import SQLITE
+
+EVIDENCE = 'evidence'   # inside the data folder
 
 
 def schema() -> MetaData:
@@ -62,10 +65,11 @@ def seed_reference_data(engine: Engine) -> None:
 
 
 def build_runtime(database_url: str | None = None, *, migrate: bool | None = None,
-                  evidence_dir: Path | None = None) -> Runtime:
+                  data_dir: Path | None = None) -> Runtime:
     """`migrate`: defaults to True on SQLite (local, upgraded at startup) and False elsewhere (a shared database
-    is only migrated by an explicit command, persistence-model.md section 7). `evidence_dir`: where executions
-    keep their files; given, the files of discarded evidence are removed once their rows are gone."""
+    is only migrated by an explicit command, persistence-model.md section 7). `data_dir`: the installation's folder
+    of local files — the evidence of executions (`evidence/`, removed once their rows are gone), the scheduler's
+    lock and the live browser profiles."""
     engine = create_database_engine(database_url or default_database_url())
     metadata = schema()
     if migrate if migrate is not None else engine.dialect.name == 'sqlite':
@@ -73,8 +77,10 @@ def build_runtime(database_url: str | None = None, *, migrate: bool | None = Non
         seed_reference_data(engine)
     registry = CapabilityRegistry(catalog.ALL)
     events = EventBus()
-    if evidence_dir is not None:
+    if data_dir is not None:
+        folder = Path(data_dir)
+        execution.configure_data_folder(lambda: folder)
         events.subscribe('execution.evidence_discarded',
-                         lambda event: evidence_folder.discard(evidence_dir, event['payload']['storage_paths']))
+                         lambda event: evidence_folder.discard(folder / EVIDENCE, event['payload']['storage_paths']))
     return Runtime(engine=engine, registry=registry, pipeline=CapabilityPipeline(registry, engine, events=events),
                    events=events)

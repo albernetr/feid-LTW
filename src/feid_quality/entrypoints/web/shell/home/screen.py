@@ -1,32 +1,21 @@
 """Inicio (CR-1): the active project, how battle-tested each part is, the first steps still pending, what the project
-holds and its latest executions. Moved from the v1 as it was (no redesign); it talks only to capabilities (R4) and
-asks the host for what still lives in the v1."""
+holds, whether the scheduler is running and the latest executions (with their detail). It talks only to
+capabilities, through the web session."""
 from __future__ import annotations
-
-import datetime as dt
 
 from nicegui import ui
 
-from feid_quality.entrypoints.web.design_system.components import badge, guard
+from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.design_system.components import badge, guard, local_time
+from feid_quality.entrypoints.web.shared import execution_detail
 
+from ..frame import frame, protected_page
 from . import maturity
-from .host import host
 
 ROUTE = '/'
 
 _OUTCOME = {'PASSED': ('Pasó', 'positive'), 'FAILED': ('Falló', 'negative'), 'ERROR': ('Error', 'warning'),
             'CANCELLED': ('Cancelada', 'neutral'), 'SKIPPED': ('Omitido', 'neutral')}
-
-
-def _when(value) -> str:
-    if not value:
-        return '—'
-    if isinstance(value, str):
-        try:
-            value = dt.datetime.fromisoformat(value)
-        except ValueError:
-            return value
-    return value.astimezone().strftime('%Y-%m-%d %H:%M:%S')
 
 
 def _outcome_badge(execution: dict) -> None:
@@ -52,19 +41,17 @@ def _maturity() -> None:
 
 
 def home_page() -> None:
-    h = host()
-    with h.frame('Inicio', ROUTE):
-        pid = h.active_project_id()
-        project = h.invoke('projects.get', {}, project_id=pid) if pid else None
+    with frame('Inicio', ROUTE):
+        pid = session.active_project_id()
+        project = session.invoke('projects.get', {}, project_id=pid) if pid else None
         if pid:
-            counts = dict(h.legacy_counts(pid))
-            implementations = [i for i in h.invoke('materialization.implementations.list', {}, project_id=pid)['implementations']
-                               if not i['own']]   # the v1 «cases»: not a specification's own
-            counts['cases'] = len(implementations)
-            counts['workflows'] = len(h.invoke('materialization.workflows.list', {}, project_id=pid)['workflows'])
-            counts['schedules'] = len(h.invoke('execution.schedules.list', {}, project_id=pid)['schedules'])
-            executions = h.invoke('execution.executions.list', {'limit': 8}, project_id=pid)['executions']
-            names = {i['id']: i['title'] for i in implementations}
+            held = {k['kind']: k['count'] for k in session.invoke('projects.contents', project_id=pid)['kinds']}
+            counts = {'modules': held['components'], 'environments': held['environments'], 'cases': held['cases'],
+                      'workflows': held['workflows'], 'schedules': held['schedules']}
+            names = {i['id']: i['title'] for i in   # the «cases»: not a specification's own implementation
+                     session.invoke('materialization.implementations.list', {}, project_id=pid)['implementations']
+                     if not i['own']}
+            executions = session.invoke('execution.executions.list', {'limit': 8}, project_id=pid)['executions']
         else:
             counts = {'modules': 0, 'environments': 0, 'cases': 0, 'workflows': 0, 'schedules': 0}
             executions, names = [], {}
@@ -102,7 +89,7 @@ def home_page() -> None:
                     ui.label(str(counts[key])).classes('text-3xl font-bold text-primary')
                     ui.label(label).classes('text-gray-600')
         with ui.row().classes('items-center gap-2').mark('home-scheduler'):
-            active = h.scheduler_active()
+            active = session.invoke('execution.scheduler.status')['running']
             ui.icon('schedule', color='positive' if active else 'grey')
             ui.label('Scheduler activo' if active else 'Scheduler detenido: las programaciones solo corren con '
                      '«scripts\\scheduler.bat» (o «python run.py --scheduler») abierto')
@@ -116,7 +103,11 @@ def home_page() -> None:
                     _outcome_badge(execution)
                     ui.label(names.get(execution['implementation_id'])
                              or (execution.get('attributes') or {}).get('case_name') or '')
-                    ui.label(_when(execution['started_at'])).classes('text-gray-500 text-sm')
-                    ui.button('Detalle', on_click=guard(lambda e=execution: h.show_execution(e['id']))) \
+                    ui.label(local_time(execution['started_at'])).classes('text-gray-500 text-sm')
+                    ui.button('Detalle', on_click=guard(lambda e=execution: execution_detail.show(pid, e['id']))) \
                         .props('flat dense')
-        ui.label('Carpeta del workspace: ' + h.data_folder()).classes('text-xs text-gray-500')
+        ui.label(f'Carpeta del workspace: {session.data_folder()}').classes('text-xs text-gray-500')
+
+
+def register() -> None:
+    protected_page(ROUTE)(home_page)

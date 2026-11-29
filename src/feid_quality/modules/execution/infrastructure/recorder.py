@@ -15,19 +15,17 @@ from pathlib import Path
 from urllib.parse import urlparse
 import httpx
 
-_data_folder = None   # who owns the data folder tells where the live browser profiles live (set_data_folder)
+from . import data_folder
 
 
 def set_data_folder(provider) -> None:
     """`provider()` returns the data folder; the live browser keeps one profile per environment there."""
-    global _data_folder
-    _data_folder = provider
+    data_folder.configure(provider)
 
 
 def _profiles() -> Path:
-    if _data_folder is None:
-        raise RuntimeError('La carpeta de datos del navegador en vivo no está configurada (set_data_folder)')
-    return Path(_data_folder()) / 'ui_browser_profiles'
+    return data_folder.folder() / 'ui_browser_profiles'
+
 
 DEFAULT_LIVE_PORT = 9222
 

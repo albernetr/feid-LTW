@@ -3,9 +3,11 @@ relative to it; nothing outside the folder is ever touched."""
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 _log = logging.getLogger(__name__)
+UUID = re.compile(r'[0-9a-fA-F-]{8,64}')   # the ids the history has always used
 
 
 def discard(folder: Path, storage_paths: list[str]) -> int:
@@ -21,3 +23,37 @@ def discard(folder: Path, storage_paths: list[str]) -> int:
             target.unlink()
             removed += 1
     return removed
+
+
+def resolve(folder: Path, record_id: str, filename: str) -> Path:
+    """The evidence file of an entry of the history, only if it lives right inside the folder and belongs to that
+    entry (its name starts with the entry's id). ValueError when the request is not allowed; FileNotFoundError when
+    the file is gone (purged)."""
+    if not UUID.fullmatch(record_id or ''):
+        raise ValueError('Identificador de ejecución inválido')
+    base = Path(folder).resolve()
+    target = (base / Path(filename or '').name).resolve()
+    if target.parent != base or not target.name.startswith(record_id):
+        raise ValueError('Ruta de evidencia no permitida')
+    if not target.is_file():
+        raise FileNotFoundError('La evidencia ya no existe (puede haber sido purgada)')
+    return target
+
+
+def save_unique(folder: Path, filename: str, content: bytes | str) -> Path:
+    """Writes into a folder the person chose (their team's evidence folder), with a readable name and never over an
+    existing file (a numeric suffix is added). Separators and reserved characters in the name are replaced, so a
+    case name like «GET /api/users/2» stays one file inside that folder."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise ValueError(f'La carpeta de evidencia ya no existe: {folder}')
+    safe_name = re.sub(r'[\/:*?"<>|]+', '_', filename or '').strip() or 'evidencia'
+    stem, suffix = Path(safe_name).stem, Path(safe_name).suffix
+    target, n = folder / safe_name, 1
+    while target.exists():
+        target, n = folder / f'{stem}-{n}{suffix}', n + 1
+    if isinstance(content, str):
+        target.write_text(content, encoding='utf-8')
+    else:
+        target.write_bytes(content)
+    return target

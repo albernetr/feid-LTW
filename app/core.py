@@ -3603,16 +3603,9 @@ def save_evidence_file(filename, content):
 
 
 def evidence_path(run_id, filename):
-    """Resolves an evidence file only if it lives inside the evidence directory."""
-    if not UUID_RE.fullmatch(run_id or ''):
-        raise ValueError('Identificador de ejecución inválido')
-    base = ARTIFACTS.resolve()
-    target = (base / Path(filename).name).resolve()
-    if base not in target.parents or not target.name.startswith(run_id):
-        raise ValueError('Ruta de evidencia no permitida')
-    if not target.is_file():
-        raise FileNotFoundError('La evidencia ya no existe (puede haber sido purgada)')
-    return target
+    """Resolves an evidence file only if it lives inside the evidence directory (one rule: platform/files)."""
+    from feid_quality.platform.files import evidence_folder
+    return evidence_folder.resolve(ARTIFACTS, run_id, filename)
 
 
 def purge_evidence(max_age_days=30, max_runs=1000):
