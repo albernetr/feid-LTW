@@ -5,14 +5,17 @@ an implementation run on its own, a flow or a suite, a hand capture. What is tri
 this history (it belongs to the workbench's exploration)."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from feid_quality.modules.execution import api as execution
 from feid_quality.shared_kernel.artifacts import ArtifactType
+from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
-from feid_quality.shared_kernel.errors import NotFound
+from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
@@ -162,6 +165,43 @@ def _record_execution(ctx: CapabilityContext, data: RecordExecutionInput) -> Rec
     return RecordExecutionOutput(execution=execution_model(found))
 
 
+# --------------------------------------------------------------------------- a capture of the screen
+
+CAPTURE_FILES = {'screenshot': '.png', 'video': '.webm'}
+
+
+class CaptureInput(_Model):
+    kind: str = Field(..., pattern='^(screenshot|video)$')
+    name: str = Field('', max_length=255, description='De qué es la captura (la pestaña, la conversación)')
+    content_base64: str = Field(..., max_length=200_000_000)
+
+
+class CaptureOutput(BaseModel):
+    execution: ExecutionModel
+    file: str = Field(description='El archivo de evidencia, servido en /evidence/<id>/<archivo>')
+
+
+def _record_capture(ctx: CapabilityContext, data: CaptureInput) -> CaptureOutput:
+    """A capture of the screen kept as evidence: its file and an execution of its own (a CAPTURE run)."""
+    try:
+        content = base64.b64decode(data.content_base64, validate=True)
+    except ValueError as exc:
+        raise InvalidValue('La captura no llegó bien (base64 inválido)') from exc
+    capture_id = str(uuid.uuid4())
+    name = f'{capture_id}{CAPTURE_FILES[data.kind]}'
+    (execution.evidence_dir() / name).write_bytes(content)
+    now = utc_now().isoformat()
+    payload = execution.execution_payload({'id': capture_id, 'type': data.kind, 'case_name': data.name,
+                                           'project_id': ctx.project_id, 'status': 'passed', 'started_at': now,
+                                           'finished_at': now, 'executed_by': ctx.actor.id, data.kind: name})
+    found = execution_from_model(ctx, ExecutionModel(**payload))
+    found = execution.record_execution(ctx.connection, found, execution.standalone_run(found, execution.RunTrigger.MANUAL))
+    ctx.touch(EXECUTION, found.id)
+    ctx.emit('test_execution.finished', EXECUTION, found.id,
+             {'outcome': found.outcome.value if found.outcome else None, 'run_id': found.run_id, 'implementation_id': None})
+    return CaptureOutput(execution=execution_model(found), file=name)
+
+
 class RunRef(_Model):
     run_id: str = Field(..., max_length=36)
 
@@ -240,6 +280,9 @@ CAPABILITIES = [
     Capability('execution.executions.record', 'Registra una ejecución terminada con sus pasos, evaluaciones y '
                'evidencia; con su corrida, si es suelta.', EffectClass.WRITE, RecordExecutionInput,
                RecordExecutionOutput, _record_execution, events=('test_execution.finished',), **_REF),
+    Capability('execution.captures.record', 'Guarda una captura de la pantalla (imagen o video) como evidencia, con '
+               'su propia ejecución en el historial.', EffectClass.WRITE, CaptureInput, CaptureOutput, _record_capture,
+               events=('test_execution.finished',), **_REF),
     Capability('execution.runs.get', 'Devuelve una corrida y sus ejecuciones.', EffectClass.READ, RunRef,
                GetRunOutput, _get_run, **_REF),
     Capability('execution.executions.list', 'Lista las ejecuciones del proyecto, las más recientes primero (de una '

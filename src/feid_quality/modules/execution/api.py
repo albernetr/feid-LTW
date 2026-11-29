@@ -224,10 +224,11 @@ UnusableVerdict = _verdict.UnusableAnswer
 from .application import failure_report as _failure_report  # noqa: E402
 from .application.failure_report import FailurePorts  # noqa: E402
 
-__all__ += ['FAILURE_FORMAT', 'FailurePorts', 'failure_report', 'failure_brief']
+__all__ += ['FAILURE_FORMAT', 'FailurePorts', 'failure_report', 'failure_brief', 'answer_brief']
 FAILURE_FORMAT = _failure_report.FORMAT
 failure_report = _failure_report.build
 failure_brief = _failure_report.brief_markdown
+answer_brief = _failure_report.answer_brief
 
 from .infrastructure import data_folder as _data_folder  # noqa: E402
 

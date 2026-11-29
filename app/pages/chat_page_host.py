@@ -1,6 +1,7 @@
 """The v1 hosts `feid_quality.entrypoints.web.exploration.chat`: it forwards every v1 name the screen uses and registers its
 routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.exploration import chat_host as _host
+from feid_quality.entrypoints.web.shared import screen_capture
 
 from .. import assistant_memory, core, evidence_report, llm, workspace
 from . import common  # noqa: F401
@@ -23,7 +24,7 @@ class V1ChatHost:
     assistant_reply = _v1(llm.assistant_reply)
     build_case = _v1(workspace.build_case)
     build_multi_report_data = _v1(evidence_report.build_multi_report_data)
-    capture_screenshot = _v1(common.capture_screenshot)
+    capture_screenshot = _v1(screen_capture.screenshot)
     draft_from_case = _v1(workspace.draft_from_case)
     dynamic_variable_chips = _v1(widgets.dynamic_variable_chips)
     ensure_environment_for_url = _v1(core.ensure_environment_for_url)
@@ -53,9 +54,9 @@ class V1ChatHost:
     save_suite = _v1(core.save_suite)
     set_path = _v1(core.set_path)
     show_run = _v1(common.show_run)
-    start_screen_recording = _v1(common.start_screen_recording)
+    start_screen_recording = _v1(screen_capture.start_recording)
     status = _v1(llm.status)
-    stop_screen_recording = _v1(common.stop_screen_recording)
+    stop_screen_recording = _v1(screen_capture.stop_recording)
     suggest_next_turn = _v1(llm.suggest_next_turn)
     suite_steps = _v1(core.suite_steps)
     uid = _v1(core.uid)

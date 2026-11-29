@@ -1,5 +1,4 @@
 """Shared layout and widgets for every page."""
-import base64
 import datetime as dt
 import json
 import re
@@ -375,69 +374,6 @@ def notify_via_client(client, message, **options):
     payload = {arg_map.get(k, k): v for k, v in options.items() if v is not None}
     payload['message'] = str(message)
     client.outbox.enqueue_message('notify', payload, client.id)
-
-
-async def capture_screenshot(selector, case_name, project_id=None, client=None):
-    """Captura el panel que matchee `selector` (CSS) con html2canvas y la guarda como una corrida suelta tipo
-    'screenshot' — show_run la muestra con _evidence(), sin pedirle veredicto (no es un Caso API/UI)."""
-    data_url = await _run_js(client,
-        'const el = document.querySelector(%s); if (!el) return null; '
-        'const canvas = await html2canvas(el); return canvas.toDataURL("image/png");' % json.dumps(selector),
-        15.0)
-    if not data_url:
-        raise ValueError('No se encontró el panel a capturar')
-    content = base64.b64decode(data_url.split(',', 1)[1])
-    run_id = core.uid()
-    (core.ARTIFACTS / f'{run_id}.png').write_bytes(content)
-    return core.save('runs', {'id': run_id, 'type': 'screenshot', 'case_name': case_name, 'project_id': project_id,
-                              'status': 'passed', 'started_at': core.now(), 'screenshot': f'{run_id}.png'})
-
-
-async def start_screen_recording(selector, client=None):
-    """Arranca el «slideshow»: una captura por segundo sobre un <canvas> oculto, grabada con MediaRecorder. El
-    estado (recorder, intervalo, canvas) queda en `window.__ltwVideo` — stop_screen_recording lo retoma más
-    tarde, en otra llamada separada a run_javascript (misma página, el estado de JS sigue vivo entre medio)."""
-    ok = await _run_js(client,
-        'const el = document.querySelector(%s); if (!el) return false; '
-        'if (window.__ltwVideo) return false; '
-        'const w = el.offsetWidth || 800, h = el.offsetHeight || 600; '
-        'const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; '
-        'const ctx = canvas.getContext("2d"); '
-        'const stream = canvas.captureStream(2); '
-        'const recorder = new MediaRecorder(stream, {mimeType: "video/webm"}); '
-        'const chunks = []; '
-        'recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); }; '
-        'recorder.start(); '
-        'const tick = async () => { try { '
-        '  const shot = await html2canvas(el); ctx.clearRect(0, 0, w, h); ctx.drawImage(shot, 0, 0, w, h); '
-        '} catch (e) {} }; '
-        'tick(); '
-        'const interval = setInterval(tick, 1000); '
-        'window.__ltwVideo = {recorder, chunks, interval}; '
-        'return true;' % json.dumps(selector), 15.0)
-    if not ok:
-        raise ValueError('No se encontró el panel a grabar, o ya había una grabación en curso')
-
-
-async def stop_screen_recording(case_name, project_id=None, client=None):
-    """Termina el «slideshow» en curso y guarda el .webm como corrida tipo 'video' — mismo tratamiento que
-    capture_screenshot. ValueError claro si no había ninguna grabación arrancada."""
-    b64 = await _run_js(client,
-        'const state = window.__ltwVideo; if (!state) return null; '
-        'clearInterval(state.interval); '
-        'const blob = await new Promise((resolve) => { state.recorder.onstop = () => '
-        '  resolve(new Blob(state.chunks, {type: "video/webm"})); state.recorder.stop(); }); '
-        'delete window.__ltwVideo; '
-        'const buf = await blob.arrayBuffer(); const bytes = new Uint8Array(buf); '
-        'let binary = ""; for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]); '
-        'return btoa(binary);', 20.0)
-    if not b64:
-        raise ValueError('No había ninguna grabación en curso')
-    content = base64.b64decode(b64)
-    run_id = core.uid()
-    (core.ARTIFACTS / f'{run_id}.webm').write_bytes(content)
-    return core.save('runs', {'id': run_id, 'type': 'video', 'case_name': case_name, 'project_id': project_id,
-                              'status': 'passed', 'started_at': core.now(), 'video': f'{run_id}.webm'})
 
 
 def show_run(run_doc):

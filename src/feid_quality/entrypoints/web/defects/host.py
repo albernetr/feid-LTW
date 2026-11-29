@@ -25,9 +25,6 @@ class DefectsHost(Protocol):
     def brief_from_run(self, run: dict) -> dict:
         """The `ltw.failure/1` brief of a finished run (v1 shape)."""
 
-    def brief_from_try(self, draft: dict, result: dict) -> dict:
-        """A brief for a try that left no run (a response kept in the history): what was sent and what came back."""
-
     def rerun(self, implementation_id: str, environment_id: str | None, actor_id: str | None) -> dict:
         """Runs a saved test again (blocking; it counts): {execution_id, status}."""
 

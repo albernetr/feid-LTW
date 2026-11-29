@@ -296,3 +296,31 @@ def brief_markdown(f: dict) -> str:
               'el contrato haya cambiado a propósito (en ese caso dilo explícitamente).',
               '- Después de corregir, vuelve a ejecutar el comando de arriba y confirma que el caso pasa.']
     return '\n'.join(lines)
+
+
+def _excerpt(text: str, limit: int = BODY_EXCERPT) -> str:
+    text = text or ''
+    return text if len(text) <= limit else text[:limit] + f'… ({len(text)} caracteres)'
+
+
+def answer_brief(name: str, request: dict, answer: dict, rules: list[dict], ports: FailurePorts, at: str) -> dict:
+    """The brief of an answer kept in the person's history (no execution is left of it): what was sent and what came
+    back, and which of its checks failed. `request`: {method, url, headers?, query?, body?}; `answer`: {http_status,
+    duration_ms, headers, body, assertions: [{rule, passed, actual}], error}."""
+    status = answer.get('http_status')
+    title = f'{name or request.get("method")} {request.get("url") or ""} → {status or "sin respuesta"}'
+    failed = [a for a in answer.get('assertions') or [] if not a.get('passed')]
+    lines = [f'# Fallo: {title}', '', f'- Petición: `{request.get("method")} {request.get("url")}`',
+             f'- Respuesta: HTTP {status or "—"} en {answer.get("duration_ms") or "—"} ms']
+    lines += [f'- Falló: {describe_rule(a["rule"], ports)} → {json.dumps(a.get("actual"), ensure_ascii=False)[:200]}'
+              for a in failed]
+    if answer.get('error'):
+        lines.append(f'- Error: {answer["error"]}')
+    lines += ['', '```', _excerpt(answer.get('body') or '', 2000), '```']
+    return {'format': FORMAT, 'title': title, 'kind': 'exploration', 'at': at, 'request': request,
+            'expected': {'rules': [describe_rule(r, ports) for r in rules],
+                         'failed': [{'assertion': describe_rule(a['rule'], ports), 'rule': a['rule'],
+                                     'actual': a.get('actual')} for a in failed]},
+            'response': {'status': status, 'duration_ms': answer.get('duration_ms'),
+                         'headers': answer.get('headers') or {}, 'body': _excerpt(answer.get('body') or '')},
+            'error': answer.get('error'), 'diagnosis': {}, 'brief_markdown': '\n'.join(lines)}

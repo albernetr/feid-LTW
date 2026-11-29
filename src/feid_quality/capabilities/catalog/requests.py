@@ -378,6 +378,28 @@ def _snapshot(ctx: CapabilityContext, data: SnapshotInput) -> SnapshotOutput:
         raise InvalidValue(str(exc)) from exc
 
 
+class AnswerBriefInput(_Model):
+    request: RequestIn
+    answer: dict = Field(..., description='{http_status, duration_ms, headers, body, assertions, error} de la respuesta')
+
+
+class AnswerBriefOutput(BaseModel):
+    failure: dict = Field(description='ltw.failure/1 de una respuesta del historial (kind exploration)')
+
+
+def _answer_brief(ctx: CapabilityContext, data: AnswerBriefInput) -> AnswerBriefOutput:
+    """Why an answer kept in the person's history failed, for a defect: there is no execution behind it."""
+    request = data.request.model_dump()
+    try:
+        environment, technical = _target(ctx, data.request)
+        sent = {'method': technical['method'], 'url': environment['base_url'].rstrip('/') + technical['path'],
+                'headers': technical['headers'], 'query': technical['query'], 'body': technical['body']}
+    except InvalidValue:
+        sent = {'method': request['method'], 'url': request['url']}
+    return AnswerBriefOutput(failure=execution.answer_brief(request['name'], sent, data.answer, request['assertions'],
+                                                            FailureReportPorts(ctx.connection), utc_now().isoformat()))
+
+
 # --------------------------------------------------------------------------- what the bench saves
 
 CHAT_MAPPING = ('message_path', 'thread_request_path', 'thread_response_path', 'reply_path')
@@ -563,6 +585,9 @@ CAPABILITIES = [
     Capability('execution.requests.implementation_parts', 'Una pestaña del banco (petición, prueba UI o '
                'conversación) como implementación para guardar; sin ambiente propio, le da el del proyecto para esa '
                'dirección (lo crea si falta).', EffectClass.WRITE, PartsInput, PartsOutput, _parts, requires_project=True),
+    Capability('execution.failure.of_answer', 'Por qué falló una respuesta guardada en el historial personal '
+               '(ltw.failure/1, sin ejecución detrás): lo enviado, lo recibido y las reglas que no pasaron.',
+               EffectClass.READ, AnswerBriefInput, AnswerBriefOutput, _answer_brief),
     Capability('execution.requests.sample', 'Una petición de ejemplo para una operación del contrato de un '
                'componente: su query y su body armados desde lo que el contrato declara.', EffectClass.READ,
                SampleInput, SampleOutput, _sample),

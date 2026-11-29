@@ -31,7 +31,7 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
-from . import collections_view, composite_editor, drafts, ui_editor
+from . import collections_view, composite_editor, drafts, panels, ui_editor
 from .host import WorkbenchContext, host
 
 ROUTE = '/workbench'
@@ -137,7 +137,7 @@ class _Workbench:
         self.tree_mode, self._set_tree_mode = remembered('workbench_tree_mode', 'saved')
         self.inspector_tab, self._set_inspector_tab = remembered('workbench_inspector_tab', 'details')
         self.query = ''
-        self.extensions = self.h.extensions()
+        self.extensions = panels.EXTENSIONS + self.h.extensions()
         self._persisted = None
         self._dirty_seen = None
         self.W = {}

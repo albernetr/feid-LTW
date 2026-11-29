@@ -1,6 +1,6 @@
 """The v1 hosts the workbench, which lives in `feid_quality.entrypoints.web.materialization.workbench` (E6.2b-2b):
 this module supplies what the screen still asks of its host (`WorkbenchHost`) — turning a request or a browser test
-into a saved step, the batch, the agent protocol and model assistant, the screen captures, the
+into a saved step, the batch, the agent protocol and model assistant, the
 conversation tab (E6.2b-2d: the v1 conversation drawn inside the tab, its panels in the inspector) and the flow
 enrichment dialog — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it focused on one kind; the flow and suite
 editors (`/suites/edit`, `/suite-groups/edit`) open their tab; `/workspace` and `/lab` redirect to it. Everything
@@ -19,9 +19,8 @@ from feid_quality.entrypoints.web.materialization.workbench.host import Extensio
 from .. import agent, automation, core, llm, v2_bridge, workspace as ws
 from feid_quality.entrypoints.web.exploration import chat as chat_page
 from feid_quality.entrypoints.web.materialization import workflows_list as suites_page
-from .common import (capture_screenshot, confirm, current_user_id, frame, guard, protected_page, show_run,
-                     start_screen_recording, stop_screen_recording)
-from feid_quality.entrypoints.web.materialization.widgets import assertion_rows, kv_rows, status_chip
+from .common import confirm, frame, guard, protected_page
+from feid_quality.entrypoints.web.materialization.widgets import assertion_rows, status_chip
 
 BATCH_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
                'status': 'Solo código HTTP'}
@@ -360,45 +359,6 @@ def _llm_section(context):
     view()
 
 
-# --------------------------------------------------------------------------- screen captures (toolbar)
-
-def _render_capture(context):
-    state = {'recording': False}
-
-    def show(run_doc):
-        try:
-            show_run(run_doc)
-        except RuntimeError:
-            pass   # the capture is saved anyway; a refreshed slot cannot open the dialog
-
-    async def screenshot():
-        run_doc = await capture_screenshot('.ltw-capture-pane', drafts.title_of(context.draft()), context.project_id)
-        ui.notify('Captura guardada', type='positive')
-        show(run_doc)
-
-    async def toggle():
-        if state['recording']:
-            run_doc = await stop_screen_recording(drafts.title_of(context.draft()), context.project_id)
-            state['recording'] = False
-            buttons.refresh()
-            ui.notify('Video guardado', type='positive')
-            show(run_doc)
-        else:
-            await start_screen_recording('.ltw-capture-pane')
-            state['recording'] = True
-            buttons.refresh()
-            ui.notify('Grabando — toca de nuevo para detener', type='info')
-
-    @ui.refreshable
-    def buttons():
-        ui.button(icon='photo_camera', on_click=guard(screenshot)).props('flat round dense').mark('wb-capture-screenshot') \
-            .tooltip('Capturar la pantalla del banco (como evidencia)')
-        ui.button(icon='stop_circle' if state['recording'] else 'videocam', on_click=guard(toggle)) \
-            .props(f'flat round dense color={"negative" if state["recording"] else ""}').mark('wb-record-video') \
-            .tooltip('Detener grabación' if state['recording'] else 'Capturar video (sucesión de fotos) del banco')
-    buttons()
-
-
 # --------------------------------------------------------------------------- conversations (E6.2b-2d)
 
 def _chat_panel(name):
@@ -491,14 +451,6 @@ def _stem(title):
     return ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in title).strip('_') or 'coleccion'
 
 
-def _render_report_defect(context):
-    """«Reportar defecto» (E6.4a): with the evidence of the tab's last try, whether it counted or not."""
-    from .defects_host import report_from_tab
-    ui.button(icon='bug_report', on_click=guard(lambda: report_from_tab(context))) \
-        .props('flat round dense color=negative').tooltip('Reportar un defecto con la evidencia de esta pestaña') \
-        .mark('wb-report-defect')
-
-
 # --------------------------------------------------------------------------- the host
 
 class V1WorkbenchHost:
@@ -573,11 +525,7 @@ class V1WorkbenchHost:
         return assertion_rows(get_rules, get_results, get_paths=get_paths)
 
     def extensions(self):
-        return [Extension('capture', 'Capturas', 'photo_camera', _render_capture, placement='toolbar',
-                          kinds=('api', 'ui')),
-                Extension('defect', 'Reportar defecto', 'bug_report', _render_report_defect, placement='toolbar',
-                          kinds=('api', 'ui')),
-                Extension('batch', 'Lote', 'table_rows', _render_batch, kinds=('api',)),
+        return [Extension('batch', 'Lote', 'table_rows', _render_batch, kinds=('api',)),
                 Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',)),
                 Extension('chat_params', 'Parámetros', 'tune', _chat_panel('params'), kinds=('chat',)),
                 Extension('chat_ai', 'Asistente de IA', 'smart_toy', _chat_panel('ai'), placement='assistant',
