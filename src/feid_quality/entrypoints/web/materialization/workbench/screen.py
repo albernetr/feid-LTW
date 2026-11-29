@@ -417,9 +417,6 @@ class _Workbench:
         draft = tab['draft']
         if not draft.get('env_id'):
             raise ValueError('Elige el ambiente donde se ejecuta la prueba')
-        problems = self.h.ui_problems(draft['steps'])
-        if problems:
-            raise ValueError('\n'.join(problems))
         counted = self.counted_id(tab)
         with ui.dialog() as busy, ui.card():
             ui.spinner(size='lg')

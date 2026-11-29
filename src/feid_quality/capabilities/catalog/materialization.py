@@ -303,6 +303,37 @@ def _delete(ctx: CapabilityContext, data: ImplementationRef) -> DeleteOutput:
     return DeleteOutput(id=found.id, title=found.title)
 
 
+# --------------------------------------------------------------------------- browser-test steps
+
+class _NoInput(_Input):
+    pass
+
+
+class VocabularyOutput(BaseModel):
+    actions: dict[str, dict] = Field(description='{acción: {label, needs}} de los pasos de una prueba de navegador')
+    locator_kinds: list[str]
+
+
+def _vocabulary(ctx: CapabilityContext, data: _NoInput) -> VocabularyOutput:
+    return VocabularyOutput(actions=materialization.STEP_ACTIONS, locator_kinds=list(materialization.LOCATOR_KINDS))
+
+
+class CodegenInput(_Input):
+    script: str = Field(..., max_length=500_000, description='Script Python de Playwright Codegen (no se ejecuta)')
+
+
+class StepsOutput(BaseModel):
+    steps: list[dict]
+    unsupported: list[dict] = Field(description='[{line, code, reason}] lo que no se pudo traducir')
+
+
+def _from_codegen(ctx: CapabilityContext, data: CodegenInput) -> StepsOutput:
+    try:
+        return StepsOutput(**materialization.steps_from_codegen(data.script))
+    except ValueError as exc:
+        raise InvalidValue(str(exc)) from exc
+
+
 _REF = dict(requires_project=True)
 _EVENTS = ('test_implementation.saved', 'test_implementation.deleted')
 CAPABILITIES = [
@@ -326,4 +357,9 @@ CAPABILITIES = [
                WriteOutput, _update, events=_EVENTS, **_REF),
     Capability('materialization.implementations.delete', 'Elimina una implementación suelta.', EffectClass.WRITE,
                ImplementationRef, DeleteOutput, _delete, events=_EVENTS, **_REF),
+    Capability('materialization.ui_steps.vocabulary', 'Las acciones y los localizadores de los pasos de una prueba de '
+               'navegador.', EffectClass.READ, _NoInput, VocabularyOutput, _vocabulary),
+    Capability('materialization.ui_steps.from_codegen', 'Traduce un script de Playwright Codegen a pasos de una prueba '
+               'de navegador, sin ejecutarlo; informa lo que no se pudo traducir.', EffectClass.READ, CodegenInput,
+               StepsOutput, _from_codegen),
 ]

@@ -7,6 +7,7 @@ from sqlalchemy import Connection
 from .application import implementations as _implementations
 from .application.implementations import implementation_id_for, is_own
 from .domain.assertions import ASSERTION_TYPES, EXTRACTION_SOURCES, JSON_TYPES, assertion_problem, extraction_problem
+from .domain.codegen import steps_from_codegen
 from .domain.ui_steps import LOCATOR_KINDS, STEP_ACTIONS, ui_steps_problems
 from .domain.implementation import (
     EPHEMERAL_ATTRIBUTES, HTTP_METHODS, PROOF_KEYS, ImplementationStep, StepKind, TestImplementation, clean_technical)
@@ -18,7 +19,7 @@ __all__ = [
     'extraction_problem', 'implementation_id_for', 'is_own', 'get_implementation', 'implementations_of',
     'list_implementations', 'save_for_specification', 'create_implementation', 'update_implementation',
     'delete_implementation', 'release_specification', 'delete_for_project', 'migrate_implementation',
-    'STEP_ACTIONS', 'LOCATOR_KINDS', 'ui_steps_problems',
+    'STEP_ACTIONS', 'LOCATOR_KINDS', 'ui_steps_problems', 'steps_from_codegen',
 ]
 
 

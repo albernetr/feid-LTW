@@ -290,6 +290,52 @@ def _run_ui(ctx: CapabilityContext, data: RunUiInput) -> RunUiOutput:
                        counted=saved is not None, execution=model)
 
 
+# --------------------------------------------------------------------------- the browser on the desktop
+
+class AddressInput(_Model):
+    url: str = Field(..., max_length=4000, description='Dirección a abrir; sin protocolo toma `scheme`')
+    scheme: str = Field('https', pattern='^https?$')
+
+
+class OpenedOutput(BaseModel):
+    url: str
+
+
+def _address(data: AddressInput) -> str:
+    url = execution.normalize_url((data.url or '').strip(), data.scheme)
+    if not url:
+        raise InvalidValue('Escribe la dirección a navegar o grabar')
+    return url
+
+
+def _open_browser(ctx: CapabilityContext, data: AddressInput) -> OpenedOutput:
+    """Blocks until the person closes the window."""
+    url = _address(data)
+    try:
+        execution.open_browser(url)
+    except ValueError as exc:
+        raise InvalidValue(str(exc)) from exc
+    return OpenedOutput(url=url)
+
+
+class RecordedOutput(BaseModel):
+    url: str
+    steps: list[dict]
+    unsupported: list[dict] = Field(description='[{line, code, reason}] lo grabado que no se pudo traducir')
+
+
+def _record(ctx: CapabilityContext, data: AddressInput) -> RecordedOutput:
+    """Blocks until the person closes the window; what they did becomes steps (the script is never executed)."""
+    url = _address(data)
+    try:
+        script = execution.record_script(url)
+        if not (script or '').strip():
+            raise ValueError('No se generó ninguna grabación')
+        return RecordedOutput(url=url, **materialization.steps_from_codegen(script))
+    except ValueError as exc:
+        raise InvalidValue(str(exc)) from exc
+
+
 CAPABILITIES = [
     Capability('execution.requests.send', 'Envía una petición del banco de trabajo: un borrador es un intento (no '
                'entra al historial); una prueba guardada sin cambios es una ejecución de esa prueba y cuenta.',
@@ -298,4 +344,10 @@ CAPABILITIES = [
                'cambios es una ejecución de esa prueba y cuenta.', EffectClass.EXECUTE, RunUiInput, RunUiOutput, _run_ui),
     Capability('execution.requests.placeholders', 'Las {{variables}} que usa una petición, con valor y sin valor.',
                EffectClass.READ, PlaceholdersInput, PlaceholdersOutput, _placeholders),
+    Capability('execution.browser.open', 'Abre una ventana de navegador en el escritorio de quien la pide, solo para '
+               'mirar (no graba ni guarda nada); espera a que la cierre.', EffectClass.EXECUTE, AddressInput,
+               OpenedOutput, _open_browser),
+    Capability('execution.browser.record', 'Graba lo que la persona hace en una ventana de navegador de su '
+               'escritorio y lo devuelve como pasos de una prueba UI; espera a que la cierre.', EffectClass.EXECUTE,
+               AddressInput, RecordedOutput, _record),
 ]

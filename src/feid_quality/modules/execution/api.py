@@ -329,3 +329,23 @@ def ui_driver(mode: str | None, session_state) -> UiDriver:
     if mode == 'mcp':
         return McpDriver(evidence_dir)
     return PlaywrightDriver(evidence_dir, session_state, live=mode == 'live', live_port=_recorder.DEFAULT_LIVE_PORT)
+
+
+# --------------------------------------------------------------------------- the browser on the desktop (CR-3)
+__all__ += ['open_browser', 'record_script']
+
+
+def open_browser(url: str) -> None:
+    """A visible browser window that only looks (nothing recorded or saved); blocks until it is closed."""
+    _recorder.open_browser(url)
+
+
+def record_script(url: str) -> str:
+    """What the person does in a visible browser window, as the Playwright Codegen script (Python) it wrote; blocks
+    until the window is closed. The script is text to be parsed, never executed."""
+    return _recorder.launch_codegen(url)
+
+
+from .domain.urls import normalize_url  # noqa: E402
+
+__all__ += ['normalize_url']

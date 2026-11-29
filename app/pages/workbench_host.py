@@ -1,9 +1,8 @@
 """The v1 hosts the workbench, which lives in `feid_quality.entrypoints.web.materialization.workbench` (E6.2b-2b):
-this module supplies what the screen asks of its host (`WorkbenchHost`) — environments and secrets (so sending a
-request or a browser test and turning it into a saved step; the browser recorder), the response tools, the batch,
-the agent protocol and model assistant, the screen captures, the conversation tab (E6.2b-2d: the v1 conversation
-drawn inside the tab, its panels in the inspector) and saving and running flows and suites (E6.2b-2e, with the v1
-checks) — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it focused on one kind; the flow and suite
+this module supplies what the screen still asks of its host (`WorkbenchHost`) — turning a request or a browser test
+into a saved step, the response tools, the batch, the agent protocol and model assistant, the screen captures, the
+conversation tab (E6.2b-2d: the v1 conversation drawn inside the tab, its panels in the inspector) and the flow
+enrichment dialog — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it focused on one kind; the flow and suite
 editors (`/suites/edit`, `/suite-groups/edit`) open their tab; `/workspace` and `/lab` redirect to it. Everything
 here disappears with `app/`."""
 import datetime as dt
@@ -18,7 +17,6 @@ from feid_quality.entrypoints.web.materialization.workbench import drafts, scree
 from feid_quality.entrypoints.web.materialization.workbench.host import Extension, set_host
 
 from .. import agent, automation, core, llm, v2_bridge, workspace as ws
-from feid_quality.modules.execution.infrastructure import recorder
 from feid_quality.entrypoints.web.exploration import chat as chat_page
 from feid_quality.entrypoints.web.materialization import workflows_list as suites_page
 from .common import (capture_screenshot, confirm, current_user_id, frame, guard, protected_page, show_run,
@@ -570,27 +568,6 @@ class V1WorkbenchHost:
     def datasets(self, project_id):
         return [{'name': d['name'], 'columns': d.get('columns') or [], 'rows': len(d.get('rows') or [])}
                 for d in core.list_project_items('datasets', project_id)]
-
-    def ui_actions(self):
-        return automation.STEP_ACTIONS
-
-    def ui_problems(self, steps):
-        return automation.validate_steps(steps)
-
-    def normalize_url(self, raw, scheme):
-        return core.normalize_url(raw, scheme)
-
-    def browse(self, url):
-        recorder.open_browser(url)
-
-    def record(self, url):
-        script = recorder.launch_codegen(url)
-        if not (script or '').strip():
-            raise ValueError('No se generó ninguna grabación')
-        return recorder.import_codegen(script)
-
-    def import_codegen(self, script):
-        return recorder.import_codegen(script)
 
     def request_key(self, draft):
         return ws.request_key(draft)

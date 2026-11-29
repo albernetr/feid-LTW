@@ -1,6 +1,6 @@
 """What the workbench needs from whoever mounts it (E6.2b-2b): capabilities, the page frame and active project, and
-what still lives in the v1 (environments and secrets, so trying a request or a browser test and turning it into a
-saved step; the browser recorder; the response tools; the batch and agent panels). Today the host is the v1
+what still lives in the v1 (turning a request or a browser test into a saved step; the response tools; the batch
+and agent panels; the conversation tab). Today the host is the v1
 (`app/pages/workbench_host.py`).
 
 Trying something (E6.2b-2c, decision B with three levels): a saved test of the project, without unsaved changes, is
@@ -85,22 +85,6 @@ class WorkbenchHost(Protocol):
 
     def enrich_dialog(self, steps: list[dict], index: int, on_close) -> None:
         """The dialog with the rules that feed a flow step from earlier steps' responses."""
-
-    def ui_actions(self) -> dict[str, dict]:
-        """{action: {label, needs}} of the browser steps vocabulary."""
-
-    def ui_problems(self, steps: list[dict]) -> list[str]: ...
-
-    def normalize_url(self, raw: str, scheme: str) -> str: ...
-
-    def browse(self, url: str) -> None:
-        """Opens a separate browser on the desktop that only looks (blocking until it is closed)."""
-
-    def record(self, url: str) -> dict:
-        """Records what the person does in a separate browser (blocking): {steps, unsupported}."""
-
-    def import_codegen(self, script: str) -> dict:
-        """The steps of a pasted Playwright Codegen script: {steps, unsupported: [{line, reason}]}."""
 
     def request_key(self, draft: dict) -> str | None: ...
 

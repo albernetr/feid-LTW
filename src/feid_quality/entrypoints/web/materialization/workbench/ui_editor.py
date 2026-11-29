@@ -1,11 +1,12 @@
 """The editor of a browser test inside a workbench tab (E6.2b-2c): browse or record on a separate browser, the steps
 (each an action with its locator and values, in order), the options of a run and the Codegen importer; and its
-result (the outcome of each step, with the run's evidence). The steps vocabulary and the browser come from the
-host; nothing here knows Playwright."""
+result (the outcome of each step, with the run's evidence). The steps vocabulary, the browser on the desktop and
+the Codegen translation are capabilities; nothing here knows Playwright."""
 from __future__ import annotations
 
 from nicegui import run, ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, guard
 
 LOCATOR_LABELS = {'label': 'Etiqueta (label)', 'text': 'Texto', 'role': 'Rol ARIA', 'testid': 'data-testid',
@@ -20,6 +21,13 @@ def status_badge(status):
     return badge(label, tone, classes='text-xs')
 
 
+def vocabulary(wb):
+    """{action: {label, needs}}, asked once per bench."""
+    if getattr(wb, 'ui_vocabulary', None) is None:
+        wb.ui_vocabulary = session.invoke('materialization.ui_steps.vocabulary')['actions']
+    return wb.ui_vocabulary
+
+
 def _blank_step():
     return {'action': 'click', 'locator': {'by': 'role', 'role': 'button', 'name': ''}}
 
@@ -29,7 +37,7 @@ def draw(wb):
     tab = wb.tab
     draft = tab['draft']
     context = wb.context()
-    actions = wb.h.ui_actions()
+    actions = vocabulary(wb)
     environments = [e for e in wb.h.environments()
                     if not (draft.get('source') or {}).get('project_id')
                     or e.get('project_id') == draft['source']['project_id'] or e['id'] == draft.get('env_id')]
@@ -54,17 +62,19 @@ def draw(wb):
         def address():
             if not (target.value or '').strip():
                 raise ValueError('Escribe la dirección a navegar o grabar')
-            return wb.h.normalize_url(target.value, scheme.value)
+            return {'url': target.value, 'scheme': scheme.value}
 
         async def browse():
+            opening = session.in_background('execution.browser.open', address())
             ui.notify('Se abrirá una ventana de navegador aparte en tu escritorio. Ciérrala al terminar; no se guarda '
                       'nada.', type='info')
-            await run.io_bound(wb.h.browse, address())
+            await run.io_bound(opening)
 
         async def record():
+            recording = session.in_background('execution.browser.record', address())
             ui.notify('Se abrirán, aparte en tu escritorio, el navegador y el Inspector de grabación. Interactúa ahí y '
                       'cierra el navegador para terminar.', type='info')
-            add_recorded(await run.io_bound(wb.h.record, address()))
+            add_recorded(await run.io_bound(recording))
         ui.button('Navegar', icon='travel_explore', on_click=guard(browse)).props('outline dense no-caps') \
             .tooltip('Solo mira: no cambia la prueba')
         ui.button('Grabar', icon='fiber_manual_record', on_click=guard(record)).props('dense no-caps color=negative') \
@@ -120,7 +130,8 @@ def draw(wb):
                     pasted = ui.textarea('Script Python de Codegen').props('outlined autogrow') \
                         .classes('w-full font-mono').mark('wb-ui-codegen')
                     ui.button('Importar pasos', icon='playlist_add',
-                              on_click=guard(lambda: add_recorded(wb.h.import_codegen(pasted.value or '')))) \
+                              on_click=guard(lambda: add_recorded(session.invoke(
+                                  'materialization.ui_steps.from_codegen', {'script': pasted.value or ''})))) \
                         .props('outline dense no-caps')
         with split.after:
             with ui.column().classes('w-full no-wrap gap-0').style('height:100%;overflow:auto'):
@@ -218,7 +229,7 @@ def draw_result(wb):
                 .props('flat dense size=sm no-caps color=grey-8').mark('wb-evidence')
     if result.get('error'):
         ui.label(result['error']).classes('text-sm text-red-700 px-3 whitespace-pre-wrap')
-    labels = {k: v['label'] for k, v in wb.h.ui_actions().items()}
+    labels = {k: v['label'] for k, v in vocabulary(wb).items()}
     planned = tab['draft'].get('steps') or []
     for outcome in steps:
         index = outcome.get('index', 0)
