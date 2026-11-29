@@ -3,7 +3,8 @@ routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.representation import reports_host as _host
 
 from .. import core, report_catalog, v2_bridge, v2_render
-from . import common, widgets  # noqa: F401
+from . import common  # noqa: F401
+from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 from feid_quality.modules.representation.domain import document_blocks
 from feid_quality.modules.representation.infrastructure.renderers import render
 

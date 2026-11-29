@@ -3,7 +3,8 @@ routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.execution import schedules_list_host as _host
 
 from .. import automation, core
-from . import common, widgets  # noqa: F401
+from . import common  # noqa: F401
+from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 
 
 def _v1(value):

@@ -17,7 +17,7 @@ from feid_quality.entrypoints.web.test_design.host import Extension, set_host
 from .. import assistant_memory, automation, core, llm, spec_report, v2_bridge
 from .common import (frame, guard, kv_editor, open_evidence_in_new_tab, protected_page, render_spec_download,
                      require_project, show_run)
-from .widgets import assertion_rows
+from feid_quality.entrypoints.web.materialization.widgets import assertion_rows
 
 # v1 vocabulary, still used by the requirements host for the cases it proposes
 STATUS_LABELS = {'draft': 'Borrador', 'ready': 'Listo', 'automated': 'Automatizado'}

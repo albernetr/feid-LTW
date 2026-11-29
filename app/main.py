@@ -4,7 +4,8 @@ from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from nicegui import app, ui
 from . import core, logs
-from .pages import observer_page_host, workbench_host, defects_host, summary_host, home_host, projects_host, test_items_host, environments_host, features_host, suites_host, suite_groups_host, schedules_host, runs_host, portable_host, llm_models_host, chat_page, sequences_host, datasets_host, connectors_host, login, users_host, storage_settings_host, requirements_host, test_design_host, spec_viewer_host, reports_host, report_designer, layouts_demo, assistant_demo  # noqa: F401  (registers routes)
+from feid_quality.entrypoints.web.design_system.demos import assistant as _assistant_demo, layouts as _layouts_demo  # noqa: F401
+from .pages import widgets_host, chat_page_host, observer_page_host, workbench_host, defects_host, summary_host, home_host, projects_host, test_items_host, environments_host, features_host, suites_host, suite_groups_host, schedules_host, runs_host, portable_host, llm_models_host, sequences_host, datasets_host, connectors_host, login_host, users_host, storage_settings_host, requirements_host, test_design_host, spec_viewer_host, reports_host, report_designer  # noqa: F401  (registers routes)
 
 if core.migrate_legacy_data():
     logs.event('workspace.migrated', source=str(core.LEGACY_ROOT), target=str(core.ROOT))

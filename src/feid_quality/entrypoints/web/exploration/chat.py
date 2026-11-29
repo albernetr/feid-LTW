@@ -1,21 +1,27 @@
-"""Conversations: talk live with a chatbot / conversational API, one message at a time, instead of writing the turns
+"""Moved from the v1 `app/pages/chat_page.py` as it was (no redesign). Every name it takes from the v1 goes through the
+host (`chat_host.py`), whose Protocol is the exact inventory of what still lives there.
+
+Conversations: talk live with a chatbot / conversational API, one message at a time, instead of writing the turns
 beforehand as a suite. Since E6.2b-2d (option B) a conversation is a tab of the workbench: `build(tab=…, bench=…)`
 draws the conversation inside the tab (its request, mapping and transcript live in the tab), leaves its panels
 (Parámetros, Asistente de IA, Hablale al Asistente) for the inspector, tells the workbench when the conversation's
 test was saved, and records each live turn as exploration. `/chat` opens the workbench focused on conversations.
-The AI parts stay as they are until their own stage."""
+The AI parts stay as they are until their own stage.
+"""
 import asyncio
 import copy
 import datetime as dt
 import json
 from pathlib import Path
 from nicegui import ui, run, context
-from .. import assistant_memory, core, workspace as ws, evidence_report, llm
 from feid_quality.entrypoints.web.design_system.components.assistant import assistant_memory_menu_items
-from .common import (frame, guard, protected_page, show_run, render_evidence, read_upload, open_evidence_in_new_tab,
-                     capture_screenshot, start_screen_recording, stop_screen_recording, notify_via_client, STATUS_LABEL, remembered)
-from .widgets import kv_rows, dynamic_variable_chips
 from feid_quality.entrypoints.web.design_system.layouts import Panel, workspace_layout
+from feid_quality.entrypoints.web.design_system.components import guard
+from feid_quality.entrypoints.web.design_system.components.editors import read_upload
+from feid_quality.entrypoints.web.design_system.components.preferences import remembered
+
+from .chat_host import host
+
 
 CONTEXT_FILE_EXTENSIONS = ('.md', '.txt', '.csv')
 
@@ -53,8 +59,8 @@ def _new_state():
 def build(preset_case_id=None, tab=None, bench=None):
     """`tab` ({draft, state}) and `bench` ({saved(id, clean), explore(kind, request, response, summary, project_id),
     refresh()}): inside a workbench tab. Without them, the old full screen (kept for nothing but its own code)."""
-    projects_by_id = {p['id']: p['name'] for p in core.list_projects()}
-    all_envs = [e for e in core.list_items('environments') if e.get('name')]
+    projects_by_id = {p['id']: p['name'] for p in host().list_projects()}
+    all_envs = [e for e in host().list_items('environments') if e.get('name')]
     fresh = False
     if tab is not None:
         d = tab['draft']
@@ -63,13 +69,13 @@ def build(preset_case_id=None, tab=None, bench=None):
             S = tab['state']['chat'] = _new_state()
             fresh = True
     else:
-        d = ws.new_draft()
+        d = host().new_draft()
         S = _new_state()
     # Memoria del Asistente de IA (charla libre, "Hablale al Asistente" — ver assistant_chat_view más abajo):
     # un hilo por caso de chat guardado (o 'draft' sin guardar), re-sincronizado cada vez que load_case/new_chat
     # cambian cuál caso está activo — por eso `chat_assistant['thread']` no es la misma lista para siempre, a
     # diferencia de user_stories.py/test_case_specs.py (ahí cada historia/caso es su propia carga de página).
-    assistant_memory_adapter = assistant_memory.get_adapter()
+    assistant_memory_adapter = host().get_adapter()
     chat_assistant = {'thread_key': None, 'thread': None}
 
     def _assistant_thread_key():
@@ -95,15 +101,15 @@ def build(preset_case_id=None, tab=None, bench=None):
     W = {}
 
     def resolve_project():
-        project_id = core.get_active_project_id()
+        project_id = host().get_active_project_id()
         if not project_id:
             raise ValueError('Elige un proyecto activo arriba a la derecha antes de guardar')
         return project_id
 
     def persistent_env(project_id, env):
         if d['env_id']:
-            return core.environment_for_project(core.get('environments', d['env_id']), project_id)
-        return core.ensure_environment_for_url(project_id, env['base_url'] + '/')[0]
+            return host().environment_for_project(host().get('environments', d['env_id']), project_id)
+        return host().ensure_environment_for_url(project_id, env['base_url'] + '/')[0]
 
     def persist_session():
         """Guarda la transcripción (mensajes, hilo, suite en progreso) en el caso, para poder retomarla más tarde
@@ -111,10 +117,10 @@ def build(preset_case_id=None, tab=None, bench=None):
         source = d.get('source') or {}
         if source.get('type') not in CASE_SOURCES:
             return
-        existing = core.get('cases', source['id'])
+        existing = host().get('cases', source['id'])
         if existing is None:
             return
-        saved = core.save('cases', {**existing, 'chat_session': {'thread_id': S['thread_id'], 'messages': S['messages'], 'suite_id': S['suite_id']}})
+        saved = host().save('cases', {**existing, 'chat_session': {'thread_id': S['thread_id'], 'messages': S['messages'], 'suite_id': S['suite_id']}})
         if bench is not None:
             bench['saved'](saved['id'], False)   # the tab keeps pointing at the conversation as it is now
 
@@ -137,13 +143,13 @@ def build(preset_case_id=None, tab=None, bench=None):
         """resume=False carga la configuración (headers/body/variables/mapeo) pero arranca una conversación en
         blanco — así una plantilla sirve para empezar muchas conversaciones nuevas sin heredar la anterior."""
         env_id = case_doc.get('environment_id') or ''
-        if env_id and core.get('environments', env_id) is None:
+        if env_id and host().get('environments', env_id) is None:
             env_id = ''
         if not env_id:
-            envs = core.list_project_items('environments', case_doc.get('project_id'))
+            envs = host().list_project_items('environments', case_doc.get('project_id'))
             env_id = envs[0]['id'] if len(envs) == 1 else ''
         d.clear()
-        d.update(ws.draft_from_case(case_doc, env_id))
+        d.update(host().draft_from_case(case_doc, env_id))
         d['hu_text'] = case_doc.get('hu_text') or ''   # workspace.draft_from_case no sabe de esto (es propio del chat)
         d['feature_id'] = case_doc.get('feature_id')
         d['context_data'] = case_doc.get('context_data')   # un .csv cargado «solo para esta exploración» (Fase 5)
@@ -161,7 +167,7 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     def new_chat():
         d.clear()
-        d.update(ws.new_draft())
+        d.update(host().new_draft())
         S.update(messages=[], thread_id='', last_request=None, last_response=None, suite_id=None)
         refresh_all()
         sync_url()
@@ -175,12 +181,12 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     if tab is not None and fresh:
         source = d.get('source') or {}
-        existing = core.get('cases', source['id']) if source.get('id') and source.get('type') in CASE_SOURCES else None
+        existing = host().get('cases', source['id']) if source.get('id') and source.get('type') in CASE_SOURCES else None
         session = (existing or {}).get('chat_session') or {}
         S.update(messages=list(session.get('messages') or []), thread_id=session.get('thread_id') or '',
                  suite_id=session.get('suite_id'))
     if preset_case_id and tab is None:
-        existing = core.get('cases', preset_case_id)
+        existing = host().get('cases', preset_case_id)
         if existing:
             load_case(existing)
 
@@ -213,7 +219,7 @@ def build(preset_case_id=None, tab=None, bench=None):
                 name = (name_input.value or '').strip()
                 if not name:
                     raise ValueError('Ponele un nombre al Conjunto de datos')
-                core.save_dataset(name, resolve_project(), columns, rows)
+                host().save_dataset(name, resolve_project(), columns, rows)
                 ui.notify(f'Conjunto de datos «{name}» guardado — reusable en cualquier caso/suite del proyecto', type='positive')
                 dlg.close()
             with ui.row().classes('justify-end gap-2 w-full pt-2'):
@@ -230,10 +236,10 @@ def build(preset_case_id=None, tab=None, bench=None):
         ext = Path(filename).suffix.lower()
         if ext not in CONTEXT_FILE_EXTENSIONS:
             raise ValueError(f'Extensión no soportada «{ext or filename}» — usa .md, .txt o .csv')
-        if len(raw) > core.MAX_DATASET_BYTES:
-            raise ValueError(f'El archivo pesa más de {core.MAX_DATASET_BYTES // 1_000_000} MB')
+        if len(raw) > host().MAX_DATASET_BYTES:
+            raise ValueError(f'El archivo pesa más de {host().MAX_DATASET_BYTES // 1_000_000} MB')
         if ext == '.csv':
-            columns, rows = core.parse_dataset_file(filename, raw)
+            columns, rows = host().parse_dataset_file(filename, raw)
             csv_offer_dialog(filename, columns, rows)
             return
         try:
@@ -272,12 +278,12 @@ def build(preset_case_id=None, tab=None, bench=None):
     def params_view():
         with ui.column().classes('w-full gap-2 p-3'):
             ui.label('Headers').classes('font-medium text-sm')
-            W['headers_view'] = kv_rows(lambda: d['headers'], 'Header', 'Valor', None, HEADER_SUGGESTIONS)
+            W['headers_view'] = host().kv_rows(lambda: d['headers'], 'Header', 'Valor', None, HEADER_SUGGESTIONS)
             ui.separator().classes('my-1')
             ui.label('Variables').classes('font-medium text-sm')
             ui.label('Ponés {{nombre}} en el body (o en headers) y cambiás el valor acá cuando quieras, sin tocar el JSON.').classes('text-xs text-gray-500')
-            W['variables_view'] = kv_rows(lambda: d['variables'], 'Nombre', 'Valor')
-            dynamic_variable_chips()
+            W['variables_view'] = host().kv_rows(lambda: d['variables'], 'Nombre', 'Valor')
+            host().dynamic_variable_chips()
             ui.separator().classes('my-1')
             ui.label('Body base (JSON)').classes('font-medium text-sm')
             ui.label('Lo que no cambia turno a turno (status, source, campaign, attributes…) — distinto caso a caso. '
@@ -307,8 +313,8 @@ def build(preset_case_id=None, tab=None, bench=None):
             hu_text = ui.textarea('Historia de usuario / criterios de aceptación', value=d.get('hu_text') or '') \
                 .props('outlined dense').classes('w-full').mark('chat-hu-text')
             W['hu_text'] = hu_text
-            active_project_id = core.get_active_project_id()
-            features = core.list_project_items('features', active_project_id) if active_project_id else []
+            active_project_id = host().get_active_project_id()
+            features = host().list_project_items('features', active_project_id) if active_project_id else []
             feature_id = ui.select({f['id']: f['name'] for f in features}, label='O ligar a una Funcionalidad', clearable=True,
                                     value=d.get('feature_id')).props('outlined dense').classes('w-full').mark('chat-feature-id')
 
@@ -329,7 +335,7 @@ def build(preset_case_id=None, tab=None, bench=None):
                 except ValueError as exc:
                     ui.notify(str(exc), type='negative', multi_line=True)
             ui.upload(label='Subir archivo (.md/.txt/.csv)', on_upload=on_context_upload, auto_upload=True,
-                      max_file_size=core.MAX_DATASET_BYTES).props('accept=.md,.txt,.csv flat bordered').classes('w-full').mark('chat-context-upload')
+                      max_file_size=host().MAX_DATASET_BYTES).props('accept=.md,.txt,.csv flat bordered').classes('w-full').mark('chat-context-upload')
 
             with ui.row().classes('w-full items-center gap-2'):
                 context_path = ui.input('O cargar por ruta local (.md/.txt/.csv)').props('outlined dense').classes('grow').mark('chat-context-path')
@@ -353,17 +359,17 @@ def build(preset_case_id=None, tab=None, bench=None):
                 d['hu_text'] = hu_text.value.strip()
                 d['feature_id'] = feature_id.value
                 project_id = resolve_project()
-                base, env = ws.build_case(d)
+                base, env = host().build_case(d)
                 env_doc = persistent_env(project_id, env)
                 source = d.get('source') or {}
-                existing = core.get('cases', source['id']) if source.get('type') in CASE_SOURCES else None
+                existing = host().get('cases', source['id']) if source.get('type') in CASE_SOURCES else None
                 item = {k: v for k, v in base.items() if k not in ('id', 'updated_at')}
                 item.update({'project_id': project_id, 'environment_id': env_doc['id'], 'chat_template': True,
                              'hu_text': d['hu_text'], 'feature_id': d['feature_id'], 'context_data': d.get('context_data')})
                 if existing is not None:
                     item['id'] = existing['id']
                     item['chat_session'] = existing.get('chat_session')
-                saved = core.save('cases', item)
+                saved = host().save('cases', item)
                 if bench is not None:
                     bench['saved'](saved['id'], True)    # the tab now shows the saved conversation
                     bench['refresh']()
@@ -397,39 +403,39 @@ def build(preset_case_id=None, tab=None, bench=None):
         el diálogo tira RuntimeError. No vale la pena que eso tire abajo la captura/grabación ya guardada; el
         ícono de la cámara/video (sin ese refresh de por medio) sí la abre siempre."""
         try:
-            show_run(run_doc)
+            host().show_run(run_doc)
         except RuntimeError:
             pass
 
     def _reveal_run(run_doc, filename, client):
-        """El diálogo (show_run) es más rico, pero si viene de «Hablale al Asistente» el refresh de
+        """El diálogo (host().show_run) es más rico, pero si viene de «Hablale al Asistente» el refresh de
         assistant_chat_view (antes de llegar acá) ya dejó el slot de ese turno apuntando a un elemento borrado,
         y abrirlo silenciosamente no hace nada (ver _show_run_if_possible). Con client (ver handle_assistant_message)
         hay una vía que sí funciona ahí: abrir el archivo tal cual en una pestaña nueva — ver Fase B."""
         if client is not None:
-            open_evidence_in_new_tab(run_doc['id'], filename, client=client)
+            host().open_evidence_in_new_tab(run_doc['id'], filename, client=client)
         else:
             _show_run_if_possible(run_doc)
 
     async def do_capture_screenshot(client=None):
-        run_doc = await capture_screenshot('.ltw-capture-pane', suite_name.value or 'Chat', core.get_active_project_id(), client=client)
-        notify_via_client(client, 'Captura guardada', type='positive')
+        run_doc = await host().capture_screenshot('.ltw-capture-pane', suite_name.value or 'Chat', host().get_active_project_id(), client=client)
+        host().notify_via_client(client, 'Captura guardada', type='positive')
         _reveal_run(run_doc, run_doc['screenshot'], client)
 
     async def toggle_recording(client=None):
         if ui_state['recording']:
-            run_doc = await stop_screen_recording(suite_name.value or 'Chat', core.get_active_project_id(), client=client)
+            run_doc = await host().stop_screen_recording(suite_name.value or 'Chat', host().get_active_project_id(), client=client)
             ui_state['recording'] = False
             W['top_actions'].refresh()
             W['bottom_actions'].refresh()
-            notify_via_client(client, 'Video guardado', type='positive')
+            host().notify_via_client(client, 'Video guardado', type='positive')
             _reveal_run(run_doc, run_doc['video'], client)
         else:
-            await start_screen_recording('.ltw-capture-pane', client=client)
+            await host().start_screen_recording('.ltw-capture-pane', client=client)
             ui_state['recording'] = True
             W['top_actions'].refresh()
             W['bottom_actions'].refresh()
-            notify_via_client(client, 'Grabando — tocá de nuevo para detener', type='info')
+            host().notify_via_client(client, 'Grabando — tocá de nuevo para detener', type='info')
 
     def conversation_action_buttons(suffix=''):
         ui.button(icon='playlist_add_check', on_click=guard(lambda: save_all_pending(suite_name.value))) \
@@ -525,7 +531,7 @@ def build(preset_case_id=None, tab=None, bench=None):
                         .props('flat dense round size=sm color=primary').mark(f'chat-save-turn-{index - 1}') \
                         .tooltip('Guardar este intercambio como caso')
                 if index in S['runs']:
-                    ui.button(icon='fact_check', on_click=lambda _, r=S['runs'][index]: show_run(r)) \
+                    ui.button(icon='fact_check', on_click=lambda _, r=S['runs'][index]: host().show_run(r)) \
                         .props('flat dense round size=sm color=grey-8').mark(f'chat-evidence-{index}') \
                         .tooltip('Ver detalle y evidencia')
 
@@ -700,7 +706,7 @@ def build(preset_case_id=None, tab=None, bench=None):
                              {'key': f'CHAT {d.get("name") or ""}: {text[:120]}', 'name': d.get('name') or '',
                               'message': text, 'status': run_doc.get('status'), 'http_status': run_doc.get('http_status'),
                               'duration_ms': run_doc.get('duration_ms'), 'error': run_doc.get('error')},
-                             ws._history_project(d))
+                             host()._history_project(d))
         except Exception as exc:     # the turn itself already happened: a failed record never breaks it
             ui.notify(f'No se pudo guardar el turno en tu historial: {exc}', type='warning')
 
@@ -717,7 +723,7 @@ def build(preset_case_id=None, tab=None, bench=None):
         if preset_text is None:
             box.set_value('')
         try:
-            case, env = ws.build_case(d)
+            case, env = host().build_case(d)
         except ValueError as exc:
             S['messages'].append({'who': 'error', 'text': str(exc)})
             chat_view.refresh()
@@ -725,17 +731,17 @@ def build(preset_case_id=None, tab=None, bench=None):
             return
         body = case['body'] if isinstance(case['body'], dict) else {}
         try:
-            core.set_path(body, chat['message_path'], text)
+            host().set_path(body, chat['message_path'], text)
             if S['thread_id']:
-                core.set_path(body, chat['thread_request_path'], S['thread_id'])
+                host().set_path(body, chat['thread_request_path'], S['thread_id'])
             else:
                 # Primer turno de una conversación nueva: si el Body base ya trae algo en esa ruta (p. ej.
                 # {{seq:conversacion}} para que el propio chatbot reciba un id armado por nosotros), lo dejamos tal
                 # cual en vez de pisarlo con '' — solo se fuerza a vacío cuando esa ruta no existía en el body.
                 try:
-                    core.extract_path(body, chat['thread_request_path'])
-                except core.PathError:
-                    core.set_path(body, chat['thread_request_path'], '')
+                    host().extract_path(body, chat['thread_request_path'])
+                except host().PathError:
+                    host().set_path(body, chat['thread_request_path'], '')
         except ValueError as exc:
             S['messages'] += [{'who': 'user', 'text': text}, {'who': 'error', 'text': f'No se pudo armar la petición: {exc}'}]
             chat_view.refresh()
@@ -746,17 +752,17 @@ def build(preset_case_id=None, tab=None, bench=None):
         chat_view.refresh()
         debug_view.refresh()
         scroll_to_bottom()
-        run_doc = await run.io_bound(core.execute_api, {**case, 'body': body}, env, None, False)
+        run_doc = await run.io_bound(host().execute_api, {**case, 'body': body}, env, None, False)
         if run_doc is None:
             # run.io_bound devuelve None (no una excepción) si la llamada se canceló — documentado, no un caso
             # exótico: puede pasar si este turno viene de un diálogo (p. ej. «Reproducir conversación») que ya
             # se cerró. Reintentar en el mismo hilo (bloquea un instante, pero es la llamada de respaldo, no el
             # camino normal) es más simple y correcto que dejar que el turno se pierda en silencio.
-            run_doc = core.execute_api({**case, 'body': body}, env, None, False)
+            run_doc = host().execute_api({**case, 'body': body}, env, None, False)
         run_doc['case_name'] = f'Chat: {text[:60]}'   # para que el título de la evidencia diga algo, no quede vacío
         if run_doc.get('status') == 'failed' and not run_doc.get('assertions'):
-            # core.execute_api marca «failed» cuando el caso no tiene aserciones (sin ellas, nada quedó confirmado —
-            # ver app/core.py y tests/test_lab.py). Acá no aplica: un turno de chat en vivo nunca define aserciones
+            # host().execute_api marca «failed» cuando el caso no tiene aserciones (sin ellas, nada quedó confirmado —
+            # ver app/core.py (v1) y tests/test_lab.py). Acá no aplica: un turno de chat en vivo nunca define aserciones
             # por turno (solo las gana al guardarse como caso con «Guardar este intercambio como caso»), así que una
             # respuesta HTTP sin error es un turno exitoso, no un fallo.
             run_doc['status'] = 'passed'
@@ -789,14 +795,14 @@ def build(preset_case_id=None, tab=None, bench=None):
             explore_turn(text, run_doc)
             return
         try:
-            reply = core.extract_path(parsed, chat['reply_path'])
-        except core.PathError:
+            reply = host().extract_path(parsed, chat['reply_path'])
+        except host().PathError:
             reply = f'(no se encontró «{chat["reply_path"]}» en la respuesta; HTTP {status})'
         thread_warning = None
         try:
-            S['thread_id'] = str(core.extract_path(parsed, chat['thread_response_path']))
+            S['thread_id'] = str(host().extract_path(parsed, chat['thread_response_path']))
             W['thread_label'].refresh()
-        except core.PathError:
+        except host().PathError:
             # Antes se ignoraba en silencio: el hilo se quedaba vacío turno tras turno sin ninguna pista de por qué
             # (el resto del body sale bien porque no depende de esto). Ahora queda marcado junto al turno.
             thread_warning = f'No se encontró «{chat["thread_response_path"]}» en la respuesta: el hilo no avanzó, va a salir vacío en el próximo mensaje.'
@@ -804,8 +810,8 @@ def build(preset_case_id=None, tab=None, bench=None):
         options_path = (chat.get('options_path') or '').strip()
         if options_path:
             try:
-                options = parse_option_labels(core.extract_path(parsed, options_path))
-            except core.PathError:
+                options = parse_option_labels(host().extract_path(parsed, options_path))
+            except host().PathError:
                 pass   # este turno puntual no trajo opciones en esa ruta; no es un error, el resto del turno sale bien igual
         S['messages'].append({'who': 'bot', 'text': reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False),
                                'status': status, 'thread_warning': thread_warning, 'options': options})
@@ -817,11 +823,11 @@ def build(preset_case_id=None, tab=None, bench=None):
         explore_turn(text, run_doc, S['messages'][-1]['text'], options)
 
     def _build_exploration_path():
-        """S['messages'] (lista plana de turnos) → la forma que espera core.save_exploration_tree: un paso por
+        """S['messages'] (lista plana de turnos) → la forma que espera host().save_exploration_tree: un paso por
         turno de usuario, con la opción que tomó (si el bot le había ofrecido alguna justo antes) y, de su propia
         respuesta, el texto y las opciones que ESA MISMA respuesta ofrece — para el turno siguiente, no para
         este (`options_offered` vive en el paso «padre» de la decisión, no en el elegido, para que
-        core.pending_branches lo encuentre ahí)."""
+        host().pending_branches lo encuentre ahí)."""
         path, prev_offered = [], []
         for turn in S['messages']:
             if turn['who'] == 'user':
@@ -839,35 +845,35 @@ def build(preset_case_id=None, tab=None, bench=None):
         """Convierte UN intercambio (el mensaje que escribiste + lo que respondió el bot) en un caso, y lo agrega
         como paso a la suite de esta conversación — encadenado al turno guardado anterior, igual que cualquier otra
         suite. No hace falta esperar a terminar de conversar: cada intercambio se puede grabar en el momento.
-        `core.save_suite` no acepta crear una suite vacía (exige al menos un caso desde el principio), así que el
+        `host().save_suite` no acepta crear una suite vacía (exige al menos un caso desde el principio), así que el
         primer turno la crea con su propio paso y los siguientes la actualizan agregando el suyo."""
         turn = S['messages'][turn_index]
         if turn['who'] != 'user' or turn.get('saved'):
             return
         chat = d['chat']
-        base, env = ws.build_case(d)
+        base, env = host().build_case(d)
         project_id = resolve_project()
         env_doc = persistent_env(project_id, env)
-        existing_suite = core.get('suites', S['suite_id']) if S.get('suite_id') else None
-        steps = core.suite_steps(existing_suite) if existing_suite else []
+        existing_suite = host().get('suites', S['suite_id']) if S.get('suite_id') else None
+        steps = host().suite_steps(existing_suite) if existing_suite else []
         prev_alias = steps[-1]['alias'] if steps else None
         status = 200
         if turn_index + 1 < len(S['messages']) and S['messages'][turn_index + 1]['who'] == 'bot':
             status = S['messages'][turn_index + 1].get('status') or 200
         body = copy.deepcopy(base['body']) if isinstance(base['body'], dict) else {}
-        core.set_path(body, chat['message_path'], turn['text'])
-        core.set_path(body, chat['thread_request_path'], '')
+        host().set_path(body, chat['message_path'], turn['text'])
+        host().set_path(body, chat['thread_request_path'], '')
         turn_number = sum(1 for t in S['messages'][:turn_index + 1] if t['who'] == 'user')
         item = {k: v for k, v in base.items() if k not in ('id', 'updated_at')}
         item.update({'name': f'Turno {turn_number}: {turn["text"][:40]}', 'project_id': project_id, 'environment_id': env_doc['id'], 'body': body, 'chat': None,
                      'assertions': [{'type': 'status', 'expected': status}, {'type': 'json_exists', 'path': chat['reply_path']},
                                     {'type': 'json_exists', 'path': chat['thread_response_path']}]})
-        saved_case = core.save('cases', item)
+        saved_case = host().save('cases', item)
         alias = f'turno{turn_number}'
         enrich = [] if prev_alias is None else [{'action': 'set', 'target': 'body', 'path': chat['thread_request_path'],
                                                   'source': {'type': 'step', 'step': prev_alias, 'path': chat['thread_response_path']}}]
         steps.append({'case_id': saved_case['id'], 'alias': alias, 'enrich': enrich})
-        suite = core.save_suite((suite_name.value or 'Conversación de prueba').strip(), env_doc['id'], [s['case_id'] for s in steps], project_id,
+        suite = host().save_suite((suite_name.value or 'Conversación de prueba').strip(), env_doc['id'], [s['case_id'] for s in steps], project_id,
                                 id=(existing_suite['id'] if existing_suite else None), steps=steps, chat=chat)
         S['suite_id'] = suite['id']
         turn['saved'], turn['turn_number'] = True, turn_number
@@ -882,7 +888,7 @@ def build(preset_case_id=None, tab=None, bench=None):
         if source.get('type') in CASE_SOURCES:
             # El árbol de exploración (Fase 4) vive del lado del caso de chat, no del Flujo puntual — un mismo
             # caso puede terminar con varios Flujos (uno por rama), todos colgando del mismo árbol.
-            core.save_exploration_tree(source['id'], project_id, _build_exploration_path(), suite_id=suite['id'])
+            host().save_exploration_tree(source['id'], project_id, _build_exploration_path(), suite_id=suite['id'])
 
     def save_all_pending(name):
         pending = [i for i, t in enumerate(S['messages']) if t['who'] == 'user' and not t.get('saved')]
@@ -894,13 +900,13 @@ def build(preset_case_id=None, tab=None, bench=None):
     def resolve_verdict_context():
         """Las tres fuentes de criterio para el veredicto del modelo, en orden: HU escrita a mano, Funcionalidad
         ligada, o (a falta de las dos) el nombre del caso — lo demás lo infiere el propio prompt de
-        llm.judge_conversation. Devuelve (texto, de dónde salió, para mostrarlo y que no sea una caja negra)."""
+        host().judge_conversation. Devuelve (texto, de dónde salió, para mostrarlo y que no sea una caja negra)."""
         hu = (d.get('hu_text') or '').strip()
         if hu:
             return hu, 'historia de usuario / criterios escritos'
         feature_id = d.get('feature_id')
         if feature_id:
-            feature = core.get('features', feature_id)
+            feature = host().get('features', feature_id)
             if feature and (feature.get('description') or '').strip():
                 return feature['description'].strip(), f'Funcionalidad «{feature["name"]}»'
         name = (d.get('name') or '').strip()
@@ -940,7 +946,7 @@ def build(preset_case_id=None, tab=None, bench=None):
             with ui.column().classes('w-full gap-0').style('max-height:50vh;overflow:auto'):
                 for index in indices:
                     turn_run = S['runs'][index]
-                    status_word = STATUS_LABEL.get(turn_run.get('status'), turn_run.get('status'))
+                    status_word = host().STATUS_LABEL.get(turn_run.get('status'), turn_run.get('status'))
                     label = f'{turn_run.get("case_name") or f"Turno {index}"} · {status_word}'
                     cb = ui.checkbox(label, value=True).mark(f'chat-evidence-all-cb-{index}')
                     cb.on_value_change(lambda e, i=index: checked.__setitem__(i, e.value))
@@ -950,8 +956,8 @@ def build(preset_case_id=None, tab=None, bench=None):
                 V['busy'] = True
                 verdict_view.refresh()
                 try:
-                    V['verdict'] = await run.io_bound(llm.judge_conversation, S['messages'], context_text)
-                except llm.LLMError as exc:
+                    V['verdict'] = await run.io_bound(host().judge_conversation, S['messages'], context_text)
+                except host().LLMError as exc:
                     ui.notify(str(exc), type='negative', multi_line=True)
                 finally:
                     V['busy'] = False
@@ -960,7 +966,7 @@ def build(preset_case_id=None, tab=None, bench=None):
             @ui.refreshable
             def verdict_view():
                 ui.label(f'Criterio del veredicto: {context_source}').classes('text-xs text-gray-500')
-                state = llm.status()
+                state = host().status()
                 if V['verdict']:
                     icon, color = ('check_circle', 'positive') if V['verdict']['pass'] else ('cancel', 'negative')
                     with ui.row().classes('items-center gap-2'):
@@ -980,8 +986,8 @@ def build(preset_case_id=None, tab=None, bench=None):
                     ui.notify('Elegí al menos un turno', type='warning')
                     return
                 title = (suite_name.value or d.get('name') or 'Conversación').strip()
-                data = evidence_report.build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
-                content, _ = await render_evidence(data, kind)
+                data = host().build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
+                content, _ = await host().render_evidence(data, kind)
                 ui.download(content, f'{title.replace(" ", "_")}.{kind}')
                 ui.notify('Evidencia generada', type='positive')
                 dialog.close()
@@ -992,12 +998,12 @@ def build(preset_case_id=None, tab=None, bench=None):
                     ui.notify('Elegí al menos un turno', type='warning')
                     return
                 title = (suite_name.value or d.get('name') or 'Conversación').strip()
-                data = evidence_report.build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
-                html = evidence_report.render_evidence_html(data)
-                view_id = core.uid()
+                data = host().build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
+                html = host().render_evidence_html(data)
+                view_id = host().uid()
                 filename = f'{view_id}-view.html'
-                (core.ARTIFACTS / filename).write_text(html, encoding='utf-8')
-                open_evidence_in_new_tab(view_id, filename)
+                (host().ARTIFACTS / filename).write_text(html, encoding='utf-8')
+                host().open_evidence_in_new_tab(view_id, filename)
                 dialog.close()
 
             async def save_to_folder():
@@ -1006,10 +1012,10 @@ def build(preset_case_id=None, tab=None, bench=None):
                     ui.notify('Elegí al menos un turno', type='warning')
                     return
                 title = (suite_name.value or d.get('name') or 'Conversación').strip()
-                data = evidence_report.build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
-                html = evidence_report.render_evidence_html(data)
+                data = host().build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
+                html = host().render_evidence_html(data)
                 stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')
-                target = core.save_evidence_file(f'{title.replace(" ", "_")}-{stamp}.html', html)
+                target = host().save_evidence_file(f'{title.replace(" ", "_")}-{stamp}.html', html)
                 ui.notify(f'Evidencia guardada en {target}', type='positive', multi_line=True)
                 dialog.close()
             with ui.row().classes('items-center gap-2 pt-2'):
@@ -1108,13 +1114,13 @@ def build(preset_case_id=None, tab=None, bench=None):
         if not message_path:
             return []
         texts = []
-        for step in core.suite_steps(suite_doc):
-            case = core.get('cases', step['case_id'])
+        for step in host().suite_steps(suite_doc):
+            case = host().get('cases', step['case_id'])
             if not case:
                 continue
             try:
-                value = core.extract_path(case.get('body') or {}, message_path)
-            except core.PathError:
+                value = host().extract_path(case.get('body') or {}, message_path)
+            except host().PathError:
                 continue
             if isinstance(value, str) and value:
                 texts.append(value)
@@ -1125,8 +1131,8 @@ def build(preset_case_id=None, tab=None, bench=None):
         — reconstruye sus turnos mandándolos de verdad, sin tener que volver a tipear cada uno. `preselected_suite_id`:
         quien llama (p. ej. una fila del panel izquierdo, «Flujos») ya sabe cuál — se lo deja elegido de entrada,
         sin tener que volver a buscarlo en el desplegable."""
-        project_id = core.get_active_project_id()
-        suites = core.list_project_items('suites', project_id) if project_id else []
+        project_id = host().get_active_project_id()
+        suites = host().list_project_items('suites', project_id) if project_id else []
         if not suites:
             ui.notify('No hay Flujos guardados en el proyecto activo', type='info')
             return
@@ -1143,7 +1149,7 @@ def build(preset_case_id=None, tab=None, bench=None):
             async def start():
                 if not picker.value:
                     raise ValueError('Elige un Flujo')
-                suite_doc = core.get('suites', picker.value)
+                suite_doc = host().get('suites', picker.value)
                 texts = _extract_texts_from_suite(suite_doc)
                 if not texts:
                     raise ValueError('Ese Flujo no tiene turnos compatibles con su mapeo de chat (revisa «Ruta del mensaje saliente» al guardarlo)')
@@ -1163,7 +1169,7 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     # ------------------------------------------------------------ conversación conducida por el modelo: arranca
     # de cero (o retoma un Flujo guardado, turno a turno fijo, igual que replay_from_suite_dialog) y a partir de
-    # ahí el modelo va sugiriendo cada turno de «vos» (llm.suggest_next_turn) hasta `max_turns` o hasta que el
+    # ahí el modelo va sugiriendo cada turno de «vos» (host().suggest_next_turn) hasta `max_turns` o hasta que el
     # propio modelo diga que ya terminó. Reusa a propósito la barra de escribir normal como mecanismo de
     # aprobación: en modo paso a paso, el turno sugerido queda precargado ahí — editable como cualquier borrador
     # — y mandarlo (Enter o el botón de enviar, sin nada nuevo que aprender) es lo que hace avanzar el bucle; no
@@ -1233,12 +1239,12 @@ def build(preset_case_id=None, tab=None, bench=None):
                 # siguiente ya lo ve — sin esto, un dato cargado después de iniciar la corrida quedaba sin usar.
                 live_instruction = '\n\n'.join(p for p in (ai_run['instruction'], context_data_prompt_note()) if p)
                 try:
-                    suggestion = await run.io_bound(llm.suggest_next_turn, S['messages'], live_instruction, ai_run['data_goals'])
+                    suggestion = await run.io_bound(host().suggest_next_turn, S['messages'], live_instruction, ai_run['data_goals'])
                     if suggestion is None:
                         # run.io_bound devuelve None (no una excepción) si la llamada se canceló — mismo caso
                         # documentado en send_chat_message; reintentar en el mismo hilo es la llamada de respaldo.
-                        suggestion = llm.suggest_next_turn(S['messages'], live_instruction, ai_run['data_goals'])
-                except llm.LLMError as exc:
+                        suggestion = host().suggest_next_turn(S['messages'], live_instruction, ai_run['data_goals'])
+                except host().LLMError as exc:
                     ai_run['stop_reason'] = f'el modelo no pudo sugerir el próximo turno: {exc}'
                     break
                 if suggestion['done']:
@@ -1283,14 +1289,14 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     # ------------------------------------------------------------ árbol de exploración (Fase 4): cada vez que una
     # conversación conducida por IA (o cualquier guardado turno a turno) pasa por un punto donde el bot ofreció
-    # opciones, lo que NO se tomó queda anotado — ver core.save_exploration_tree, llamado desde save_turn_as_case
+    # opciones, lo que NO se tomó queda anotado — ver host().save_exploration_tree, llamado desde save_turn_as_case
     # — como rama pendiente de ese mismo árbol (uno por caso de chat, acumulado entre corridas). «Ejecutar todas
     # las ramificaciones» retoma cada una (reproduce fijo hasta el punto de bifurcación, manda la alternativa, y
     # sigue con el modelo libre) y la guarda como un Flujo propio — en cola, una por vez, nunca en paralelo.
     async def run_tree_branches(tree, max_branches, max_turns, dialog=None):
         if S['ai_run'] or S['replay']:
             raise ValueError('Ya hay una conversación en curso en esta pantalla — esperá a que termine.')
-        pending = core.pending_branches(tree['root'])[:max_branches]
+        pending = host().pending_branches(tree['root'])[:max_branches]
         if not pending:
             ui.notify('No hay ramas pendientes para ejecutar', type='info')
             return
@@ -1311,12 +1317,12 @@ def build(preset_case_id=None, tab=None, bench=None):
         if source.get('type') != 'case':
             ui.notify('Guardá este chat como caso («Guardar configuración» en Parámetros) para tener un árbol de exploración', type='info')
             return
-        project_id = core.get_active_project_id()
-        tree = core.exploration_tree_for_case(source['id'], project_id) if project_id else None
+        project_id = host().get_active_project_id()
+        tree = host().exploration_tree_for_case(source['id'], project_id) if project_id else None
         if not tree:
             ui.notify('Todavía no se guardó ningún turno desde esta conversación — no hay árbol para mostrar', type='info')
             return
-        pending = core.pending_branches(tree['root'])
+        pending = host().pending_branches(tree['root'])
         with ui.dialog() as dialog, ui.card().classes('w-[640px] max-w-full'):
             ui.label('Árbol de exploración').classes('text-lg font-semibold')
             ui.label(f'{len(pending)} rama(s) sin explorar — opciones que el bot ofreció y todavía no se probaron.').classes('text-sm text-gray-600')
@@ -1344,13 +1350,13 @@ def build(preset_case_id=None, tab=None, bench=None):
                 ui.button('Cerrar', on_click=dialog.close).props('flat').mark('chat-tree-close')
                 ui.button('Ejecutar todas las ramificaciones', icon='alt_route',
                           on_click=guard(lambda: run_tree_branches(tree, int(max_branches.value), int(max_turns.value), dialog))) \
-                    .props('color=primary no-caps').mark('chat-tree-run-all').set_enabled(bool(pending) and llm.status()['ready'])
+                    .props('color=primary no-caps').mark('chat-tree-run-all').set_enabled(bool(pending) and host().status()['ready'])
         dialog.open()
 
     def ai_conversation_dialog():
-        project_id = core.get_active_project_id()
-        suites = core.list_project_items('suites', project_id) if project_id else []
-        state = llm.status()
+        project_id = host().get_active_project_id()
+        suites = host().list_project_items('suites', project_id) if project_id else []
+        state = host().status()
         with ui.dialog() as dialog, ui.card().classes('w-[560px] max-w-full'):
             ui.label('Conversación conducida por IA').classes('text-lg font-semibold')
             ui.label('El modelo escribe cada turno de «vos» siguiendo el objetivo que le des — revisalo paso a '
@@ -1371,11 +1377,11 @@ def build(preset_case_id=None, tab=None, bench=None):
             async def start():
                 if not instruction.value.strip():
                     raise ValueError('Escribí una instrucción inicial (el objetivo de la conversación)')
-                if not llm.status()['ready']:
+                if not host().status()['ready']:
                     raise ValueError('El asistente de IA no está configurado — revisá Modelos de IA')
                 preset_texts = []
                 if resume_picker.value:
-                    suite_doc = core.get('suites', resume_picker.value)
+                    suite_doc = host().get('suites', resume_picker.value)
                     preset_texts = _extract_texts_from_suite(suite_doc)
                     if not d.get('chat') and suite_doc.get('chat'):
                         d['chat'] = copy.deepcopy(suite_doc['chat'])
@@ -1404,8 +1410,8 @@ def build(preset_case_id=None, tab=None, bench=None):
         ai_verdict_view.refresh()
         try:
             context_text, _ = resolve_verdict_context()
-            AI['verdict'] = await run.io_bound(llm.judge_conversation, S['messages'], context_text, mode)
-        except llm.LLMError as exc:
+            AI['verdict'] = await run.io_bound(host().judge_conversation, S['messages'], context_text, mode)
+        except host().LLMError as exc:
             ui.notify(str(exc), type='negative', multi_line=True)
         finally:
             AI['busy'] = False
@@ -1415,7 +1421,7 @@ def build(preset_case_id=None, tab=None, bench=None):
     def ai_verdict_view():
         context_text, context_source = resolve_verdict_context()
         ui.label(f'Criterio en uso: {context_source}').classes('text-xs text-gray-500').mark('chat-ai-context-source')
-        state = llm.status()
+        state = host().status()
         if not state['ready']:
             ui.label(state['problem']).classes('text-xs text-gray-500')
         if not S['messages']:
@@ -1436,11 +1442,11 @@ def build(preset_case_id=None, tab=None, bench=None):
             ui.label(AI['verdict']['reasoning']).classes('text-sm text-gray-700').mark('chat-ai-verdict-reasoning')
 
     # ------------------------------------------------------------ chat libre con el Asistente de IA: charla DE
-    # VERDAD con el modelo (llm.assistant_reply), no una respuesta fija por palabra clave — puede responder
+    # VERDAD con el modelo (host().assistant_reply), no una respuesta fija por palabra clave — puede responder
     # preguntas, anotar algo para después, o directamente seguir la conversación actual con el bot (un turno
     # puntual para revisar, o varios de corrido si se lo pedís así). Hilo (chat_assistant['thread'], ver arriba)
     # separado de S['messages'] (esa es la charla CON EL BOT, no con el Asistente). Memoria vía
-    # assistant_memory.get_adapter(), apagada por defecto acá (default_enabled=False en assistant_memory_menu_items
+    # host().get_adapter(), apagada por defecto acá (default_enabled=False en assistant_memory_menu_items
     # más abajo) — respeta la razón de diseño original (explorar sin quedar registrado), ahora opt-in en vez de
     # imposible. `pending_instruction` nunca se persiste (es un borrador de uso inmediato, no historial).
     # Reconoce una orden de captura/video por palabra clave antes de llamar al modelo, sin gastar una llamada
@@ -1502,16 +1508,16 @@ def build(preset_case_id=None, tab=None, bench=None):
             except ValueError as exc:
                 _assistant_say(f'No pude grabar: {exc}')
             return
-        state = llm.status()
+        state = host().status()
         if not state['ready']:
             _assistant_say(f'No puedo responder todavía: {state["problem"]}')
             return
         history = thread[:-1]   # sin el mensaje que se acaba de sumar, va aparte como `text`
         try:
-            result = await run.io_bound(llm.assistant_reply, S['messages'], history, text, bool(S['ai_run']))
+            result = await run.io_bound(host().assistant_reply, S['messages'], history, text, bool(S['ai_run']))
             if result is None:   # cancelada (ver send_chat_message) — reintentar en el mismo hilo de respaldo
-                result = llm.assistant_reply(S['messages'], history, text, bool(S['ai_run']))
-        except llm.LLMError as exc:
+                result = host().assistant_reply(S['messages'], history, text, bool(S['ai_run']))
+        except host().LLMError as exc:
             _assistant_say(f'No pude responder: {exc}')
             return
         _assistant_say(result['reply'])
@@ -1577,7 +1583,7 @@ def build(preset_case_id=None, tab=None, bench=None):
             except ValueError as exc:
                 ui.notify(str(exc), type='negative', multi_line=True)
         ui.upload(label='Subir archivo (.md/.txt/.csv)', on_upload=on_assistant_upload, auto_upload=True,
-                  max_file_size=core.MAX_DATASET_BYTES).props('accept=.md,.txt,.csv flat bordered dense').classes('w-full').mark('chat-assistant-upload')
+                  max_file_size=host().MAX_DATASET_BYTES).props('accept=.md,.txt,.csv flat bordered dense').classes('w-full').mark('chat-assistant-upload')
     W['assistant_chat_view'] = assistant_chat_view
 
     def section_header(title, info, marker=None):
@@ -1598,7 +1604,7 @@ def build(preset_case_id=None, tab=None, bench=None):
             section_header('Conversación conducida por IA', 'El modelo escribe cada turno de «vos» siguiendo un '
                             'objetivo que le des — paso a paso (editable antes de mandarlo) o de corrido.')
             ui.button('Iniciar conversación conducida por IA', icon='smart_toy', on_click=guard(lambda: ai_conversation_dialog())) \
-                .props('outline dense no-caps').mark('chat-ai-tab-run-open').set_enabled(llm.status()['ready'])
+                .props('outline dense no-caps').mark('chat-ai-tab-run-open').set_enabled(host().status()['ready'])
             ui.separator().classes('my-1')
             section_header('Árbol de exploración', 'Las opciones que el bot ofreció y no se tomaron en ninguna '
                             'corrida guardada desde acá — para correrlas todas después, una por una.')
@@ -1628,8 +1634,8 @@ def build(preset_case_id=None, tab=None, bench=None):
             t_flows = ui.tab('Flujos', icon='playlist_play')
         with ui.tab_panels(left_tabs, value=t_conv).classes('w-full'):
             with ui.tab_panel(t_conv).classes('p-2 gap-0'):
-                project_id = core.get_active_project_id()
-                cases = sorted((c for c in core.list_project_items('cases', project_id) if c.get('chat')) if project_id else [],
+                project_id = host().get_active_project_id()
+                cases = sorted((c for c in host().list_project_items('cases', project_id) if c.get('chat')) if project_id else [],
                                 key=lambda c: (c.get('name') or '').lower())
                 if not cases:
                     ui.label('No hay conversaciones guardadas en este proyecto.').classes('text-xs text-gray-500')
@@ -1639,10 +1645,10 @@ def build(preset_case_id=None, tab=None, bench=None):
                         ui.icon('forum', size='xs').classes('text-gray-400 shrink-0')
                         ui.label(case['name']).classes('text-sm truncate')
             with ui.tab_panel(t_flows).classes('p-2 gap-0'):
-                project_id = core.get_active_project_id()
+                project_id = host().get_active_project_id()
                 # Solo Flujos con mapeo propio (ver «Retomar un Flujo guardado»): los que no lo tienen son suites
                 # de API comunes, no algo que haya salido de una conversación — listarlos acá confundiría.
-                suites = sorted((s for s in core.list_project_items('suites', project_id) if s.get('chat')) if project_id else [],
+                suites = sorted((s for s in host().list_project_items('suites', project_id) if s.get('chat')) if project_id else [],
                                  key=lambda s: (s.get('name') or '').lower())
                 if not suites:
                     ui.label('No hay Flujos guardados desde una conversación en este proyecto.').classes('text-xs text-gray-500')
@@ -1662,10 +1668,10 @@ def build(preset_case_id=None, tab=None, bench=None):
 
             @ui.refreshable
             def template_picker():
-                project_id = core.get_active_project_id()
-                templates = [c for c in core.list_project_items('cases', project_id) if c.get('chat_template')] if project_id else []
+                project_id = host().get_active_project_id()
+                templates = [c for c in host().list_project_items('cases', project_id) if c.get('chat_template')] if project_id else []
                 options = {'': 'Elegir plantilla…', **{c['id']: c['name'] for c in templates}}
-                ui.select(options, value='', label='Plantilla', on_change=lambda e: start_from_template(core.get('cases', e.value)) if e.value else None) \
+                ui.select(options, value='', label='Plantilla', on_change=lambda e: start_from_template(host().get('cases', e.value)) if e.value else None) \
                     .props('outlined dense options-dense').classes('w-48').mark('chat-template-picker') \
                     .tooltip('Endpoint configurado una vez (URL, headers, body, mapeo) para arrancar conversaciones nuevas sin recargarlo cada vez')
             W['template_picker'] = template_picker
@@ -1673,13 +1679,13 @@ def build(preset_case_id=None, tab=None, bench=None):
 
             @ui.refreshable
             def case_picker():
-                project_id = core.get_active_project_id()
+                project_id = host().get_active_project_id()
                 # Solo casos con mapeo de chat configurado: los «Turno N: …» que genera cada suite al guardar una
                 # conversación son casos API comunes (chat=None, un paso suelto dentro del flujo) y no se pueden
                 # retomar como chat — listarlos acá solo confundía (el chat quedaba en blanco al elegir uno).
-                cases = [c for c in core.list_project_items('cases', project_id) if c.get('chat')] if project_id else []
+                cases = [c for c in host().list_project_items('cases', project_id) if c.get('chat')] if project_id else []
                 options = {'': 'Caso nuevo (sin guardar)', **{c['id']: c['name'] for c in cases}}
-                ui.select(options, value='', label='Retomar conversación', on_change=lambda e: load_case(core.get('cases', e.value)) if e.value else None) \
+                ui.select(options, value='', label='Retomar conversación', on_change=lambda e: load_case(host().get('cases', e.value)) if e.value else None) \
                     .props('outlined dense options-dense').classes('w-56').tooltip('Continúa una conversación guardada exactamente donde quedó')
             W['case_picker'] = case_picker
             if tab is None:      # in the workbench, the tree and «+» open and start conversations
@@ -1730,7 +1736,7 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     def render_center():
         nonlocal suite_name, box
-        # .ltw-capture-pane: capture_screenshot/start_screen_recording buscan este selector — antes lo ponía el
+        # .ltw-capture-pane: host().capture_screenshot/host().start_screen_recording buscan este selector — antes lo ponía el
         # div que envolvía center_panel() desde afuera; acá se pone un nivel más adentro, mismo selector igual.
         with ui.element('div').classes('ltw-capture-pane w-full h-full').style('display:flex;flex-direction:column'):
             suite_name, box = center_panel()
