@@ -105,7 +105,7 @@ def _run(ctx: CapabilityContext, data: RunModel) -> execution.TestRun:
     return execution.TestRun(project_id=ctx.project_id, **data.model_dump())
 
 
-def _execution(ctx: CapabilityContext, data: ExecutionModel) -> execution.TestExecution:
+def execution_from_model(ctx: CapabilityContext, data: ExecutionModel) -> execution.TestExecution:
     fields = data.model_dump(exclude={'steps', 'evaluations', 'evidence'})
     return execution.TestExecution(
         project_id=ctx.project_id, **fields,
@@ -152,7 +152,7 @@ class RecordExecutionOutput(BaseModel):
 
 
 def _record_execution(ctx: CapabilityContext, data: RecordExecutionInput) -> RecordExecutionOutput:
-    found = execution.record_execution(ctx.connection, _execution(ctx, data.execution),
+    found = execution.record_execution(ctx.connection, execution_from_model(ctx, data.execution),
                                        _run(ctx, data.run) if data.run else None)
     ctx.touch(EXECUTION, found.id)
     if found.execution_status is execution.ExecutionStatus.FINISHED:

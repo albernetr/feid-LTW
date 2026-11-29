@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from feid_quality.modules.execution import api as execution
 from feid_quality.modules.exploration import api as exploration
@@ -25,6 +25,7 @@ from feid_quality.shared_kernel.effects import EffectClass
 from feid_quality.shared_kernel.errors import NotFound, PreconditionFailed
 
 from ..context import CapabilityContext
+from .execution import ExecutionModel, execution_from_model
 from .governance import tracker_client
 from ..descriptor import Capability
 
@@ -32,8 +33,17 @@ EXECUTION, RUN = ArtifactType.TEST_EXECUTION.value, ArtifactType.TEST_RUN.value
 
 
 class RecordRef(BaseModel):
+    """An entry of the history, or a run that was never saved (a try in the bench, a conversation turn): one of the
+    two. Everything about a run (its detail, its evidence, the verdict, the failure brief) reads either the same way."""
     model_config = ConfigDict(extra='forbid')
-    record_id: str = Field(..., max_length=36, description='Una ejecución, o la corrida de un flujo o una suite')
+    record_id: str | None = Field(None, max_length=36, description='Una ejecución, o la corrida de un flujo o una suite')
+    unsaved: ExecutionModel | None = Field(None, description='Una corrida que nunca se guardó, tal como se ejecutó')
+
+    @model_validator(mode='after')
+    def _one_of(self):
+        if (self.record_id is None) == (self.unsaved is None):
+            raise ValueError('Indica record_id o unsaved (uno de los dos)')
+        return self
 
 
 class RecordOut(BaseModel):
@@ -65,6 +75,7 @@ class RecordOut(BaseModel):
     evidence: dict = Field(description='{screenshot?, trace?, video?}: nombres de archivo en la carpeta de evidencias')
     children: list[dict] = Field(description='Lo que corrió un flujo o una suite, con `recorded` si su detalle existe')
     snapshot: dict
+    saved: bool = Field(description='Si es una entrada del historial (no un intento sin guardar)')
 
 
 def user_name(connection, user_id: str | None) -> str:
@@ -85,6 +96,18 @@ def record_view(connection, project_id: str, record_id: str) -> dict:
         if run is None or run.project_id != project_id or run.target_type.value not in execution.HISTORY_RUN_TYPES:
             raise NotFound('Esa ejecución ya no está en el historial', record_id=record_id)
         view = execution.run_view(run)
+    return _labeled(connection, view, saved=True)
+
+
+def source_view(ctx: CapabilityContext, data: RecordRef) -> dict:
+    """The view of what `data` points to: an entry of the history or a run that was never saved."""
+    if data.record_id is not None:
+        return record_view(ctx.connection, ctx.project_id, data.record_id)
+    return _labeled(ctx.connection, execution.execution_view(execution_from_model(ctx, data.unsaved)), saved=False)
+
+
+def _labeled(connection, view: dict, *, saved: bool) -> dict:
+    view['saved'] = saved
     for item in view['assertions']:
         item['label'] = materialization.ASSERTION_TYPES.get(item['rule'].get('type'), {}).get('label') \
             or item['rule'].get('type', '')
@@ -99,8 +122,9 @@ def record_view(connection, project_id: str, record_id: str) -> dict:
 
 
 def _get(ctx: CapabilityContext, data: RecordRef) -> RecordOut:
-    view = record_view(ctx.connection, ctx.project_id, data.record_id)
-    ctx.touch(RUN if view['kind'] in ('suite', 'suite_group') else EXECUTION, view['id'])
+    view = source_view(ctx, data)
+    if view['saved']:
+        ctx.touch(RUN if view['kind'] in ('suite', 'suite_group') else EXECUTION, view['id'])
     return RecordOut(**view)
 
 
@@ -184,7 +208,7 @@ class EvidenceOutput(BaseModel):
 
 
 def _evidence(ctx: CapabilityContext, data: EvidenceInput) -> tuple[str, bytes]:
-    view = record_view(ctx.connection, ctx.project_id, data.record_id)
+    view = source_view(ctx, data)
 
     def lookup(record_id: str):
         try:
@@ -218,8 +242,9 @@ class ViewOutput(BaseModel):
 
 def _view(ctx: CapabilityContext, data: EvidenceInput) -> ViewOutput:
     """The HTML evidence kept next to the entry's own files, to open it in a new tab."""
+    record_id = data.record_id or data.unsaved.id
     _, content = _evidence(ctx, data.model_copy(update={'format': 'html'}))
-    return ViewOutput(record_id=data.record_id, file=execution.write_evidence_view(data.record_id, content.decode('utf-8')))
+    return ViewOutput(record_id=record_id, file=execution.write_evidence_view(record_id, content.decode('utf-8')))
 
 
 def team_folder(connection) -> Path:
@@ -281,7 +306,7 @@ def criterion(connection, view: dict) -> CriterionOutput:
 
 
 def _criterion(ctx: CapabilityContext, data: RecordRef) -> CriterionOutput:
-    return criterion(ctx.connection, record_view(ctx.connection, ctx.project_id, data.record_id))
+    return criterion(ctx.connection, source_view(ctx, data))
 
 
 class VerdictOutput(BaseModel):
@@ -292,7 +317,7 @@ class VerdictOutput(BaseModel):
 
 def _verdict(ctx: CapabilityContext, data: RecordRef) -> VerdictOutput:
     """Asks the connected model; nothing is stored (the verdict can go into the evidence when it is exported)."""
-    view = record_view(ctx.connection, ctx.project_id, data.record_id)
+    view = source_view(ctx, data)
     if view['kind'] not in ('api', 'ui'):
         raise PreconditionFailed('El veredicto del modelo es para la corrida de un Caso API o UI')
     found = criterion(ctx.connection, view)
@@ -351,7 +376,10 @@ class FailureInput(RecordRef):
 
 
 def failure_of(connection, project_id: str, record_id: str, within_flow: bool = True) -> dict:
-    view = record_view(connection, project_id, record_id)
+    return failure_of_view(connection, record_view(connection, project_id, record_id), within_flow)
+
+
+def failure_of_view(connection, view: dict, within_flow: bool = True) -> dict:
     if view['kind'] not in ('api', 'ui'):
         raise PreconditionFailed('Ejecución inexistente o sin detalle de petición')
     flow_run = None
@@ -363,7 +391,7 @@ def failure_of(connection, project_id: str, record_id: str, within_flow: bool = 
 
 
 def _failure(ctx: CapabilityContext, data: FailureInput) -> FailureOutput:
-    return FailureOutput(failure=failure_of(ctx.connection, ctx.project_id, data.record_id, data.within_flow))
+    return FailureOutput(failure=failure_of_view(ctx.connection, source_view(ctx, data), data.within_flow))
 
 
 # --------------------------------------------------------------------------- its evidence, into a ticket

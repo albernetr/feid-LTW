@@ -6,7 +6,7 @@ import re
 import tempfile
 from pathlib import Path
 from nicegui import app, ui, run
-from .. import core, automation, evidence_report, integrations, llm, reporting, spec_report, v2_bridge
+from .. import core, evidence_report, reporting, spec_report, v2_bridge
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
 from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved (E5.4)
     CUSTOM_SENTINEL, GROUP_ICON_OPTIONS, ICON_SEP, KNOWN_FIELD_LABELS, new_field_node, new_group_node,
@@ -48,7 +48,6 @@ def login(user):
 
 def active_project_id():
     return session.active_project_id()
-
 
 
 def confirm_with_phrase(message, phrase, on_yes, confirm_label='Confirmar'):
@@ -140,8 +139,6 @@ def show_value(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
-
-
 # --------------------------------------------------------------------------- key/value editor
 
 kv_editor = dict_editor
@@ -150,22 +147,6 @@ kv_editor = dict_editor
 # --------------------------------------------------------------------------- Rediseño de Plantillas: motor
 # genérico de ENTRADA (recorre el árbol `body` de una plantilla — ver core.py, sección «plantillas») y el
 # visor de pestañas/vista dividida reutilizable (mismo recipe que construyó Historias de usuario, Fase 6).
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def render_template_tree(body, values, known_renderers, on_change=None):
@@ -276,28 +257,9 @@ def tabbed_split_view(panels, mode='tabs', max_open=3, compact=False):
 
 # --------------------------------------------------------------------------- run details
 
-def agent_brief(run_id):
-    """Dialog with the failure of a stored run as an agent-ready brief (ltw.failure/1)."""
-    from .. import agent
-    failure = agent.failure_for_run_id(run_id)
-    with ui.dialog() as dialog, ui.card().classes('w-[860px] max-w-full'):
-        ui.label('Brief para agente').classes('text-lg font-semibold')
-        ui.label(f'{failure["title"]} · diagnóstico (heurístico): {failure["diagnosis"]["category"]}').classes('text-sm text-gray-600')
-        ui.code(failure['brief_markdown'], language='markdown').classes('w-full').style('max-height:58vh;overflow:auto')
-        with ui.row().classes('gap-2'):
-            ui.button('Copiar Markdown', icon='content_copy', on_click=lambda: (ui.clipboard.write(failure['brief_markdown']), ui.notify('Brief copiado', type='positive'))).props('color=primary no-caps')
-            ui.button('Descargar failure.json', icon='download', on_click=lambda: ui.download(json.dumps(failure, indent=2, ensure_ascii=False).encode('utf-8'), 'failure.ltw.json')).props('outline no-caps')
-            ui.button('Cerrar', on_click=dialog.close).props('flat')
-    dialog.open()
-
 
 CONTENT_TYPES = {'html': 'text/html', 'pdf': 'application/pdf', 'md': 'text/markdown',
                  'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
-
-
-def _evidence_stem(run_doc):
-    raw = run_doc.get('case_name') or run_doc.get('suite_name') or run_doc.get('group_name') or run_doc.get('id') or 'evidencia'
-    return re.sub(r'[\\/:*?"<>|]+', '_', raw).replace(' ', '_')
 
 
 async def render_evidence(data, kind):
@@ -331,13 +293,6 @@ async def render_spec_download(data, kind):
     if kind == 'md':
         return spec_report.render_spec_markdown(data).encode('utf-8')
     return spec_report.render_spec_html(data).encode('utf-8')
-
-
-async def _download_evidence(run_doc, kind, llm_verdict=None):
-    data = evidence_report.build_report_data(run_doc, llm_verdict=llm_verdict)
-    content, _ = await render_evidence(data, kind)
-    ui.download(content, f'{_evidence_stem(run_doc)}.{kind}')
-    ui.notify('Evidencia generada', type='positive')
 
 
 def open_evidence_in_new_tab(view_id, filename, client=None):
@@ -388,28 +343,6 @@ def view_health_report_in_tab(kind, data, client=None):
     filename = f'{view_id}-health-report.html'
     (core.ARTIFACTS / filename).write_text(html, encoding='utf-8')
     open_evidence_in_new_tab(view_id, filename, client=client)
-
-
-async def _save_evidence_to_folder(run_doc, llm_verdict=None):
-    """Guarda el HTML de evidencia en la carpeta configurada en Configuraciones → Base de datos (siempre a
-    demanda, nunca sola al terminar una corrida) — core.save_evidence_file ya evita pisar un archivo existente."""
-    data = evidence_report.build_report_data(run_doc, llm_verdict=llm_verdict)
-    html = evidence_report.render_evidence_html(data)
-    stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')
-    target = core.save_evidence_file(f'{_evidence_stem(run_doc)}-{stamp}.html', html)
-    ui.notify(f'Evidencia guardada en {target}', type='positive', multi_line=True)
-
-
-async def _view_evidence_in_tab(run_doc, llm_verdict=None):
-    """Escribe el HTML de evidencia en core.ARTIFACTS (servido por /evidence/) y lo abre en una pestaña nueva,
-    sin pasar por una descarga — el run_id propio del caso identifica el archivo; un run no persistido (p. ej.
-    desde el Chat) usa un id nuevo porque no hace falta que coincida con ninguna fila de 'runs'."""
-    data = evidence_report.build_report_data(run_doc, llm_verdict=llm_verdict)
-    html = evidence_report.render_evidence_html(data)
-    view_id = run_doc.get('id') or core.uid()
-    filename = f'{view_id}-view.html'
-    (core.ARTIFACTS / filename).write_text(html, encoding='utf-8')
-    open_evidence_in_new_tab(view_id, filename)
 
 
 # --------------------------------------------------------------------------- capturas y video (Fase D): Chat y
@@ -507,220 +440,13 @@ async def stop_screen_recording(case_name, project_id=None, client=None):
                               'status': 'passed', 'started_at': core.now(), 'video': f'{run_id}.webm'})
 
 
-def _send_to_ticket_dialog(run_doc, llm_verdict=None):
-    pid = core.get_active_project_id()
-    items = core.list_project_items('integrations', pid) if pid else []
-    if not items:
-        ui.notify('No hay integraciones configuradas. Ve a «Integraciones» para agregar una.', type='warning')
-        return
-    with ui.dialog() as dialog, ui.card().classes('w-96'):
-        ui.label('Enviar evidencia a un ticket').classes('text-lg font-semibold')
-        integ = ui.select({i['id']: f'{i["name"]} ({core.INTEGRATION_PLATFORMS.get(i["platform"], i["platform"])})' for i in items},
-                          value=items[0]['id'], label='Integración').props('outlined dense').classes('w-full')
-        ticket = ui.input('Ticket (Jira, p. ej. PROJ-123) o work item (Azure DevOps)').props('outlined dense').classes('w-full')
-        kind = ui.select({'pdf': 'PDF', 'html': 'HTML', 'docx': 'Word', 'md': 'Markdown'}, value='pdf', label='Formato').props('outlined dense').classes('w-full')
-
-        async def send():
-            ticket_value = (ticket.value or '').strip()
-            if not ticket_value:
-                raise ValueError('Indica el ticket o work item de destino')
-            data = evidence_report.build_report_data(run_doc, llm_verdict=llm_verdict)
-            content, content_type = await render_evidence(data, kind.value)
-            integration = core.get('integrations', integ.value)
-            await run.io_bound(integrations.attach_evidence, integration, f'{_evidence_stem(run_doc)}.{kind.value}', content, content_type, ticket_value)
-            ui.notify('Evidencia enviada', type='positive')
-            dialog.close()
-        with ui.row().classes('gap-2 justify-end w-full'):
-            ui.button('Cancelar', on_click=dialog.close).props('flat')
-            ui.button('Enviar', icon='send', on_click=guard(send)).props('color=primary')
-    dialog.open()
-
-
-def _resolve_run_verdict_context(run_doc):
-    """Única fuente de criterio hoy para un run suelto de Caso API/UI: la Funcionalidad ligada a la suite de la
-    que este run es un paso (si la hay) — a diferencia de un caso de Chat, un caso API/UI no tiene su propio
-    hu_text/feature_id. El resto lo infiere el propio prompt de llm.judge_run (nombre del caso, aserciones)."""
-    suite_id = run_doc.get('suite_id')
-    if suite_id:
-        suite = core.get('suites', suite_id)
-        feature_id = suite.get('feature_id') if suite else None
-        if feature_id:
-            feature = core.get('features', feature_id)
-            if feature and (feature.get('description') or '').strip():
-                return feature['description'].strip(), f'Funcionalidad «{feature["name"]}»'
-    return '', 'inferido del caso y sus aserciones (sin Funcionalidad ligada)'
-
-
 def show_run(run_doc):
-    """The detail of a run. One that is in the history opens the v2 detail (shared/execution_detail, CR-1); a run
-    that was never saved (a try in the bench, a conversation turn) still opens the v1 one below, until the bench
-    (CR-3) and Conversaciones (CR-15) move."""
-    record_id = (run_doc or {}).get('id')
-    project_id = (run_doc or {}).get('project_id') or session.active_project_id()
-    if record_id and project_id:
-        try:
-            execution_detail.show(project_id, record_id)
-            return
-        except ValueError:   # not in the history: an unsaved run
-            pass
-    _show_unsaved_run(run_doc)
+    """The detail of a run (shared/execution_detail): an entry of the history by its id, or a run that was never
+    saved (a try in the bench, a conversation turn) as it was executed."""
+    project_id = run_doc.get('project_id') or session.active_project_id()
+    if run_doc.get('id') and core.get('runs', run_doc['id']) is not None:
+        execution_detail.show(project_id, run_doc['id'])
+        return
+    execution_detail.show(project_id, unsaved=core.run_record_parts({**run_doc, 'id': run_doc.get('id') or core.uid()}))
 
 
-def _show_unsaved_run(run_doc):
-    """Dialog with the full detail of a run that is not in the history (api / ui)."""
-    V = {'verdict': None, 'busy': False}   # veredicto del modelo (Fase 6) — vacío para suite/suite_group, que no piden uno propio
-    with ui.dialog() as dialog, ui.card().classes('w-[820px] max-w-full'):
-        with ui.row().classes('items-center gap-3'):
-            status_badge(run_doc.get('status'))
-            ui.label(run_doc.get('case_name') or run_doc.get('suite_name') or run_doc.get('group_name') or '').classes('text-lg font-semibold')
-            ui.label(fmt_time(run_doc.get('started_at'))).classes('text-gray-500 text-sm')
-        if run_doc.get('executed_by'):
-            ui.label(f'Ejecutado por: {core.user_display_name(run_doc["executed_by"])}').classes('text-xs text-gray-500')
-        if run_doc.get('error'):
-            ui.label(run_doc['error']).classes('text-red-700 whitespace-pre-wrap')
-        if run_doc.get('type') == 'suite':
-            with ui.column().classes('w-full gap-1'):
-                for entry in run_doc.get('case_runs', []):
-                    with ui.row().classes('items-center gap-2'):
-                        status_badge(entry['status'])
-                        ui.label((entry.get('alias') + ' · ' if entry.get('alias') else '') + (entry.get('case_name') or entry['case_id'][:8])
-                                 + (f' ({entry["environment"]})' if entry.get('environment') else ''))
-                        if entry.get('attempts', 1) > 1:
-                            ui.label(f'({entry["attempts"]} intentos)').classes('text-gray-500 text-sm')
-                        if entry.get('error'):
-                            ui.label(entry['error']).classes('text-red-700 text-sm')
-                        if entry.get('run_id') and core.get('runs', entry['run_id']):
-                            ui.button('Ver detalle', on_click=lambda _, r=entry['run_id']: show_run(core.get('runs', r))).props('flat dense')
-        elif run_doc.get('type') == 'suite_group':
-            with ui.column().classes('w-full gap-1'):
-                for entry in run_doc.get('item_runs', []):
-                    with ui.row().classes('items-center gap-2'):
-                        status_badge(entry['status'])
-                        ui.badge('Flujo' if entry['type'] == 'flow' else 'Caso', color='deep-orange' if entry['type'] == 'flow' else 'primary').classes('text-xs')
-                        ui.label(entry.get('name') or entry['id'][:8])
-                        if entry.get('error'):
-                            ui.label(entry['error']).classes('text-red-700 text-sm')
-                        if entry.get('run_id') and core.get('runs', entry['run_id']):
-                            ui.button('Ver detalle', on_click=lambda _, r=entry['run_id']: show_run(core.get('runs', r))).props('flat dense')
-        elif run_doc.get('type') == 'ui':
-            for step in run_doc.get('steps', []):
-                with ui.row().classes('items-center gap-2'):
-                    ui.icon('check_circle' if step.get('passed') else 'cancel', color='positive' if step.get('passed') else 'negative')
-                    label = automation.STEP_ACTIONS.get(step['action'], {}).get('label', step['action'])
-                    ui.label(f'{step["index"] + 1}. {label}')
-                    if step.get('screenshot'):
-                        ui.button(icon='photo', on_click=lambda _, rid=run_doc['id'], f=step['screenshot']: open_evidence_in_new_tab(rid, f)) \
-                            .props('flat round dense size=sm').mark(f'ui-step-screenshot-{step["index"]}').tooltip('Ver captura de este paso')
-            _evidence(run_doc)
-        elif run_doc.get('type') in ('screenshot', 'video'):
-            # Capturas/video del propio Chat o Espacio de trabajo (Fase D) — no son una corrida de Caso API/UI,
-            # así que no tienen request/aserciones/steps ni tiene sentido pedirles un veredicto: solo la media.
-            _evidence(run_doc)
-        else:
-            ui.label(f'HTTP {run_doc.get("http_status", "—")} · {run_doc.get("duration_ms", "—")} ms').classes('text-gray-600')
-            if run_doc.get('request'):
-                ui.label(f'{run_doc["request"]["method"]} {run_doc["request"]["url"]}').classes('font-mono text-sm')
-                for line in run_doc.get('enriched') or []:
-                    ui.label('✎ ' + line).classes('text-sm text-blue-800')
-                sent = run_doc['request']
-                if sent.get('body') is not None or sent.get('query'):
-                    with ui.expansion('Petición enviada (lo que salió)').classes('w-full'):
-                        if sent.get('query'):
-                            ui.code(json.dumps(sent['query'], indent=2, ensure_ascii=False), language='json').classes('w-full')
-                        if sent.get('body') is not None:
-                            ui.code(json.dumps(sent['body'], indent=2, ensure_ascii=False) if not isinstance(sent['body'], str) else sent['body'], language='json').classes('w-full')
-            for item in run_doc.get('assertions', []):
-                rule = item['rule']
-                spec = core.ASSERTION_TYPES.get(rule.get('type'), {})
-                with ui.row().classes('items-start gap-2 no-wrap'):
-                    ui.icon('check_circle' if item['passed'] else 'cancel', color='positive' if item['passed'] else 'negative')
-                    detail = ' '.join(str(show_value(rule[k]))[:80] for k in ('path', 'name', 'expected') if rule.get(k) not in (None, ''))
-                    ui.label(f'{spec.get("label", rule.get("type"))} {detail}').classes('text-sm')
-                    if not item['passed']:
-                        actual = item['actual']
-                        shown = chr(10).join(actual) if isinstance(actual, list) and all(isinstance(x, str) for x in actual) else show_value(actual)
-                        ui.label(f'→ {shown[:400]}').classes('text-sm text-red-700 whitespace-pre-wrap')
-            if run_doc.get('extracted'):
-                ui.label('Variables extraídas: ' + ', '.join(run_doc['extracted'])).classes('text-sm text-gray-600')
-            if run_doc.get('status') in ('failed', 'error') and core.get('runs', run_doc['id']):
-                ui.button('Brief para agente', icon='smart_toy', on_click=guard(lambda: agent_brief(run_doc['id']))).props('outline dense no-caps').tooltip('Fallo con todo el contexto, listo para que un agente vaya al código')
-            if run_doc.get('response'):
-                with ui.expansion('Respuesta').classes('w-full'):
-                    ui.code(run_doc['response'].get('body', '')[:5000], language='json').classes('w-full')
-        if run_doc.get('type') in ('api', 'ui'):
-            # Veredicto con argumento (Fase 6): mismo mecanismo que ya usa Chat (llm.judge_conversation), pero
-            # sobre UN run de Caso API/UI (llm.judge_run) — no aplica a una fila de suite/grupo (listas de
-            # sub-runs, cada uno con su propio «Ver detalle» para pedirlo ahí) ni a una captura/video sueltos.
-            context_text, context_source = _resolve_run_verdict_context(run_doc)
-
-            async def ask_verdict():
-                V['busy'] = True
-                verdict_view.refresh()
-                try:
-                    V['verdict'] = await run.io_bound(llm.judge_run, run_doc, context_text)
-                except llm.LLMError as exc:
-                    ui.notify(str(exc), type='negative', multi_line=True)
-                finally:
-                    V['busy'] = False
-                    verdict_view.refresh()
-
-            @ui.refreshable
-            def verdict_view():
-                state = llm.status()
-                ui.label(f'Criterio del veredicto: {context_source}').classes('text-xs text-gray-500')
-                if V['verdict']:
-                    icon, color = ('check_circle', 'positive') if V['verdict']['pass'] else ('cancel', 'negative')
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon(icon, color=color)
-                        ui.label('Pasa' if V['verdict']['pass'] else 'No pasa').classes('font-medium')
-                    ui.label(V['verdict']['reasoning']).classes('text-sm text-gray-700').mark('run-verdict-reasoning')
-                ui.button('Pedir veredicto al modelo', icon='psychology', on_click=guard(ask_verdict)) \
-                    .props('flat dense no-caps').mark('run-ask-verdict').set_enabled(state['ready'] and not V['busy'])
-                if not state['ready']:
-                    ui.label(state['problem']).classes('text-xs text-gray-500')
-            verdict_view()
-        if run_doc.get('id') and run_doc.get('type') not in ('screenshot', 'video'):   # no exige que esté persistida: build_report_data/_download_evidence solo leen el dict (p. ej. Chat, que nunca guarda en Historial)
-            with ui.row().classes('items-center gap-2'):
-                ui.label('Descargar evidencia:').classes('text-sm text-gray-600')
-                ui.button('Ver en pestaña nueva', icon='open_in_new', on_click=guard(lambda: _view_evidence_in_tab(run_doc, V['verdict']))).props('flat dense no-caps').mark('run-view-evidence-tab')
-                ui.button('Guardar en mi carpeta', icon='folder', on_click=guard(lambda: _save_evidence_to_folder(run_doc, V['verdict']))).props('flat dense no-caps').mark('run-save-evidence-folder')
-                ui.button('HTML', icon='download', on_click=guard(lambda: _download_evidence(run_doc, 'html', V['verdict']))).props('flat dense no-caps')
-                ui.button('PDF', icon='picture_as_pdf', on_click=guard(lambda: _download_evidence(run_doc, 'pdf', V['verdict']))).props('flat dense no-caps')
-                ui.button('Word', icon='description', on_click=guard(lambda: _download_evidence(run_doc, 'docx', V['verdict']))).props('flat dense no-caps')
-                ui.button('Markdown', icon='code', on_click=guard(lambda: _download_evidence(run_doc, 'md', V['verdict']))).props('flat dense no-caps')
-                ui.button('Enviar a Jira/Azure DevOps', icon='send', on_click=guard(lambda: _send_to_ticket_dialog(run_doc, V['verdict']))).props('flat dense no-caps')
-            if run_doc.get('status') in ('failed', 'error') and run_doc.get('type') in ('api', 'ui'):
-                def report_defect():
-                    from .defects_host import report_from_run   # the defects host imports this module
-                    dialog.close()
-                    report_from_run(run_doc)
-                ui.button('Reportar defecto', icon='bug_report', on_click=guard(report_defect)) \
-                    .props('outline dense no-caps color=negative').mark('run-report-defect')
-        with ui.row().classes('justify-end w-full'):
-            ui.button('Cerrar', on_click=dialog.close).props('flat')
-    dialog.open()
-
-
-def _evidence(run):
-    for key, label, icon in (('screenshot', 'Descargar captura', 'image'), ('trace', 'Descargar traza (Playwright)', 'timeline'),
-                              ('video', 'Descargar video', 'videocam')):
-        if run.get(key):
-            def download(_, k=key):
-                try:
-                    ui.download(core.evidence_path(run['id'], run[k]))
-                except (ValueError, FileNotFoundError) as exc:
-                    ui.notify(str(exc), type='warning')
-            ui.button(label, icon=icon, on_click=download).props('flat dense')
-            if key == 'video':
-                def save_video_to_folder(_, k=key):
-                    try:
-                        content = core.evidence_path(run['id'], run[k]).read_bytes()
-                        target = core.save_evidence_file(f'{_evidence_stem(run)}.webm', content)
-                        ui.notify(f'Video guardado en {target}', type='positive', multi_line=True)
-                    except (ValueError, FileNotFoundError) as exc:
-                        ui.notify(str(exc), type='warning')
-                ui.button('Guardar video en mi carpeta', icon='folder', on_click=save_video_to_folder).props('flat dense')
-    if run.get('screenshot'):
-        ui.image(f'/evidence/{run["id"]}/{run["screenshot"]}').classes('w-full border')
-    if run.get('video'):
-        ui.video(f'/evidence/{run["id"]}/{run["video"]}').classes('w-full border')

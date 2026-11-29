@@ -108,8 +108,8 @@ def _http(record: dict, project_id: str) -> None:
                 ui.label(f'→ {shown[:400]}').classes('text-sm text-red-700 whitespace-pre-wrap')
     if record['extracted']:
         ui.label('Variables extraídas: ' + ', '.join(record['extracted'])).classes('text-sm text-gray-600')
-    if record['status'] in FAILED:
-        ui.button('Brief para agente', icon='smart_toy', on_click=guard(lambda: _agent_brief(project_id, record['id']))) \
+    if record['status'] in FAILED and record['saved']:
+        ui.button('Brief para agente', icon='smart_toy', on_click=guard(lambda: _agent_brief(project_id, record['source']))) \
             .props('outline dense no-caps').tooltip('Fallo con todo el contexto, listo para que un agente vaya al código')
     if record['response']:
         with ui.expansion('Respuesta').classes('w-full'):
@@ -146,9 +146,9 @@ def _evidence(record: dict) -> None:
 
 # --------------------------------------------------------------------------- what can be done with it
 
-def _agent_brief(project_id: str, record_id: str) -> None:
+def _agent_brief(project_id: str, source: dict) -> None:
     """The failure as an agent-ready brief (ltw.failure/1)."""
-    failure = session.invoke('execution.failure.get', {'record_id': record_id}, project_id=project_id)['failure']
+    failure = session.invoke('execution.failure.get', source, project_id=project_id)['failure']
     with ui.dialog() as dialog, ui.card().classes('w-[860px] max-w-full'):
         ui.label('Brief para agente').classes('text-lg font-semibold')
         ui.label(f'{failure["title"]} · diagnóstico (heurístico): {failure["diagnosis"]["category"]}') \
@@ -167,13 +167,13 @@ def _agent_brief(project_id: str, record_id: str) -> None:
 
 def _verdict(record: dict, project_id: str, state: dict) -> None:
     """The AI's reasoned verdict on an API or UI case run (nothing is stored; it goes into the evidence exported)."""
-    criterion = session.invoke('execution.verdict.criterion', {'record_id': record['id']}, project_id=project_id)
+    criterion = session.invoke('execution.verdict.criterion', record['source'], project_id=project_id)
 
     async def ask():
         state['busy'] = True
         verdict_view.refresh()
         try:
-            answer = await run.io_bound(session.in_background('execution.verdict.ask', {'record_id': record['id']},
+            answer = await run.io_bound(session.in_background('execution.verdict.ask', record['source'],
                                                               project_id=project_id))
             state['verdict'] = {'passed': answer['passed'], 'reasoning': answer['reasoning']}
         except ValueError as exc:
@@ -202,20 +202,20 @@ def _verdict(record: dict, project_id: str, state: dict) -> None:
 def _evidence_actions(record: dict, project_id: str, state: dict) -> None:
     async def download(fmt):
         found = await run.io_bound(session.in_background(
-            'execution.evidence_report.export', {'record_id': record['id'], 'format': fmt, 'verdict': state['verdict']},
+            'execution.evidence_report.export', {**record['source'], 'format': fmt, 'verdict': state['verdict']},
             project_id=project_id))
         ui.download(base64.b64decode(found['content_base64']), found['filename'])
         ui.notify('Evidencia generada', type='positive')
 
     async def view_in_tab():
         found = await run.io_bound(session.in_background(
-            'execution.evidence_report.view', {'record_id': record['id'], 'verdict': state['verdict']},
+            'execution.evidence_report.view', {**record['source'], 'verdict': state['verdict']},
             project_id=project_id))
         open_in_new_tab(found['record_id'], found['file'])
 
     async def save_to_folder():
         saved = await run.io_bound(session.in_background(
-            'execution.evidence_report.save', {'record_id': record['id'], 'format': 'html', 'verdict': state['verdict']},
+            'execution.evidence_report.save', {**record['source'], 'format': 'html', 'verdict': state['verdict']},
             project_id=project_id))
         ui.notify(f'Evidencia guardada en {saved["path"]}', type='positive', multi_line=True)
 
@@ -250,7 +250,7 @@ def _send_to_ticket(record: dict, project_id: str, state: dict) -> None:
                 raise ValueError('Indica el ticket o work item de destino')
             await run.io_bound(session.in_background(
                 'execution.evidence_report.attach',
-                {'record_id': record['id'], 'format': kind.value, 'verdict': state['verdict'],
+                {**record['source'], 'format': kind.value, 'verdict': state['verdict'],
                  'destination_id': target.value, 'ticket': ticket_value}, project_id=project_id))
             ui.notify('Evidencia enviada', type='positive')
             dialog.close()
@@ -261,12 +261,12 @@ def _send_to_ticket(record: dict, project_id: str, state: dict) -> None:
 
 
 def _report_defect(record: dict, project_id: str, dialog) -> None:
-    """From the detail: a counted run of a saved test, with its failure as the evidence."""
-    failure = session.invoke('execution.failure.get', {'record_id': record['id'], 'within_flow': False},
+    """From the detail, with its failure as the evidence: a counted run of a saved test, or else reported by hand."""
+    failure = session.invoke('execution.failure.get', {**record['source'], 'within_flow': False},
                              project_id=project_id)['failure']
-    detection = {'kind': 'EXECUTION' if record['implementation_id'] else 'MANUAL',
-                 'execution_id': record['id'] if record['implementation_id'] else None,
-                 'implementation_id': record['implementation_id'], 'workflow_id': record['workflow_id'],
+    counted = bool(record['implementation_id']) and record['saved']
+    detection = {'kind': 'EXECUTION' if counted else 'MANUAL', 'execution_id': record['id'] if counted else None,
+                 'implementation_id': record['implementation_id'] if counted else None, 'workflow_id': record['workflow_id'],
                  'environment_id': record['environment_id']}
     dialog.close()
     report_dialog(project_id=project_id, title=failure.get('title') or record['name'], failure_brief=failure,
@@ -275,9 +275,12 @@ def _report_defect(record: dict, project_id: str, dialog) -> None:
 
 # --------------------------------------------------------------------------- the dialog
 
-def show(project_id: str, record_id: str) -> None:
-    """Opens the detail of an entry of the project's history. ValueError when it is no longer there."""
-    record = session.invoke('execution.records.get', {'record_id': record_id}, project_id=project_id)
+def show(project_id: str, record_id: str | None = None, *, unsaved: dict | None = None) -> None:
+    """Opens the detail of an entry of the project's history (`record_id`), or of a run that was never saved
+    (`unsaved`: the run as execution.executions.record takes it). ValueError when the entry is no longer there."""
+    source = {'record_id': record_id} if record_id else {'unsaved': unsaved}
+    record = session.invoke('execution.records.get', source, project_id=project_id)
+    record['source'] = source
     state = {'verdict': None, 'busy': False}
     kind = record['kind']
     with ui.dialog() as dialog, ui.card().classes('w-[820px] max-w-full'):
