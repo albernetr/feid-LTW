@@ -183,7 +183,10 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'suite_groups': "get('suite_groups') / save('suite_groups') / delete('suite_groups'), outside a v1 transaction",
                 'schedules': "get('schedules') / save('schedules') / delete('schedules'), outside a v1 transaction",
                 'lab_history': 'workspace.list_history / record_history / toggle_star (exploration)',
-                'integrations': "get('integrations') / list_project_items('integrations') (governance connectors)"}
+                'integrations': "get('integrations') / list_project_items('integrations') (governance connectors)",
+                'module_groups': "get('module_groups') / save('module_groups') / delete('module_groups') (test_items)",
+                'modules': "get('modules') / save('modules') / delete('modules') (test_items)",
+                'environments': "get('environments') / save('environments') / delete('environments') (execution)"}
 
 
 def _not_moved(table):
@@ -205,6 +208,8 @@ def list_items(table):
         return _list_schedules()
     if table == 'integrations':
         return _list_integrations()
+    if table in V2_CONFIG_TABLES:
+        return _list_config(table)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -232,6 +237,8 @@ def list_project_items(table, project_id):
         return _list_schedules(project_id)
     if table == 'integrations':
         return _list_integrations(project_id)
+    if table in V2_CONFIG_TABLES:
+        return _list_config(table, project_id)
     items = list_items(table)
     if project_id is None:
         return items
@@ -254,6 +261,8 @@ def get(table, identifier):
         return _schedule_dict(found) if found else None
     if table == 'integrations':
         return _get_integration(identifier)
+    if table in V2_CONFIG_TABLES:
+        return _get_config(table, identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -279,6 +288,8 @@ def save(table, item, expected_updated_at=_UNSET):
         return _save_schedule(item, expected_updated_at)
     if table == 'integrations':
         return _save_integration(item)
+    if table in V2_CONFIG_TABLES:
+        return _save_config(table, item, expected_updated_at)
     _not_moved(table)
     initialize()
     item = copy.deepcopy(item)
@@ -312,6 +323,8 @@ def delete(table, identifier):
         return _delete_schedule(identifier)
     if table == 'integrations':
         return _delete_integration(identifier)
+    if table in V2_CONFIG_TABLES:
+        return _delete_config(table, identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -531,8 +544,8 @@ def delete_project(project_id):
         set_active_project(None)
 
 
-CASCADE_TABLES = ('module_groups', 'modules', 'environments', 'features', 'taps', 'datasets', 'integrations',
-                  )   # stories, specifications, implementations (cases included), flows, suites and the history live in the new database: projects.delete removes them
+CASCADE_TABLES = ('features', 'taps', 'datasets',
+                  )   # modules, components, environments, integrations, stories, specifications, implementations (cases included), flows, suites and the history live in the new database: projects.delete removes them
 
 
 def delete_project_cascade(project_id):
@@ -2779,6 +2792,128 @@ def _save_integration(item):
                      project_id=item['project_id'])
     found = [i for i in _list_integrations(item.get('project_id')) if i['connector_id'] == created['connector']['id']]
     return found[0] if found else {**item, 'id': created['connector']['id']}
+# --------------------------------------------------------------------------- modules, components, environments (CR-5 to CR-7)
+# A v1 «módulo» (module_groups) is a TestItem of kind SYSTEM and a «componente» (modules) one of kind COMPONENT,
+# with the same id; a v1 environment is an execution Environment with the same id. Every key the model does not
+# name travels in `definition` / `attributes`, so every v1 reader keeps seeing the record it always saw.
+
+ITEM_KINDS = {'module_groups': 'SYSTEM', 'modules': 'COMPONENT'}
+V2_CONFIG_TABLES = ('module_groups', 'modules', 'environments')
+_RECORD_KEYS = {'id', 'project_id', 'updated_at'}
+_ENVIRONMENT_FIELDS = ('name', 'base_url', 'ui_base_url', 'variables', 'auth')
+
+
+def item_parts(item):
+    """A v1 module/component as the fields of a TestItem."""
+    rest = {k: copy.deepcopy(v) for k, v in item.items() if k not in _RECORD_KEYS | {'name', 'description'}}
+    return {'name': (item.get('name') or '').strip(), 'description': item.get('description') or '', 'definition': rest}
+
+
+def environment_parts(item):
+    """A v1 environment as the fields of an Environment."""
+    rest = {k: copy.deepcopy(v) for k, v in item.items() if k not in _RECORD_KEYS | set(_ENVIRONMENT_FIELDS)}
+    variables = item.get('variables') or {}
+    if not isinstance(variables, dict):
+        rest['variables_v1'] = variables
+        variables = {}
+    return {'name': (item.get('name') or '').strip(), 'base_url': item.get('base_url') or '',
+            'ui_base_url': item.get('ui_base_url') or '', 'variables': copy.deepcopy(variables),
+            'auth': copy.deepcopy(item.get('auth') or {}), 'attributes': rest}
+
+
+def _item_record(i):
+    """A TestItem (domain object or capability output dict) as the v1 record."""
+    if not isinstance(i, dict):
+        i = {'id': i.id, 'project_id': i.project_id, 'name': i.name, 'description': i.description,
+             'definition': i.definition, 'updated_at': i.updated_at}
+    record = copy.deepcopy(i['definition'] or {})
+    record.update(id=i['id'], project_id=i['project_id'], name=i['name'], updated_at=_iso(i['updated_at']))
+    if i.get('description'):
+        record['description'] = i['description']
+    return record
+
+
+def _environment_record(e):
+    if not isinstance(e, dict):
+        e = {k: getattr(e, k) for k in ('id', 'project_id', 'updated_at', 'attributes') + _ENVIRONMENT_FIELDS}
+    record = copy.deepcopy(e['attributes'] or {})
+    variables = record.pop('variables_v1', None)
+    record.update(id=e['id'], project_id=e['project_id'], name=e['name'], base_url=e['base_url'],
+                  variables=copy.deepcopy(variables if variables is not None else e['variables']),
+                  auth=copy.deepcopy(e['auth']), updated_at=_iso(e['updated_at']))
+    if e['ui_base_url']:
+        record['ui_base_url'] = e['ui_base_url']
+    return record
+
+
+def _config_found(table, identifier):
+    """The domain object behind a v1 id, or None (also when the id is of the other kind)."""
+    if not identifier:
+        return None
+    with _v2().reading() as connection:
+        if table == 'environments':
+            from feid_quality.modules.execution import api as execution
+            return execution.get_environment(connection, identifier)
+        from feid_quality.modules.test_items import api as test_items
+        found = test_items.get_item(connection, identifier)
+    return found if found is not None and found.kind.value == ITEM_KINDS[table] else None
+
+
+def _list_config(table, project_id=None):
+    with _v2().reading() as connection:
+        if table == 'environments':
+            from feid_quality.modules.execution import api as execution
+            return [_environment_record(e) for e in execution.list_environments(connection, project_id)]
+        from feid_quality.modules.test_items import api as test_items
+        kind = test_items.TestItemKind(ITEM_KINDS[table])
+        return [_item_record(i) for i in test_items.list_items(connection, project_id, kind)]
+
+
+def _get_config(table, identifier):
+    found = _config_found(table, identifier)
+    if found is None:
+        return None
+    return _environment_record(found) if table == 'environments' else _item_record(found)
+
+
+def _save_config(table, item, expected_updated_at=_UNSET):
+    """Creates or replaces the record (as the v1 save did), through the capabilities of its context."""
+    item = copy.deepcopy(item)
+    project_id = item.get('project_id')
+    if not project_id:
+        raise ValueError('Necesita un proyecto: elige el proyecto activo primero')
+    current = _config_found(table, item.get('id'))
+    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
+        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
+    if current is not None and current.project_id != project_id:
+        raise ValueError('No cambia de proyecto: créalo de nuevo en el otro proyecto')
+    if table == 'environments':
+        parts = environment_parts(item)
+        if current is None:
+            saved = _v2().invoke('execution.environments.create', dict(parts, id=item.get('id')), project_id=project_id)
+        else:
+            saved = _v2().invoke('execution.environments.update', dict(parts, environment_id=current.id),
+                                 project_id=project_id)
+        return _environment_record(saved['environment'])
+    parts = item_parts(item)
+    if current is None:
+        saved = _v2().invoke('test_items.items.create', dict(parts, id=item.get('id'), kind=ITEM_KINDS[table]),
+                             project_id=project_id)
+    else:
+        saved = _v2().invoke('test_items.items.update', dict(parts, test_item_id=current.id), project_id=project_id)
+    return _item_record(saved['item'])
+
+
+def _delete_config(table, identifier):
+    found = _config_found(table, identifier)
+    if found is None:
+        return
+    if table == 'environments':
+        _v2().invoke('execution.environments.delete', {'environment_id': found.id}, project_id=found.project_id)
+    else:
+        _v2().invoke('test_items.items.delete', {'test_item_id': found.id}, project_id=found.project_id)
+
+
 INTEGRATION_FIELDS = {'jira': ('site_url', 'email', 'secret'), 'azdo': ('organization', 'project', 'secret')}
 
 
@@ -4763,13 +4898,18 @@ def import_workspace(source, strategy='merge'):
     for table, obj in prepared:
         if table == 'test_case_specs' and _import_spec(obj, strategy):
             imported['test_case_specs'] += 1
+    for moved in V2_CONFIG_TABLES:   # modules, components and environments live in the new database (CR-5 to CR-7)
+        for table, obj in prepared:
+            if table == moved and _import_moved(table, obj, strategy):
+                imported[table] += 1
     for moved in ('suites', 'suite_groups', 'schedules'):   # after the cases they run and the specifications they implement
         for table, obj in prepared:
             if table == moved and _import_moved(table, obj, strategy):
                 imported[table] += 1
     with transaction() as con:
         for table, obj in prepared:
-            if table in ('projects', 'cases', 'user_stories', 'test_case_specs', 'suites', 'suite_groups', 'schedules'):
+            if table in ('projects', 'cases', 'user_stories', 'test_case_specs', 'suites', 'suite_groups', 'schedules') \
+                    or table in V2_CONFIG_TABLES:
                 continue
             exists = con.execute(f'SELECT 1 FROM {table} WHERE id=?', (obj['id'],)).fetchone()
             if exists and strategy == 'merge':

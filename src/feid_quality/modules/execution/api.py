@@ -126,3 +126,41 @@ def migrate_schedule(connection: Connection, schedule: Schedule) -> str:
 # --------------------------------------------------------------------------- the executive status report (CR-2)
 
 from .application import status_report  # noqa: E402,F401  (build, summary_text, RANGES, RAG_COLOR…)
+
+
+# --------------------------------------------------------------------------- environments (CR-7)
+
+from .domain.environment import Environment  # noqa: E402
+from .application import environments as _environment_cases  # noqa: E402
+from .infrastructure.persistence import environment_repository as _environments  # noqa: E402
+
+
+def get_environment(connection: Connection, environment_id: str) -> Environment | None:
+    return _environments.SqlEnvironmentRepository(connection).get(environment_id)
+
+
+def list_environments(connection: Connection, project_id: str | None = None) -> list[Environment]:
+    """Newest first."""
+    return _environments.SqlEnvironmentRepository(connection).list(project_id)
+
+
+def create_environment(connection: Connection, **fields) -> Environment:
+    return _environment_cases.create(_environments.SqlEnvironmentRepository(connection), **fields)
+
+
+def update_environment(connection: Connection, environment_id: str, **fields) -> Environment:
+    return _environment_cases.change(_environments.SqlEnvironmentRepository(connection), environment_id, **fields)
+
+
+def delete_environment(connection: Connection, environment_id: str) -> Environment:
+    repo = _environments.SqlEnvironmentRepository(connection)
+    found = repo.get(environment_id)
+    if found is None:
+        from feid_quality.shared_kernel.errors import NotFound
+        raise NotFound('Ambiente inexistente', environment_id=environment_id)
+    repo.delete(environment_id)
+    return found
+
+
+def delete_environments_for_project(connection: Connection, project_id: str) -> int:
+    return _environments.SqlEnvironmentRepository(connection).delete_for_project(project_id)

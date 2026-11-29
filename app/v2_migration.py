@@ -23,6 +23,7 @@ from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
 from feid_quality.modules.test_design import api as test_design
+from feid_quality.modules.test_items import api as test_items
 from feid_quality.modules.traceability.api import (
     LinkOrigin, LinkType, VersionOrigin, record_artifact_version, set_outgoing_links)
 from feid_quality.platform.persistence.schema import utc_now
@@ -1129,7 +1130,69 @@ def migrate_integrations(current: Runtime, *, apply: bool, previous: dict | None
     return report
 
 
-CONTEXTS = [('projects', migrate_projects), ('schemas', migrate_schemas), ('documents', migrate_documents),
+def _migrate_config(current: Runtime, *, apply: bool, context: str, tables: tuple[str, ...], insert) -> dict:
+    """The v1 rows of `tables` into the new database with the same ids; an id already there is left as it is."""
+    report = {'context': context, 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for table in tables:
+                rows = _v1_rows(table)
+                report['total'] += len(rows)
+                for item, created in _created_in_order(rows):
+                    try:
+                        with connection.begin_nested():
+                            if projects.get_project(connection, item.get('project_id') or '') is None:
+                                raise ValueError('Su proyecto no existe en la base nueva')
+                            outcome = insert(connection, table, item, created)
+                    except Exception as exc:
+                        report['rejected'].append({'table': table, 'id': item.get('id'), 'reason': str(exc)})
+                        continue
+                    report[outcome] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
+def _insert_item(connection, table, item, created) -> str:
+    if test_items.get_item(connection, item['id']) is not None:
+        return 'unchanged'
+    parts = core.item_parts(item)
+    at = max(_timestamp(item.get('updated_at')) or created, created)
+    test_items.create_item(connection, project_id=item['project_id'], kind=test_items.TestItemKind(core.ITEM_KINDS[table]),
+                           name=parts['name'] or '(sin nombre)', by=MIGRATION_ACTOR, at=at, id=item['id'],
+                           description=parts['description'], definition=parts['definition'])
+    return 'new'
+
+
+def _insert_environment(connection, table, item, created) -> str:
+    if execution.get_environment(connection, item['id']) is not None:
+        return 'unchanged'
+    parts = core.environment_parts(item)
+    at = max(_timestamp(item.get('updated_at')) or created, created)
+    execution.create_environment(connection, project_id=item['project_id'], by=MIGRATION_ACTOR, at=at, id=item['id'],
+                                 **dict(parts, name=parts['name'] or '(sin nombre)'))
+    return 'new'
+
+
+def migrate_test_items(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 modules (`module_groups`) and components (`modules`) -> test_items (CR-5/CR-6): SYSTEM and COMPONENT
+    items with the same ids; everything else the v1 record carried stays in `definition`."""
+    return _migrate_config(current, apply=apply, context='test_items', tables=('module_groups', 'modules'),
+                           insert=_insert_item)
+
+
+def migrate_environments(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 environments -> execution (CR-7): an Environment with the same id; the rest of the record in `attributes`."""
+    return _migrate_config(current, apply=apply, context='environments', tables=('environments',),
+                           insert=_insert_environment)
+
+
+CONTEXTS = [('projects', migrate_projects), ('test_items', migrate_test_items),
+            ('environments', migrate_environments), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),
             ('workflows', migrate_workflows), ('suites', migrate_suites), ('schedules', migrate_schedules),

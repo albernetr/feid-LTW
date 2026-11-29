@@ -22,6 +22,8 @@ class ArtifactType(str, enum.Enum):
     DEFECT = 'DEFECT'
     CONNECTOR = 'CONNECTOR'             # not versioned: configuration with audit
     TEST_PLAN = 'TEST_PLAN'
+    TEST_ITEM = 'TEST_ITEM'              # a module, a component… (CR-5/CR-6)
+    ENVIRONMENT = 'ENVIRONMENT'          # not versioned yet: configuration with audit (CR-7)
 
 
 class LifecycleStatus(str, enum.Enum):

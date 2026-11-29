@@ -14,6 +14,7 @@ from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.requirements import api as requirements
 from feid_quality.modules.test_design import api as test_design
+from feid_quality.modules.test_items import api as test_items
 from feid_quality.modules.traceability import api as traceability
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.artifacts import ArtifactType
@@ -168,6 +169,8 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     governance.delete_policies_for_project(ctx.connection, ctx.project_id)   # where its defects went, and its narrowing
     execution.delete_for_project(ctx.connection, ctx.project_id)   # its history goes with it, never blocks
     execution.delete_schedules_for_project(ctx.connection, ctx.project_id)
+    execution.delete_environments_for_project(ctx.connection, ctx.project_id)   # its configuration (CR-7)
+    test_items.delete_for_project(ctx.connection, ctx.project_id)   # its modules and components (CR-5/CR-6)
     exploration.delete_for_project(ctx.connection, ctx.project_id)   # the project's history goes too
     test_design.delete_suites_for_project(ctx.connection, ctx.project_id)
     for workflow in materialization.delete_workflows_for_project(ctx.connection, ctx.project_id):

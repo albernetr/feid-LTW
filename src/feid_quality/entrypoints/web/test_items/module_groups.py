@@ -1,23 +1,26 @@
+"""Módulos (CR-5): moved from the v1 `app/pages/module_groups.py` as it was (no redesign). Every call into a v1 engine
+goes through the host (`host.py`), whose Protocol is the exact inventory of what still lives in the v1."""
 from nicegui import ui
-from .. import core
-from .common import frame, guard, confirm, empty_state, require_project, protected_page
+
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+
+from .host import host
 
 
-@protected_page('/module-groups')
 def module_groups_list():
-    with frame('Módulos', '/module-groups'):
-        if not require_project():
+    with host().frame('Módulos', '/module-groups'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
+        pid = host().get_active_project_id()
         ui.label('Agrupan los componentes por dominio o propiedad técnica: quién es dueño y dónde vive cada pieza de la solución.').classes('text-sm text-gray-500')
         ui.button('Nuevo módulo', icon='add', on_click=lambda: ui.navigate.to('/module-groups/edit')).props('color=primary')
 
-        items = core.list_project_items('module_groups', pid)
+        items = host().list_project_items('module_groups', pid)
         if not items:
             empty_state('Este proyecto no tiene módulos. Un módulo agrupa componentes relacionados (p. ej. «Pagos», «Identidad»).')
             return
 
-        all_components = core.list_project_items('modules', pid)
+        all_components = host().list_project_items('modules', pid)
         columns = [
             {'name': 'name', 'label': 'Nombre', 'field': 'name', 'align': 'left', 'sortable': True},
             {'name': 'description', 'label': 'Descripción', 'field': 'description', 'align': 'left'},
@@ -27,7 +30,7 @@ def module_groups_list():
 
         def rows():
             return [{'id': g['id'], 'name': g['name'], 'description': g.get('description', '') or '—',
-                      'components': sum(1 for m in all_components if g['id'] in core.component_module_group_ids(m))} for g in items]
+                      'components': sum(1 for m in all_components if g['id'] in host().component_module_group_ids(m))} for g in items]
 
         table = ui.table(columns=columns, rows=rows(), row_key='id', pagination=15).classes('w-full').mark('module-groups-table')
         table.props('flat bordered')
@@ -54,7 +57,7 @@ def module_groups_list():
             row = e.args
 
             def attempt():
-                core.delete_module_group(row['id'])
+                host().delete_module_group(row['id'])
                 ui.notify('Módulo eliminado', type='positive')
                 ui.navigate.reload()
             confirm(f'¿Eliminar el módulo «{row["name"]}»?', attempt)
@@ -62,15 +65,14 @@ def module_groups_list():
         ui.label('Haz clic en una fila para ver sus componentes; elimina directamente con el icono (solo si no tiene componentes ligados).').classes('text-sm text-gray-500')
 
 
-@protected_page('/module-groups/edit')
 def module_group_detail(id: str = ''):
-    with frame('Módulo' if id else 'Nuevo módulo', '/module-groups'):
-        if not require_project():
+    with host().frame('Módulo' if id else 'Nuevo módulo', '/module-groups'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
+        pid = host().get_active_project_id()
         ui.link('← Volver a Módulos', '/module-groups').classes('text-sm')
 
-        current = core.get('module_groups', id) if id else None
+        current = host().get('module_groups', id) if id else None
         if id and (current is None or current.get('project_id') != pid):
             ui.label('Este módulo ya no existe en el proyecto activo.').classes('text-amber-700')
             return
@@ -85,18 +87,18 @@ def module_group_detail(id: str = ''):
 
             def save():
                 if current:
-                    core.update_module_group(current['id'], name.value, description.value or '')
+                    host().update_module_group(current['id'], name.value, description.value or '')
                     ui.notify('Módulo actualizado', type='positive')
                     ui.navigate.to(f'/module-groups/edit?id={current["id"]}')
                 else:
-                    group = core.create_module_group(name.value, pid, description.value or '')
+                    group = host().create_module_group(name.value, pid, description.value or '')
                     ui.notify('Módulo creado', type='positive')
                     ui.navigate.to(f'/module-groups/edit?id={group["id"]}')
             ui.button('Guardar cambios' if current else 'Crear módulo', icon='save', on_click=guard(save)).props('color=primary mt-2').mark('module-group-save')
 
             if current:
                 def remove(g=current):
-                    core.delete_module_group(g['id'])
+                    host().delete_module_group(g['id'])
                     ui.notify('Módulo eliminado', type='positive')
                     ui.navigate.to('/module-groups')
                 ui.button('Eliminar módulo', icon='delete', on_click=lambda: confirm(f'¿Eliminar el módulo «{current["name"]}»?', remove)) \
@@ -105,7 +107,7 @@ def module_group_detail(id: str = ''):
         if not current:
             return
 
-        components = [m for m in core.list_project_items('modules', pid) if current['id'] in core.component_module_group_ids(m)]
+        components = [m for m in host().list_project_items('modules', pid) if current['id'] in host().component_module_group_ids(m)]
         with ui.card().classes('w-full'):
             with ui.row().classes('items-center gap-2'):
                 ui.icon('widgets', color='primary')
@@ -114,8 +116,8 @@ def module_group_detail(id: str = ''):
                 ui.label('Ninguno todavía. Liga un componente desde su propio detalle.').classes('text-sm text-gray-400')
             else:
                 for m in components:
-                    backend, frontend = core.component_flags(m)
+                    backend, frontend = host().component_flags(m)
                     with ui.row().classes('items-center gap-2 w-full cursor-pointer hover:bg-gray-50').on('click', lambda _, mid=m['id']: ui.navigate.to(f'/modules/edit?id={mid}')):
-                        ui.badge(core.component_kind_label(m), color='teal' if (backend and frontend) else ('purple' if frontend else 'blue-grey'))
+                        ui.badge(host().component_kind_label(m), color='teal' if (backend and frontend) else ('purple' if frontend else 'blue-grey'))
                         ui.label(m['name']).classes('text-sm text-gray-700 grow truncate')
-                        ui.label(core.COMPONENT_STATUS_LABELS.get(m.get('status', 'development'), '')).classes('text-xs text-gray-500')
+                        ui.label(host().COMPONENT_STATUS_LABELS.get(m.get('status', 'development'), '')).classes('text-xs text-gray-500')

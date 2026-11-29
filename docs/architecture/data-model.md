@@ -58,7 +58,7 @@ La heredan `requirements`, `test_specifications`, `test_implementations` y `defe
 `project_id` R · `artifact_type` R · `prefix` R (HU, TC, CA, TI, DEF…) · `next_value` R. Clave: `project_id + artifact_type`. Asigna los códigos sin colisiones.
 
 ### test_items
-`id` R · `project_id` R · `parent_id` → `test_items` · `kind` R `TestItemKind` (SYSTEM, COMPONENT, API_OPERATION, SCREEN, BOT, AGENT, MCP_SERVER, OTHER) · `name` R · `description` · `definition` JSON (según el tipo: método y ruta, URL, contrato de conversación) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
+`id` R · `project_id` R · `parent_id` → `test_items` · `kind` R `TestItemKind` (SYSTEM, COMPONENT, API_OPERATION, SCREEN, BOT, AGENT, MCP_SERVER, OTHER) · `name` R · `description` · `definition` JSON (según el tipo: método y ruta, URL, contrato de conversación) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R. Implementado en CR-5/CR-6 (migración 0017) sin `lifecycle_status`: los módulos de la v1 son SYSTEM y los componentes COMPONENT, con el mismo id; mientras el contrato no se rediseñe, el contrato importado, las operaciones, las vistas y los ambientes del componente viajan en `definition` con la forma de la v1 (`api_contracts` y los hijos API_OPERATION llegan después).
 
 ### api_contracts
 `id` R · `test_item_id` R · `format` R (OPENAPI_3, SWAGGER_2) · `source_url` · `content` texto largo R · `digest` R · `imported_at` R.
@@ -86,7 +86,7 @@ Esquemas incorporados (2026-11-27, E4.2): **«Requisito»** (base de todo tipo, 
 `AssertionType` es un catálogo en el código (los 26 tipos de la v1), no una tabla.
 
 ### environments
-`id` R · `project_id` R · `name` R (único con el proyecto) · `base_url` · `ui_base_url` · `variables` JSON D `[]` (`Variable`: `{name, value}`) · `auth` JSON (`AuthProfile`: `{type, secret_ref, header, refresh}`; solo **nombres** de secreto) · `trusted_hosts` JSON D `[]` · `agent_execution_allowed` D `false` (política de ejecución de agentes) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
+`id` R · `project_id` R · `name` R (único con el proyecto) · `base_url` · `ui_base_url` · `variables` JSON D `[]` (`Variable`: `{name, value}`) · `auth` JSON (`AuthProfile`: `{type, secret_ref, header, refresh}`; solo **nombres** de secreto) · `trusted_hosts` JSON D `[]` · `agent_execution_allowed` D `false` (política de ejecución de agentes) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R. Implementado en CR-7 (migración 0017) con la forma de la v1: `variables` es un objeto `{nombre: valor}`, `auth` el de la v1, y lo demás (`trusted_hosts`, el tipo backend/frontend, la sesión UI, el estado del token) va en `attributes`; la unicidad del nombre la sigue cuidando la v1.
 
 ### test_runs
 *(E6.3a, además de lo de abajo)*: `parent_run_id` → `test_runs` (el flujo dentro de una suite) · `target_type` también CAPTURE (evidencia capturada a mano, sin implementación) · `attributes` JSON D `{}` (lo que la v1 guardaba sin nombre en el modelo) · `requested_by` puede faltar en el historial migrado de la v1.

@@ -7,6 +7,7 @@ Leyenda:
 - ✅ **Listo**: la pantalla y los datos ya son v2.
 - 🟡 **Parcial**: los datos ya están en la base nueva, pero la pantalla sigue siendo v1, o la pantalla es v2 pero depende de piezas v1 a través de su «anfitrión».
 - ❌ **Falta**: la pantalla, los datos y el motor siguen siendo v1.
+- 🔵 **Movida**: la pantalla y los datos ya son v2; las funciones de la v1 que aún llama están inventariadas, una por una, en el Protocolo de su anfitrión (`host.py`) y salen de ahí cuando su motor pasa a una capacidad.
 
 Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 
@@ -17,10 +18,10 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-1 | — | Inicio | ✅ | Cerrado el 2026-11-28: pantalla en `entrypoints/web/shell/home` sobre capacidades; el anfitrión v1 solo cuenta componentes y ambientes (hasta CR-6/CR-7), dice si el programador está activo y abre el detalle de una ejecución |
 | CR-2 | — | Resumen | ✅ | Cerrado el 2026-11-29: el reporte de estatus (`ltw.status/1`) se calcula en `execution` y se expone como `execution.status_report.get`/`.export` (HTML, PDF, Markdown, JSON por el motor de documentos); pantalla en `entrypoints/web/execution/summary`; la línea de comandos `--status-report` usa la misma capacidad. El anfitrión v1 solo aporta las interfaces observadas (hasta CR-16), el estado del programador y el detalle de una corrida |
 | CR-3 | — | Banco de trabajo | 🟡 | Pantalla v2; su anfitrión (852 líneas) sigue en la v1: ejecuta, dibuja el chat y la IA |
-| CR-4 | Proyecto | Proyectos | 🟡 | Datos v2; pantalla v1 (310 líneas) |
-| CR-5 | Proyecto | Módulos | ❌ | Todo v1 |
-| CR-6 | Proyecto | Componentes (contratos OpenAPI) | ❌ | Todo v1 (1.021 líneas) |
-| CR-7 | Proyecto | Ambientes | ❌ | Todo v1 (404 líneas) |
+| CR-4 | Proyecto | Proyectos | 🔵 | 2026-11-29: pantalla en `entrypoints/web/projects`. Su anfitrión aún llama 20 funciones de `core` (casi todas ya van a las capacidades de `projects`; los conteos de funcionalidades, taps y conjuntos de datos siguen en la v1) |
+| CR-5 | Proyecto | Módulos | 🔵 | 2026-11-29: un módulo es un `TestItem` SYSTEM (tabla `test_items`, migración 0017, capacidades `test_items.items.*`, migración única de la v1); pantalla en `entrypoints/web/test_items/module_groups.py`. La regla de nombre único y la clasificación siguen en `core` |
+| CR-6 | Proyecto | Componentes (contratos OpenAPI) | 🔵 | 2026-11-29: un componente es un `TestItem` COMPONENT; su contrato, operaciones, vistas y ambientes viajan en `definition`. Pantalla en `entrypoints/web/test_items/components.py`. Su anfitrión aún llama 49 funciones de la v1: importar y adjuntar contratos OpenAPI, operaciones y vistas en `core`, la exploración automática (`explorer`), las sondas de vistas (`automation`) y la madurez (`reporting`) |
+| CR-7 | Proyecto | Ambientes | 🔵 | 2026-11-29: un ambiente es un `Environment` de `execution` (tabla `environments`, capacidades `execution.environments.*`, migración única de la v1). Pantalla en `entrypoints/web/execution/environments`. Su anfitrión aún llama 29 funciones de la v1: secretos, renovación de token y sesión UI en `core`, el navegador en vivo (`recorder`) y el puente MCP |
 | CR-8 | Especificación | Historias de usuario | 🟡 | Pantalla y datos v2. Siguen en la v1 la IA, importar, exportar y cobertura (401 líneas). Además se perdieron los paneles (ver CR-31) |
 | CR-9 | Especificación | Casos de prueba | 🟡 | Pantalla y datos v2. Siguen en la v1 la IA, la automatización y exportar (406 líneas). Además se perdieron los paneles (ver CR-31) |
 | CR-10 | Especificación | Diseñador de plantillas | ✅ | Un anfitrión mínimo (69 líneas) |

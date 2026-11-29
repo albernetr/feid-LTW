@@ -1,7 +1,13 @@
+"""Ambientes (CR-7): moved from the v1 `app/pages/environments.py` as it was (no redesign). Every call into a v1 engine
+goes through the host (`host.py`), whose Protocol is the exact inventory of what still lives in the v1."""
 import json
 from nicegui import run, ui
-from .. import core, mcp_bridge, recorder
-from .common import frame, guard, confirm, empty_state, require_project, kv_editor, fmt_time, protected_page
+
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components import dict_editor as kv_editor
+
+from .host import host
+
 
 AUTH_LABELS = {'none': 'Sin autenticación', 'bearer': 'Bearer', 'api_key': 'API Key'}
 
@@ -9,10 +15,10 @@ AUTH_LABELS = {'none': 'Sin autenticación', 'bearer': 'Bearer', 'api_key': 'API
 def _delete_environment(env_id, env_name, on_done):
     def attempt():
         affected, step_count = set(), 0
-        for s in core.list_items('suites'):
+        for s in host().list_items('suites'):
             if s.get('environment_id') == env_id:
                 affected.add(s['id'])
-            for step in core.suite_steps(s):
+            for step in host().suite_steps(s):
                 if step.get('environment_id') == env_id:
                     affected.add(s['id'])
                     step_count += 1
@@ -20,21 +26,20 @@ def _delete_environment(env_id, env_name, on_done):
             detail = f' ({step_count} paso(s) con ambiente propio)' if step_count else ''
             ui.notify(f'No se puede eliminar: lo usan {len(affected)} flujo(s){detail}', type='negative', multi_line=True)
             return
-        core.secret_delete(core.ui_session_secret_name(env_id))   # sesión guardada para Casos UI, si había una
-        recorder.delete_live_profile(env_id)   # perfil del navegador en vivo, si había uno (ver recorder.launch_live_browser)
-        core.delete('environments', env_id)
+        host().secret_delete(host().ui_session_secret_name(env_id))   # sesión guardada para Casos UI, si había una
+        host().delete_live_profile(env_id)   # perfil del navegador en vivo, si había uno (ver host().launch_live_browser)
+        host().delete('environments', env_id)
         ui.notify('Ambiente eliminado', type='positive')
         on_done()
     confirm(f'¿Eliminar el ambiente «{env_name}»?', attempt)
 
 
-@protected_page('/environments')
 def environments_list():
-    with frame('Ambientes y secretos', '/environments'):
-        if not require_project():
+    with host().frame('Ambientes y secretos', '/environments'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
-        items = core.list_project_items('environments', pid)
+        pid = host().get_active_project_id()
+        items = host().list_project_items('environments', pid)
 
         ui.button('Nuevo ambiente', icon='add', on_click=lambda: ui.navigate.to('/environments/edit')).props('color=primary')
 
@@ -51,7 +56,7 @@ def environments_list():
             ]
 
             def rows():
-                return [{'id': e['id'], 'name': e['name'], 'base_url': e['base_url'], 'kind': core.environment_kind_label(e),
+                return [{'id': e['id'], 'name': e['name'], 'base_url': e['base_url'], 'kind': host().environment_kind_label(e),
                         'auth': AUTH_LABELS.get(e['auth']['type'], e['auth']['type']),
                         'variables': len(e.get('variables') or {})} for e in items]
 
@@ -93,16 +98,16 @@ def environments_list():
                 secret_value = ui.input('Valor', password=True, password_toggle_button=True).props('outlined dense').classes('w-72')
 
                 def store():
-                    core.secret_set((secret_name.value or '').strip(), secret_value.value or '')
+                    host().secret_set((secret_name.value or '').strip(), secret_value.value or '')
                     ui.notify('Secreto guardado', type='positive')
                     ui.navigate.reload()
                 ui.button('Guardar secreto', icon='lock', on_click=guard(store)).props('outline')
-            names = core.secret_names()
+            names = host().secret_names()
             if names:
                 with ui.row().classes('w-full gap-2 flex-wrap mt-2'):
                     for secret_item in names:
                         def drop(n=secret_item):
-                            core.secret_delete(n)
+                            host().secret_delete(n)
                             ui.navigate.reload()
                         with ui.row().classes('items-center gap-1 border rounded px-2 py-1'):
                             ui.icon('key', color='grey').classes('text-sm')
@@ -110,13 +115,12 @@ def environments_list():
                             ui.button(icon='close', on_click=lambda _, n=secret_item, r=drop: confirm(f'¿Eliminar el secreto «{n}»?', r)).props('flat round dense size=sm color=negative')
 
 
-@protected_page('/environments/edit')
 def environment_edit(id: str = ''):
-    with frame('Ambiente' if id else 'Nuevo ambiente', '/environments'):
-        if not require_project():
+    with host().frame('Ambiente' if id else 'Nuevo ambiente', '/environments'):
+        if not host().require_project():
             return
-        pid = core.get_active_project_id()
-        current = core.get('environments', id) if id else None
+        pid = host().get_active_project_id()
+        current = host().get('environments', id) if id else None
         if id and current is None:
             ui.label('Este ambiente ya no existe.').classes('text-amber-700')
             return
@@ -141,14 +145,14 @@ def environment_edit(id: str = ''):
                 .props('outlined dense').classes('w-full').mark('env-trusted-hosts')
             ui.label('Un Caso UI solo navega dentro del host de arriba; si el login pasa por otro dominio (SSO/MFA — PingID, Okta, Azure AD…), '
                      'agrégalo acá o la redirección se bloquea.').classes('text-xs text-gray-500')
-            backend0, frontend0 = core.environment_flags(current) if current else (True, True)
+            backend0, frontend0 = host().environment_flags(current) if current else (True, True)
             with ui.row().classes('items-center gap-4'):
                 env_backend = ui.checkbox('Sirve backend (API)', value=backend0).mark('env-is-backend')
                 env_frontend = ui.checkbox('Sirve frontend (UI)', value=frontend0).mark('env-is-frontend')
             ui.label('P. ej. un servidor de desarrollo de frontend (localhost:4200) normalmente no sirve API: desmarca «backend» para que no se ofrezca '
                      'en la exploración automática de un contrato.').classes('text-xs text-gray-500')
             auth = ui.select({'none': 'Sin autenticación', 'bearer': 'Bearer token', 'api_key': 'API Key'}, value=auth0.get('type', 'none'), label='Autenticación').props('outlined dense').classes('w-60')
-            names = core.secret_names()
+            names = host().secret_names()
             with ui.column().classes('w-full gap-2').bind_visibility_from(auth, 'value', lambda v: v != 'none'):
                 with ui.row().classes('gap-3 w-full'):
                     secret = ui.select(names, value=auth0.get('secret') if auth0.get('secret') in names else None, label='Secreto guardado en el sistema', clearable=True).props('outlined dense').classes('w-72')
@@ -223,7 +227,7 @@ def environment_edit(id: str = ''):
                     else:
                         if not (refresh_url.value or '').strip():
                             return None
-                        core.validate_base_url(refresh_url.value)
+                        host().validate_base_url(refresh_url.value)
                         if not (refresh_token_path.value or '').strip():
                             w = words()
                             raise ValueError(f'Escribe la ruta JSONPath {w["del"]} {w["noun"]} (p. ej. $.access_token).')
@@ -250,7 +254,7 @@ def environment_edit(id: str = ''):
                     if not cfg:
                         raise ValueError(f'Configura cómo se obtiene {w["el"]} {w["noun"]} antes de probarlo.')
                     probe = {**current, 'auth': {**current.get('auth', {}), 'refresh': cfg}}
-                    token = await run.io_bound(core.refresh_token, probe, {})
+                    token = await run.io_bound(host().refresh_token, probe, {})
                     noun_cap = w['noun'].capitalize()
                     ui.notify(f'{noun_cap} actualizad{w["ado"]}: termina en «…{token[-4:]}».' if len(token) > 4 else f'{noun_cap} actualizad{w["ado"]}.', type='positive')
                 refresh_test_btn = ui.button(f'Obtener {words()["noun"]} ahora', icon='play_arrow', on_click=guard(test_refresh)).props('outline dense').mark('env-refresh-test')
@@ -261,12 +265,12 @@ def environment_edit(id: str = ''):
             kv_editor(variables, 'Variable', 'Valor')
 
             def save():
-                core.validate_base_url(base.value)
-                core.validate_base_url(ui_base.value, required=False)
+                host().validate_base_url(base.value)
+                host().validate_base_url(ui_base.value, required=False)
                 clean_name = (name.value or '').strip()
                 if not clean_name:
                     raise ValueError('El nombre es obligatorio')
-                others = [e for e in core.list_project_items('environments', pid) if not current or e['id'] != current['id']]
+                others = [e for e in host().list_project_items('environments', pid) if not current or e['id'] != current['id']]
                 if any(e['name'].strip().lower() == clean_name.lower() for e in others):
                     raise ValueError(f'Ya existe un ambiente llamado «{clean_name}» en este proyecto')
                 if auth.value != 'none' and not (secret.value or (envvar.value or '').strip()):
@@ -280,16 +284,16 @@ def environment_edit(id: str = ''):
                     auth_item['refresh'] = refresh_cfg
                     if current and current.get('auth', {}).get('token_expires_at') and current['auth'].get('refresh') == refresh_cfg:
                         auth_item['token_expires_at'] = current['auth']['token_expires_at']  # unchanged config: keep what we already know
-                hosts = [core.validate_hostname(h) for h in (trusted_hosts.value or '').split(',') if h.strip()]
+                hosts = [host().validate_hostname(h) for h in (trusted_hosts.value or '').split(',') if h.strip()]
                 item = {'name': clean_name, 'project_id': pid, 'base_url': base.value.strip(), 'ui_base_url': (ui_base.value or '').strip(),
                         'trusted_hosts': hosts, 'is_backend': env_backend.value, 'is_frontend': env_frontend.value, 'auth': auth_item, 'variables': clean,
-                        'ui_session_mode': session_mode.value, 'ui_live_port': int(live_port.value or recorder.DEFAULT_LIVE_PORT),
-                        'ui_mcp_port': int(mcp_port.value or mcp_bridge.DEFAULT_MCP_PORT), 'ui_mcp_profile': (mcp_profile.value or '').strip()}
+                        'ui_session_mode': session_mode.value, 'ui_live_port': int(live_port.value or host().DEFAULT_LIVE_PORT),
+                        'ui_mcp_port': int(mcp_port.value or host().DEFAULT_MCP_PORT), 'ui_mcp_profile': (mcp_profile.value or '').strip()}
                 if current:
                     item['id'] = current['id']
                     if current.get('ui_session_saved_at'):
                         item['ui_session_saved_at'] = current['ui_session_saved_at']   # editar/guardar no debe perder la referencia a la sesión ya capturada
-                core.save('environments', item)
+                host().save('environments', item)
                 ui.notify('Ambiente guardado', type='positive')
                 ui.navigate.to('/environments')
 
@@ -302,7 +306,7 @@ def environment_edit(id: str = ''):
 
             with ui.column().classes('w-full gap-1 pt-1').bind_visibility_from(session_mode, 'value', backward=lambda v: v == 'captured'):
                 saved_at = (current or {}).get('ui_session_saved_at')
-                ui.label(f'Sesión guardada el {fmt_time(saved_at)}.' if saved_at else
+                ui.label(f'Sesión guardada el {host().fmt_time(saved_at)}.' if saved_at else
                          'Sin sesión guardada: los Casos UI contra este ambiente arrancan sin iniciar sesión.').classes('text-sm text-gray-600').mark('env-session-status')
                 ui.label('Iniciá sesión una vez a mano en una ventana aparte (incluida la verificación en dos pasos); los Casos UI arrancan después con '
                          'esas cookies cargadas en un navegador nuevo cada vez. Si el proveedor de identidad ata la sesión al navegador/dispositivo '
@@ -312,15 +316,15 @@ def environment_edit(id: str = ''):
                     if not current:
                         raise ValueError('Guarda el ambiente primero para poder capturar una sesión.')
                     target = (ui_base.value or base.value or '').strip()
-                    core.validate_base_url(target)
+                    host().validate_base_url(target)
                     ui.notify('Se abrirá una ventana de navegador aparte en tu escritorio: iniciá sesión ahí (incluida la verificación en dos pasos si la pide) y cerrala al terminar.', type='info', multi_line=True)
-                    state = await run.io_bound(recorder.capture_session, target)
-                    core.save_ui_session(current['id'], state)
+                    state = await run.io_bound(host().capture_session, target)
+                    host().save_ui_session(current['id'], state)
                     ui.notify('Sesión guardada', type='positive')
                     ui.navigate.reload()
 
                 def clear():
-                    core.clear_ui_session(current['id'])
+                    host().clear_ui_session(current['id'])
                     ui.notify('Sesión borrada', type='positive')
                     ui.navigate.reload()
                 with ui.row().classes('gap-2'):
@@ -329,15 +333,15 @@ def environment_edit(id: str = ''):
                         ui.button('Borrar sesión', icon='delete', on_click=lambda: confirm('¿Borrar la sesión guardada de este ambiente?', clear)).props('outline dense no-caps color=negative').mark('env-session-clear')
 
             with ui.column().classes('w-full gap-1 pt-1').bind_visibility_from(session_mode, 'value', backward=lambda v: v == 'live'):
-                live_port = ui.number('Puerto', value=(current or {}).get('ui_live_port') or recorder.DEFAULT_LIVE_PORT, min=1024, max=65535) \
+                live_port = ui.number('Puerto', value=(current or {}).get('ui_live_port') or host().DEFAULT_LIVE_PORT, min=1024, max=65535) \
                     .props('outlined dense').classes('w-32').mark('env-live-port')
                 ui.label('Dejá un Chromium propio de este ambiente abierto y logueado (perfil separado del tuyo, persiste en disco entre sesiones) — '
                          'los Casos UI se conectan a él en vivo y comparten su sesión, sin tocar tus otras pestañas.').classes('text-xs text-gray-500')
 
                 @ui.refreshable
                 def live_status():
-                    port = int(live_port.value or recorder.DEFAULT_LIVE_PORT)
-                    running = recorder.live_browser_running(port)
+                    port = int(live_port.value or host().DEFAULT_LIVE_PORT)
+                    running = host().live_browser_running(port)
                     ui.label(f'Conectado en el puerto {port}.' if running else f'No hay navegador en vivo abierto en el puerto {port}.') \
                         .classes('text-sm ' + ('text-positive' if running else 'text-gray-600')).mark('env-live-status')
                 live_status()
@@ -346,16 +350,16 @@ def environment_edit(id: str = ''):
                     if not current:
                         raise ValueError('Guarda el ambiente primero para poder abrir un navegador en vivo.')
                     target = (ui_base.value or base.value or '').strip()
-                    core.validate_base_url(target)
-                    port = int(live_port.value or recorder.DEFAULT_LIVE_PORT)
+                    host().validate_base_url(target)
+                    port = int(live_port.value or host().DEFAULT_LIVE_PORT)
                     ui.notify('Se abrirá un Chromium aparte: iniciá sesión ahí (incluida la verificación en dos pasos si la pide) y dejalo abierto.', type='info', multi_line=True)
-                    await run.io_bound(recorder.launch_live_browser, current['id'], target, port)
+                    await run.io_bound(host().launch_live_browser, current['id'], target, port)
                     ui.notify('Navegador en vivo listo', type='positive')
                     live_status.refresh()
 
                 async def close_live():
-                    port = int(live_port.value or recorder.DEFAULT_LIVE_PORT)
-                    await run.io_bound(recorder.close_live_browser, port)
+                    port = int(live_port.value or host().DEFAULT_LIVE_PORT)
+                    await run.io_bound(host().close_live_browser, port)
                     ui.notify('Navegador en vivo cerrado', type='positive')
                     live_status.refresh()
                 with ui.row().classes('gap-2'):
@@ -363,7 +367,7 @@ def environment_edit(id: str = ''):
                     ui.button('Cerrar navegador', icon='close', on_click=guard(close_live)).props('outline dense no-caps color=negative').mark('env-live-close')
 
             with ui.column().classes('w-full gap-1 pt-1').bind_visibility_from(session_mode, 'value', backward=lambda v: v == 'mcp'):
-                mcp_port = ui.number('Puerto', value=(current or {}).get('ui_mcp_port') or mcp_bridge.DEFAULT_MCP_PORT, min=1024, max=65535) \
+                mcp_port = ui.number('Puerto', value=(current or {}).get('ui_mcp_port') or host().DEFAULT_MCP_PORT, min=1024, max=65535) \
                     .props('outlined dense').classes('w-32').mark('env-mcp-port')
                 mcp_profile = ui.input('Perfil de Chrome (opcional)', value=(current or {}).get('ui_mcp_profile') or '') \
                     .props('outlined dense').classes('w-56').mark('env-mcp-profile') \
@@ -375,23 +379,23 @@ def environment_edit(id: str = ''):
 
                 @ui.refreshable
                 def mcp_status():
-                    port = int(mcp_port.value or mcp_bridge.DEFAULT_MCP_PORT)
-                    running = mcp_bridge.mcp_server_running(port)
+                    port = int(mcp_port.value or host().DEFAULT_MCP_PORT)
+                    running = host().mcp_server_running(port)
                     ui.label(f'Puente MCP abierto en el puerto {port}.' if running else f'No hay un puente MCP abierto en el puerto {port}.') \
                         .classes('text-sm ' + ('text-positive' if running else 'text-gray-600')).mark('env-mcp-status')
                 mcp_status()
 
                 async def open_mcp():
-                    port = int(mcp_port.value or mcp_bridge.DEFAULT_MCP_PORT)
+                    port = int(mcp_port.value or host().DEFAULT_MCP_PORT)
                     ui.notify('Se abrirá un puente aparte (Node.js) — después, aprobá la conexión desde la extensión «Playwright Extension» en tu '
                               'navegador si te lo pide.', type='info', multi_line=True)
-                    await run.io_bound(mcp_bridge.launch_mcp_bridge, port, (mcp_profile.value or '').strip() or None)
+                    await run.io_bound(host().launch_mcp_bridge, port, (mcp_profile.value or '').strip() or None)
                     ui.notify('Puente MCP listo', type='positive')
                     mcp_status.refresh()
 
                 async def close_mcp():
-                    port = int(mcp_port.value or mcp_bridge.DEFAULT_MCP_PORT)
-                    await run.io_bound(mcp_bridge.close_mcp_bridge, port)
+                    port = int(mcp_port.value or host().DEFAULT_MCP_PORT)
+                    await run.io_bound(host().close_mcp_bridge, port)
                     ui.notify('Puente MCP cerrado', type='positive')
                     mcp_status.refresh()
                 with ui.row().classes('gap-2'):

@@ -1,0 +1,65 @@
+"""Use cases of test items: create, change, delete (CR-5/CR-6)."""
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import uuid
+from typing import Protocol
+
+from feid_quality.shared_kernel.errors import InvalidValue, NotFound
+
+from ..domain.item import TestItem, TestItemKind
+
+
+class TestItemRepository(Protocol):
+    __test__ = False
+
+    def get(self, item_id: str) -> TestItem | None: ...
+
+    def add(self, item: TestItem) -> None: ...
+
+    def update(self, item: TestItem) -> None: ...
+
+    def delete(self, item_id: str) -> None: ...
+
+
+def create(repo: TestItemRepository, *, project_id: str, kind: TestItemKind, name: str, by: str, at: dt.datetime,
+           id: str | None = None, parent_id: str | None = None, description: str = '',
+           definition: dict | None = None) -> TestItem:
+    if parent_id is not None:
+        _parent(repo, project_id, parent_id)
+    item = TestItem(id=id or str(uuid.uuid4()), project_id=project_id, kind=kind, name=name.strip(), created_by=by,
+                    created_at=at, updated_by=by, updated_at=at, parent_id=parent_id, description=description or '',
+                    definition=dict(definition or {}))
+    if repo.get(item.id) is not None:
+        raise InvalidValue('Ya existe un objeto de prueba con ese identificador')
+    repo.add(item)
+    return item
+
+
+def update(repo: TestItemRepository, item_id: str, *, by: str, at: dt.datetime, **fields) -> TestItem:
+    current = repo.get(item_id)
+    if current is None:
+        raise NotFound('Objeto de prueba inexistente', test_item_id=item_id)
+    if fields.get('parent_id'):
+        _parent(repo, current.project_id, fields['parent_id'])
+    if 'name' in fields and fields['name'] is not None:
+        fields['name'] = fields['name'].strip()
+    changes = {k: v for k, v in fields.items() if v is not None or k == 'parent_id'}
+    found = dataclasses.replace(current, **changes, updated_by=by, updated_at=at, revision=current.revision + 1)
+    repo.update(found)
+    return found
+
+
+def delete(repo: TestItemRepository, item_id: str) -> TestItem:
+    current = repo.get(item_id)
+    if current is None:
+        raise NotFound('Objeto de prueba inexistente', test_item_id=item_id)
+    repo.delete(item_id)
+    return current
+
+
+def _parent(repo: TestItemRepository, project_id: str, parent_id: str) -> None:
+    parent = repo.get(parent_id)
+    if parent is None or parent.project_id != project_id:
+        raise InvalidValue('El objeto de prueba padre no existe en el proyecto')

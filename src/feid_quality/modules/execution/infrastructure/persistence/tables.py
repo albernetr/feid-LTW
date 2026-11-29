@@ -163,3 +163,25 @@ SCHEDULES = Table(
     Index(None, 'project_id'),
     Index(None, 'enabled', 'next_run_at'),
 )
+
+# Environments (CR-7): where a test runs (data-model.md: environments)
+ENVIRONMENTS = Table(
+    'environments', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('name', Unicode(255), nullable=False),
+    Column('base_url', Unicode(2000), nullable=False, server_default=''),
+    Column('ui_base_url', Unicode(2000), nullable=False, server_default=''),
+    Column('variables', Json, nullable=False, server_default='{}'),
+    Column('auth', Json, nullable=False, server_default='{}'),
+    Column('attributes', Json, nullable=False, server_default='{}'),
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    *json_checks('variables', nullable=False),
+    *json_checks('auth', nullable=False),
+    *json_checks('attributes', nullable=False),
+    Index(None, 'project_id'),
+)
