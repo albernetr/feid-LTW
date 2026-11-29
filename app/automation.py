@@ -16,11 +16,8 @@ from feid_quality.modules.execution.infrastructure import recorder
 recorder.set_data_folder(lambda: core.ROOT)
 
 # The step vocabulary lives in materialization and the engine in execution (E6.3b); these names stay for the v1.
-LOCATOR_KINDS = _materialization.LOCATOR_KINDS
 STEP_ACTIONS = _materialization.STEP_ACTIONS
 validate_steps = _materialization.ui_steps_problems
-build_locator = _execution.build_locator
-_resolve_url = _execution.resolve_url
 _use_system_browsers = _execution.use_system_browsers
 
 

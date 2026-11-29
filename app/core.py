@@ -1,32 +1,23 @@
 """Portable workspace storage, import, assertions and HTTP execution."""
 import contextlib
 import copy
-import csv
 import datetime as dt
-import hashlib
-import hmac
-import io
 import json
 import os
 import random
 import re
-import secrets as secrets_module
 import shutil
-import socket
 import sqlite3
-import ssl
 import sys
-import threading
 import time
 import uuid
 import zipfile
 from pathlib import Path
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse
 import httpx
 from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
 from feid_quality.platform.persistence.location import on_network_drive as _platform_on_network_drive
-from feid_quality.modules.representation.application import rendering
 from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved: the Designer's editing format (E5.4)
     CUSTOM_FIELD_TYPE_LABELS, CUSTOM_FIELD_TYPES, CUSTOM_FIELD_TYPES_WITH_OPTIONS, KNOWN_FIELDS_BY_APPLIES_TO,
     LAYOUT_NODE_KINDS, _clean_layout_node, _clean_layout_region, _clean_manual_example, _clean_table_example,
@@ -35,8 +26,7 @@ from feid_quality.entrypoints.web.representation.designer.nodes import (  # move
     normalize_template_body, template_field_keys)
 from feid_quality.platform.secrets.store import SecretStore
 from feid_quality.modules.execution import api as _execution   # the engine and its rules (E6.3a)
-from feid_quality.modules.materialization.api import ASSERTION_TYPES, assertion_problem
-import yaml
+from feid_quality.modules.materialization.api import ASSERTION_TYPES
 from . import azure_sql_backend
 
 VERSION = '1.0.0'
@@ -67,7 +57,6 @@ ARTIFACTS = ROOT / 'evidence'
 
 SECRET_SERVICE = 'local-test-workspace'
 _SECRETS = SecretStore(SECRET_SERVICE)  # moved to feid_quality.platform.secrets (ADR-0004, M3)
-SENSITIVE_HEADERS = _execution.SENSITIVE_HEADERS
 from feid_quality.modules.governance.application.portable_package import MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, SENSITIVE_NAME, UUID_RE  # noqa: E402,F401  moved (CR-23)
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
@@ -179,7 +168,7 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'suites': "get('suites') / save('suites') / delete('suites'), outside a v1 transaction",
                 'suite_groups': "get('suite_groups') / save('suite_groups') / delete('suite_groups'), outside a v1 transaction",
                 'schedules': "get('schedules') / save('schedules') / delete('schedules'), outside a v1 transaction",
-                'lab_history': 'workspace.list_history / record_history / toggle_star (exploration)',
+                'lab_history': '(nada: el historial del banco vive en exploration.records.* de la v2)',
                 'integrations': "get('integrations') / list_project_items('integrations') (governance connectors)",
                 'module_groups': "get('module_groups') / save('module_groups') / delete('module_groups') (test_items)",
                 'modules': "get('modules') / save('modules') / delete('modules') (test_items)",
@@ -479,13 +468,6 @@ def set_project_enabled(project_id, enabled):
     return _project_dict(_v2().invoke('projects.restore' if enabled else 'projects.archive', project_id=project_id))
 
 
-def create_project(name, description='', *, project_id=None, actor=None):
-    project = _project_dict(_v2().invoke('projects.create', {'name': name or '', 'description': description or '',
-                                                             'id': project_id}, actor=actor))
-    if get_active_project_id() is None:
-        set_active_project(project['id'])
-    return project   # built-in templates are shared schemas and documents now: nothing is copied (E5.4)
-
 
 def update_project(project_id, name, description=''):
     if get_project(project_id) is None:
@@ -493,10 +475,6 @@ def update_project(project_id, name, description=''):
     return _project_dict(_v2().invoke('projects.update', {'name': name or '', 'description': description or ''},
                                       project_id=project_id))
 
-
-def _set_project_setting(project_id, key, value):
-    """`value` None removes the key."""
-    _v2().invoke('projects.update', {'settings': {key: value}}, project_id=project_id)
 
 
 # --------------------------------------------------------------------------- módulos (dominio/propiedad: agrupan componentes)
@@ -2849,7 +2827,6 @@ def user_display_name(value):
 
 # --------------------------------------------------------------------------- variables
 
-VAR_RE = _execution.VAR_RE
 SEQ_SETTING = 'variable_sequence'
 
 
@@ -2940,51 +2917,18 @@ def substitute(value, variables, secrets_used=None):
 
 find_unresolved = _execution.find_unresolved
 scrub = _execution.scrub
-redact_headers = _execution.redact_headers
 
 # --------------------------------------------------------------------------- JSON paths (moved to execution, E6.3a)
 
 PathError = _execution.PathError
 extract_path = _execution.extract_path
-remove_path = _execution.remove_path
-json_diff = _execution.json_diff
-_tokens = _execution.tokens
-_prune_schema_path = _execution.prune_schema_path
-JSON_TYPES = _execution.JSON_TYPES
 
 # ASSERTION_TYPES and their validation live in materialization (E6.2b), their evaluation in execution (E6.3a).
-validate_assertion_rule = assertion_problem
 
-
-class _HttpxView:
-    """An httpx.Response seen as the engine's HttpResponse: `elapsed` is read only when a rule needs it."""
-
-    def __init__(self, response):
-        self._response = response
-        self.status_code, self.headers = response.status_code, response.headers
-
-    @property
-    def text(self):
-        return self._response.text
-
-    @property
-    def elapsed_ms(self):
-        return self._response.elapsed.total_seconds() * 1000
-
-    def json(self):
-        return self._response.json()
-
-
-def _response_view(response):
-    return _HttpxView(response) if isinstance(response, httpx.Response) else response
-
-
-def check_assertions(response, assertions, duration_ms=None):
-    return _execution.check_assertions(_response_view(response), assertions, duration_ms)
 
 
 from feid_quality.modules.materialization.application.authoring import (  # noqa: E402,F401  moved (CR-3)
-    MAX_SUGGESTED_PATHS, infer_schema, sample_request_for_operation, sample_value_for_schema, snapshot_assertions)
+    sample_request_for_operation, snapshot_assertions)
 
 
 from feid_quality.modules.execution.domain.urls import normalize_url, split_url, validate_base_url, validate_hostname  # noqa: E402,F401  moved (CR-7)
@@ -3032,51 +2976,6 @@ def ensure_environment_for_url(project_id, url):
     return env, path
 
 
-def environment_for_project(env, project_id):
-    """The environment itself if it belongs to the project; otherwise the project's environment for the same base URL (created as a copy if missing)."""
-    if env.get('project_id') == project_id:
-        return env
-    for existing in list_project_items('environments', project_id):
-        if existing.get('base_url', '').rstrip('/') == env['base_url'].rstrip('/'):
-            return existing
-    clone = {k: copy.deepcopy(v) for k, v in env.items() if k not in ('id', 'updated_at')}
-    clone['project_id'] = project_id
-    return save('environments', clone)
-
-
-def check_suite_origin(suite_id, origin):
-    """Cases only run against the suite's environment: refuse adding a case aimed at another host."""
-    suite = get('suites', suite_id)
-    if suite is None:
-        raise ValueError('Suite inexistente')
-    env = get('environments', suite.get('environment_id'))
-    if env is None:
-        raise ValueError('La suite no tiene un ambiente válido')
-    if env.get('base_url', '').rstrip('/') != origin.rstrip('/'):
-        raise ValueError(f'La suite «{suite["name"]}» se ejecuta contra «{env["name"]}» ({env["base_url"]}); '
-                         f'este destino es {origin}. Elige otra suite o guarda sin agregar a una suite.')
-    return suite
-
-
-def add_cases_to_suite(suite_id, case_ids, origin=None):
-    """Appends cases (once) to an existing suite, keeping its policies and variables."""
-    suite = check_suite_origin(suite_id, origin) if origin else get('suites', suite_id)
-    if suite is None:
-        raise ValueError('Suite inexistente')
-    ids = list(suite['case_ids']) + [c for c in case_ids if c not in suite['case_ids']]
-    extra = {}
-    if suite.get('steps'):                       # keep the flow definition; new cases join as plain steps
-        steps = suite_steps(suite)
-        taken = [s['alias'] for s in steps]
-        for case_id in ids[len(suite['case_ids']):]:
-            alias = slugify_alias((get('cases', case_id) or {}).get('name') or 'paso', taken)
-            taken.append(alias)
-            steps.append({'case_id': case_id, 'alias': alias, 'environment_id': None, 'enrich': []})
-        extra['steps'] = steps
-    return save_suite(suite['name'], suite['environment_id'], ids, suite.get('project_id'), id=suite['id'],
-                      on_failure=suite.get('on_failure', 'continue'), retries=suite.get('retries', 0),
-                      retry_delay_s=suite.get('retry_delay_s', 0), variables=suite.get('variables'), feature_id=suite.get('feature_id'), **extra)
-
 
 from feid_quality.modules.execution.infrastructure import connectivity as _connectivity  # noqa: E402  moved (CR-7)
 
@@ -3087,11 +2986,6 @@ def check_connectivity(url, timeout=5.0):
 
 
 # --------------------------------------------------------------------------- enrichment between steps
-
-EnrichmentError = _execution.EnrichmentError
-
-
-ALIAS_RE = re.compile(r'^[A-Za-z_][\w-]{0,40}$')
 
 
 def slugify_alias(name, taken=()):
@@ -3104,23 +2998,6 @@ def slugify_alias(name, taken=()):
         alias, number = f'{base}_{number}', number + 1
     return alias
 
-
-set_path = _execution.set_path
-describe_enrichment = _execution.describe_enrichment
-
-
-def resolve_source(source, context, variables):
-    return _execution.resolve_source(source, context, variables, lambda name: secret_get(name))
-
-
-def apply_enrichment(request, ops, context, variables=None, strict=True):
-    """Modifies request {'path','headers','query','body'} in place. Returns (applied, problems). Moved to execution."""
-    return _execution.apply_enrichment(request, ops, context, variables, strict, lambda name: secret_get(name))
-
-
-def run_extractions(response, rules):
-    """Pulls named values out of a response for chaining. Returns (values, errors). Moved to execution."""
-    return _execution.run_extractions(_response_view(response), rules)
 
 
 # --------------------------------------------------------------------------- API execution
@@ -3195,36 +3072,6 @@ def set_evidence_folder(path):
     set_setting(EVIDENCE_FOLDER_SETTING, str(folder))
     return str(folder)
 
-
-def save_evidence_file(filename, content):
-    """Escribe `content` (str o bytes) en la carpeta de evidencia configurada, con un nombre legible — sin
-    pisar un archivo existente (agrega un sufijo numérico si hace falta). Siempre a demanda: nunca se llama
-    sola después de una corrida."""
-    folder = evidence_folder()
-    if not folder:
-        raise ValueError('Todavía no configuraste una carpeta de evidencia (Configuraciones → Base de datos)')
-    folder_path = Path(folder)
-    # `filename` suele venir del nombre de un caso/flujo (p. ej. «GET /api/users/2»): / y \ se tratan como
-    # separadores de carpeta tanto en Windows como en pathlib, así que sin sanear aquí se intentaría escribir
-    # en una subcarpeta que no existe (o, peor, fuera de la carpeta configurada) en vez de guardar un archivo.
-    safe_name = re.sub(r'[\\/:*?"<>|]+', '_', filename).strip() or 'evidencia'
-    stem, suffix = Path(safe_name).stem, Path(safe_name).suffix
-    target = folder_path / safe_name
-    n = 1
-    while target.exists():
-        target = folder_path / f'{stem}-{n}{suffix}'
-        n += 1
-    if isinstance(content, (bytes, bytearray)):
-        target.write_bytes(content)
-    else:
-        target.write_text(content, encoding='utf-8')
-    return target
-
-
-def evidence_path(run_id, filename):
-    """Resolves an evidence file only if it lives inside the evidence directory (one rule: platform/files)."""
-    from feid_quality.platform.files import evidence_folder
-    return evidence_folder.resolve(ARTIFACTS, run_id, filename)
 
 
 def purge_evidence(max_age_days=30, max_runs=1000):

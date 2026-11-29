@@ -57,7 +57,7 @@ def add_step(draft, implementation):
     alias, n = base, 2
     while alias in taken:
         alias, n = f'{base}_{n}', n + 1
-    draft['steps'].append({'case_id': implementation['id'], 'alias': alias, 'environment_id': None, 'enrich': []})
+    draft['steps'].append({'implementation_id': implementation['id'], 'alias': alias, 'environment_id': None, 'enrich': []})
     if not draft.get('env_id') and implementation.get('environment_id'):
         draft['env_id'] = implementation['environment_id']
 
@@ -115,7 +115,7 @@ def draw_flow(wb):
             ui.label('Sin pasos todavía: agrégalos abajo o con «+» en el árbol (API y UI, en cualquier orden).') \
                 .classes('text-sm text-gray-500')
         for index, step in enumerate(draft['steps']):
-            test = tests.get(step['case_id'])
+            test = tests.get(step['implementation_id'])
             with ui.row().classes('items-center w-full gap-2 no-wrap').mark('wb-flow-step'):
                 ui.label(f'{index + 1}.').classes('w-6 text-gray-500')
                 ui.icon(KIND_ICONS.get((test or {}).get('kind'), 'help'), color='primary', size='sm')

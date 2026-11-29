@@ -40,7 +40,7 @@ HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('
 
 
 MAX_FILE_BYTES = 10_000_000     # the same limit as a dataset (execution.datasets.read_file says so too)
-CASE_SOURCES = ('case', 'implementation')     # a saved conversation: the v1 source, or a workbench tab's
+SAVED = 'implementation'     # the source type of a tab that shows a saved conversation
 
 
 def _new_state():
@@ -69,7 +69,7 @@ def build(tab, bench):
 
     def _assistant_thread_key():
         source = d.get('source') or {}
-        return f'chat:{source["id"]}' if source.get('type') in CASE_SOURCES else 'chat:draft'
+        return f'chat:{source["id"]}' if source.get('type') == SAVED else 'chat:draft'
 
     def _sync_assistant_thread():
         key = _assistant_thread_key()
@@ -135,7 +135,7 @@ def build(tab, bench):
         tal como quedó — no solo la configuración del mapeo, que ya se guarda aparte al activarla. No crea una
         versión nueva del caso (materialization.implementations.keep_session)."""
         source = d.get('source') or {}
-        if source.get('type') not in CASE_SOURCES:
+        if source.get('type') != SAVED:
             return
         try:
             saved = web_session.invoke('materialization.implementations.keep_session', {
@@ -144,8 +144,7 @@ def build(tab, bench):
                 project_id=conversation_project())['implementation']
         except ValueError:      # the conversation was deleted meanwhile
             return
-        if bench is not None:
-            bench['saved'](saved['id'], False)   # the tab keeps pointing at the conversation as it is now
+        bench['saved'](saved['id'], False)   # the tab keeps pointing at the conversation as it is now
 
     def start_from_template(implementation_id):
         """A template opens in its tab with a blank conversation: one configuration, many conversations."""
@@ -161,7 +160,7 @@ def build(tab, bench):
     if fresh:
         source = d.get('source') or {}
         session = {}
-        if source.get('id') and source.get('type') in CASE_SOURCES and tab['state'].pop('resume', True):
+        if source.get('id') and source.get('type') == SAVED and tab['state'].pop('resume', True):
             try:
                 found = web_session.invoke('materialization.implementations.get', {'implementation_id': source['id']},
                                            project_id=conversation_project())['implementation']
@@ -343,7 +342,7 @@ def build(tab, bench):
                 d['hu_text'] = hu_text.value.strip()
                 d['feature_id'] = feature_id.value
                 source = d.get('source') or {}
-                existing_id = source['id'] if source.get('type') in CASE_SOURCES else None
+                existing_id = source['id'] if source.get('type') == SAVED else None
                 project_id = conversation_project() if existing_id else resolve_project()
                 parts = web_session.invoke('execution.requests.implementation_parts', {
                     'kind': 'chat', 'request': request_of(d),
@@ -362,13 +361,8 @@ def build(tab, bench):
                     saved = web_session.invoke('materialization.implementations.create', {
                         'title': parts['title'], 'steps': parts['steps'], 'environment_id': parts['environment_id'],
                         'attributes': parts['attributes']}, project_id=project_id)['implementation']
-                if bench is not None:
-                    bench['saved'](saved['id'], True)    # the tab now shows the saved conversation
-                    bench['refresh']()
-                else:
-                    d['source'] = {'type': 'case', 'id': saved['id'], 'project_id': saved['project_id'],
-                                   'updated_at': str(saved.get('updated_at'))}
-                    sync_url()
+                bench['saved'](saved['id'], True)    # the tab now shows the saved conversation
+                bench['refresh']()
                 ui.notify(f'Plantilla «{saved["title"]}» guardada: la vas a encontrar en «Plantilla» la próxima vez', type='positive')
                 W['params_view'].refresh()
                 W['template_picker'].refresh()
@@ -685,8 +679,6 @@ def build(tab, bench):
 
     def explore_turn(text, run_doc, reply=None, options=None):
         """A live turn is exploration: it enters the person's own history, never the run history."""
-        if bench is None:
-            return
         try:
             response = run_doc.get('response') or {}
             request = copy.deepcopy({k: v for k, v in d.items() if k != 'source'})
@@ -799,11 +791,10 @@ def build(tab, bench):
         turn['saved'], turn['turn_number'] = True, turn_number
         persist_session()
         chat_view.refresh()
-        if bench is not None:
-            bench['refresh']()
+        bench['refresh']()
         ui.notify(f'Turno {turn_number} guardado en el flujo «{suite["name"]}» ({projects_by_id.get(project_id, "")})', type='positive')
         source = d.get('source') or {}
-        if source.get('type') in CASE_SOURCES:
+        if source.get('type') == SAVED:
             # El árbol de exploración (Fase 4) vive del lado del caso de chat, no del Flujo puntual — un mismo
             # caso puede terminar con varios Flujos (uno por rama), todos colgando del mismo árbol.
             web_session.invoke('exploration.conversations.record_path', {
@@ -1222,7 +1213,7 @@ def build(tab, bench):
 
     def exploration_tree_dialog():
         source = d.get('source') or {}
-        if source.get('type') not in CASE_SOURCES:
+        if source.get('type') != SAVED:
             ui.notify('Guardá este chat como caso («Guardar configuración» en Parámetros) para tener un árbol de exploración', type='info')
             return
         found = web_session.invoke('exploration.conversations.for_implementation', {'implementation_id': source['id']},

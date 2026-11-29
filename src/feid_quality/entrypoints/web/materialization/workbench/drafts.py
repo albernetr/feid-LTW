@@ -1,11 +1,11 @@
 """What a workbench tab edits (a draft): plain data, built from a saved implementation or an exploration record and
 never stored as such — trying it stores an exploration record (or, for a saved test without changes, an execution),
-«Guardar» a standalone implementation. Its `kind` says which editor draws it: `api` (an HTTP request, in the v1
-shape: key/value rows with an on/off flag and the body as text, because the v1 engines still read it), `ui` (the
+«Guardar» a standalone implementation. Its `kind` says which editor draws it: `api` (an HTTP request, as its editor
+holds it: key/value rows with an on/off flag and the body as text), `ui` (the
 steps of a browser test), `chat` (a conversation with a bot: the request that carries each turn plus the `chat`
 mapping — where the message, the reply, the thread and the options go — and the criteria for a verdict), and since
 E6.2b-2e the composites of the full workbench: `flow` (saved tests run in order, each step with its environment and
-the rules that feed it from earlier steps; in the v1 step shape {case_id, alias, environment_id, enrich}) and `suite`
+the rules that feed it from earlier steps; each step {implementation_id, alias, environment_id, enrich}) and `suite`
 (flows and tests run together for one report; members {type: flow|case, id}). A saved flow's `source` is
 {type: workflow, …} and a saved suite's {type: suite, …}; an item of a collection (E6.2b-2f), kept at hand without
 being a test, is {type: collection_item, …}. `source` says where the tab came from: {type: implementation, id, project_id, step_id,
@@ -19,7 +19,7 @@ from feid_quality.entrypoints.web.design_system.components import row
 from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
 HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
-FINGERPRINT_VERSION = 3       # bump when EDITABLE or the drafts' defaults change: remembered tabs are re-baselined
+FINGERPRINT_VERSION = 4       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')
 TEST_SOURCES = ('implementation', 'workflow', 'suite')        # what counts when it runs
@@ -96,7 +96,7 @@ def from_workflow(workflow: dict) -> dict:
     attributes = workflow.get('attributes') or {}
     draft = new_draft('flow')
     draft.update({'name': workflow['title'], 'env_id': workflow.get('environment_id') or '',
-                  'steps': [{'case_id': s['implementation_id'], 'alias': s['alias'],
+                  'steps': [{'implementation_id': s['implementation_id'], 'alias': s['alias'],
                              'environment_id': s.get('environment_id'), 'enrich': copy.deepcopy(s.get('enrich') or [])}
                             for s in workflow.get('steps') or []],
                   'on_failure': str(workflow.get('on_failure') or 'CONTINUE').lower(),
@@ -169,7 +169,7 @@ def workflow_of(draft: dict) -> dict:
             'seq_start': None if seq_start in (None, '') else int(seq_start),
             'draws': [{'alias': (d.get('alias') or '').strip(), 'dataset': (d.get('dataset') or '').strip()}
                       for d in draft.get('draws') or []],
-            'steps': [{'implementation_id': s['case_id'], 'alias': (s.get('alias') or '').strip(),
+            'steps': [{'implementation_id': s['implementation_id'], 'alias': (s.get('alias') or '').strip(),
                        'environment_id': s.get('environment_id') or None, 'enrich': copy.deepcopy(s.get('enrich') or [])}
                       for s in draft.get('steps') or []],
             'attributes': attributes}
@@ -263,7 +263,7 @@ def title_of(draft: dict) -> str:
 
 
 def result_of_record(record: dict) -> dict:
-    """An exploration record's response in the v1 result shape (what the response zone draws)."""
+    """An exploration record's response as the response zone draws it."""
     summary, response = record.get('summary') or {}, record.get('response') or {}
     result = {k: summary.get(k) for k in ('status', 'http_status', 'duration_ms', 'error')}
     result.update({'headers': response.get('headers') or {}, 'body': response.get('body', ''),

@@ -45,9 +45,6 @@ def login(user):
     session.sign_in(user['id'])
 
 
-def active_project_id():
-    return session.active_project_id()
-
 
 def confirm_with_phrase(message, phrase, on_yes, confirm_label='Confirmar'):
     confirm(message, on_yes, confirm_label, phrase=phrase)
@@ -125,17 +122,6 @@ def fmt_time(iso):
     except ValueError:
         return iso
 
-
-def parse_value(text):
-    """Visual editor values: '5' -> 5, 'true' -> True, '"x"' -> 'x', anything else stays text."""
-    try:
-        return json.loads(text)
-    except (TypeError, ValueError):
-        return text
-
-
-def show_value(value):
-    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
 
 
 # --------------------------------------------------------------------------- key/value editor

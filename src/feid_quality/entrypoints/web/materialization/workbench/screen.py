@@ -125,6 +125,8 @@ class _Workbench:
         for saved in (stored or {}).get('tabs') or []:
             if isinstance(saved, dict) and isinstance(saved.get('draft'), dict) \
                     and (not focus or drafts.kind_of(saved['draft']) == focus):
+                if not same_version and drafts.kind_of(saved['draft']) in drafts.COMPOSITES:
+                    continue    # a flow or suite remembered in another shape reopens from the tree instead
                 self.tabs.append(self._tab(saved['draft'], saved.get('clean') if same_version else None, saved.get('id')))
         if not self.tabs:
             self.tabs.append(self._tab(drafts.new_draft(self.default_kind)))

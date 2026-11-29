@@ -16,7 +16,7 @@ class WorkbenchContext:
     the person moves to another tab."""
     project_id: str | None
     draft: Callable[[], dict]
-    result: Callable[[], dict | None]       # the last response in the v1 result shape, or None
+    result: Callable[[], dict | None]       # the last response as the response zone draws it, or None
     run: Callable[[], dict | None]          # the execution of the last send (not of a response loaded from history)
     load: Callable[[dict], None]            # opens a draft in a new tab (e.g. a case imported from a spec)
     refresh: Callable[[], None]             # redraws the tree (something was saved elsewhere)

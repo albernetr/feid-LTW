@@ -88,7 +88,7 @@ def enrichment_dialog(project_id, steps, index, on_close):
         def preview():
             output.clear()
             result = session.invoke('materialization.workflows.preview_step', {
-                'steps': [{'implementation_id': s['case_id'], 'alias': s['alias'], 'enrich': s.get('enrich') or []}
+                'steps': [{'implementation_id': s['implementation_id'], 'alias': s['alias'], 'enrich': s.get('enrich') or []}
                           for s in steps], 'index': index}, project_id=project_id)
             with output:
                 if result['problems']:

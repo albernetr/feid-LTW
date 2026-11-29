@@ -517,9 +517,6 @@ def agent_token():
     return v2_bridge.invoke('agents.token.get')['token']
 
 
-def rotate_agent_token():
-    return v2_bridge.invoke('agents.token.rotate')['token']
-
 
 def check_token(header_value):
     expected = agent_token()
