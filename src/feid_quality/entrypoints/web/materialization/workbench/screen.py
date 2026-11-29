@@ -154,7 +154,7 @@ class _Workbench:
         return {'id': tab_id or str(uuid.uuid4()), 'draft': full,
                 'clean': clean if clean is not None else drafts.fingerprint(full),
                 'result': None, 'run': None, 'record_id': None, 'previous': None, 'conn': None, 'volatile': [],
-                'counted': None, 'resp_tab': 'Cuerpo', 'view': 'Texto', 'state': {}}
+                'inspection': None, 'counted': None, 'resp_tab': 'Cuerpo', 'view': 'Texto', 'state': {}}
 
     def counted_id(self, tab):
         """The saved test a run of this tab counts for: only an unchanged saved test (decision B, E6.2b-2c)."""
@@ -212,6 +212,7 @@ class _Workbench:
                 return
         tab = self._tab(draft)
         tab.update(result=result, record_id=record_id, previous=previous)
+        self._inspect(tab)
         current = self.tab
         if not current['draft'].get('source') and not self._dirty(current) and current['result'] is None:
             self.tabs[self.tabs.index(current)] = tab     # an untouched blank tab is reused
@@ -262,7 +263,8 @@ class _Workbench:
         tab = self.tab
         tab['draft'].clear()
         tab['draft'].update({**drafts.new_draft(drafts.kind_of(draft)), **draft})
-        tab.update(result=None, run=None, record_id=None, previous=None, conn=None, volatile=[], counted=None)
+        tab.update(result=None, run=None, record_id=None, previous=None, conn=None, volatile=[], inspection=None,
+                   counted=None)
         self._redraw()
 
     def context(self, tab=None):
@@ -365,6 +367,20 @@ class _Workbench:
 
     # ------------------------------------------------------------------ actions
 
+    def _inspect(self, tab):
+        """What the response panels show about the tab's answer, worked out once when it arrives."""
+        result = tab['result']
+        if not result or drafts.kind_of(tab['draft']) != 'api':
+            tab.update(inspection=None, volatile=[])
+            return
+        previous = tab['previous']
+        answered = result.get('status') != 'error'
+        tab['inspection'] = self.h.invoke('execution.responses.inspect', {
+            'body': (result.get('body') or '') if answered else '',
+            'rules': [item['rule'] for item in result.get('assertions') or []],
+            'previous_body': None if previous is None else ((previous.get('response') or {}).get('body') or '')})
+        tab['volatile'] = tab['inspection']['volatile'] if answered else []
+
     async def send(self):
         tab = self.tab
         draft = tab['draft']
@@ -388,8 +404,8 @@ class _Workbench:
             response = {k: result.get(k) for k in ('headers', 'body', 'size', 'assertions')}
             record_id = self._explore('HTTP', draft, response, summary, sent['project_id'])
         tab.update(result=result, run=sent['execution'], record_id=record_id, previous=previous, conn=None,
-                   counted=sent['counted'],
-                   volatile=self.h.volatile_paths(result.get('body') or '') if result.get('status') != 'error' else [])
+                   counted=sent['counted'])
+        self._inspect(tab)
         if self.W.get('gen_ignore') is not None and not self.W['gen_ignore'].value:
             self.W['gen_ignore'].set_value(', '.join(tab['volatile']))
         self.response_view.refresh()
@@ -470,12 +486,14 @@ class _Workbench:
 
     async def probe(self):
         tab = self.tab
-        tab['conn'] = await run.io_bound(self.h.connectivity, tab['draft'])
+        tab['conn'] = await run.io_bound(session.in_background(
+            'execution.requests.connectivity', {'request': drafts.request_of(tab['draft'])}, project_id=self.pid))
         tab['resp_tab'] = 'Conectividad'
         self.response_view.refresh()
 
     def copy_curl(self):
-        ui.clipboard.write(self.h.curl(self.tab['draft']))
+        ui.clipboard.write(self.h.invoke('execution.requests.curl', {'request': drafts.request_of(self.tab['draft'])},
+                                         project_id=self.pid)['command'])
         ui.notify('Comando curl copiado', type='positive')
 
     def save(self, as_new=False, destination=None):
@@ -976,7 +994,7 @@ class _Workbench:
         result = self.tab['result']
         if not result or result.get('status') == 'error':
             return []
-        return self.h.json_paths(result.get('body') or '')
+        return (self.tab['inspection'] or {}).get('paths') or []
 
     def _draw_tests(self, tab):
         draft = tab['draft']
@@ -996,7 +1014,9 @@ class _Workbench:
             if not result or result.get('status') == 'error':
                 raise ValueError('Primero envía una petición que obtenga respuesta')
             paths = [p.strip() for p in (ignore.value or '').split(',') if p.strip()]
-            draft['assertions'] = self.h.snapshot_assertions(result['http_status'], result['body'], mode.value, paths)
+            draft['assertions'] = self.h.invoke('materialization.assertions.snapshot', {
+                'http_status': result['http_status'], 'body': result.get('body') or '', 'mode': mode.value,
+                'ignore': paths})['assertions']
             self.W['tests_refresh']()
             ui.notify(f'{len(draft["assertions"])} prueba(s) generadas desde la respuesta', type='positive')
         ui.button('Generar pruebas', icon='auto_fix_high', on_click=guard(generate)).props('outline dense no-caps') \
@@ -1112,11 +1132,12 @@ class _Workbench:
                     if not rules:
                         ui.label('Esta petición no tiene pruebas. Agrégalas en «Pruebas» (arriba) o genéralas desde esta '
                                  'respuesta.').classes('text-gray-500 text-sm')
-                    for item in rules:
+                    descriptions = (tab['inspection'] or {}).get('descriptions') or []
+                    for index, item in enumerate(rules):
                         with ui.row().classes('items-start gap-2 no-wrap'):
                             ui.icon('check_circle' if item['passed'] else 'cancel',
                                     color='positive' if item['passed'] else 'negative', size='sm')
-                            ui.label(self.h.describe_rule(item['rule'])).classes('text-sm')
+                            ui.label(descriptions[index] if index < len(descriptions) else item['rule'].get('type', ''))                                 .classes('text-sm')
                             if not item['passed']:
                                 actual = item['actual']
                                 text = '\n'.join(actual) if isinstance(actual, list) and all(isinstance(x, str) for x in actual) \
@@ -1128,7 +1149,7 @@ class _Workbench:
                         ui.label('No hay una respuesta anterior de esta misma petición para comparar.') \
                             .classes('text-gray-500 text-sm')
                     else:
-                        differences = self.h.diff((previous['response'] or {}).get('body'), result.get('body'))
+                        differences = (tab['inspection'] or {}).get('differences') or []
                         ui.label(f'Comparada con la respuesta del {_moment(previous["occurred_at"]).strftime("%d/%m/%Y %H:%M")} '
                                  f'(HTTP {previous["summary"].get("http_status")}):').classes('text-sm text-gray-600')
                         if not differences:

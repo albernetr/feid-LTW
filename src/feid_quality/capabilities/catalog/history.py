@@ -332,7 +332,7 @@ def _verdict(ctx: CapabilityContext, data: RecordRef) -> VerdictOutput:
 
 # --------------------------------------------------------------------------- why a run failed (ltw.failure/1)
 
-class _FailurePorts:
+class FailureReportPorts:
     """What a failure report reads from other modules: the environment, the contract operations of the project's
     components and the drift the Observer saw in that interface's traffic."""
 
@@ -387,7 +387,7 @@ def failure_of_view(connection, view: dict, within_flow: bool = True) -> dict:
         parent = execution.get_run(connection, view['run_id'])
         if parent is not None and parent.target_type.value == 'WORKFLOW':
             flow_run = execution.run_view(parent)
-    return execution.failure_report(view, _FailurePorts(connection), flow_run)
+    return execution.failure_report(view, FailureReportPorts(connection), flow_run)
 
 
 def _failure(ctx: CapabilityContext, data: FailureInput) -> FailureOutput:

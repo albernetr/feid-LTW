@@ -196,15 +196,6 @@ def previous_result(draft, exclude_id=None):
     return None
 
 
-def diff_bodies(previous_text, current_text, limit=30):
-    """Differences between two response bodies (JSON structurally, otherwise a plain 'changed' notice)."""
-    try:
-        before, after = json.loads(previous_text), json.loads(current_text)
-    except (TypeError, ValueError):
-        return [] if previous_text == current_text else ['El cuerpo cambió (no es JSON: no se detalla)']
-    return core.json_diff(before, after, limit=limit)
-
-
 def draft_from_history(entry):
     d = new_draft()
     d.update(copy.deepcopy(entry['draft']))

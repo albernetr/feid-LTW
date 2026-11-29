@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from feid_quality.shared_kernel.errors import InvalidValue
 
+from ..domain.json_paths import json_diff
 from ..domain.urls import normalize_url, split_url
 from ..domain.variables import find_unresolved
 
@@ -81,6 +82,15 @@ def result_of(fields: dict, body_limit: int) -> dict:
             'headers': response.get('headers') or {}, 'body': body[:body_limit], 'size': len(body),
             'assertions': [{'passed': a['passed'], 'actual': a['actual'], 'rule': a['rule']}
                            for a in fields.get('assertions', [])]}
+
+
+def body_differences(previous: str | None, current: str | None, limit: int = 30) -> list[str]:
+    """What changed between two answers of the same request: JSON structurally, any other text as a whole."""
+    try:
+        before, after = json.loads(previous), json.loads(current)
+    except (TypeError, ValueError):
+        return [] if previous == current else ['El cuerpo cambió (no es JSON: no se detalla)']
+    return json_diff(before, after, limit=limit)
 
 
 # --------------------------------------------------------------------------- dynamic values

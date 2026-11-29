@@ -1,6 +1,6 @@
 """What the workbench needs from whoever mounts it (E6.2b-2b): capabilities, the page frame and active project, and
-what still lives in the v1 (turning a request or a browser test into a saved step; the response tools; the batch
-and agent panels; the conversation tab). Today the host is the v1
+what still lives in the v1 (turning a request or a browser test into a saved step; the batch and agent panels; the
+conversation tab). Today the host is the v1
 (`app/pages/workbench_host.py`).
 
 Trying something (E6.2b-2c, decision B with three levels): a saved test of the project, without unsaved changes, is
@@ -104,22 +104,6 @@ class WorkbenchHost(Protocol):
 
     def prefill_ui_draft(self, name: str, url: str, module_id: str) -> dict:
         """A browser test that starts at a view of a component (its name and route)."""
-
-    def connectivity(self, draft: dict) -> dict:
-        """{ok, url, steps: [{name, ok, ms, detail}]} for the draft's target (blocking)."""
-
-    def curl(self, draft: dict) -> str: ...
-
-    def snapshot_assertions(self, http_status: int, body: str, mode: str, ignore: list[str]) -> list[dict]: ...
-
-    def json_paths(self, body: str) -> list:
-        """[(path, preview)] of a JSON body, for picking a JSONPath."""
-
-    def volatile_paths(self, body: str) -> list[str]: ...
-
-    def diff(self, previous_body: str, body: str) -> list[str]: ...
-
-    def describe_rule(self, rule: dict) -> str: ...
 
     def render_assertions(self, get_rules: Callable[[], list], get_results: Callable[[], list],
                           get_paths: Callable[[], list]) -> Callable:

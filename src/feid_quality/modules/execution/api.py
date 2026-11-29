@@ -349,3 +349,12 @@ def record_script(url: str) -> str:
 from .domain.urls import normalize_url  # noqa: E402
 
 __all__ += ['normalize_url']
+
+
+# --------------------------------------------------------------------------- the response tools of the workbench (CR-3)
+from .infrastructure.connectivity import check_connectivity  # noqa: E402
+
+__all__ += ['curl_command', 'describe_rule', 'body_differences', 'check_connectivity']
+curl_command = _failure_report.curl_command
+describe_rule = _failure_report.describe_rule
+body_differences = _requests.body_differences

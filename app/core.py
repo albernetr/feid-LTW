@@ -3027,8 +3027,7 @@ def check_assertions(response, assertions, duration_ms=None):
 
 
 from feid_quality.modules.materialization.application.authoring import (  # noqa: E402,F401  moved (CR-3)
-    MAX_SUGGESTED_PATHS, infer_schema, json_paths, sample_request_for_operation, sample_value_for_schema,
-    snapshot_assertions, suggest_volatile_paths)
+    MAX_SUGGESTED_PATHS, infer_schema, sample_request_for_operation, sample_value_for_schema, snapshot_assertions)
 
 
 from feid_quality.modules.execution.domain.urls import normalize_url, split_url, validate_base_url, validate_hostname  # noqa: E402,F401  moved (CR-7)

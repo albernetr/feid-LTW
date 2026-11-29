@@ -4,6 +4,7 @@ test and counts. Either way the answer comes with the execution, so its detail a
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +22,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 from ..context import CapabilityContext
 from ..descriptor import Capability
 from .execution import ExecutionModel, execution_from_model
+from .history import FailureReportPorts
 
 SEQUENCE_SETTING = 'variable_sequence'   # the installation's {{seq}}
 
@@ -290,6 +292,90 @@ def _run_ui(ctx: CapabilityContext, data: RunUiInput) -> RunUiOutput:
                        counted=saved is not None, execution=model)
 
 
+# --------------------------------------------------------------------------- the response tools
+
+class RequestRef(_Model):
+    request: RequestIn
+
+
+class CurlOutput(BaseModel):
+    command: str
+
+
+def _target(ctx: CapabilityContext, request: RequestIn) -> tuple[dict, dict]:
+    data = request.model_dump()
+    environment, path = execution.resolve_target(data['url'], data['scheme'], _environment(ctx.connection, data['environment_id']))
+    return environment, execution.technical_of(data, path)
+
+
+def _curl(ctx: CapabilityContext, data: RequestRef) -> CurlOutput:
+    """The request as a curl command, as written (its {{variables}} and secret names are left for whoever runs it)."""
+    environment, technical = _target(ctx, data.request)
+    return CurlOutput(command=execution.curl_command(technical['method'],
+                                                     environment['base_url'].rstrip('/') + technical['path'],
+                                                     technical['headers'], technical['body'], technical['query']))
+
+
+class ConnectivityOutput(BaseModel):
+    url: str
+    ok: bool
+    steps: list[dict] = Field(description='[{name, ok, ms, detail}]: DNS, TCP, TLS, HTTP')
+
+
+def _connectivity(ctx: CapabilityContext, data: RequestRef) -> ConnectivityOutput:
+    environment, technical = _target(ctx, data.request)
+    return ConnectivityOutput(**execution.check_connectivity(environment['base_url'].rstrip('/') + technical['path']))
+
+
+class InspectInput(_Model):
+    body: str = Field('', description='El cuerpo de la respuesta')
+    rules: list[dict] = Field([], description='Las reglas evaluadas, para describirlas')
+    previous_body: str | None = Field(None, description='Una respuesta anterior de la misma petición, para el diff')
+
+
+class InspectOutput(BaseModel):
+    paths: list = Field(description='[[ruta, vista previa]] de lo que trae el JSON')
+    volatile: list[str] = Field(description='Rutas cuyo valor suele cambiar entre llamadas (fechas, ids, tokens)')
+    descriptions: list[str] = Field(description='Una frase por regla, en el orden recibido')
+    differences: list[str] | None = Field(description='Con respuesta anterior: qué cambió; sin ella, None')
+
+
+def _inspect(ctx: CapabilityContext, data: InspectInput) -> InspectOutput:
+    """What the workbench shows about an answer, worked out once when it arrives."""
+    try:
+        parsed = json.loads(data.body)
+    except (TypeError, ValueError):
+        parsed, is_json = None, False
+    else:
+        is_json = True
+    ports = FailureReportPorts(ctx.connection)
+    return InspectOutput(
+        paths=materialization.json_paths(parsed) if is_json else [],
+        volatile=materialization.suggest_volatile_paths(parsed) if is_json else [],
+        descriptions=[execution.describe_rule(rule, ports) for rule in data.rules],
+        differences=None if data.previous_body is None else execution.body_differences(data.previous_body, data.body))
+
+
+class SnapshotInput(_Model):
+    http_status: int
+    body: str = ''
+    mode: str = Field('exact', pattern='^(exact|structure|status)$')
+    ignore: list[str] = []
+
+
+class SnapshotOutput(BaseModel):
+    assertions: list[dict]
+
+
+def _snapshot(ctx: CapabilityContext, data: SnapshotInput) -> SnapshotOutput:
+    """The checks that a request answers as it did now: its code, and its body exactly, its structure or nothing."""
+    try:
+        return SnapshotOutput(assertions=materialization.snapshot_assertions(data.http_status, data.body, data.mode,
+                                                                              data.ignore))
+    except ValueError as exc:
+        raise InvalidValue(str(exc)) from exc
+
+
 # --------------------------------------------------------------------------- the browser on the desktop
 
 class AddressInput(_Model):
@@ -350,4 +436,14 @@ CAPABILITIES = [
     Capability('execution.browser.record', 'Graba lo que la persona hace en una ventana de navegador de su '
                'escritorio y lo devuelve como pasos de una prueba UI; espera a que la cierre.', EffectClass.EXECUTE,
                AddressInput, RecordedOutput, _record),
+    Capability('execution.requests.curl', 'Una petición del banco como comando curl.', EffectClass.READ, RequestRef,
+               CurlOutput, _curl),
+    Capability('execution.requests.connectivity', 'Prueba si la dirección de una petición es alcanzable: DNS, TCP, '
+               'TLS y HTTP, paso a paso.', EffectClass.EXECUTE, RequestRef, ConnectivityOutput, _connectivity),
+    Capability('execution.responses.inspect', 'Lo que el banco muestra de una respuesta: sus rutas JSON, los campos '
+               'que suelen cambiar, la descripción de cada regla y qué cambió respecto de una anterior.',
+               EffectClass.READ, InspectInput, InspectOutput, _inspect),
+    Capability('materialization.assertions.snapshot', 'Genera las reglas de una petición desde una respuesta '
+               'observada: solo el código, la estructura o el cuerpo exacto (ignorando campos).', EffectClass.READ,
+               SnapshotInput, SnapshotOutput, _snapshot),
 ]

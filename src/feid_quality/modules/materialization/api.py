@@ -119,9 +119,10 @@ def migrate_workflow(connection: Connection, workflow: TestWorkflow) -> str:
     return _workflows.migrate(SqlWorkflowRepository(connection), workflow)
 
 
-from .application.authoring import sample_request_for_operation  # noqa: E402
+from .application.authoring import (  # noqa: E402
+    json_paths, sample_request_for_operation, snapshot_assertions, suggest_volatile_paths)
 
-__all__ += ['sample_request_for_operation']
+__all__ += ['sample_request_for_operation', 'json_paths', 'snapshot_assertions', 'suggest_volatile_paths']
 
 
 from .application.case_view import case_of, data_of as implementation_data  # noqa: E402

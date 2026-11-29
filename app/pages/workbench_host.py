@@ -1,6 +1,6 @@
 """The v1 hosts the workbench, which lives in `feid_quality.entrypoints.web.materialization.workbench` (E6.2b-2b):
 this module supplies what the screen still asks of its host (`WorkbenchHost`) — turning a request or a browser test
-into a saved step, the response tools, the batch, the agent protocol and model assistant, the screen captures, the
+into a saved step, the batch, the agent protocol and model assistant, the screen captures, the
 conversation tab (E6.2b-2d: the v1 conversation drawn inside the tab, its panels in the inspector) and the flow
 enrichment dialog — and mounts its routes. `/cases`, `/ui-cases` and `/chat` open it focused on one kind; the flow and suite
 editors (`/suites/edit`, `/suite-groups/edit`) open their tab; `/workspace` and `/lab` redirect to it. Everything
@@ -636,36 +636,6 @@ class V1WorkbenchHost:
         if len(envs) == 1:
             draft['env_id'] = envs[0]['id']
         return draft
-
-    def connectivity(self, draft):
-        env, path = ws.resolve_target(draft)
-        return core.check_connectivity(env['base_url'] + path)
-
-    def curl(self, draft):
-        case, env = ws.build_case(draft)
-        return agent.curl_command(case['method'], env['base_url'].rstrip('/') + case['path'], case['headers'],
-                                  case['body'], case['query'])
-
-    def snapshot_assertions(self, http_status, body, mode, ignore):
-        return core.snapshot_assertions(http_status, body, mode, ignore)
-
-    def json_paths(self, body):
-        try:
-            return core.json_paths(json.loads(body))
-        except (TypeError, ValueError):
-            return []
-
-    def volatile_paths(self, body):
-        try:
-            return core.suggest_volatile_paths(json.loads(body))
-        except (TypeError, ValueError):
-            return []
-
-    def diff(self, previous_body, body):
-        return ws.diff_bodies(previous_body, body)
-
-    def describe_rule(self, rule):
-        return agent.describe_rule(rule)
 
     def render_assertions(self, get_rules, get_results, get_paths):
         return assertion_rows(get_rules, get_results, get_paths=get_paths)
