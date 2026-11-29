@@ -1,11 +1,7 @@
 """Base URLs and hosts of an environment (CR-7), moved from the v1 `core` as they were: normalize, validate and split."""
 from __future__ import annotations
 
-import copy
-import ipaddress
-import json
-import re
-from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.parse import urlparse
 
 
 def normalize_url(value, scheme='https'):

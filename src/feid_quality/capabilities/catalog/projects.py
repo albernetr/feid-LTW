@@ -74,17 +74,33 @@ def _versioned(ctx: CapabilityContext, before: projects.Project | None, after: p
 
 class ListInput(_Input):
     include_archived: bool = Field(True, description='Incluir los proyectos archivados')
+    include_contents: bool = Field(False, description='Agregar a cada proyecto cuánto tiene de cada tipo')
+
+
+class ContentCountOut(BaseModel):
+    kind: str
+    label: str
+    count: int
+
+
+class ListedProjectOut(ProjectOut):
+    contents: list[ContentCountOut] = Field(default_factory=list, description='Solo con include_contents')
 
 
 class ListOutput(BaseModel):
-    projects: list[ProjectOut]
+    projects: list[ListedProjectOut]
 
 
 def _list(ctx: CapabilityContext, data: ListInput) -> ListOutput:
     found = projects.list_projects(ctx.connection)
     if not data.include_archived:
         found = [p for p in found if p.is_active]
-    return ListOutput(projects=[_out(ctx, p) for p in found])
+    listed = []
+    for project in found:
+        contents = [ContentCountOut(kind=k.kind, label=k.label, count=k.count)
+                    for k in _contents_out(ctx.connection, project.id).kinds] if data.include_contents else []
+        listed.append(ListedProjectOut(**_out(ctx, project).model_dump(), contents=contents))
+    return ListOutput(projects=listed)
 
 
 def _get(ctx: CapabilityContext, data: _Input) -> ProjectOut:
@@ -131,6 +147,7 @@ def _update(ctx: CapabilityContext, data: UpdateInput) -> ProjectOut:
 def _archive(ctx: CapabilityContext, data: _Input) -> ProjectOut:
     before = projects.get_project(ctx.connection, ctx.project_id)
     after = projects.archive_project(ctx.connection, ctx.project_id, by=ctx.actor.id, at=utc_now())
+    _forget_if_active(ctx, after.id)   # an archived project cannot stay the one people work on
     _versioned(ctx, before, after, 'Proyecto archivado')
     ctx.emit('project.archived', PROJECT, after.id)
     return _out(ctx, after)
@@ -149,20 +166,21 @@ class DeleteOutput(BaseModel):
 
 
 class DeleteInput(_Input):
-    include_requirements: bool = Field(False, description='Borrar también sus requisitos, casos de prueba e '
-                                                          'implementaciones (borrado en cascada)')
+    cascade: bool = Field(False, description='Borrar también todo su contenido (ver projects.contents). Sin esto, '
+                                             'el borrado se niega mientras el proyecto tenga contenido')
 
 
 def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
+    contents = _contents(ctx.connection, ctx.project_id)
+    if any(contents.values()) and not data.cascade:
+        detail = ', '.join(f'{len(found)} {label}' for (kind, label), found in zip(CONTENT_KINDS, contents.values())
+                           if found)
+        raise PreconditionFailed(f'No se puede eliminar: tiene {detail}. Bórralos o muévelos a otro proyecto primero.')
     owned = requirements.list_requirements(ctx.connection, ctx.project_id)
     specifications = test_design.list_specifications(ctx.connection, ctx.project_id)
-    implementations = materialization.list_implementations(ctx.connection, ctx.project_id)
-    implementations += materialization.list_workflows(ctx.connection, ctx.project_id)   # a workflow is one too
     found_defects = defects.find(ctx.connection, ctx.project_id)
-    if (owned or specifications or implementations or found_defects) and not data.include_requirements:
-        raise PreconditionFailed(f'No se puede eliminar: tiene {len(owned)} requisito(s), {len(specifications)} '
-                                 f'caso(s) de prueba, {len(implementations)} implementación(es) y '
-                                 f'{len(found_defects)} defecto(s). Bórralos o muévelos a otro proyecto primero.')
+    evidence = [e.storage_path for found in execution.list_executions(ctx.connection, ctx.project_id)
+                for e in found.evidence if e.storage_path]
     for defect in found_defects:
         traceability.remove_links_of(ctx.connection, ArtifactType.DEFECT.value, defect.id)
     defects.delete_for_project(ctx.connection, ctx.project_id)
@@ -193,9 +211,159 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
             traceability.remove_links_of(ctx.connection, ArtifactType.REQUIREMENT.value, requirement_id)
             del remaining[requirement_id]
     project = projects.delete_project(ctx.connection, ctx.project_id)
+    _forget_if_active(ctx, project.id)
     ctx.touch(PROJECT, project.id, project.version)
     ctx.emit('project.deleted', PROJECT, project.id, {'name': project.name})
+    if evidence:   # the files go once the rows are gone (whoever keeps the evidence folder subscribes)
+        ctx.emit(EVIDENCE_DISCARDED, PROJECT, project.id, {'storage_paths': evidence})
     return DeleteOutput(id=project.id, name=project.name)
+
+
+# --------------------------------------------------------------------------- what a project holds
+
+EVIDENCE_DISCARDED = 'execution.evidence_discarded'
+RECENT = 5
+CONTENT_KINDS = (
+    ('modules', 'módulo(s)'), ('components', 'componente(s)'), ('environments', 'ambiente(s)'),
+    ('cases', 'caso(s)'), ('features', 'funcionalidad(es)'), ('workflows', 'flujo(s)'), ('suites', 'suite(s)'),
+    ('schedules', 'programación(es)'), ('taps', 'tap(s) de observación'), ('datasets', 'conjunto(s) de datos'),
+    ('integrations', 'integración(es)'), ('requirements', 'historia(s) de usuario'),
+    ('specifications', 'caso(s) de prueba'), ('defects', 'defecto(s)'))
+
+
+class ContentItemOut(BaseModel):
+    id: str
+    name: str
+    detail: str = ''
+
+
+class ContentKindOut(BaseModel):
+    kind: str
+    label: str
+    count: int
+    recent: list[ContentItemOut] = Field(description=f'Los {RECENT} más recientes')
+
+
+class ContentsOutput(BaseModel):
+    kinds: list[ContentKindOut] = Field(description='Todos los tipos, en orden fijo, también los que están en cero')
+    empty: bool
+
+
+def _schedule_detail(schedule, workflows: dict) -> tuple[str, str]:
+    frequency = schedule.frequency.value
+    if frequency == 'interval':
+        when = f'Cada {schedule.interval_minutes} min'
+    elif frequency == 'once':
+        when = f'Una vez: {schedule.run_at} ({schedule.timezone})'
+    else:
+        when = f'{execution.FREQUENCY_LABELS.get(frequency, frequency)} {schedule.time} ({schedule.timezone})'
+    return workflows.get(schedule.workflow_id, 'Flujo eliminado'), when
+
+
+def _case_detail(implementation) -> str:
+    if implementation.kind is materialization.StepKind.UI:
+        return 'UI'
+    technical = next((s.technical for s in implementation.steps if s.technical), {})
+    return technical.get('method') or 'API'
+
+
+def _contents(connection, project_id: str) -> dict[str, list[ContentItemOut]]:
+    """Everything the project owns, kind by kind, newest first. Its execution history and audit are not content:
+    they never block a delete and go with the project."""
+    item = ContentItemOut
+    workflows = materialization.list_workflows(connection, project_id)
+    titles = {w.id: w.title for w in workflows}
+    kind = test_items.TestItemKind
+    found = {
+        'modules': [item(id=m.id, name=m.name, detail=m.description)
+                    for m in test_items.list_items(connection, project_id, kind.SYSTEM)],
+        'components': [item(id=c.id, name=c.name,
+                            detail=f'{len(c.definition["operations"])} operaciones' if c.definition.get('operations')
+                            else f'{test_items.component_kind_label(c.definition)} manual')
+                       for c in test_items.list_items(connection, project_id, kind.COMPONENT)],
+        'environments': [item(id=e.id, name=e.name, detail=e.base_url)
+                         for e in execution.list_environments(connection, project_id)],
+        'cases': [item(id=i.id, name=i.title, detail=_case_detail(i))
+                  for i in materialization.list_implementations(connection, project_id) if not materialization.is_own(i)],
+        'features': [item(id=f.id, name=f.name, detail=str(f.attributes.get('external_ref') or ''))
+                     for f in projects.list_features(connection, project_id)],
+        'workflows': [item(id=w.id, name=w.title, detail=f'{len(w.steps)} paso(s)') for w in workflows],
+        'suites': [item(id=s.id, name=s.title) for s in test_design.list_suites(connection, project_id)],
+        'schedules': [item(id=s.id, name=name, detail=when) for s in execution.list_schedules(connection, project_id)
+                      for name, when in [_schedule_detail(s, titles)]],
+        'taps': [item(id=t.id, name=t.name) for t in exploration.list_taps(connection, project_id)],
+        'datasets': [item(id=d.id, name=d.name) for d in execution.list_datasets(connection, project_id)],
+        'integrations': [item(id=p.id, name=c.name) for c, p in governance.project_policies(connection, project_id)],
+        'requirements': [item(id=r.id, name=r.title) for r in requirements.list_requirements(connection, project_id)],
+        'specifications': [item(id=s.id, name=s.title)
+                           for s in test_design.list_specifications(connection, project_id)],
+        'defects': [item(id=d.id, name=d.title) for d in defects.find(connection, project_id)],
+    }
+    return {name: found[name] for name, _ in CONTENT_KINDS}
+
+
+def _contents_out(connection, project_id: str) -> ContentsOutput:
+    found = _contents(connection, project_id)
+    kinds = [ContentKindOut(kind=name, label=label, count=len(found[name]), recent=found[name][:RECENT])
+             for name, label in CONTENT_KINDS]
+    return ContentsOutput(kinds=kinds, empty=not any(k.count for k in kinds))
+
+
+def _contents_capability(ctx: CapabilityContext, data: _Input) -> ContentsOutput:
+    if projects.get_project(ctx.connection, ctx.project_id) is None:
+        raise NotFound('Proyecto inexistente', project_id=ctx.project_id)
+    return _contents_out(ctx.connection, ctx.project_id)
+
+
+# --------------------------------------------------------------------------- the active project
+# The project a person works on. While the installation has a single shared choice it is a setting; it only
+# ever points to an existing project that is not archived.
+
+ACTIVE_SETTING = 'active_project_id'
+
+
+class ActiveOutput(BaseModel):
+    project_id: str | None
+
+
+class ActiveInput(_Input):
+    project_id: str | None = Field(None, max_length=36, description='Ninguno: no queda proyecto activo')
+
+
+def _stored_active(connection) -> str | None:
+    setting = governance.get_setting(connection, ACTIVE_SETTING)
+    return (setting.attributes.get('value') if setting else None) or None
+
+
+def _active(ctx: CapabilityContext, data: _Input) -> ActiveOutput:
+    project_id = _stored_active(ctx.connection)
+    project = projects.get_project(ctx.connection, project_id) if project_id else None
+    return ActiveOutput(project_id=project.id if project and project.is_active else None)
+
+
+def _store_active(ctx: CapabilityContext, project_id: str | None) -> None:
+    at, attributes = utc_now(), {'value': project_id}
+    if governance.get_setting(ctx.connection, ACTIVE_SETTING) is None:
+        governance.create_setting(ctx.connection, id=ACTIVE_SETTING, attributes=attributes, by=ctx.actor.id, at=at)
+    else:
+        governance.update_setting(ctx.connection, ACTIVE_SETTING, attributes=attributes, by=ctx.actor.id, at=at)
+
+
+def _activate(ctx: CapabilityContext, data: ActiveInput) -> ActiveOutput:
+    if data.project_id is not None:
+        project = projects.get_project(ctx.connection, data.project_id)
+        if project is None:
+            raise NotFound('Proyecto inexistente', project_id=data.project_id)
+        if not project.is_active:
+            raise PreconditionFailed('Este proyecto está deshabilitado; habilítalo primero para seleccionarlo.')
+        ctx.touch(PROJECT, project.id, project.version)
+    _store_active(ctx, data.project_id)
+    return ActiveOutput(project_id=data.project_id)
+
+
+def _forget_if_active(ctx: CapabilityContext, project_id: str) -> None:
+    if _stored_active(ctx.connection) == project_id:
+        _store_active(ctx, None)
 
 
 class CodesConfigureInput(_Input):
@@ -243,8 +411,15 @@ CAPABILITIES = [
                requires_project=True),
     Capability('projects.restore', 'Devuelve un proyecto archivado al estado activo.', EffectClass.WRITE,
                _Input, ProjectOut, _restore, requires_project=True),
-    Capability('projects.delete', 'Elimina un proyecto y sus contadores de código (y sus requisitos, si se pide). Irreversible.',
-               EffectClass.DESTRUCTIVE, DeleteInput, DeleteOutput, _delete, events=('project.deleted',),
+    Capability('projects.contents', 'Lo que tiene un proyecto, tipo por tipo: cuántos y los más recientes.',
+               EffectClass.READ, _Input, ContentsOutput, _contents_capability, requires_project=True),
+    Capability('projects.active.get', 'El proyecto en el que se trabaja (ninguno si no hay o quedó archivado).',
+               EffectClass.READ, _Input, ActiveOutput, _active),
+    Capability('projects.active.set', 'Elige el proyecto en el que se trabaja (o ninguno).', EffectClass.WRITE,
+               ActiveInput, ActiveOutput, _activate),
+    Capability('projects.delete', 'Elimina un proyecto vacío; con cascade, también todo su contenido y su historial. '
+               'Irreversible.',
+               EffectClass.DESTRUCTIVE, DeleteInput, DeleteOutput, _delete, events=('project.deleted', EVIDENCE_DISCARDED),
                requires_project=True),
     Capability('projects.codes.configure', 'Fija el prefijo de código de un tipo de artefacto mientras no se '
                'haya usado; puede entregar de una vez los códigos para numerar lo existente.', EffectClass.WRITE,

@@ -4,10 +4,8 @@ for a contract operation."""
 from __future__ import annotations
 
 import copy
-import ipaddress
 import json
 import re
-from urllib.parse import urljoin, urlparse, urlunparse
 
 from feid_quality.modules.execution import api as _execution
 
@@ -15,11 +13,7 @@ remove_path = _execution.remove_path
 
 
 _VOLATILE_KEY = re.compile(r'created|updated|modified|timestamp|expires|date|time|nonce|trace|request_?id|session|token|uuid|etag', re.I)
-
-
 _VOLATILE_VALUE = re.compile(r'^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
-
-
 MAX_SUGGESTED_PATHS = 500
 
 

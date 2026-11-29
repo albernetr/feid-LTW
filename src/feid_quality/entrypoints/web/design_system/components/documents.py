@@ -6,23 +6,11 @@ from nicegui import ui
 from .preferences import remembered
 
 DOC_SIZE_PX = {'small': 13, 'normal': 15, 'large': 17}
-
-
 DOC_SIZE_LABELS = {'small': 'Pequeño', 'normal': 'Normal', 'large': 'Grande'}
-
-
 DOC_FONT_STACKS = {'default': "'Segoe UI',Calibri,Arial,sans-serif", 'serif': "Georgia,'Times New Roman',serif", 'mono': "'Cascadia Code',Consolas,monospace"}
-
-
 DOC_FONT_LABELS = {'default': 'Predeterminada', 'serif': 'Serif', 'mono': 'Monoespaciada'}
-
-
 DOC_SPACING_PX = {'compact': 12, 'normal': 20, 'relaxed': 32}
-
-
 DOC_SPACING_LABELS = {'compact': 'Compacto', 'normal': 'Normal', 'relaxed': 'Amplio'}
-
-
 DOC_TYPOGRAPHY_DEFAULT = {'size': 'normal', 'font': 'default', 'spacing': 'normal'}
 
 

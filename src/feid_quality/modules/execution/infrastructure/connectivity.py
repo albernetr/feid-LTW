@@ -1,11 +1,7 @@
 """Is a base URL reachable (CR-7), moved from the v1 `core` as it was. Whoever calls it may pass a factory for its HTTP client."""
 from __future__ import annotations
 
-import copy
-import ipaddress
-import json
-import re
-from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.parse import urlparse
 import socket
 import ssl
 import time

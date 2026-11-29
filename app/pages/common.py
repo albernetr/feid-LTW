@@ -1,18 +1,13 @@
 """Shared layout and widgets for every page."""
 import base64
 import datetime as dt
-import functools
 import json
 import re
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
-from fastapi.responses import RedirectResponse
 from nicegui import app, ui, run
 from .. import core, automation, evidence_report, integrations, llm, reporting, spec_report, v2_bridge
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
-from feid_quality.entrypoints.web.design_system.layouts import app_shell
-from feid_quality.entrypoints.web.shell.project_selector import project_selector
 from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved (E5.4)
     CUSTOM_SENTINEL, GROUP_ICON_OPTIONS, ICON_SEP, KNOWN_FIELD_LABELS, new_field_node, new_group_node,
     slugify_node_label)
@@ -25,228 +20,34 @@ from feid_quality.entrypoints.web.design_system.components.preferences import re
 
 set_file_saver(core.save_custom_field_file)   # files live in the v1 evidence folder while it exists
 
-NAV = [
-    ('Inicio', '/', 'home'), ('Resumen', '/resumen', 'monitor_heart'), ('Banco de trabajo', '/workbench', 'space_dashboard'), ('Proyectos', '/projects', 'folder_open'),
-    ('Módulos', '/module-groups', 'account_tree'), ('Componentes', '/modules', 'widgets'), ('Ambientes', '/environments', 'dns'),
-    ('Historias de usuario', '/stories', 'auto_stories'), ('Casos de prueba', '/test-specs', 'checklist'),
-    ('Casos API', '/cases', 'http'), ('Casos UI', '/ui-cases', 'web'), ('Funcionalidades', '/features', 'flag'),
-    ('Flujos', '/suites', 'playlist_play'), ('Suites', '/suite-groups', 'folder_special'), ('Conversaciones', '/chat', 'forum'), ('Observador', '/observer', 'visibility'), ('Programaciones', '/schedules', 'schedule'),
-    ('Modelos de IA', '/models', 'smart_toy'), ('Variables y secuencias', '/sequences', 'numbers'), ('Conjuntos de datos', '/datasets', 'dataset'),
-    ('Integraciones', '/integrations', 'extension'),
-    ('Historial', '/runs', 'history'), ('Defectos', '/defects', 'bug_report'), ('Importar / Exportar', '/portable', 'swap_vert'),
-    ('Reporte: Historias de usuario', '/reports/user-story', 'auto_stories'), ('Reporte: Casos de prueba', '/reports/test-case', 'checklist'),
-    ('Reporte: Casos ejecutables', '/reports/case', 'science'), ('Reporte: Suites', '/reports/suite-group', 'folder_special'),
-    ('Reporte: Evidencias', '/reports/evidence', 'history'), ('Reporte: Matriz de trazabilidad', '/reports/matrix', 'alt_route'),
-    ('Diseñador de plantillas', '/report-designer', 'design_services'),
-    ('Base de datos', '/storage', 'storage'),
-]
-# Agrupa el menú (ya son ~20 opciones) en secciones desplegables/replegables — NAV sigue siendo la lista plana
-# y autoritativa (test_manual.py la recorre tal cual); esto solo decide cómo se presenta en el drawer.
-NAV_GROUPS = [
-    ('Proyecto', 'folder_open', ('/projects', '/module-groups', '/modules', '/environments')),
-    ('Especificación', 'auto_stories', ('/stories', '/test-specs', '/report-designer')),
-    ('Pruebas', 'science', ('/cases', '/ui-cases', '/features', '/suites', '/suite-groups', '/chat')),
-    ('Automatización', 'smart_toy', ('/observer', '/schedules', '/sequences', '/datasets', '/integrations')),
-    ('Resultados', 'history', ('/runs', '/defects', '/portable')),
-    ('Reportes', 'summarize', ('/reports/user-story', '/reports/test-case', '/reports/case', '/reports/suite-group', '/reports/evidence', '/reports/matrix')),
-    ('Configuraciones', 'settings', ('/models', '/storage')),
-]
 STATUS_TONE = {'passed': 'positive', 'failed': 'negative', 'error': 'warning', 'cancelled': 'neutral', 'skipped': 'neutral'}
 STATUS_LABEL = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
 
+# The frame, the route guard and the session moved to the v2 web (CR-4/CR-30): the v1 screens that still live
+# here use the same ones.
+from feid_quality.entrypoints.web import session  # noqa: E402
 
-ICON_LABELS = {'delete': 'Eliminar', 'edit': 'Editar', 'play_arrow': 'Ejecutar', 'content_copy': 'Duplicar', 'arrow_upward': 'Subir',
-               'arrow_downward': 'Bajar', 'close': 'Quitar', 'menu': 'Mostrar u ocultar el menú', 'add': 'Agregar'}
-ARIA_SCRIPT = """<script>
-(function(){const L=%s;
-function fix(){document.querySelectorAll('button.q-btn:not([aria-label])').forEach(b=>{
- const i=b.querySelector('.q-icon'); if(i&&!b.querySelector('.q-btn__content > .block')){const n=i.textContent.trim(); b.setAttribute('aria-label',L[n]||n);}});}
-new MutationObserver(fix).observe(document.documentElement,{childList:true,subtree:true});document.addEventListener('DOMContentLoaded',fix);})();
-</script>""" % json.dumps(ICON_LABELS)
-
-
-
-# Aire de "documento" (fondo suave + tarjetas tipo papel) — solo para frame(doc_style=True), hoy únicamente
-# Historias de usuario / Casos de prueba / Plantillas, porque conceptualmente SON documentos de especificación.
-# Inyectado por página (ui.add_head_html vuelve a renderizar en cada carga), nunca toca el resto de la app.
-DOC_CSS = '''<style>
-body{background:#f3f4f6}
-.ltw-doc .q-card,.ltw-doc .q-table{border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);border:1px solid #e9eaee;overflow:hidden}
-.ltw-doc .q-card+.q-card{margin-top:4px}
-.ltw-doc>.q-page-title,.ltw-doc .ltw-doc-title{font-size:26px;font-weight:700;letter-spacing:-.01em;margin-bottom:2px}
-.ltw-doc .ltw-doc-subtitle{color:#6b7280;font-size:14px;margin-bottom:8px}
-/* ltw-live-doc: el fragmento HTML de un documento mostrado EN VIVO dentro de la app (vista previa de HU/Caso
-   de prueba/Plantillas, visor interactivo) — a diferencia del documento EXPORTADO (HTML_CSS en spec_report.py,
-   con su propio <head><style>), esto se inserta sin ningún CSS propio vía ui.html(), así que sin estas reglas
-   un <h2>/<h3> suelto queda con el tamaño gigante por defecto del navegador. Tamaño/tipo de letra/espaciado
-   son variables CSS que cada ui.html() fija inline según la preferencia guardada (ver typography_button) —
-   nunca afectan el documento exportado, que siempre se ve igual para quien lo reciba.*/
-.ltw-live-doc{font-family:var(--ltw-doc-font,'Segoe UI',Calibri,Arial,sans-serif);font-size:var(--ltw-doc-size,15px);line-height:1.5;color:#111827}
-/* Jerarquía por nivel (h1..h6, uno por profundidad de sección/subsección anidada — ver spec_report.py:
-   _render_section_html(section, level)): antes todos los niveles se veían idénticos (mismo tamaño/peso), así
-   que una subsección no se distinguía de su sección — ahora cada nivel baja de tamaño/peso y se indenta un
-   poco más, hasta volverse una etiqueta chica en mayúsculas para los niveles más profundos (h4+). */
-.ltw-live-doc h1,.ltw-live-doc h2{font-size:calc(var(--ltw-doc-size,15px) + 3px);font-weight:600;color:#374151;
-  margin:var(--ltw-doc-gap,20px) 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
-.ltw-live-doc h3{font-size:calc(var(--ltw-doc-size,15px) + 1px);font-weight:600;color:#4b5563;
-  margin:calc(var(--ltw-doc-gap,20px) * 0.75) 0 6px 10px;border-bottom:1px solid #eef0f2;padding-bottom:3px}
-.ltw-live-doc h4,.ltw-live-doc h5,.ltw-live-doc h6{font-size:var(--ltw-doc-size,15px);font-weight:600;color:#6b7280;
-  margin:calc(var(--ltw-doc-gap,20px) * 0.5) 0 4px 20px;text-transform:uppercase;letter-spacing:.03em}
-.ltw-live-doc h1:first-child,.ltw-live-doc h2:first-child,.ltw-live-doc h3:first-child{margin-top:0}
-.ltw-live-doc p,.ltw-live-doc ul,.ltw-live-doc ol{margin:6px 0}
-.ltw-live-doc table{width:100%;border-collapse:collapse;font-size:var(--ltw-doc-size,15px)}
-.ltw-live-doc th,.ltw-live-doc td{text-align:left;padding:4px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top}
-.ltw-live-doc th{background:#f9fafb;color:#374151}
-/* <details>/<summary> (Historia ligada de un Caso de prueba, ver spec_report.render_test_case_view_html): el
-   triángulo nativo del navegador para expandir/colapsar también queda anulado por el reset de Quasar (mismo
-   motivo que list-style:none en ol/ul más arriba) — sin esto, un <summary> se ve como texto plano sin ninguna
-   pista de que se puede abrir/cerrar. Se repone a mano, rotando con [open] en vez de depender del marcador
-   nativo (que varía entre navegadores).*/
-.ltw-live-doc summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px}
-.ltw-live-doc summary::-webkit-details-marker{display:none}
-.ltw-live-doc summary::before{content:'▸';display:inline-block;transition:transform .15s;color:#6b7280;font-size:12px}
-.ltw-live-doc details[open]>summary::before{transform:rotate(90deg)}
-</style>'''
-
-# Tamaño de texto, tipo de letra y espaciado entre secciones — UNA sola preferencia compartida (remembered())
-# entre las 4 vistas de documento en vivo (HU, Caso de prueba, Plantillas, Visor interactivo), no una por
-# pantalla, para que ajustarla en cualquiera de ellas se sienta consistente en las demás.
-
-
-
-
-
-
-
-# Captura de pantalla y video «slideshow» del propio Chat/Espacio de trabajo (Fase D) — nunca Playwright (no hay
-# navegador de prueba del lado del servidor para esas dos pantallas, es la UI misma de LTW), así que se hace en
-# el cliente con html2canvas sobre el panel pedido. Cargado una sola vez acá, en el esqueleto compartido de
-# página — no depende de qué pantalla lo necesite. «-pro»: el html2canvas original (1.4.1) no sabe parsear
-# oklch() — el color que usa Tailwind/Quasar en esta misma pantalla — y tira la captura entera; el fork
-# mantenido lo soporta, es reemplazo directo (mismo global `html2canvas`, confirmado probando ambos en vivo).
-HTML2CANVAS_SCRIPT = '<script src="https://cdn.jsdelivr.net/npm/html2canvas-pro@2.6.3/dist/html2canvas-pro.min.js"></script>'
+session.configure(v2_bridge.invoke)   # the v2 web calls capabilities through the runtime the v1 opened
+from feid_quality.entrypoints.web.shell.frame import (  # noqa: E402,F401
+    ARIA_SCRIPT, DOC_CSS, HTML2CANVAS_SCRIPT, ICON_LABELS, NAV, NAV_GROUPS, frame, protected_page, require_project)
+from feid_quality.entrypoints.web.shell.frame import sign_out as logout  # noqa: E402,F401
 
 
 def current_user():
-    """El usuario logueado en ESTE navegador (app.storage.user: sesión por navegador, cifrada con
-    storage_secret) — None si nadie entró todavía. Mismo try/except defensivo que ya usa app.storage.browser."""
-    try:
-        uid = app.storage.user.get('user_id')
-    except Exception:
-        uid = None
-    return core.get('users', uid) if uid else None
+    return session.current_user()
 
 
 def current_user_id():
-    return (current_user() or {}).get('id')
+    return session.signed_in_id()
 
 
 def login(user):
-    app.storage.user['user_id'] = user['id']
-
-
-def logout():
-    app.storage.user.clear()
-    ui.navigate.to('/login')
-
-
-
-
-def protected_page(route, **kwargs):
-    """Como ui.page(route), pero redirige a /login si nadie inició sesión — toda pantalla de la app usa esto en
-    vez de ui.page directamente, así nadie puede olvidarse de proteger una ruta nueva."""
-    def decorator(func):
-        @ui.page(route, **kwargs)
-        @functools.wraps(func)
-        def wrapper(*args, **kw):
-            if not current_user():
-                return RedirectResponse('/login')
-            return func(*args, **kw)
-        return wrapper
-    return decorator
-
-
-def _frame_header_right():
-    def switch(project_id):
-        core.set_active_project(project_id)
-        ui.navigate.reload()
-    # Moved to feid_quality.entrypoints.web.shell (E4.1, ADR-0004 M3): it reads projects through projects.list.
-    project_selector(v2_bridge.invoke, active_id=core.get_active_project_id(), on_switch=switch,
-                     on_manage=lambda: ui.navigate.to('/projects'))
-    user = current_user()
-    if user:
-        label = f'{user.get("first_name", "")} {user.get("last_name", "")}'.strip() or user.get('email', '')
-        with ui.button(label, icon='account_circle').props('flat dense no-caps color=grey-8'):
-            with ui.menu():
-                ui.menu_item('Gestionar usuarios', on_click=lambda: ui.navigate.to('/users'))
-                ui.menu_item('Cerrar sesión', on_click=logout)
-
-
-def _frame_nav_button(label, route, icon, current, extra=''):
-    selected = route == current
-    ui.button(label, icon=icon, on_click=lambda r=route: ui.navigate.to(r)) \
-        .props(f'flat align=left no-caps {"color=primary" if selected else "color=grey-8"}') \
-        .classes('w-full' + extra + (' bg-blue-50' if selected else ''))
-
-
-def _frame_drawer_content(current):
-    # Mismo menú agrupado para todas las pantallas, sean «wide» (mini, colapsable) o no — antes una pantalla
-    # wide mostraba las ~20 opciones sueltas sin agrupar, distinto del resto de la app (ver menú lateral).
-    grouped_routes = {route for _, _, routes in NAV_GROUPS for route in routes}
-    for label, route, icon in NAV:
-        if route not in grouped_routes:
-            _frame_nav_button(label, route, icon, current)
-    try:
-        layout = app.storage.browser
-    except Exception:
-        layout = {}
-    for name, group_icon, routes in NAV_GROUPS:
-        items = [item for item in NAV if item[1] in routes]
-        has_current = any(route == current for _, route, _ in items)
-        key = f'nav_group_{name}'
-        stored = layout.get(key) if hasattr(layout, 'get') else None
-        with ui.expansion(name, icon=group_icon, value=has_current if stored is None else bool(stored)) \
-                .props('dense').classes('w-full') as section:
-            def remember(e, k=key):
-                try:
-                    layout[k] = e.value
-                except Exception:
-                    pass
-            section.on_value_change(remember)
-            for label, route, icon in items:
-                _frame_nav_button(label, route, icon, current, ' pl-2')
-
-
-@contextmanager
-def frame(title, current, wide=False, doc_style=False, full_width=False):
-    """Page skeleton: header with active-project switcher, navigation drawer and content column.
-    wide=True is for work screens: the menu collapses to icons (expands on hover) and the content uses the whole window.
-    doc_style=True gives the content area a "documento" look (fondo suave, tarjetas tipo papel) — para pantallas
-    que conceptualmente son documentos (Especificación), nunca por defecto: no afecta a ninguna otra pantalla.
-    full_width=True da el mismo ancho-completo-sin-título-automático que ya da wide=True, pero sin el drawer
-    mini-icono de las pantallas tipo Chat/Workspace — para pantallas que solo necesitan el ancho, no ese menú.
-
-    Thin wrapper over the design system's app_shell: the LTW specifics (project selector, user menu,
-    NAV/NAV_GROUPS) go in as the callbacks app_shell expects."""
-    extra_head = [ARIA_SCRIPT, HTML2CANVAS_SCRIPT]
-    with app_shell(title, app_name='Local Test Workspace', wide=wide, doc_style=doc_style, full_width=full_width,
-                   header_right=_frame_header_right, drawer_content=lambda: _frame_drawer_content(current),
-                   extra_head_html=extra_head, doc_css=DOC_CSS, doc_class='ltw-doc'):
-        yield
+    session.sign_in(user['id'])
 
 
 def active_project_id():
-    return core.get_active_project_id()
+    return session.active_project_id()
 
-
-def require_project(message='Primero crea y selecciona un proyecto.'):
-    """Shows a call to action and returns False when there is no active project."""
-    if active_project_id() and core.get_project(active_project_id()):
-        return True
-    with ui.card().classes('bg-amber-50'):
-        ui.label(message)
-        ui.button('Ir a Proyectos', icon='folder_open', on_click=lambda: ui.navigate.to('/projects')).props('color=primary')
-    return False
 
 
 def confirm_with_phrase(message, phrase, on_yes, confirm_label='Confirmar'):

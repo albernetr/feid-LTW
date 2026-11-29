@@ -65,4 +65,4 @@ def test_a_project_with_specifications_is_only_deleted_explicitly(rt):
     call(rt, 'test_design.specifications.create', {'title': 'S'})
     with pytest.raises(CapabilityError):
         call(rt, 'projects.delete', {})
-    call(rt, 'projects.delete', {'include_requirements': True})
+    call(rt, 'projects.delete', {'cascade': True})

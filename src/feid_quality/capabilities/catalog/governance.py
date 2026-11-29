@@ -66,7 +66,7 @@ CAPABILITIES = [
 from feid_quality.platform import trackers  # noqa: E402
 from feid_quality.platform.persistence.schema import utc_now  # noqa: E402
 from feid_quality.platform.secrets.store import DEFAULT_SERVICE, SecretStore  # noqa: E402
-from feid_quality.shared_kernel.errors import InvalidValue, PreconditionFailed  # noqa: E402
+from feid_quality.shared_kernel.errors import PreconditionFailed  # noqa: E402
 
 CONNECTOR = 'CONNECTOR'
 _SECRETS = SecretStore(DEFAULT_SERVICE)

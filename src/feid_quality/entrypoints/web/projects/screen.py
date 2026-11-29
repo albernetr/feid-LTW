@@ -1,82 +1,93 @@
-"""Proyectos (CR-4): moved from the v1 `app/pages/projects.py` as it was (no redesign). Every call into a v1 engine
-goes through the host (`host.py`), whose Protocol is the exact inventory of what still lives in the v1."""
+"""Proyectos (CR-4): the list of projects with what each one holds, and the page of one project (its data, its
+identifiers, enabling, deleting and what it contains). It talks only to capabilities, through the web session."""
+from __future__ import annotations
+
 from nicegui import ui
 
-from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard, local_time
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
-from .host import host
+LIST_ROUTE, EDIT_ROUTE = '/projects', '/projects/edit'
 
+# The identifiers a project numbers, and the capability that sets each prefix (it also numbers what exists).
+IDENTIFIERS = (
+    ('REQUIREMENT', 'Historias de usuario', 'project-id-prefix-user-story', 'requirements.codes.configure'),
+    ('ACCEPTANCE_CRITERION', 'Criterios de aceptación', 'project-id-prefix-criterion', 'requirements.codes.configure'),
+    ('TEST_SPECIFICATION', 'Casos de prueba', 'project-id-prefix-test-case', 'test_design.codes.configure'),
+)
 
-RESOURCE_LABELS = (('module_groups', 'módulos'), ('modules', 'componentes'), ('environments', 'ambientes'), ('cases', 'casos'),
-                    ('features', 'funcionalidades'), ('suites', 'flujos'), ('schedules', 'programaciones'), ('taps', 'taps'))
-
-
-def _request_delete(project, on_done):
-    """Tries the safe delete first; if the project still has content, offers the destructive cascade
-    delete behind a type-the-name confirmation. `on_done()` runs after either one succeeds."""
-    def attempt():
-        try:
-            host().delete_project(project['id'])
-            ui.notify('Proyecto eliminado', type='positive')
-            on_done()
-        except ValueError as exc:
-            if str(exc).startswith('No se puede eliminar:'):
-                _offer_cascade_delete(project, str(exc), on_done)
-            else:
-                ui.notify(str(exc), type='negative', multi_line=True)
-    confirm(f'¿Eliminar el proyecto «{project["name"]}»? Solo es posible si no tiene recursos.', attempt)
-
-
-def _offer_cascade_delete(project, message, on_done):
-    with ui.dialog() as dialog, ui.card():
-        ui.label('Eliminar el proyecto con todo su contenido').classes('font-semibold text-red-700')
-        ui.label(message).classes('text-sm text-gray-700')
-        ui.label(f'Esto borra TODO lo del proyecto (módulos, componentes, ambientes, casos, funcionalidades, flujos, '
-                 f'programaciones, taps e historial de ejecuciones) y no se puede deshacer. Escribe «{project["name"]}» para confirmar.').classes('text-sm text-gray-600')
-        phrase = ui.input('Nombre del proyecto').props('outlined dense').mark('project-cascade-phrase')
-        with ui.row().classes('justify-end w-full gap-2'):
-            ui.button('Cancelar', on_click=dialog.close).props('flat')
-
-            def accept():
-                if (phrase.value or '') != project['name']:
-                    ui.notify(f'Escribe exactamente «{project["name"]}» para confirmar.', type='warning')
-                    return
-                dialog.close()
-                try:
-                    host().delete_project_cascade(project['id'])
-                    ui.notify('Proyecto y todo su contenido eliminados', type='positive')
-                    on_done()
-                except Exception as exc:
-                    ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
-            ui.button('Borrar todo y eliminar', on_click=accept, color='negative').mark('project-cascade-accept')
-    dialog.open()
+# What the page of a project shows of its contents, and where each kind is managed.
+CONTENT_CARDS = (
+    ('modules', 'Módulos', 'account_tree', 'brown', '/module-groups'),
+    ('components', 'Componentes', 'widgets', 'blue', '/modules'),
+    ('environments', 'Ambientes', 'dns', 'teal', '/environments'),
+    ('cases', 'Casos', 'http', 'indigo', '/cases'),
+    ('features', 'Funcionalidades', 'flag', 'pink', '/features'),
+    ('workflows', 'Flujos', 'playlist_play', 'deep-orange', '/suites'),
+    ('schedules', 'Programaciones', 'schedule', 'purple', '/schedules'),
+)
 
 
-def projects_list():
-    with host().frame('Proyectos', '/projects'):
-        active_id = host().get_active_project_id()
-        items = host().list_projects()
+def _is_enabled(project: dict) -> bool:
+    return project['lifecycle_status'] == 'ACTIVE'
+
+
+def _request_delete(project: dict, on_done) -> None:
+    """An empty project is deleted after a plain confirmation; one with contents only by typing its name, and
+    then everything it holds goes with it."""
+    contents = session.invoke('projects.contents', project_id=project['id'])
+
+    def delete(cascade: bool) -> None:
+        session.invoke('projects.delete', {'cascade': cascade}, project_id=project['id'])
+        ui.notify('Proyecto y todo su contenido eliminados' if cascade else 'Proyecto eliminado', type='positive')
+        on_done()
+
+    if contents['empty']:
+        confirm(f'¿Eliminar el proyecto «{project["name"]}»?', lambda: delete(False))
+        return
+    held = ', '.join(f'{k["count"]} {k["label"]}' for k in contents['kinds'] if k['count'])
+    confirm(f'El proyecto «{project["name"]}» tiene {held}. Eliminarlo borra todo eso y su historial de '
+            f'ejecuciones, y no se puede deshacer.', lambda: delete(True), 'Borrar todo y eliminar',
+            phrase=project['name'])
+
+
+def _set_enabled(project: dict, enabled: bool) -> None:
+    session.invoke('projects.restore' if enabled else 'projects.archive', project_id=project['id'])
+    ui.notify('Proyecto habilitado' if enabled else 'Proyecto deshabilitado', type='positive')
+
+
+# --------------------------------------------------------------------------- the list
+
+def _rows(projects: list[dict], active_id: str | None) -> list[dict]:
+    names = [p['name'].strip().lower() for p in projects]
+    rows = []
+    for project in projects:
+        held = [{'label': k['label'], 'count': k['count']} for k in project['contents'] if k['count']]
+        duplicated = names.count(project['name'].strip().lower()) > 1
+        enabled, active = _is_enabled(project), project['id'] == active_id
+        rows.append({'id': project['id'], 'base_name': project['name'],
+                     'dup': f'#{project["id"][:8]}' if duplicated else '',
+                     'name': project['name'], 'description': project['description'] or '—',
+                     'resources': ' · '.join(f'{r["count"]} {r["label"]}' for r in held) or 'sin recursos',
+                     'resource_list': held or [{'label': 'sin recursos', 'count': None}],
+                     'active': active, 'disabled': not enabled,
+                     'status': 'disabled' if not enabled else ('active' if active else '')})
+    return rows
+
+
+def projects_list() -> None:
+    with frame('Proyectos', LIST_ROUTE):
+        active_id = session.active_project_id()
+        projects = session.invoke('projects.list', {'include_contents': True})['projects']
 
         with ui.row().classes('items-center gap-3 w-full'):
-            ui.button('Nuevo proyecto', icon='add', on_click=lambda: ui.navigate.to('/projects/edit')).props('color=primary')
+            ui.button('Nuevo proyecto', icon='add', on_click=lambda: ui.navigate.to(EDIT_ROUTE)).props('color=primary')
             search = ui.input('Buscar por nombre').props('outlined dense clearable').classes('w-72').mark('project-search')
 
-        if not items:
+        if not projects:
             empty_state('Aún no hay proyectos. Crea el primero para empezar.')
             return
-
-        if active_id and any(not i.get('project_id') for t in ('modules', 'environments', 'cases', 'suites', 'schedules') for i in host().list_items(t)):
-            def adopt():
-                ui.notify('Recursos asignados: ' + str(host().adopt_unassigned(active_id)), type='positive')
-                ui.navigate.reload()
-            with ui.card().classes('w-full bg-amber-50'):
-                ui.label('Hay recursos de versiones anteriores sin proyecto; no aparecen al filtrar por proyecto.')
-                ui.button('Asignarlos al proyecto activo', icon='drive_file_move', on_click=guard(adopt)).props('outline')
-
-        name_counts = {}
-        for p in items:
-            key = p['name'].strip().lower()
-            name_counts[key] = name_counts.get(key, 0) + 1
 
         columns = [
             {'name': 'name', 'label': 'Nombre', 'field': 'name', 'align': 'left', 'sortable': True, 'style': 'max-width:220px'},
@@ -85,26 +96,8 @@ def projects_list():
             {'name': 'status', 'label': 'Estado', 'field': 'status', 'align': 'center', 'sortable': True},
             {'name': 'actions', 'label': '', 'field': 'id', 'align': 'right'},
         ]
-
-        def rows():
-            result = []
-            for project in items:
-                stats = host().project_stats(project['id'])
-                resource_list = [{'label': label, 'count': stats[key]} for key, label in RESOURCE_LABELS if stats[key]]
-                summary = ' · '.join(f'{r["label"]} {r["count"]}' for r in resource_list) or 'sin recursos'
-                duplicated = name_counts.get(project['name'].strip().lower(), 0) > 1
-                dup = f'#{project["id"][:8]}' if duplicated else ''
-                is_active = project['id'] == active_id
-                disabled = bool(project.get('disabled'))
-                result.append({'id': project['id'], 'base_name': project['name'], 'dup': dup,
-                               'name': project['name'] + (f'  {dup}' if dup else ''),
-                               'description': project.get('description', '') or '—',
-                               'resources': summary, 'resource_list': resource_list or [{'label': 'sin recursos', 'count': None}],
-                               'active': is_active, 'disabled': disabled,
-                               'status': 'disabled' if disabled else ('active' if is_active else '')})
-            return result
-
-        table = ui.table(columns=columns, rows=rows(), row_key='id', pagination=15).classes('w-full').mark('projects-table')
+        all_rows = _rows(projects, active_id)
+        table = ui.table(columns=columns, rows=all_rows, row_key='id', pagination=15).classes('w-full').mark('projects-table')
         table.props('flat bordered')
         table.add_slot('body-cell-name', r'''
             <q-td :props="props">
@@ -144,76 +137,109 @@ def projects_list():
                 </q-btn>
             </q-td>
         ''')
-        table.on('rowClick', lambda e: ui.navigate.to(f'/projects/edit?id={e.args[1]["id"]}'))
 
-        def on_select(e):
-            # not wrapped with guard(): its *args/**kwargs signature makes NiceGUI's dispatcher think
-            # it takes no arguments, so it would be called with none and the row would never arrive.
-            try:
-                host().set_active_project(e.args['id'])
-                ui.navigate.reload()
-            except Exception as exc:
-                ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
-        table.on('selectProject', on_select)
-        table.on('editProject', lambda e: ui.navigate.to(f'/projects/edit?id={e.args["id"]}'))
+        def by_id(row: dict) -> dict:
+            return next(p for p in projects if p['id'] == row['id'])
 
-        def on_toggle(e):
-            try:
-                enabling = e.args['disabled']  # row's *current* state before the toggle
-                host().set_project_enabled(e.args['id'], enabling)
-                ui.notify('Proyecto habilitado' if enabling else 'Proyecto deshabilitado', type='positive')
-                ui.navigate.reload()
-            except Exception as exc:
-                ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
-        table.on('toggleProject', on_toggle)
+        # Row events carry the row: they are not wrapped with guard(), whose (*args, **kwargs) would make NiceGUI
+        # call them without it; errors are shown here instead.
+        def handled(action):
+            def handler(event):
+                try:
+                    action(event.args)
+                except Exception as exc:
+                    ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
+            return handler
 
-        def on_delete(e):
-            row = e.args
-            _request_delete({'id': row['id'], 'name': row['base_name']}, lambda: ui.navigate.reload())
-        table.on('deleteProject', on_delete)
+        def select(row):
+            session.set_active_project(row['id'])
+            ui.navigate.reload()
 
-        ui.label('Haz clic en una fila (o en editar) para ver el detalle; selecciona, deshabilita o elimina directamente con los iconos.').classes('text-sm text-gray-500')
+        def toggle(row):
+            _set_enabled(by_id(row), enabled=row['disabled'])
+            ui.navigate.reload()
 
-        def refresh(_=None):
+        table.on('rowClick', lambda e: ui.navigate.to(f'{EDIT_ROUTE}?id={e.args[1]["id"]}'))
+        table.on('selectProject', handled(select))
+        table.on('editProject', lambda e: ui.navigate.to(f'{EDIT_ROUTE}?id={e.args["id"]}'))
+        table.on('toggleProject', handled(toggle))
+        table.on('deleteProject', handled(lambda row: _request_delete(by_id(row), ui.navigate.reload)))
+
+        ui.label('Haz clic en una fila (o en editar) para ver el detalle; selecciona, deshabilita o elimina '
+                 'directamente con los iconos.').classes('text-sm text-gray-500')
+
+        def filter_rows(_=None):
             query = (search.value or '').strip().lower()
-            table.rows = [r for r in rows() if not query or query in r['name'].lower()]
+            table.rows = [r for r in all_rows if not query or query in r['name'].lower()]
             table.update()
-        search.on_value_change(refresh)
+        search.on_value_change(filter_rows)
 
 
-def _resource_card(project, icon, color, title, table_name, route, render_item):
-    entries = host().list_project_items(table_name, project['id'])
+# --------------------------------------------------------------------------- one project
+
+def _identifiers(project: dict) -> None:
+    ui.label('Identificadores').classes('text-xs font-semibold text-gray-500 uppercase tracking-wide')
+    ui.label('Prefijo para numerar Historias de usuario, Criterios de aceptación y Casos de prueba de este proyecto '
+             '(ej. «HU-014», «CA-003», «TC-003»). Lo existente se numera retroactivo por orden de creación al '
+             'definirlo. No se puede cambiar una vez que ya se generó algún identificador con ese prefijo.') \
+        .classes('text-sm text-gray-500 mb-1')
+    counters = {c['artifact_type']: c for c in project['codes']}
+    with ui.row().classes('gap-4 items-center flex-wrap mt-1'):
+        for artifact_type, label, marker, capability in IDENTIFIERS:
+            counter = counters.get(artifact_type)
+            locked = bool(counter and counter['next_value'] > 1)
+            field = ui.input(label, value=counter['prefix'] if counter else '') \
+                .props('outlined dense' + (' disable' if locked else '')).classes('w-48').mark(marker)
+            if locked:
+                field.tooltip('Ya hay registros con este prefijo — no se puede cambiar')
+                continue
+
+            def save_prefix(artifact_type=artifact_type, capability=capability, field=field):
+                payload = {'prefix': field.value or ''}
+                if capability.startswith('requirements.'):
+                    payload['artifact_type'] = artifact_type
+                session.invoke(capability, payload, project_id=project['id'])
+                ui.notify('Prefijo guardado', type='positive')
+                ui.navigate.to(f'{EDIT_ROUTE}?id={project["id"]}')
+            ui.button('Guardar', icon='save', on_click=guard(save_prefix)).props('flat dense').mark(f'{marker}-save')
+
+
+def _content_card(project: dict, kind: dict, title: str, icon: str, color: str, route: str) -> None:
     with ui.card().classes('flex-1 min-w-[280px]'):
         with ui.row().classes('items-center justify-between w-full no-wrap'):
             with ui.row().classes('items-center gap-2'):
                 ui.avatar(icon, color=color, text_color='white', size='32px')
                 with ui.column().classes('gap-0'):
                     ui.label(title).classes('font-semibold leading-tight')
-                    ui.label(str(len(entries))).classes('text-xs text-gray-500 leading-tight')
+                    ui.label(str(kind['count'])).classes('text-xs text-gray-500 leading-tight')
 
-            def goto(r=route):
-                host().set_active_project(project['id'])
-                ui.navigate.to(r)
-            ui.button('Ver todos', icon='open_in_new', on_click=guard(goto)).props('flat dense size=sm no-caps').mark(f'project-goto-{table_name}')
+            def go():
+                session.set_active_project(project['id'])
+                ui.navigate.to(route)
+            ui.button('Ver todos', icon='open_in_new', on_click=guard(go)) \
+                .props('flat dense size=sm no-caps').mark(f'project-goto-{kind["kind"]}')
         ui.separator().classes('my-1')
-        if not entries:
+        if not kind['count']:
             ui.label('Ninguno todavía.').classes('text-sm text-gray-400')
-        for entry in entries[:5]:
-            ui.label(render_item(entry)).classes('text-sm text-gray-700 truncate w-full')
-        if len(entries) > 5:
-            ui.label(f'y {len(entries) - 5} más…').classes('text-xs text-gray-400')
+        for entry in kind['recent']:
+            text = entry['name'] + (f' · {entry["detail"]}' if entry['detail'] else '')
+            ui.label(text).classes('text-sm text-gray-700 truncate w-full')
+        if kind['count'] > len(kind['recent']):
+            ui.label(f'y {kind["count"] - len(kind["recent"])} más…').classes('text-xs text-gray-400')
 
 
-def project_edit(id: str = ''):
-    with host().frame('Proyecto' if id else 'Nuevo proyecto', '/projects'):
-        ui.link('← Volver a Proyectos', '/projects').classes('text-sm')
-        current = host().get_project(id)
-        if id and current is None:
-            ui.label('Este proyecto ya no existe.').classes('text-amber-700')
-            return
-        active_id = host().get_active_project_id()
-        is_active = bool(current) and current['id'] == active_id
-        is_disabled = bool(current) and bool(current.get('disabled'))
+def project_edit(id: str = '') -> None:
+    with frame('Proyecto' if id else 'Nuevo proyecto', LIST_ROUTE):
+        ui.link('← Volver a Proyectos', LIST_ROUTE).classes('text-sm')
+        current = None
+        if id:
+            try:
+                current = session.invoke('projects.get', project_id=id)
+            except ValueError:
+                ui.label('Este proyecto ya no existe.').classes('text-amber-700')
+                return
+        is_active = bool(current) and current['id'] == session.active_project_id()
+        is_disabled = bool(current) and not _is_enabled(current)
 
         with ui.card().classes('w-full'):
             with ui.row().classes('items-center gap-2'):
@@ -224,90 +250,65 @@ def project_edit(id: str = ''):
                 if is_disabled:
                     ui.badge('Deshabilitado', color='grey-6')
             if current:
-                ui.label(f'Última actualización: {host().fmt_time(current.get("updated_at"))}').classes('text-xs text-gray-400')
+                ui.label(f'Última actualización: {local_time(current["updated_at"])}').classes('text-xs text-gray-400')
 
             ui.separator().classes('my-2')
             name = ui.input('Nombre', value=(current or {}).get('name', '')).props('outlined dense').classes('w-full').mark('project-name')
-            description = ui.textarea('Descripción (opcional)', value=(current or {}).get('description', '')).props('outlined dense autogrow').classes('w-full')
+            description = ui.textarea('Descripción (opcional)', value=(current or {}).get('description', '')) \
+                .props('outlined dense autogrow').classes('w-full')
             if is_disabled:
                 with ui.row().classes('items-center gap-2 bg-amber-50 rounded px-3 py-2 w-full'):
                     ui.icon('info', color='warning')
-                    ui.label('Este proyecto está deshabilitado: no se puede seleccionar como activo hasta que lo habilites.').classes('text-sm text-amber-800')
+                    ui.label('Este proyecto está deshabilitado: no se puede seleccionar como activo hasta que lo '
+                             'habilites.').classes('text-sm text-amber-800')
 
             def save():
+                values = {'name': name.value or '', 'description': description.value or ''}
                 if current:
-                    host().update_project(current['id'], name.value or '', description.value or '')
+                    session.invoke('projects.update', values, project_id=current['id'])
                     ui.notify('Proyecto actualizado', type='positive')
-                    ui.navigate.to(f'/projects/edit?id={current["id"]}')
-                else:
-                    project = host().create_project(name.value or '', description.value or '')
-                    host().set_active_project(project['id'])
-                    ui.notify('Proyecto creado y seleccionado', type='positive')
-                    ui.navigate.to(f'/projects/edit?id={project["id"]}')
+                    ui.navigate.to(f'{EDIT_ROUTE}?id={current["id"]}')
+                    return
+                created = session.invoke('projects.create', values)
+                session.set_active_project(created['id'])
+                ui.notify('Proyecto creado y seleccionado', type='positive')
+                ui.navigate.to(f'{EDIT_ROUTE}?id={created["id"]}')
 
             def select():
-                host().set_active_project(current['id'])
+                session.set_active_project(current['id'])
                 ui.navigate.reload()
 
             def toggle_enabled():
-                host().set_project_enabled(current['id'], is_disabled)  # flips: enables if currently disabled
-                ui.notify('Proyecto habilitado' if is_disabled else 'Proyecto deshabilitado', type='positive')
-                ui.navigate.to(f'/projects/edit?id={current["id"]}')
+                _set_enabled(current, enabled=is_disabled)
+                ui.navigate.to(f'{EDIT_ROUTE}?id={current["id"]}')
 
             with ui.row().classes('gap-2 items-center mt-2'):
-                ui.button('Guardar cambios' if current else 'Crear proyecto', icon='save', on_click=guard(save)).props('color=primary').mark('project-save')
+                ui.button('Guardar cambios' if current else 'Crear proyecto', icon='save', on_click=guard(save)) \
+                    .props('color=primary').mark('project-save')
                 if current and not is_active and not is_disabled:
                     ui.button('Seleccionar', icon='check', on_click=guard(select)).props('outline').mark('project-select')
 
-            if current:
-                ui.separator().classes('my-3')
-                ui.label('Identificadores').classes('text-xs font-semibold text-gray-500 uppercase tracking-wide')
-                ui.label('Prefijo para numerar Historias de usuario, Criterios de aceptación y Casos de prueba de este '
-                         'proyecto (ej. «HU-014», «CA-003», «TC-003»). Lo existente se numera retroactivo por orden de '
-                         'creación al definirlo. No se puede cambiar una vez que ya se generó algún identificador con '
-                         'ese prefijo.').classes('text-sm text-gray-500 mb-1')
-                with ui.row().classes('gap-4 items-center flex-wrap mt-1'):
-                    for applies_to, label, marker in (('user_story', 'Historias de usuario', 'project-id-prefix-user-story'),
-                                                       ('criterion', 'Criterios de aceptación', 'project-id-prefix-criterion'),
-                                                       ('test_case', 'Casos de prueba', 'project-id-prefix-test-case')):
-                        locked = bool(dict(current.get('id_counters') or {}).get(applies_to, 0))
-                        prefix_input = ui.input(label, value=host().get_id_prefix(current['id'], applies_to) or '') \
-                            .props('outlined dense' + (' disable' if locked else '')).classes('w-48').mark(marker)
-                        if locked:
-                            prefix_input.tooltip('Ya hay registros con este prefijo — no se puede cambiar')
+            if not current:
+                return
+            ui.separator().classes('my-3')
+            _identifiers(current)
 
-                        def save_prefix(applies_to=applies_to, prefix_input=prefix_input):
-                            host().set_id_prefix(current['id'], applies_to, prefix_input.value or '')
-                            ui.notify('Prefijo guardado', type='positive')
-                            ui.navigate.to(f'/projects/edit?id={current["id"]}')
-                        if not locked:
-                            ui.button('Guardar', icon='save', on_click=guard(save_prefix)).props('flat dense').mark(f'{marker}-save')
+            ui.separator().classes('my-3')
+            ui.label('Administración').classes('text-xs font-semibold text-gray-500 uppercase tracking-wide')
+            with ui.row().classes('gap-2 items-center mt-1'):
+                ui.button('Habilitar' if is_disabled else 'Deshabilitar', icon='unarchive' if is_disabled else 'archive',
+                          on_click=guard(toggle_enabled)).props('outline').mark('project-toggle-enabled')
+                ui.button('Eliminar', icon='delete',
+                          on_click=guard(lambda: _request_delete(current, lambda: ui.navigate.to(LIST_ROUTE)))) \
+                    .props('outline color=negative').mark('project-delete')
 
-                ui.separator().classes('my-3')
-                ui.label('Administración').classes('text-xs font-semibold text-gray-500 uppercase tracking-wide')
-                with ui.row().classes('gap-2 items-center mt-1'):
-                    ui.button('Habilitar' if is_disabled else 'Deshabilitar', icon='unarchive' if is_disabled else 'archive',
-                              on_click=guard(toggle_enabled)).props('outline').mark('project-toggle-enabled')
-                    ui.button('Eliminar', icon='delete', on_click=lambda: _request_delete(
-                        current, lambda: ui.navigate.to('/projects'))).props('outline color=negative').mark('project-delete')
-
-        if not current:
-            return
-
+        contents = {k['kind']: k for k in session.invoke('projects.contents', project_id=current['id'])['kinds']}
         ui.label('Contenido del proyecto').classes('text-lg font-semibold mt-2')
         with ui.row().classes('w-full gap-4 flex-wrap'):
-            _resource_card(current, 'account_tree', 'brown', 'Módulos', 'module_groups', '/module-groups',
-                            lambda g: f'{g["name"]}' + (f' · {g["description"]}' if g.get('description') else ''))
-            _resource_card(current, 'widgets', 'blue', 'Componentes', 'modules', '/modules',
-                            lambda m: f'{m["name"]} · {len(m.get("operations", []))} operaciones' if m.get('operations')
-                            else f'{m["name"]} · {host().component_kind_label(m)} manual')
-            _resource_card(current, 'dns', 'teal', 'Ambientes', 'environments', '/environments',
-                            lambda e: f'{e["name"]} · {e.get("base_url", "")}')
-            _resource_card(current, 'http', 'indigo', 'Casos', 'cases', '/cases',
-                            lambda c: f'{c["name"]} · {"UI" if c.get("type") == "ui" else c.get("method", "API")}')
-            _resource_card(current, 'flag', 'pink', 'Funcionalidades', 'features', '/features',
-                            lambda f: f'{f["name"]}' + (f' · {f["external_ref"]}' if f.get('external_ref') else ''))
-            _resource_card(current, 'playlist_play', 'deep-orange', 'Flujos', 'suites', '/suites',
-                            lambda s: f'{s["name"]} · {len(host().suite_steps(s))} paso(s)')
-            _resource_card(current, 'schedule', 'purple', 'Programaciones', 'schedules', '/schedules',
-                            lambda s: host().describe_schedule(s))
+            for kind, title, icon, color, route in CONTENT_CARDS:
+                _content_card(current, contents[kind], title, icon, color, route)
+
+
+def register() -> None:
+    protected_page(LIST_ROUTE)(projects_list)
+    protected_page(EDIT_ROUTE)(project_edit)

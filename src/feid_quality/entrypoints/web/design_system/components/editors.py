@@ -3,7 +3,6 @@ the v1 `app/pages/common.py` (E5.4). File uploads go through the saver the host 
 where files live is not the design system's business."""
 from __future__ import annotations
 
-import uuid
 from typing import Callable
 
 from nicegui import ui

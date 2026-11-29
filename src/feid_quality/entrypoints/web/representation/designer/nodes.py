@@ -32,11 +32,7 @@ def set_builtin_fields(base: list[dict], story: list[dict]) -> None:
 # LEGACY_APPLIES_TO_TO_CATEGORY); 'report' se mantiene por compatibilidad con datos ya guardados (antes de
 # que Suite/Caso ejecutable/Evidencia/Matriz de trazabilidad tuvieran su propio valor).
 REPORT_LAYOUT_APPLIES_TO = ('user_story', 'test_case', 'report', 'suite', 'executable_case', 'evidence', 'traceability_matrix')
-
-
 REPORT_LAYOUT_KINDS = ('input', 'output', 'mixed')
-
-
 CUSTOM_FIELD_TYPES = ('text', 'textarea', 'list', 'bullet_list', 'checklist', 'table', 'image', 'attachment', 'radio')
 
 
@@ -67,8 +63,6 @@ KNOWN_STORY_FIELDS = ('title', 'feature_id', 'priority', 'status', 'as_a', 'i_wa
 
 
 KNOWN_TEST_CASE_FIELDS = ('title', 'story_id', 'feature_id', 'linked_case_id', 'preconditions', 'steps', 'expected', 'priority', 'type')
-
-
 KNOWN_REPORT_FIELDS = ('story', 'as_a', 'i_want', 'so_that', 'content', 'criteria', 'definition_of_ready', 'definition_of_done',
                        'business_rules', 'assumptions', 'business_risks', 'out_of_scope', 'dependencies', 'test_cases',
                        'traceability', 'matrix', 'summary', 'coverage', 'risks', 'story_points', 'assigned_to',
@@ -233,8 +227,6 @@ CUSTOM_SENTINEL = '__custom__'
 # Íconos curados para una SECCIÓN (nodo 'group') — el riel dinámico de Historia de usuario/Caso de prueba
 # (ver core.template_top_level_groups) usa este ícono para su pestaña; sin elegir uno, cae a 'folder'.
 ICON_SEP = '@@'   # ver el comentario junto a icon_select en report_designer.py — nunca llega a pantalla
-
-
 GROUP_ICON_OPTIONS = {
     'folder': 'Carpeta (general)', 'edit_note': 'Notas', 'description': 'Documento', 'checklist': 'Lista',
     'fact_check': 'Validación', 'business_center': 'Negocio', 'science': 'Ciencia / pruebas',
@@ -432,11 +424,7 @@ def node_from_element(element: dict) -> dict:
 # usuario del registro (reusa story_coverage, el mismo resolvedor de la Matriz de pruebas); un 'field' hijo
 # con source='related' saca un dato de ESE Caso de prueba (o de su última corrida real) en vez del registro.
 LAYOUT_NODE_KINDS = ('container', 'line', 'table', 'text', 'image', 'list', 'checklist', 'field', 'repeat', 'related')
-
-
 LAYOUT_CONTAINER_DIRECTIONS = ('row', 'column')
-
-
 LAYOUT_REGIONS = ('header', 'body', 'footer')
 
 

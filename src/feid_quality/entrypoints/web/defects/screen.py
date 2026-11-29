@@ -14,7 +14,7 @@ import json
 
 from nicegui import run, ui
 
-from feid_quality.entrypoints.web.design_system.components import badge, confirm, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components import badge, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, schema_form
 
 from .host import host

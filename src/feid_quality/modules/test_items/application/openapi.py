@@ -11,8 +11,6 @@ import yaml
 
 
 MAX_SPEC_BYTES = 10_000_000
-
-
 MAX_REF_DEPTH = 200  # a non-cyclic $ref chain deeper than this would otherwise risk Python's own RecursionError
 
 
@@ -71,8 +69,6 @@ SPEC_GUESSES = ('openapi.json', 'openapi.yaml', 'swagger.json', 'swagger.yaml', 
 
 
 SWAGGER_DEMO_SPEC = 'petstore.swagger.io/v2/swagger.json'                            # the default baked into an unconfigured Swagger UI distribution
-
-
 MAX_SPEC_FETCHES = 14
 
 

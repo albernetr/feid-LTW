@@ -9,6 +9,7 @@ from sqlalchemy import Engine, MetaData
 from feid_quality.capabilities import CapabilityPipeline, CapabilityRegistry
 from feid_quality.capabilities import catalog
 from feid_quality.platform.config.data_dir import feid_quality_data_dir
+from feid_quality.platform.files import evidence_folder
 from feid_quality.platform.messaging.outbox import EventBus
 from feid_quality.platform.persistence.engine import create_database_engine
 from feid_quality.platform.persistence.location import database_url
@@ -60,9 +61,11 @@ def seed_reference_data(engine: Engine) -> None:
         representation.ensure_builtin_documents(connection)
 
 
-def build_runtime(database_url: str | None = None, *, migrate: bool | None = None) -> Runtime:
+def build_runtime(database_url: str | None = None, *, migrate: bool | None = None,
+                  evidence_dir: Path | None = None) -> Runtime:
     """`migrate`: defaults to True on SQLite (local, upgraded at startup) and False elsewhere (a shared database
-    is only migrated by an explicit command, persistence-model.md section 7)."""
+    is only migrated by an explicit command, persistence-model.md section 7). `evidence_dir`: where executions
+    keep their files; given, the files of discarded evidence are removed once their rows are gone."""
     engine = create_database_engine(database_url or default_database_url())
     metadata = schema()
     if migrate if migrate is not None else engine.dialect.name == 'sqlite':
@@ -70,5 +73,8 @@ def build_runtime(database_url: str | None = None, *, migrate: bool | None = Non
         seed_reference_data(engine)
     registry = CapabilityRegistry(catalog.ALL)
     events = EventBus()
+    if evidence_dir is not None:
+        events.subscribe('execution.evidence_discarded',
+                         lambda event: evidence_folder.discard(evidence_dir, event['payload']['storage_paths']))
     return Runtime(engine=engine, registry=registry, pipeline=CapabilityPipeline(registry, engine, events=events),
                    events=events)

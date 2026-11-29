@@ -4,7 +4,6 @@ input template) and output documents (`DocumentTemplate`: header, body and foote
 edge — it talks only to capabilities (R4) through its host (`host.py`), and previews render with a data photo
 the host supplies (option A)."""
 import base64
-import re
 
 from nicegui import ui
 

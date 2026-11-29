@@ -5,7 +5,7 @@ Usuarios: lista de cuentas (nombre, correo, método, alta) — la base para que 
 roles/permisos: cualquier cuenta logueada tiene el mismo acceso completo que hoy; esto es solo atribución.
 """
 from nicegui import ui
-from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state
 
 from .users_host import host
 

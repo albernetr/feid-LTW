@@ -2,34 +2,18 @@
 is read back, moved from the v1 `core` as it was."""
 from __future__ import annotations
 
-import base64
 import copy
-import csv
-import hashlib
-import hmac
-import io
 import json
-import os
 import re
-import secrets
-import unicodedata
 import zipfile
-from pathlib import Path
-from urllib.parse import urlparse
 
 SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|cookie', re.I)
 from feid_quality.modules.execution.api import SENSITIVE_HEADERS as _SENSITIVE_HEADERS
 
 
 UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
-
-
 MAX_ENTRY_BYTES = 10_000_000
-
-
 MAX_TOTAL_BYTES = 100_000_000
-
-
 MAX_ENTRIES = 5000
 
 

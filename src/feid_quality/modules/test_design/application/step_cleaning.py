@@ -1,27 +1,9 @@
 """Cleaning the steps of a test case and naming what is materialized from them (CR-9), moved from the v1 `core` as it was."""
 from __future__ import annotations
 
-import base64
-import copy
-import csv
-import hashlib
-import hmac
-import io
-import json
-import os
-import re
-import secrets
-import unicodedata
-import zipfile
-from pathlib import Path
-from urllib.parse import urlparse
 
 STEP_TYPES = ('manual', 'api', 'ui')
-
-
 STEP_TECHNICAL_API_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions')
-
-
 HTTP_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 
 

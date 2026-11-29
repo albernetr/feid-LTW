@@ -1,20 +1,8 @@
 """Password hashing of the people who sign in (CR-27), moved from the v1 `core` as it was."""
 from __future__ import annotations
 
-import base64
-import copy
-import csv
 import hashlib
 import hmac
-import io
-import json
-import os
-import re
-import secrets
-import unicodedata
-import zipfile
-from pathlib import Path
-from urllib.parse import urlparse
 import secrets as secrets_module
 
 PBKDF2_ITERATIONS = 260_000

@@ -6,11 +6,12 @@ import datetime as dt
 from sqlalchemy import Connection
 
 from .application import items as _items
+from .application.components import component_kind_label
 from .domain.item import TestItem, TestItemKind
 from .infrastructure.persistence.item_repository import SqlTestItemRepository
 
 __all__ = ['TestItem', 'TestItemKind', 'get_item', 'list_items', 'create_item', 'update_item', 'delete_item',
-           'delete_for_project']
+           'delete_for_project', 'component_kind_label']
 
 
 def get_item(connection: Connection, item_id: str) -> TestItem | None:

@@ -1,24 +1,11 @@
 """Reading a dataset from an uploaded file (txt, csv, json) (CR-19), moved from the v1 `core` as it was."""
 from __future__ import annotations
 
-import base64
-import copy
 import csv
-import hashlib
-import hmac
 import io
 import json
-import os
-import re
-import secrets
-import unicodedata
-import zipfile
-from pathlib import Path
-from urllib.parse import urlparse
 
 MAX_DATASET_ROWS = 20_000
-
-
 MAX_DATASET_BYTES = 10_000_000
 
 

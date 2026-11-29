@@ -4,7 +4,7 @@ host (`workflows_list_host.py`), whose Protocol is the exact inventory of what s
 import asyncio
 import json
 from nicegui import ui, run
-from feid_quality.entrypoints.web.design_system.components import confirm, dict_editor as kv_editor, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
 
 from .workflows_list_host import host
 

@@ -68,7 +68,7 @@ def test_deleting_a_project_needs_its_requirements_gone_or_explicitly_included(r
     with pytest.raises(CapabilityError) as refused:
         call(rt, 'projects.delete', {})
     assert refused.value.code is ErrorCode.PRECONDITION_FAILED
-    assert call(rt, 'projects.delete', {'include_requirements': True})['name'] == 'P'
+    assert call(rt, 'projects.delete', {'cascade': True})['name'] == 'P'
 
 
 def test_the_history_lists_every_version_newest_first_with_what_changed(rt):

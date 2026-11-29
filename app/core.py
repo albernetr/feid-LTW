@@ -461,29 +461,22 @@ def find_project_by_name(name):
 
 
 def get_active_project_id():
-    return get_setting('active_project_id')
+    """The project people work on: one rule, `projects.active.get` (CR-4)."""
+    return _v2().invoke('projects.active.get')['project_id']
 
 
 def set_active_project(project_id):
-    if project_id is not None:
-        project = get_project(project_id)
-        if project is None:
-            raise ValueError('Proyecto inexistente')
-        if project.get('disabled'):
-            raise ValueError('Este proyecto está deshabilitado; habilítalo primero para seleccionarlo.')
-    set_setting('active_project_id', project_id)
+    _v2().invoke('projects.active.set', {'project_id': project_id})
 
 
 def set_project_enabled(project_id, enabled):
+    """Archiving also forgets it as the active project (projects.archive)."""
     project = get_project(project_id)
     if project is None:
         raise ValueError('Proyecto inexistente')
     if project['disabled'] == (not enabled):
         return project
-    saved = _project_dict(_v2().invoke('projects.restore' if enabled else 'projects.archive', project_id=project_id))
-    if not enabled and get_active_project_id() == project_id:
-        set_active_project(None)
-    return saved
+    return _project_dict(_v2().invoke('projects.restore' if enabled else 'projects.archive', project_id=project_id))
 
 
 def create_project(name, description='', *, project_id=None, actor=None):
@@ -504,97 +497,6 @@ def update_project(project_id, name, description=''):
 def _set_project_setting(project_id, key, value):
     """`value` None removes the key."""
     _v2().invoke('projects.update', {'settings': {key: value}}, project_id=project_id)
-
-
-def project_stats(project_id):
-    if get_project(project_id) is None:
-        raise ValueError('Proyecto inexistente')
-    stats = {
-        table: sum(item.get('project_id') == project_id for item in list_items(table))
-        for table in ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps', 'datasets', 'suite_groups', 'integrations')
-    }
-    stats['user_stories'] = len(list_stories(project_id))
-    stats['test_case_specs'] = len(list_test_case_specs(project_id))
-    return stats
-
-
-PROJECT_RESOURCE_LABELS = {'module_groups': 'módulo(s)', 'modules': 'componente(s)', 'environments': 'ambiente(s)', 'cases': 'caso(s)',
-                           'features': 'funcionalidad(es)', 'suites': 'flujo(s)', 'schedules': 'programación(es)', 'taps': 'tap(s) de observación',
-                           'datasets': 'conjunto(s) de datos', 'suite_groups': 'suite(s)', 'integrations': 'integración(es)',
-                           'user_stories': 'historia(s) de usuario', 'test_case_specs': 'caso(s) de prueba (especificación)'}
-
-
-def _purge_project_history(project_id):
-    """Removes a project's runs and observed interfaces (with the runs' evidence files). Not counted as
-    'blocking' content in project_stats (a user doesn't consciously manage history the way they manage
-    modules/cases), but leaving it behind as an orphan once the project is gone serves no one either. Adopted/
-    own plantillas are the same story: auto-sembradas al crear el proyecto, nadie las gestiona a mano como para
-    que bloqueen el borrado — pero sí hay que limpiarlas (nunca las globales, project_id=None, esas son de todos)."""
-    for run in list_items('runs'):
-        if run.get('project_id') != project_id:
-            continue
-        for name in (run.get('screenshot'), run.get('trace')):
-            if name:
-                path = ARTIFACTS / Path(name).name
-                if path.is_file():
-                    path.unlink()
-        delete('runs', run['id'])
-    for interface in list_items('interfaces'):
-        if interface.get('project_id') == project_id:
-            delete('interfaces', interface['id'])
-    for tree in list_items('exploration_trees'):
-        if tree.get('project_id') == project_id:
-            delete('exploration_trees', tree['id'])
-
-
-def delete_project(project_id):
-    if get_project(project_id) is None:
-        raise ValueError('Proyecto inexistente')
-    stats = project_stats(project_id)
-    blocking = {table: count for table, count in stats.items() if count}
-    if blocking:
-        detail = ', '.join(f'{count} {PROJECT_RESOURCE_LABELS.get(table, table)}' for table, count in blocking.items())
-        raise ValueError(f'No se puede eliminar: tiene {detail}. Bórralos o muévelos a otro proyecto primero.')
-    _purge_project_history(project_id)
-    _v2().invoke('projects.delete', project_id=project_id)
-    if get_active_project_id() == project_id:
-        set_active_project(None)
-
-
-CASCADE_TABLES = (
-                  )   # features, taps, datasets, modules, components, environments, integrations, stories, specifications, implementations (cases included), flows, suites and the history live in the new database: projects.delete removes them
-
-
-def delete_project_cascade(project_id):
-    """Deletes the project AND every resource that belongs to it: irreversible, unlike the safe delete_project()
-    above (which refuses when there is still content). Lab history is per-author, not per-project, so it is
-    left untouched. The v1 resources go first, in one transaction; the project itself lives in the new database
-    and is deleted right after, through its capability."""
-    if get_project(project_id) is None:
-        raise ValueError('Proyecto inexistente')
-    _purge_project_history(project_id)
-    with transaction() as con:
-        for table in CASCADE_TABLES:
-            ids = [item['id'] for item in list_items(table) if item.get('project_id') == project_id]
-            for item_id in ids:
-                con.execute(f'DELETE FROM {table} WHERE id=?', (item_id,))
-    _v2().invoke('projects.delete', {'include_requirements': True}, project_id=project_id)
-    if get_active_project_id() == project_id:
-        set_active_project(None)
-
-
-def adopt_unassigned(project_id):
-    """Assigns legacy records that have no project to the given project."""
-    if get_project(project_id) is None:
-        raise ValueError('Proyecto inexistente')
-    adopted = {}
-    for table in ('module_groups', 'modules', 'environments', 'cases', 'features', 'suites', 'schedules', 'taps'):
-        pending = [item for item in list_items(table) if not item.get('project_id')]
-        for item in pending:
-            item['project_id'] = project_id
-            save(table, item)
-        adopted[table] = len(pending)
-    return adopted
 
 
 # --------------------------------------------------------------------------- módulos (dominio/propiedad: agrupan componentes)
@@ -2057,43 +1959,6 @@ def set_default_template(project_id, applies_to, template_id):
     defaults = dict(project.get('default_templates') or {})
     defaults[applies_to] = template_id
     _set_project_setting(project_id, 'default_templates', defaults)
-
-
-CODE_APPLIES_TO_TABLE = {'user_story': 'user_stories', 'test_case': 'test_case_specs'}
-CODE_APPLIES_TO = ('user_story', 'test_case', 'criterion')
-
-
-def get_id_prefix(project_id, applies_to):
-    """Prefijo de identificador ('HU', 'TC', 'CA', ...) que este proyecto usa para `applies_to`
-    ('user_story'|'test_case'|'criterion') — None si el proyecto nunca lo configuró (entonces sus registros
-    no tienen `code`, ver next_record_code)."""
-    project = get_project(project_id)
-    return (project or {}).get('id_prefixes', {}).get(applies_to)
-
-
-def set_id_prefix(project_id, applies_to, prefix):
-    """Fija el prefijo de identificador del proyecto para `applies_to` y, la PRIMERA vez que se fija, numera
-    retroactivamente (por orden de creación) los registros que ya existan sin `code`. Una vez que el proyecto
-    ya tiene algún registro con `code` asignado para este tipo, el prefijo queda bloqueado — no se puede
-    cambiar ni re-disparar el backfill, para no mezclar dos prefijos distintos en el mismo proyecto/tipo.
-    `criterion` no tiene tabla propia (vive anidado en `criteria` de cada Historia) — se numera recorriendo
-    las Historias del proyecto por orden de creación y, dentro de cada una, sus criterios en orden."""
-    if applies_to not in CODE_APPLIES_TO:
-        raise ValueError('Solo Historias de usuario, Casos de prueba y Criterios tienen identificador')
-    prefix = (prefix or '').strip().upper()
-    if not re.fullmatch(r'[A-Z0-9][A-Z0-9-]{0,9}', prefix or ''):
-        raise ValueError('El prefijo debe tener entre 1 y 10 caracteres: letras, números o guión')
-    project = get_project(project_id)
-    if project is None:
-        raise ValueError('Proyecto inexistente')
-    if project['id_counters'].get(applies_to, 0) > 0:
-        raise ValueError('El identificador de este tipo ya está en uso en este proyecto — no se puede cambiar el prefijo')
-    if applies_to in ('user_story', 'criterion'):
-        # Stories and criteria live in the new database: the capability sets the prefix and numbers what exists.
-        _v2().invoke('requirements.codes.configure', {'artifact_type': V1_CODE_TYPES[applies_to], 'prefix': prefix},
-                     project_id=project_id)
-        return
-    _v2().invoke('test_design.codes.configure', {'prefix': prefix}, project_id=project_id)   # so do test cases (E6.1)
 
 
 def next_record_code(project_id, applies_to):
@@ -3821,7 +3686,6 @@ from feid_quality.modules.governance.application.portable_package import (  # no
 
 def read_package(source):
     return _read_package(source, PORTABLE_TABLES)
-
 
 
 def _record(table, identifier):

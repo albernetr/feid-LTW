@@ -2,7 +2,7 @@
 host (`history_host.py`), whose Protocol is the exact inventory of what still lives there.
 """
 from nicegui import ui
-from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state
 
 from .history_host import host
 
