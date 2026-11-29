@@ -113,7 +113,7 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 
 - **Grabador** (Codegen → pasos), **paquetes portables**, **configuración de equipo** y **reportes ejecutivos**: son capacidades, no entidades.
 - **Preferencias de interfaz** (panel abierto, filtros): plataforma, no dominio.
-- **Madurez del producto** (`maturity.py`): contenido informativo de la aplicación.
+- **Madurez del producto** (`entrypoints/web/shell/home/maturity.py`): contenido informativo de la aplicación.
 - **Usuario**: es un `Actor` de tipo humano con sus credenciales; **perfil de IA** e **integración** Jira/Azure DevOps son `Connector` de distinto tipo.
 
 ### 3.4 Fuera de la versión 1

@@ -20,6 +20,7 @@ Documentación del rediseño arquitectónico. El punto de partida es el [Master 
 | [source-structure.md](source-structure.md) | Estructura de carpetas y reglas de dependencia | ACCEPTED |
 | [technology-stack.md](technology-stack.md) | Stack por capa, NiceGUI, conectividad, distribución | ACCEPTED |
 | [roadmap.md](roadmap.md) | Orden del diseño y estrategia de implementación | ACCEPTED |
+| [backlog-cierre-refactor.md](backlog-cierre-refactor.md) | Qué está listo, parcial o falta, por entrada del menú, para cerrar el refactor | Vivo |
 | [migration-strategy.md](migration-strategy.md) | Homologación del código y migración de datos | ACCEPTED |
 | [data-model.md](data-model.md) | Modelo de datos lógico del primer corte | DRAFT |
 | [capability-registry.md](capability-registry.md) | Catálogo de capacidades del primer corte | ACCEPTED |
