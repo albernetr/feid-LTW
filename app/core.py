@@ -68,7 +68,7 @@ ARTIFACTS = ROOT / 'evidence'
 SECRET_SERVICE = 'local-test-workspace'
 _SECRETS = SecretStore(SECRET_SERVICE)  # moved to feid_quality.platform.secrets (ADR-0004, M3)
 SENSITIVE_HEADERS = _execution.SENSITIVE_HEADERS
-SENSITIVE_NAME = re.compile(r'token|password|passwd|secret|key|authorization|cookie', re.I)
+from feid_quality.modules.governance.application.portable_package import MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, SENSITIVE_NAME, UUID_RE  # noqa: E402,F401  moved (CR-23)
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
 # 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
@@ -79,7 +79,6 @@ TABLES = ('module_groups', 'modules', 'environments', 'features', 'datasets', 'i
 PORTABLE_TABLES = ('projects',) + TABLES[:3] + ('cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups',
                                                'integrations', 'user_stories', 'test_case_specs')
 ALL_TABLES = TABLES + ('suites', 'suite_groups', 'schedules', 'settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
-UUID_RE = re.compile(r'^[0-9a-fA-F-]{8,64}$')
 
 
 def migrate_legacy_data():
@@ -1906,97 +1905,11 @@ def story_coverage(story_id):
     return {'story': story, 'rows': rows, 'total': len(rows), 'automated': automated, 'passing': passing}
 
 
-STEP_TYPES = ('manual', 'api', 'ui')
+from feid_quality.modules.test_design.application.step_cleaning import HTTP_METHODS, STEP_TECHNICAL_API_KEYS, STEP_TYPES  # noqa: E402,F401  moved (CR-9)
 
 
-def _clean_step_kv(value):
-    """Mismo criterio que _clean_custom_fields: dict str->str, descarta claves vacías. Para los pares de
-    negocio (`data`) y el mapping (campo de negocio -> ubicación técnica) de un step."""
-    result = {}
-    for key, v in (value or {}).items():
-        key = (key or '').strip()
-        if key:
-            result[key] = v
-    return result
-
-
-def _clean_step_technical(value, step_type):
-    """La parte «técnica» de un step (ver pages/test_case_specs.py: step_config_dialog) — reusa el MISMO
-    esquema que ya usan los Casos ejecutables (ver cases.py/ui_cases.py), nunca uno inventado aparte: un step
-    con su técnica completa es, literalmente, un Caso ejecutable en borrador. No valida nada acá (la
-    validación en vivo ya la hace assertion_rows/validate_assertion_rule en el editor — igual que un Caso real
-    tampoco se valida centralizado en core.py). Nunca importa `automation` acá (automation.py ya importa
-    core.py — importarlo de vuelta sería un ciclo); por eso la limpieza del lado UI es genérica, no la valida
-    contra STEP_ACTIONS (esa validación vive en automation.validate_steps, del lado de la UI)."""
-    value = value if isinstance(value, dict) else {}
-    if step_type == 'api':
-        cleaned = {'method': value.get('method') if value.get('method') in HTTP_METHODS else 'GET',
-                  'path': (value.get('path') or '').strip(),
-                  'headers': _clean_step_kv(value.get('headers')), 'query': _clean_step_kv(value.get('query')),
-                  'variables': _clean_step_kv(value.get('variables')), 'body': value.get('body'),
-                  'extract': value.get('extract') if isinstance(value.get('extract'), list) else [],
-                  'assertions': value.get('assertions') if isinstance(value.get('assertions'), list) else []}
-        # «Prueba de éxito» de la última ejecución (ver pages/test_case_specs.py: run_step) — internos, nunca
-        # editados a mano, por eso se preservan tal cual si vienen, sin validar su forma. Sirven para que
-        # materialize_spec_steps_as_flow sepa qué steps ya se probaron y con qué ambiente, y para invalidar esa
-        # prueba por snapshot (ver _step_is_proven) en vez de tener que resetearla a mano en cada widget que
-        # edita la técnica.
-        if value.get('last_run_status') == 'passed':
-            cleaned['last_run_status'] = 'passed'
-            cleaned['last_run_environment_id'] = value.get('last_run_environment_id')
-            cleaned['last_run_snapshot'] = value.get('last_run_snapshot')
-        return cleaned
-    if step_type == 'ui':
-        action = (value.get('action') or '').strip()
-        if not action:
-            return {}
-        cleaned = {'action': action}
-        locator = value.get('locator')
-        if isinstance(locator, dict) and (locator.get('by') or '').strip():
-            cleaned['locator'] = {'by': locator['by'].strip(), 'value': (locator.get('value') or '').strip(),
-                                  'role': (locator.get('role') or '').strip()}
-        for key in ('value', 'expected', 'url'):
-            v = (value.get(key) or '').strip()
-            if v:
-                cleaned[key] = v
-        return cleaned
-    return {}   # 'manual': sin sección técnica
-
-
-def _clean_test_steps(steps):
-    result = []
-    for entry in (steps or []):
-        if not isinstance(entry, dict):
-            continue
-        action = (entry.get('action') or '').strip()
-        expected = (entry.get('expected') or '').strip()
-        step_type = entry.get('type') if entry.get('type') in STEP_TYPES else 'manual'
-        data = _clean_step_kv(entry.get('data'))
-        mapping = _clean_step_kv(entry.get('mapping'))
-        technical = _clean_step_technical(entry.get('technical'), step_type)
-        if not (action or expected or data or mapping or technical):
-            continue
-        step = {'action': action, 'expected': expected, 'type': step_type, 'data': data, 'mapping': mapping,
-                'technical': technical}
-        if entry.get('id'):
-            step['id'] = entry['id']
-        result.append(step)
-    return result
-
-
-STEP_TECHNICAL_API_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions')
-
-
-def _step_is_proven(technical):
-    """Un step API cuenta como «ya probado» solo si la ÚLTIMA ejecución exitosa (ver run_step en
-    pages/test_case_specs.py) coincide EXACTAMENTE con la técnica actual — si se editó cualquier cosa después
-    de probarlo (method/path/headers/body/aserciones/...), el snapshot ya no calza y deja de contar, sin que
-    haga falta invalidar el flag a mano en cada widget que edita la técnica."""
-    if technical.get('last_run_status') != 'passed':
-        return False
-    snapshot = technical.get('last_run_snapshot')
-    current = {k: technical.get(k) for k in STEP_TECHNICAL_API_KEYS}
-    return snapshot == current
+from feid_quality.modules.test_design.application.step_cleaning import (  # noqa: E402,F401  moved (CR-9)
+    _clean_step_kv, _clean_step_technical, _clean_test_steps, _materialized_step_name, _step_is_proven, _step_short_label, _truncate_label)
 
 
 def _upsert_by_field(table, project_id, field, value, fields):
@@ -2008,36 +1921,6 @@ def _upsert_by_field(table, project_id, field, value, fields):
     if existing:
         merged['id'] = existing['id']
     return merged
-
-
-def _truncate_label(text, limit=30):
-    """Trunca un texto a ~`limit` caracteres (con '…') para que un nombre compuesto siga siendo corto."""
-    text = (text or '').strip()
-    return text if len(text) <= limit else text[:limit - 1].rstrip() + '…'
-
-
-def _step_short_label(step):
-    """Resumen corto y legible del step (su `action`) para usar en el nombre del Caso materializado."""
-    return _truncate_label(step.get('action'))
-
-
-def _materialized_step_name(tc, story, index, step):
-    """HU · Criterio · TC · Paso N · resumen corto del step — cada segmento se omite si no aplica (sin
-    Historia ligada, sin criterio ligado, o sin texto de step). `story` ya viene resuelta (o None)."""
-    parts = []
-    if story and story.get('code'):
-        parts.append(story['code'])
-    criteria_ids = tc.get('criteria_ids') or []
-    if story and criteria_ids:
-        criterion = next((c for c in (story.get('criteria') or []) if c['id'] == criteria_ids[0]), None)
-        if criterion and criterion.get('code'):
-            parts.append(criterion['code'])
-    parts.append(tc['code'])
-    parts.append(f'Paso {index}')
-    label = _step_short_label(step)
-    if label:
-        parts.append(label)
-    return ' · '.join(parts)
 
 
 def materialize_spec_steps_as_flow(tc):
@@ -2269,9 +2152,8 @@ def get_output_template(template_id, project_id=None):
     return next((t for t in _output_templates(project_id) if t['id'] == template_id), None)
 
 
-def _is_schema_key(template_id):
-    """Schema keys are snake_case; v1 template ids are UUIDs (always with dashes)."""
-    return bool(template_id) and '-' not in template_id
+from feid_quality.modules.representation.application.layout_grid import (  # noqa: E402,F401  moved (CR-24)
+    _clean_custom_fields, _is_schema_key, node_col_span, pack_grid_rows, pair_rows, template_top_level_groups)
 
 
 def visible_templates(kind, applies_to, project_id):
@@ -2313,64 +2195,7 @@ def get_input_template(template_id):
     return None   # an unknown v1 template: the v1 template tables are no longer read (E5.4)
 
 
-def template_top_level_groups(body):
-    """Normaliza el PRIMER NIVEL de un `body` ya limpio a una lista de grupos — cada uno garantizado
-    `{'id', 'kind': 'group', 'label', 'icon', 'children'}` — para que una página (Historia de usuario, Caso de
-    prueba) pueda construir un riel de pestañas dinámico, una por grupo de primer nivel. Los campos sueltos de
-    la raíz (una plantilla vieja, o cualquiera que no envuelva sus campos en secciones) se AGRUPAN consecutivos
-    en un único grupo implícito «General» — no uno por campo — para que una plantilla totalmente plana siga
-    viéndose como un solo panel, igual que el comportamiento de siempre; solo una plantilla que de verdad
-    declara varias secciones (`kind: 'group'`) obtiene varias pestañas. Los grupos ANIDADOS (no de primer
-    nivel) no se tocan: siguen siendo subtítulos visuales dentro de su pestaña, vía render_template_tree."""
-    groups = []
-    pending = []
-
-    def flush():
-        if pending:
-            groups.append({'id': f'__implicit_{len(groups)}__', 'kind': 'group', 'label': 'General',
-                           'icon': None, 'children': list(pending)})
-            pending.clear()
-
-    for node in (body or []):
-        if not isinstance(node, dict):
-            continue
-        if node.get('kind') == 'group':
-            flush()
-            groups.append({'id': node.get('id'), 'kind': 'group', 'label': node.get('label') or 'Sección',
-                           'icon': node.get('icon'), 'children': node.get('children') or []})
-        elif node.get('kind') == 'field':
-            pending.append(node)
-    flush()
-    return groups
-
-
-def pair_rows(nodes):
-    """Agrupa nodos HERMANOS consecutivos con `width == 'half'` de dos en dos (fila de 2 columnas); el resto,
-    uno por fila — layout compartido por el documento EXPORTADO (spec_report._render_sections_html) y por el
-    panel de Campos en vivo (pages/common.render_template_tree): el mismo `width` de un nodo decide lo mismo
-    en los dos lugares, no son dos conceptos separados."""
-    rows, i = [], 0
-    while i < len(nodes):
-        node = nodes[i]
-        if node.get('width') == 'half' and i + 1 < len(nodes) and nodes[i + 1].get('width') == 'half':
-            rows.append([node, nodes[i + 1]])
-            i += 2
-        else:
-            rows.append([node])
-            i += 1
-    return rows
-
-
 _WIDTH_TO_COL_SPAN = {'full': 12, 'half': 6}
-
-
-# The 12-column grid moved to the document engine (E5.3); the v1 keeps these names.
-def node_col_span(node):
-    return rendering.col_span(node)
-
-
-def pack_grid_rows(nodes, columns=12):
-    return rendering.pack_grid_rows(nodes, columns)
 
 
 def save_custom_field_file(raw_bytes, filename, content_type=None):
@@ -2384,20 +2209,6 @@ def save_custom_field_file(raw_bytes, filename, content_type=None):
     target = ARTIFACTS / f'{file_id}-{safe_name}'
     target.write_bytes(raw_bytes)
     return {'id': file_id, 'filename': safe_name, 'content_type': content_type or '', 'size': len(raw_bytes)}
-
-
-def _clean_custom_fields(custom_fields):
-    """Valores de los campos custom definidos por la plantilla de entrada activa — el tipo con el que se
-    editaron viaja implícito en la FORMA del valor (string/lista/tabla/referencia de archivo), nunca se vuelve a
-    inferir de ninguna plantilla en particular al leer: si una plantilla distinta define esa misma field_key con
-    otro tipo, el renderer que la lee es quien decide tratar una forma inesperada como vacía (ver spec_report.py
-    y render_template_tree en pages/common.py) — nunca asume la forma, nunca revienta."""
-    result = {}
-    for key, value in (custom_fields or {}).items():
-        key = (key or '').strip()
-        if key:
-            result[key] = value
-    return result
 
 
 def suite_steps(suite):
@@ -2567,34 +2378,8 @@ def materialize_suite_variants(suite, count):
 # --------------------------------------------------------------------------- árboles de exploración (Chat → Fase 4:
 # ramificar en las opciones que el bot ofreció y no se tomaron, para poder correrlas todas después)
 
-def _match_tree_child(node, step):
-    for child in node['children']:
-        if child['message'] == step['message'] and child.get('option') == step.get('option'):
-            return child
-    return None
-
-
-def _merge_exploration_path(node, path):
-    """Inserta/reusa, turno a turno, la secuencia `path` (lista de {message, option, bot_reply, options_offered},
-    en orden desde el primer turno) dentro del árbol que cuelga de `node` — un turno ya presente (mismo mensaje y
-    misma opción en el mismo punto) se reusa tal cual, conservando lo que ya colgaba de él (sus propios hijos,
-    su `suite_id`); uno nuevo se agrega como hijo. Devuelve el nodo hoja donde terminó este camino — las ramas
-    PENDIENTES en cualquier punto del árbol son, en cualquier momento, `options_offered` del nodo menos las
-    opciones que ya tienen un hijo propio (no hace falta guardar un `explored` aparte: se deduce de los datos)."""
-    current = node
-    for step in path:
-        child = _match_tree_child(current, step)
-        if child is None:
-            child = {'message': step['message'], 'option': step.get('option'), 'bot_reply': step.get('bot_reply') or '',
-                      'options_offered': step.get('options_offered') or [], 'suite_id': None, 'children': []}
-            current['children'].append(child)
-        else:
-            # la respuesta del bot a un mismo mensaje puede variar de una corrida a otra (no es determinístico) —
-            # se actualiza con la más reciente, sin tocar lo que ya colgaba de este nodo.
-            child['bot_reply'] = step.get('bot_reply') or child['bot_reply']
-            child['options_offered'] = step.get('options_offered') or child['options_offered']
-        current = child
-    return current
+from feid_quality.modules.exploration.application.conversation_tree import (  # noqa: E402,F401  moved (CR-15)
+    _match_tree_child, _merge_exploration_path, pending_branches)
 
 
 def save_exploration_tree(case_id, project_id, path, suite_id=None, name=None, instructions=None, data_goals=None):
@@ -2623,24 +2408,6 @@ def save_exploration_tree(case_id, project_id, path, suite_id=None, name=None, i
 
 def exploration_tree_for_case(case_id, project_id):
     return next((t for t in list_project_items('exploration_trees', project_id) if t.get('case_id') == case_id), None)
-
-
-def pending_branches(node):
-    """[(camino_hasta_el_padre, opción_pendiente), ...] — todo punto de decisión del árbol, en cualquier
-    profundidad, donde el bot ofreció una opción que ningún hijo tomó todavía. `camino_hasta_el_padre` es la
-    lista de nodos desde la raíz (sin incluir la raíz) hasta (e incluyendo) el nodo cuya respuesta ofreció esas
-    opciones — reproducir esos turnos tal cual, y mandar la opción pendiente, es cómo se arranca esa rama."""
-    found = []
-
-    def walk(current, path):
-        taken = {child.get('option') for child in current['children']}
-        for option in current.get('options_offered') or []:
-            if option not in taken:
-                found.append((path, option))
-        for child in current['children']:
-            walk(child, path + [child])
-    walk(node, [])
-    return found
 
 
 # --------------------------------------------------------------------------- suite groups ("Suites": grupos de Flujos/Casos)
@@ -3014,47 +2781,8 @@ def import_openapi(raw, project_id=None, source_url=None):
     return save('modules', module)
 
 
-def component_flags(component):
-    """(is_backend, is_frontend): a component can be both at once — a full-stack monolith (Next.js with API
-    routes, Django/Rails serving HTML and API from one process) is ONE deployable unit that does both, not
-    two. Tolerant of records saved before this existed, which only had an exclusive `type` ('backend'|'frontend')."""
-    if 'is_backend' in component or 'is_frontend' in component:
-        return bool(component.get('is_backend')), bool(component.get('is_frontend'))
-    legacy = component.get('type', 'backend')
-    return legacy != 'frontend', legacy == 'frontend'
-
-
-def component_kind_label(component):
-    backend, frontend = component_flags(component)
-    if backend and frontend:
-        return 'Backend + Frontend'
-    return 'Frontend' if frontend else 'Backend'
-
-
-def component_module_group_ids(component):
-    """Los Módulos de un componente. Tolerante de registros guardados antes de que un componente pudiera
-    pertenecer a más de uno a la vez (que solo tenían `module_group_id`, singular)."""
-    if 'module_group_ids' in component:
-        return list(component['module_group_ids'] or [])
-    legacy = component.get('module_group_id')
-    return [legacy] if legacy else []
-
-
-def environment_flags(env):
-    """(is_backend, is_frontend): what this environment is meant to be used for. Unset (any environment saved
-    before this existed) defaults to both — unrestricted, exactly the old behavior — so nothing that already
-    worked silently stops being offered; narrowing it (e.g. a pure frontend dev server like :4200 that has no
-    API of its own) is an explicit, opt-in choice."""
-    return bool(env.get('is_backend', True)), bool(env.get('is_frontend', True))
-
-
-def environment_kind_label(env):
-    backend, frontend = environment_flags(env)
-    if backend and frontend:
-        return 'Backend + Frontend'
-    if frontend:
-        return 'Frontend'
-    return 'Backend' if backend else 'Sin uso declarado'
+from feid_quality.modules.test_items.application.components import (  # noqa: E402,F401  moved (CR-6)
+    component_flags, component_kind_label, component_module_group_ids, component_tags, environment_flags, environment_kind_label)
 
 
 def create_component(name, project_id, is_backend=True, is_frontend=False, environment_ids=None, module_group_ids=None):
@@ -3163,18 +2891,6 @@ def link_component_environment(component_id, environment_id):
     return component
 
 
-def component_tags(component):
-    """Las etiquetas (`tags`) que el propio contrato OpenAPI declara en sus operaciones — la misma
-    clasificación que agrupa los endpoints en Swagger UI — para filtrar un catálogo grande sin inventar
-    una jerarquía nueva encima."""
-    seen = []
-    for op in component.get('operations') or []:
-        for tag in op.get('tags') or []:
-            if tag not in seen:
-                seen.append(tag)
-    return sorted(seen)
-
-
 def component_environments(component):
     """Every environment this component is known to run in: explicitly linked ones (any component can have
     several — the same deployable promoted through dev/QA/staging/producción), plus, for components saved
@@ -3259,9 +2975,6 @@ def attach_contract(component_id, raw, source_url=None, tags=None):
 def attach_contract_from_url(component_id, url, client=None, tags=None):
     fetched = fetch_openapi(url, client)
     return attach_contract(component_id, fetched['raw'], source_url=fetched['source_url'], tags=tags)
-
-
-HTTP_METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 
 
 def add_manual_operation(component_id, method, path, summary=''):
@@ -3502,24 +3215,11 @@ AUTH_METHODS = ('password', 'windows')
 # real para `executed_by` — estos dos valores de texto cubren esos casos; user_display_name() los resuelve igual
 # que resolvería un id real.
 AUTH_SENTINELS = {'scheduler': 'Programación automática', 'agent': 'Agente (CLI / API)'}
-PBKDF2_ITERATIONS = 260_000
+from feid_quality.modules.governance.application.passwords import PBKDF2_ITERATIONS  # noqa: E402,F401  moved (CR-27)
 
 
-def hash_password(password):
-    salt = secrets_module.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, PBKDF2_ITERATIONS)
-    return f'pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}'
-
-
-def verify_password(password, stored):
-    try:
-        algo, iterations, salt_hex, hash_hex = (stored or '').split('$')
-        if algo != 'pbkdf2_sha256':
-            return False
-        digest = hashlib.pbkdf2_hmac('sha256', (password or '').encode('utf-8'), bytes.fromhex(salt_hex), int(iterations))
-        return hmac.compare_digest(digest.hex(), hash_hex)
-    except (ValueError, AttributeError):
-        return False
+from feid_quality.modules.governance.application.passwords import (  # noqa: E402,F401  moved (CR-27)
+    hash_password, verify_password)
 
 
 def get_user_by_email(email):
@@ -3651,52 +3351,11 @@ def dynamic_variables():
 
 # --------------------------------------------------------------------------- datasets ({{random:nombre.columna}})
 
-MAX_DATASET_ROWS = 20_000
-MAX_DATASET_BYTES = 10_000_000
+from feid_quality.modules.execution.application.datasets import MAX_DATASET_BYTES, MAX_DATASET_ROWS  # noqa: E402,F401  moved (CR-19)
 
 
-def parse_dataset_file(filename, content_bytes):
-    """(columnas, filas) desde un .txt/.csv/.json subido. .txt: un valor por línea -> una sola columna «valor».
-    .csv: primera fila son los encabezados. .json: una lista de objetos (sus claves son las columnas) o una lista
-    de valores sueltos -> una sola columna «valor». Nunca interpreta tipos: todo queda como texto."""
-    if len(content_bytes) > MAX_DATASET_BYTES:
-        raise ValueError(f'El archivo supera el máximo de {MAX_DATASET_BYTES // 1_000_000} MB.')
-    try:
-        text = content_bytes.decode('utf-8-sig')
-    except UnicodeDecodeError:
-        raise ValueError('El archivo debe estar en texto UTF-8.')
-    ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
-    if ext == 'json':
-        try:
-            data = json.loads(text)
-        except ValueError as exc:
-            raise ValueError(f'El JSON no es válido: {exc}')
-        if not isinstance(data, list) or not data:
-            raise ValueError('El JSON debe ser una lista no vacía de objetos o de valores.')
-        if isinstance(data[0], dict):
-            columns = sorted({k for row in data for k in row if isinstance(row, dict)})
-            if not columns:
-                raise ValueError('Los objetos de la lista no tienen campos.')
-            rows = [{c: str(row.get(c, '')) for c in columns} for row in data if isinstance(row, dict)]
-        else:
-            columns, rows = ['valor'], [{'valor': str(v)} for v in data]
-    elif ext == 'csv':
-        parsed = list(csv.reader(io.StringIO(text)))
-        parsed = [row for row in parsed if row]
-        if not parsed:
-            raise ValueError('El CSV está vacío.')
-        columns = [c.strip() for c in parsed[0]]
-        if not any(columns):
-            raise ValueError('La primera fila del CSV debe traer los nombres de columna.')
-        rows = [{columns[i]: (row[i].strip() if i < len(row) else '') for i in range(len(columns))} for row in parsed[1:]]
-    else:   # .txt u otra extensión de texto: un valor por línea
-        values = [line.strip() for line in text.splitlines() if line.strip()]
-        columns, rows = ['valor'], [{'valor': v} for v in values]
-    if not rows:
-        raise ValueError('El archivo no tiene filas de datos (más allá del encabezado, si aplica).')
-    if len(rows) > MAX_DATASET_ROWS:
-        raise ValueError(f'El archivo supera el máximo de {MAX_DATASET_ROWS} filas.')
-    return columns, rows
+from feid_quality.modules.execution.application.datasets import (  # noqa: E402,F401  moved (CR-19)
+    parse_dataset_file)
 
 
 def save_dataset(name, project_id, columns, rows, id=None):
@@ -4151,30 +3810,18 @@ def purge_evidence(max_age_days=30, max_runs=1000):
 
 # --------------------------------------------------------------------------- portability
 
-MAX_ENTRY_BYTES = 10_000_000
-MAX_TOTAL_BYTES = 100_000_000
-MAX_ENTRIES = 5000
 REFERENCE_FIELDS = {'project_id': 'projects', 'module_id': 'modules', 'environment_id': 'environments',
                     'case_id': 'cases', 'suite_id': 'suites', 'feature_id': 'features', 'story_id': 'user_stories',
                     'linked_case_id': 'cases'}
 
 
-def _sanitize_for_export(table, obj):
-    obj = copy.deepcopy(obj)
-    if table == 'environments':
-        obj.pop('secrets', None)
-        obj.pop('ui_session_saved_at', None)   # la sesión en sí vive en el llavero de ESTA máquina, bajo el id actual del ambiente — importarla con otro id (o en otra máquina) no la trae consigo
-        obj['variables'] = {k: v for k, v in obj.get('variables', {}).items() if not SENSITIVE_NAME.search(k)}
-    elif table == 'schedules':
-        obj['enabled'] = False
-    elif table == 'cases':
-        obj['headers'] = {k: v for k, v in (obj.get('headers') or {}).items() if k.lower() not in SENSITIVE_HEADERS}
-    elif table == 'runs':
-        for key in ('request', 'response', 'screenshot', 'trace'):
-            obj.pop(key, None)
-    elif table == 'modules':
-        obj.pop('source_spec', None)
-    return obj
+from feid_quality.modules.governance.application.portable_package import (  # noqa: E402,F401  moved (CR-23)
+    _safe_entry_name, _sanitize_for_export, read_package as _read_package)
+
+
+def read_package(source):
+    return _read_package(source, PORTABLE_TABLES)
+
 
 
 def _record(table, identifier):
@@ -4254,60 +3901,6 @@ def export_workspace(destination, include_runs=False, project_id=None, case_ids=
             for obj in list_items('runs'):
                 z.writestr(f'runs/{obj["id"]}.json', json.dumps(_sanitize_for_export('runs', obj), ensure_ascii=False))
     return destination
-
-
-def _safe_entry_name(name):
-    return not (name.startswith('/') or '\\' in name or '..' in name.split('/') or ':' in name or '\x00' in name)
-
-
-def read_package(source):
-    """Validates a ZIP without touching the database. Returns {'manifest', 'records': [(table, obj)]}."""
-    try:
-        archive = zipfile.ZipFile(source)
-    except zipfile.BadZipFile:
-        raise ValueError('El archivo no es un ZIP válido.')
-    with archive as z:
-        entries = z.infolist()
-        if len(entries) > MAX_ENTRIES or sum(e.file_size for e in entries) > MAX_TOTAL_BYTES:
-            raise ValueError('Paquete demasiado grande.')
-        names = [e.filename for e in entries]
-        if len(set(names)) != len(names):
-            raise ValueError('Paquete con entradas duplicadas.')
-        if 'manifest.json' not in names:
-            raise ValueError('Falta manifest.json.')
-        records, manifest = [], None
-        for e in entries:
-            if not _safe_entry_name(e.filename) or e.is_dir():
-                raise ValueError('Entrada ZIP inválida.')
-            if (e.external_attr >> 16) & 0o170000 == 0o120000:
-                raise ValueError('Entrada ZIP inválida (enlace simbólico).')
-            if e.file_size > MAX_ENTRY_BYTES or (e.compress_size and e.file_size / e.compress_size > 200 and e.file_size > 100_000):
-                raise ValueError('Entrada ZIP sospechosa (tamaño/ratio).')
-            raw = z.open(e).read(MAX_ENTRY_BYTES + 1)
-            if len(raw) > MAX_ENTRY_BYTES:
-                raise ValueError('Entrada ZIP demasiado grande.')
-            try:
-                obj = json.loads(raw)
-            except ValueError:
-                raise ValueError(f'JSON inválido en {e.filename}.')
-            if e.filename == 'manifest.json':
-                manifest = obj
-                continue
-            parts = e.filename.split('/')
-            if len(parts) != 2 or parts[0] not in PORTABLE_TABLES or not parts[1].endswith('.json'):
-                raise ValueError('Entrada ZIP inválida.')
-            if not isinstance(obj, dict) or not isinstance(obj.get('id'), str) or not UUID_RE.fullmatch(obj['id']):
-                raise ValueError(f'Registro inválido en {e.filename}.')
-            if 'name' in obj and not isinstance(obj['name'], str):
-                raise ValueError(f'Nombre inválido en {e.filename}.')
-            if parts[1] != obj['id'] + '.json':
-                raise ValueError(f'El nombre de {e.filename} no coincide con su id.')
-            if 'case_ids' in obj and (not isinstance(obj['case_ids'], list) or not all(isinstance(x, str) for x in obj['case_ids'])):
-                raise ValueError(f'case_ids inválido en {e.filename}.')
-            records.append((parts[0], obj))
-    if not isinstance(manifest, dict) or manifest.get('format') != 'local-test-workspace' or manifest.get('schema_version') != 1:
-        raise ValueError('Formato o versión incompatible.')
-    return {'manifest': manifest, 'records': records}
 
 
 def preview_import(source, strategy='merge'):
