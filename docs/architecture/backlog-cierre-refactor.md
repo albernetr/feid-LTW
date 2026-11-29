@@ -15,7 +15,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | ID | Sección | Entrada | Estado | Qué queda |
 |---|---|---|---|---|
 | CR-1 | — | Inicio | ✅ | Cerrado el 2026-11-28: pantalla en `entrypoints/web/shell/home` sobre capacidades; el anfitrión v1 solo cuenta componentes y ambientes (hasta CR-6/CR-7), dice si el programador está activo y abre el detalle de una ejecución |
-| CR-2 | — | Resumen | 🟡 | Pantalla v1 (los datos de ejecuciones ya son v2) |
+| CR-2 | — | Resumen | ✅ | Cerrado el 2026-11-29: el reporte de estatus (`ltw.status/1`) se calcula en `execution` y se expone como `execution.status_report.get`/`.export` (HTML, PDF, Markdown, JSON por el motor de documentos); pantalla en `entrypoints/web/execution/summary`; la línea de comandos `--status-report` usa la misma capacidad. El anfitrión v1 solo aporta las interfaces observadas (hasta CR-16), el estado del programador y el detalle de una corrida |
 | CR-3 | — | Banco de trabajo | 🟡 | Pantalla v2; su anfitrión (852 líneas) sigue en la v1: ejecuta, dibuja el chat y la IA |
 | CR-4 | Proyecto | Proyectos | 🟡 | Datos v2; pantalla v1 (310 líneas) |
 | CR-5 | Proyecto | Módulos | ❌ | Todo v1 |

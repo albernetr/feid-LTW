@@ -131,6 +131,7 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `defects.resolve` · `defects.reopen` | WRITE | Marcar corregido (queda esperando la verificación) y reabrir |
 | `defects.record_verification` | WRITE | Registra la re-ejecución de la prueba que lo detectó: si pasó se cierra, si no sigue abierto (A7/Q-012) |
 | `defects.export` | READ | `ltw.failure/1` (JSON) o su brief en Markdown; la entrega a sistemas externos es E6.4b |
+| `execution.status_report.get` · `execution.status_report.export` | READ | El reporte de estatus del proyecto (semáforo, tendencia, qué falla y desde cuándo) y el mismo reporte como archivo. CR-2 |
 | `defects.get` · `defects.list` · `defects.history` | READ | |
 | `defects.dispatch_preview` · `defects.dispatches` | READ | Lo que saldría hacia el gestor del proyecto (y si la evidencia puede salir); las entregas de un defecto. E6.4b |
 | `defects.dispatch` | EXECUTE | Crea el work item o el issue (o lo vincula a uno existente) y adjunta la evidencia si la política lo permite |

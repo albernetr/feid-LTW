@@ -121,3 +121,8 @@ def delete_schedules_for_project(connection: Connection, project_id: str) -> lis
 
 def migrate_schedule(connection: Connection, schedule: Schedule) -> str:
     return _schedules.migrate(SqlScheduleRepository(connection), schedule)
+
+
+# --------------------------------------------------------------------------- the executive status report (CR-2)
+
+from .application import status_report  # noqa: E402,F401  (build, summary_text, RANGES, RAG_COLOR…)

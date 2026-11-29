@@ -121,7 +121,7 @@ def html_fragment(blocks: list) -> str:
     return render.render_html_fragment(blocks)
 
 
-def export_document(title: str, regions: dict, kind: str) -> bytes:
+def export_document(title: str, regions: dict, kind: str, meta: str = '') -> bytes:
     """The blocks of `render_blocks` as a file: html, md, docx or pdf."""
     import tempfile
     from .domain import document_blocks as rd
@@ -130,8 +130,13 @@ def export_document(title: str, regions: dict, kind: str) -> bytes:
     if kind == 'pdf':
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / 'document.pdf'
-            render.render_layout_pdf(header, rd.doc(title, body), footer, target)
+            render.render_layout_pdf(header, rd.doc(title, body, meta=meta), footer, target)
             return target.read_bytes()
     if kind == 'docx' and (header or footer):
-        return render.render_layout_docx(header, rd.doc(title, body), footer)
-    return render.render(rd.doc(title, header + body + footer), kind)
+        return render.render_layout_docx(header, rd.doc(title, body, meta=meta), footer)
+    return render.render(rd.doc(title, header + body + footer, meta=meta), kind)
+
+
+# --------------------------------------------------------------------------- building documents in code (CR-2)
+
+from .domain import charts, document_blocks as blocks  # noqa: E402,F401

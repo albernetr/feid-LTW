@@ -58,7 +58,8 @@ def home_page() -> None:
         project = h.invoke('projects.get', {}, project_id=pid) if pid else None
         if pid:
             counts = dict(h.legacy_counts(pid))
-            implementations = h.invoke('materialization.implementations.list', {}, project_id=pid)['implementations']
+            implementations = [i for i in h.invoke('materialization.implementations.list', {}, project_id=pid)['implementations']
+                               if not i['own']]   # the v1 «cases»: not a specification's own
             counts['cases'] = len(implementations)
             counts['workflows'] = len(h.invoke('materialization.workflows.list', {}, project_id=pid)['workflows'])
             counts['schedules'] = len(h.invoke('execution.schedules.list', {}, project_id=pid)['schedules'])
