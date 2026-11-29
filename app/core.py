@@ -128,8 +128,6 @@ def _open(**kwargs):
         con.close()
 
 
-
-
 def initialize():
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     if azure_sql_backend.enabled():
@@ -2127,8 +2125,6 @@ TEMPLATE_APPLIES_TO = ('user_story', 'test_case', 'report')
 DEFAULT_SPEC_TEMPLATES = []   # every built-in template moved to feid_quality.modules.representation (E5.2-E5.4)
 
 
-
-
 def _clean_linked_story_fields(value, applies_to, project_id):
     """Solo tiene sentido en una plantilla de ENTRADA de Caso de prueba: por cada plantilla «padre» de
     Historia de usuario elegida, qué campos suyos se traen al previsualizador del Caso de prueba (ver
@@ -2150,14 +2146,6 @@ def _clean_linked_story_fields(value, applies_to, project_id):
         if kept:
             result[parent_id] = kept
     return result
-
-
-
-
-
-
-
-
 
 
 def get_default_template_id(project_id, applies_to):
@@ -2235,24 +2223,6 @@ def next_record_code(project_id, applies_to):
     return codes[0] if codes else None
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 _SCHEMA_TYPE_OF = {'user_story': 'REQUIREMENT', 'test_case': 'TEST_SPECIFICATION'}
 _APPLIES_TO_OF = {v: k for k, v in _SCHEMA_TYPE_OF.items()}
 
@@ -2314,8 +2284,6 @@ def visible_templates(kind, applies_to, project_id):
     if kind == 'output':
         return _output_templates(project_id)
     return []   # every template is a schema or a document since E5.4: nothing else to offer
-
-
 
 
 def visible_input_templates(applies_to, project_id):
@@ -2405,32 +2373,6 @@ def pack_grid_rows(nodes, columns=12):
     return rendering.pack_grid_rows(nodes, columns)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def save_custom_field_file(raw_bytes, filename, content_type=None):
     """Guarda el archivo de un campo custom tipo imagen/adjunto en core.ARTIFACTS (la misma carpeta que ya usan
     capturas/videos de evidencia) — nunca el blob inline en el registro. El nombre arranca con un uid propio
@@ -2456,10 +2398,6 @@ def _clean_custom_fields(custom_fields):
         if key:
             result[key] = value
     return result
-
-
-
-
 
 
 def suite_steps(suite):
@@ -3058,58 +2996,9 @@ def save_integration(name, project_id, platform, config, **options):
 
 # --------------------------------------------------------------------------- OpenAPI
 
-MAX_SPEC_BYTES = 10_000_000
-MAX_REF_DEPTH = 200  # a non-cyclic $ref chain deeper than this would otherwise risk Python's own RecursionError
-
-
-def parse_openapi(raw):
-    if isinstance(raw, str) and len(raw.encode('utf-8', errors='ignore')) > MAX_SPEC_BYTES:
-        raise ValueError(f'El contrato supera el límite de {MAX_SPEC_BYTES // 1_000_000} MB.')
-    data = yaml.safe_load(raw)
-    if not isinstance(data, dict) or not (data.get('openapi') or data.get('swagger')) or not isinstance(data.get('paths'), dict):
-        raise ValueError('Se requiere un documento OpenAPI/Swagger válido con paths.')
-
-    def resolve(value, stack=()):
-        if len(stack) > MAX_REF_DEPTH:
-            raise ValueError(f'La cadena de referencias $ref es demasiado profunda (más de {MAX_REF_DEPTH} niveles).')
-        if isinstance(value, dict) and '$ref' in value:
-            reference = value['$ref']
-            if not isinstance(reference, str) or not reference.startswith('#/'):
-                raise ValueError('Solo se permiten referencias $ref locales.')
-            if reference in stack:                                                  # recursive models (trees, comments with replies…) are normal: cut the loop here
-                return {'description': f'Estructura recursiva ({reference.rsplit("/", 1)[-1]}): se detiene aquí', 'x-ltw-recursive': reference}
-            target = data
-            try:
-                for part in reference[2:].split('/'):
-                    target = target[part.replace('~1', '/').replace('~0', '~')]
-            except (KeyError, IndexError, TypeError):
-                raise ValueError(f'Referencia $ref inexistente: {reference}')
-            resolved = resolve(copy.deepcopy(target), stack + (reference,))
-            extras = {key: resolve(item, stack) for key, item in value.items() if key != '$ref'}
-            if isinstance(resolved, dict):
-                resolved.update(extras)
-            return resolved
-        if isinstance(value, dict):
-            return {key: resolve(item, stack) for key, item in value.items()}
-        if isinstance(value, list):
-            return [resolve(item, stack) for item in value]
-        return value
-
-    data = resolve(data)
-    operations = []
-    for path, methods in data['paths'].items():
-        if not isinstance(methods, dict):
-            continue
-        for method, spec in methods.items():
-            if method.lower() not in ('get', 'post', 'put', 'patch', 'delete', 'head', 'options') or not isinstance(spec, dict):
-                continue
-            operations.append({'method': method.upper(), 'path': path, 'summary': spec.get('summary', ''), 'parameters': spec.get('parameters', []),
-                               'requestBody': spec.get('requestBody', {}), 'responses': spec.get('responses', {}), 'tags': spec.get('tags') or []})
-    servers = data.get('servers') or []
-    if not servers and data.get('host'):                                              # Swagger 2.0 declares host + basePath + schemes instead of servers
-        schemes = data.get('schemes') or ['https']
-        servers = [{'url': f'{"https" if "https" in schemes else schemes[0]}://{data["host"]}{data.get("basePath", "")}'.rstrip('/')}]
-    return {'name': data.get('info', {}).get('title', 'API importada'), 'version': str(data.get('info', {}).get('version', '')), 'operations': operations, 'servers': servers, 'source_spec': data}
+from feid_quality.modules.test_items.application.openapi import (  # noqa: E402,F401  moved (CR-6)
+    MAX_REF_DEPTH, MAX_SPEC_BYTES, MAX_SPEC_FETCHES, SPEC_GUESSES, SWAGGER_DEMO_SPEC, _rank_links, contract_tags,
+    looks_like_openapi, normalize_spec_url, parse_openapi, spec_links_in_page)
 
 
 def import_openapi(raw, project_id=None, source_url=None):
@@ -3323,168 +3212,22 @@ def component_features(component_id):
     return [f for f in (get('features', fid) for fid in feature_ids) if f]
 
 
-SPEC_GUESSES = ('openapi.json', 'openapi.yaml', 'swagger.json', 'swagger.yaml', 'v3/api-docs', 'v2/api-docs', 'api-docs', 'swagger/v1/swagger.json',
-                'docs/openapi.json', 'api/openapi.json', 'api/swagger.json')
-SWAGGER_DEMO_SPEC = 'petstore.swagger.io/v2/swagger.json'                            # the default baked into an unconfigured Swagger UI distribution
-MAX_SPEC_FETCHES = 14
-
-
-def normalize_spec_url(url):
-    """GitHub page links (…/blob/branch/file) become raw links; anything else is returned as typed."""
-    url = (url or '').strip()
-    match = re.match(r'^https?://github\.com/([^/]+)/([^/]+)/blob/(.+)$', url)
-    if match:
-        return f'https://raw.githubusercontent.com/{match.group(1)}/{match.group(2)}/{match.group(3)}'
-    return url
-
-
-def looks_like_openapi(text):
-    try:
-        data = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return False
-    return isinstance(data, dict) and bool(data.get('openapi') or data.get('swagger')) and isinstance(data.get('paths'), dict)
-
-
-def spec_links_in_page(text, page_url):
-    """Where a Swagger UI / Redoc / docs page says its contract lives (initializer scripts, `url:` settings, `spec-url`, links to .json/.yaml)."""
-    found = []
-    patterns = (r'["\']?url["\']?\s*:\s*["\']([^"\']+)["\']', r'spec-url\s*=\s*["\']([^"\']+)["\']', r'data-url\s*=\s*["\']([^"\']+)["\']',
-                r'href\s*=\s*["\']([^"\']*(?:openapi|swagger|api-docs)[^"\']*)["\']', r'["\']([^"\'\s]+\.(?:json|ya?ml))["\']',
-                r'(https?://[^\s"\'`,<>]+\.(?:json|ya?ml))')   # last two: scripts that name the file in a variable or in a host → URL map
-    for pattern in patterns:
-        for match in re.finditer(pattern, text, flags=re.I):
-            candidate = urljoin(page_url, match.group(1).strip())
-            if candidate.startswith(('http://', 'https://')) and candidate not in found and not re.search(r'\.(css|js|png|ico|html)(\?|$)', candidate):
-                found.append(candidate)
-    scripts = [urljoin(page_url, m.group(1)) for m in re.finditer(r'<script[^>]+src\s*=\s*["\']([^"\']*(?:initializer|swagger-config|config)[^"\']*)["\']', text, flags=re.I)]
-    return found, scripts
-
-
-def _rank_links(links, page_url):
-    """Links on the page's own host first; the Swagger UI demo contract only as a last resort."""
-    host = urlparse(page_url).netloc
-    return sorted(links, key=lambda u: (urlparse(u).netloc != host, SWAGGER_DEMO_SPEC in u))
+from feid_quality.modules.test_items.infrastructure import openapi_fetch as _openapi_fetch  # noqa: E402  moved (CR-6)
+from feid_quality.modules.test_items.infrastructure.openapi_fetch import MAX_URL_TEXT_BYTES, _html_to_text  # noqa: E402,F401
 
 
 def fetch_openapi(url, client=None):
-    """Downloads a contract from a direct link, a GitHub page, or a Swagger UI/Redoc/docs page (the contract is looked up from it).
-    Returns {'raw', 'source_url', 'tried'}; raises ValueError listing what was tried."""
-    start = normalize_spec_url(url)
-    parsed = urlparse(start)
-    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
-        raise ValueError('URL inválida: debe empezar por http:// o https://')
-    own = client is None
-    client = client or _httpx_client(timeout=20, follow_redirects=True, trust_env=False, headers={'User-Agent': 'local-test-workspace', 'Accept': 'application/json, application/yaml, text/html;q=0.8, */*;q=0.5'})
-    tried = []
+    """Moved to test_items (CR-6); the client comes from `_httpx_client` here, which callers and tests patch."""
+    return _openapi_fetch.fetch_openapi(url, client, client_factory=_httpx_client)
 
-    def get(target):
-        if len(tried) >= MAX_SPEC_FETCHES:
-            return None
-        tried.append(target)
-        try:
-            with client.stream('GET', target) as response:
-                if response.status_code >= 400:
-                    return None
-                body = b''
-                for chunk in response.iter_bytes():
-                    body += chunk
-                    if len(body) > MAX_SPEC_BYTES:
-                        raise ValueError('El contrato supera 10 MB')
-                return body.decode('utf-8', 'replace')
-        except httpx.HTTPError:
-            return None
-    try:
-        first = get(start)
-        if first is not None and looks_like_openapi(first):
-            return {'raw': first, 'source_url': start, 'tried': tried}
-        links, scripts = spec_links_in_page(first or '', start)                       # a 404 on the typed address (e.g. an API root) still allows the well-known paths
-        for script in scripts[:3]:
-            body = get(script)
-            if body:
-                more, _ = spec_links_in_page(body, script)
-                links += [m for m in more if m not in links]
-        links = _rank_links(links, start)
-        origin = f'{parsed.scheme}://{parsed.netloc}'
-        base = start.rstrip('/') + '/'
-        guesses = [urljoin(origin + '/', g) for g in SPEC_GUESSES] + [urljoin(base, g) for g in SPEC_GUESSES[:4]]
-        for candidate in links + [g for g in guesses if g not in links]:
-            body = get(candidate)
-            if body and looks_like_openapi(body):
-                return {'raw': body, 'source_url': candidate, 'tried': tried}
-        if first is None:
-            raise ValueError(f'No se encontró un contrato en {start}: la dirección no responde con contenido y tampoco las rutas habituales ({len(tried)} probadas). '
-                             '¿Está el servicio levantado? Si conoces la URL exacta del contrato, pégala.')
-        raise ValueError(f'La dirección no es un contrato OpenAPI/Swagger y no encontré uno enlazado desde la página. Probé {len(tried)} dirección(es); '
-                         'pega la URL directa del archivo (.json/.yaml) o súbelo.')
-    finally:
-        if own:
-            client.close()
+
+def fetch_url_text(url, client=None):
+    return _openapi_fetch.fetch_url_text(url, client, client_factory=_httpx_client)
 
 
 def import_openapi_url(url, project_id=None, client=None):
     fetched = fetch_openapi(url, client)
     return import_openapi(fetched['raw'], project_id, source_url=fetched['source_url'])
-
-
-MAX_URL_TEXT_BYTES = 2_000_000
-
-
-def _html_to_text(html):
-    """Liviano a propósito: saca <script>/<style>, tags y entidades comunes, colapsa espacios — alcanza para
-    darle al modelo texto legible de una página, no reemplaza un parser HTML completo."""
-    html = re.sub(r'<(script|style)\b[^>]*>.*?</\1>', ' ', html, flags=re.I | re.S)
-    html = re.sub(r'<[^>]+>', ' ', html)
-    for entity, char in (('&nbsp;', ' '), ('&amp;', '&'), ('&lt;', '<'), ('&gt;', '>'), ('&quot;', '"'), ('&#39;', "'")):
-        html = html.replace(entity, char)
-    return re.sub(r'\s+', ' ', html).strip()
-
-
-def fetch_url_text(url, client=None):
-    """Trae el texto visible de UNA URL cualquiera (HTML limpiado de tags, o el cuerpo tal cual si ya es texto
-    plano/markdown) — para «importar desde una URL» en Especificación. Mismo cliente y mismo espíritu de límites
-    que fetch_openapi, pero sin su búsqueda de contrato: una sola petición, a la URL dada tal cual."""
-    url = (url or '').strip()
-    parsed = urlparse(url)
-    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
-        raise ValueError('URL inválida: debe empezar por http:// o https://')
-    own = client is None
-    client = client or _httpx_client(timeout=20, follow_redirects=True, trust_env=False,
-                                     headers={'User-Agent': 'local-test-workspace', 'Accept': 'text/html,text/plain,text/markdown;q=0.9,*/*;q=0.5'})
-    try:
-        try:
-            with client.stream('GET', url) as response:
-                if response.status_code >= 400:
-                    raise ValueError(f'La URL respondió HTTP {response.status_code}')
-                content_type = response.headers.get('content-type', '')
-                body = b''
-                for chunk in response.iter_bytes():
-                    body += chunk
-                    if len(body) > MAX_URL_TEXT_BYTES:
-                        raise ValueError(f'La página supera el límite de {MAX_URL_TEXT_BYTES // 1_000_000} MB.')
-                text = body.decode('utf-8', 'replace')
-        except httpx.HTTPError as exc:
-            raise ValueError(f'No se pudo traer la URL: {exc}') from exc
-    finally:
-        if own:
-            client.close()
-    if 'html' in content_type or text.lstrip().startswith('<'):
-        text = _html_to_text(text)
-    if not text.strip():
-        raise ValueError('La URL no devolvió texto para importar.')
-    return text.strip()
-
-
-def contract_tags(raw):
-    """Las etiquetas distintas que un contrato declara en sus operaciones, para poder elegir cuáles importar
-    antes de guardar nada (p. ej. un contrato con 500 operaciones del que solo interesan 10)."""
-    parsed = parse_openapi(raw)
-    seen = []
-    for op in parsed['operations']:
-        for tag in op.get('tags') or []:
-            if tag not in seen:
-                seen.append(tag)
-    return sorted(seen)
 
 
 def attach_contract(component_id, raw, source_url=None, tags=None):
