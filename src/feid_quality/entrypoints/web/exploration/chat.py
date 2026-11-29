@@ -1,12 +1,10 @@
-"""Moved from the v1 `app/pages/chat_page.py` as it was (no redesign). Every name it takes from the v1 goes through the
-host (`chat_host.py`), whose Protocol is the exact inventory of what still lives there.
+"""Moved from the v1 `app/pages/chat_page.py`; since CR-3 everything it does goes through capabilities.
 
 Conversations: talk live with a chatbot / conversational API, one message at a time, instead of writing the turns
 beforehand as a suite. Since E6.2b-2d (option B) a conversation is a tab of the workbench: `build(tab=…, bench=…)`
 draws the conversation inside the tab (its request, mapping and transcript live in the tab), leaves its panels
 (Parámetros, Asistente de IA, Hablale al Asistente) for the inspector, tells the workbench when the conversation's
 test was saved, and records each live turn as exploration. `/chat` opens the workbench focused on conversations.
-The AI parts stay as they are until their own stage.
 """
 import asyncio
 import base64
@@ -19,10 +17,9 @@ from feid_quality.entrypoints.web.design_system.components import guard, key_val
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
 
 from feid_quality.entrypoints.web import session as web_session
-from feid_quality.entrypoints.web.shared import execution_detail, screen_capture, variable_hints
+from feid_quality.entrypoints.web.shared import assistant_memory, execution_detail, screen_capture, variable_hints
 from feid_quality.entrypoints.web.shared.request_draft import request_of
 
-from .chat_host import host
 
 
 def show_detail(run_doc):
@@ -65,7 +62,7 @@ def build(tab, bench):
     # un hilo por caso de chat guardado (o 'draft' sin guardar), re-sincronizado cada vez que load_case/new_chat
     # cambian cuál caso está activo — por eso `chat_assistant['thread']` no es la misma lista para siempre, a
     # diferencia de user_stories.py/test_case_specs.py (ahí cada historia/caso es su propia carga de página).
-    assistant_memory_adapter = host().get_adapter()
+    assistant_memory_adapter = assistant_memory.adapter()
     chat_assistant = {'thread_key': None, 'thread': None}
 
     def _assistant_thread_key():
@@ -100,6 +97,32 @@ def build(tab, bench):
         """The project a turn is explored in: its environment's, else the active one."""
         environment = next((e for e in all_envs if e['id'] == d.get('env_id')), None)
         return (environment or {}).get('project_id') or web_session.active_project_id()
+
+    def model_status():
+        """Whether the connected AI model may be used now, and why not."""
+        return web_session.invoke('governance.model.status')
+
+    def judging(criterion, mode='final'):
+        """The model's verdict on the conversation so far, as a call to run in a thread: {pass, reasoning}."""
+        call = web_session.in_background('execution.conversations.judge', {
+            'messages': S['messages'], 'criterion': criterion or '', 'mode': mode}, project_id=history_project())
+
+        def ask():
+            out = call()
+            return {'pass': out['passed'], 'reasoning': out['reasoning']}
+        return ask
+
+    def suggesting(instruction, data_goals):
+        """The next turn the model would write as the user, as a call to run in a thread."""
+        return web_session.in_background('execution.conversations.suggest_turn', {
+            'messages': S['messages'], 'instruction': instruction or '', 'data_goals': list(data_goals or [])},
+            project_id=history_project())
+
+    def replying(history, text, ai_run_active):
+        """The assistant's reply to the person, as a call to run in a thread."""
+        return web_session.in_background('execution.conversations.assistant_reply', {
+            'conversation': S['messages'], 'assistant': history, 'text': text, 'ai_run_active': ai_run_active},
+            project_id=history_project())
 
     def conversation_project():
         """The project of the saved conversation the screen shows (else the active one)."""
@@ -795,7 +818,7 @@ def build(tab, bench):
     def resolve_verdict_context():
         """Las tres fuentes de criterio para el veredicto del modelo, en orden: HU escrita a mano, Funcionalidad
         ligada, o (a falta de las dos) el nombre del caso — lo demás lo infiere el propio prompt de
-        host().judge_conversation. Devuelve (texto, de dónde salió, para mostrarlo y que no sea una caja negra)."""
+        execution.conversations.judge. Devuelve (texto, de dónde salió, para mostrarlo y que no sea una caja negra)."""
         hu = (d.get('hu_text') or '').strip()
         if hu:
             return hu, 'historia de usuario / criterios escritos'
@@ -855,8 +878,8 @@ def build(tab, bench):
                 V['busy'] = True
                 verdict_view.refresh()
                 try:
-                    V['verdict'] = await run.io_bound(host().judge_conversation, S['messages'], context_text)
-                except host().LLMError as exc:
+                    V['verdict'] = await run.io_bound(judging(context_text))
+                except ValueError as exc:
                     ui.notify(str(exc), type='negative', multi_line=True)
                 finally:
                     V['busy'] = False
@@ -865,7 +888,7 @@ def build(tab, bench):
             @ui.refreshable
             def verdict_view():
                 ui.label(f'Criterio del veredicto: {context_source}').classes('text-xs text-gray-500')
-                state = host().status()
+                state = model_status()
                 if V['verdict']:
                     icon, color = ('check_circle', 'positive') if V['verdict']['pass'] else ('cancel', 'negative')
                     with ui.row().classes('items-center gap-2'):
@@ -1052,7 +1075,7 @@ def build(tab, bench):
 
     # ------------------------------------------------------------ conversación conducida por el modelo: arranca
     # de cero (o retoma un Flujo guardado, turno a turno fijo, igual que replay_from_suite_dialog) y a partir de
-    # ahí el modelo va sugiriendo cada turno de «vos» (host().suggest_next_turn) hasta `max_turns` o hasta que el
+    # ahí el modelo va sugiriendo cada turno de «vos» (execution.conversations.suggest_turn) hasta `max_turns` o hasta que el
     # propio modelo diga que ya terminó. Reusa a propósito la barra de escribir normal como mecanismo de
     # aprobación: en modo paso a paso, el turno sugerido queda precargado ahí — editable como cualquier borrador
     # — y mandarlo (Enter o el botón de enviar, sin nada nuevo que aprender) es lo que hace avanzar el bucle; no
@@ -1122,12 +1145,12 @@ def build(tab, bench):
                 # siguiente ya lo ve — sin esto, un dato cargado después de iniciar la corrida quedaba sin usar.
                 live_instruction = '\n\n'.join(p for p in (ai_run['instruction'], context_data_prompt_note()) if p)
                 try:
-                    suggestion = await run.io_bound(host().suggest_next_turn, S['messages'], live_instruction, ai_run['data_goals'])
+                    suggestion = await run.io_bound(suggesting(live_instruction, ai_run['data_goals']))
                     if suggestion is None:
                         # run.io_bound devuelve None (no una excepción) si la llamada se canceló — mismo caso
                         # documentado en send_chat_message; reintentar en el mismo hilo es la llamada de respaldo.
-                        suggestion = host().suggest_next_turn(S['messages'], live_instruction, ai_run['data_goals'])
-                except host().LLMError as exc:
+                        suggestion = suggesting(live_instruction, ai_run['data_goals'])()
+                except ValueError as exc:
                     ai_run['stop_reason'] = f'el modelo no pudo sugerir el próximo turno: {exc}'
                     break
                 if suggestion['done']:
@@ -1234,12 +1257,12 @@ def build(tab, bench):
                 ui.button('Cerrar', on_click=dialog.close).props('flat').mark('chat-tree-close')
                 ui.button('Ejecutar todas las ramificaciones', icon='alt_route',
                           on_click=guard(lambda: run_tree_branches(tree, int(max_branches.value), int(max_turns.value), dialog))) \
-                    .props('color=primary no-caps').mark('chat-tree-run-all').set_enabled(bool(pending) and host().status()['ready'])
+                    .props('color=primary no-caps').mark('chat-tree-run-all').set_enabled(bool(pending) and model_status()['ready'])
         dialog.open()
 
     def ai_conversation_dialog():
         suites = _flows()
-        state = host().status()
+        state = model_status()
         with ui.dialog() as dialog, ui.card().classes('w-[560px] max-w-full'):
             ui.label('Conversación conducida por IA').classes('text-lg font-semibold')
             ui.label('El modelo escribe cada turno de «vos» siguiendo el objetivo que le des — revisalo paso a '
@@ -1260,7 +1283,7 @@ def build(tab, bench):
             async def start():
                 if not instruction.value.strip():
                     raise ValueError('Escribí una instrucción inicial (el objetivo de la conversación)')
-                if not host().status()['ready']:
+                if not model_status()['ready']:
                     raise ValueError('El asistente de IA no está configurado — revisá Modelos de IA')
                 preset_texts = []
                 if resume_picker.value:
@@ -1292,8 +1315,8 @@ def build(tab, bench):
         ai_verdict_view.refresh()
         try:
             context_text, _ = resolve_verdict_context()
-            AI['verdict'] = await run.io_bound(host().judge_conversation, S['messages'], context_text, mode)
-        except host().LLMError as exc:
+            AI['verdict'] = await run.io_bound(judging(context_text, mode))
+        except ValueError as exc:
             ui.notify(str(exc), type='negative', multi_line=True)
         finally:
             AI['busy'] = False
@@ -1303,7 +1326,7 @@ def build(tab, bench):
     def ai_verdict_view():
         context_text, context_source = resolve_verdict_context()
         ui.label(f'Criterio en uso: {context_source}').classes('text-xs text-gray-500').mark('chat-ai-context-source')
-        state = host().status()
+        state = model_status()
         if not state['ready']:
             ui.label(state['problem']).classes('text-xs text-gray-500')
         if not S['messages']:
@@ -1324,11 +1347,11 @@ def build(tab, bench):
             ui.label(AI['verdict']['reasoning']).classes('text-sm text-gray-700').mark('chat-ai-verdict-reasoning')
 
     # ------------------------------------------------------------ chat libre con el Asistente de IA: charla DE
-    # VERDAD con el modelo (host().assistant_reply), no una respuesta fija por palabra clave — puede responder
+    # VERDAD con el modelo (execution.conversations.assistant_reply), no una respuesta fija por palabra clave — puede responder
     # preguntas, anotar algo para después, o directamente seguir la conversación actual con el bot (un turno
     # puntual para revisar, o varios de corrido si se lo pedís así). Hilo (chat_assistant['thread'], ver arriba)
     # separado de S['messages'] (esa es la charla CON EL BOT, no con el Asistente). Memoria vía
-    # host().get_adapter(), apagada por defecto acá (default_enabled=False en assistant_memory_menu_items
+    # shared/assistant_memory, apagada por defecto acá (default_enabled=False en assistant_memory_menu_items
     # más abajo) — respeta la razón de diseño original (explorar sin quedar registrado), ahora opt-in en vez de
     # imposible. `pending_instruction` nunca se persiste (es un borrador de uso inmediato, no historial).
     # Reconoce una orden de captura/video por palabra clave antes de llamar al modelo, sin gastar una llamada
@@ -1390,16 +1413,16 @@ def build(tab, bench):
             except ValueError as exc:
                 _assistant_say(f'No pude grabar: {exc}')
             return
-        state = host().status()
+        state = model_status()
         if not state['ready']:
             _assistant_say(f'No puedo responder todavía: {state["problem"]}')
             return
         history = thread[:-1]   # sin el mensaje que se acaba de sumar, va aparte como `text`
         try:
-            result = await run.io_bound(host().assistant_reply, S['messages'], history, text, bool(S['ai_run']))
+            result = await run.io_bound(replying(history, text, bool(S['ai_run'])))
             if result is None:   # cancelada (ver send_chat_message) — reintentar en el mismo hilo de respaldo
-                result = host().assistant_reply(S['messages'], history, text, bool(S['ai_run']))
-        except host().LLMError as exc:
+                result = replying(history, text, bool(S['ai_run']))()
+        except ValueError as exc:
             _assistant_say(f'No pude responder: {exc}')
             return
         _assistant_say(result['reply'])
@@ -1486,7 +1509,7 @@ def build(tab, bench):
             section_header('Conversación conducida por IA', 'El modelo escribe cada turno de «vos» siguiendo un '
                             'objetivo que le des — paso a paso (editable antes de mandarlo) o de corrido.')
             ui.button('Iniciar conversación conducida por IA', icon='smart_toy', on_click=guard(lambda: ai_conversation_dialog())) \
-                .props('outline dense no-caps').mark('chat-ai-tab-run-open').set_enabled(host().status()['ready'])
+                .props('outline dense no-caps').mark('chat-ai-tab-run-open').set_enabled(model_status()['ready'])
             ui.separator().classes('my-1')
             section_header('Árbol de exploración', 'Las opciones que el bot ofreció y no se tomaron en ninguna '
                             'corrida guardada desde acá — para correrlas todas después, una por una.')

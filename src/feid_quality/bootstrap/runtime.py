@@ -9,6 +9,7 @@ from sqlalchemy import Engine, MetaData
 from feid_quality.capabilities import CapabilityPipeline, CapabilityRegistry
 from feid_quality.capabilities import catalog
 from feid_quality.modules.execution import api as execution
+from feid_quality.modules.governance import api as governance
 from feid_quality.platform.config.data_dir import feid_quality_data_dir
 from feid_quality.platform.files import evidence_folder
 from feid_quality.platform.messaging.outbox import EventBus
@@ -80,6 +81,7 @@ def build_runtime(database_url: str | None = None, *, migrate: bool | None = Non
     if data_dir is not None:
         folder = Path(data_dir)
         execution.configure_data_folder(lambda: folder)
+        governance.configure_data_folder(lambda: folder)
         events.subscribe('execution.evidence_discarded',
                          lambda event: evidence_folder.discard(folder / EVIDENCE, event['payload']['storage_paths']))
     return Runtime(engine=engine, registry=registry, pipeline=CapabilityPipeline(registry, engine, events=events),

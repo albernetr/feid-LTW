@@ -14,7 +14,9 @@ from feid_quality.entrypoints.web.design_system.components.assistant import Assi
 from feid_quality.entrypoints.web.test_design import screen
 from feid_quality.entrypoints.web.test_design.host import Extension, set_host
 
-from .. import assistant_memory, automation, core, llm, spec_report, v2_bridge
+from feid_quality.entrypoints.web.shared import assistant_memory as shared_assistant_memory
+
+from .. import automation, core, llm, spec_report, v2_bridge
 from .common import (frame, guard, kv_editor, open_evidence_in_new_tab, protected_page, render_spec_download,
                      require_project, show_run)
 from feid_quality.entrypoints.web.materialization.widgets import assertion_rows
@@ -222,7 +224,7 @@ def _render_assistant(context):
     """The v1 assistant: refine the specification, propose candidates (from the verified requirement or a
     description) or check its coherence with the verified criteria. Proposals go into the form; nothing saves."""
     pid, form = context.project_id, context.form
-    memory = assistant_memory.get_adapter()
+    memory = shared_assistant_memory.adapter()
     thread_key = f'test_case_spec:{context.specification["id"] if context.specification else "new"}'
     thread = memory.load(thread_key)
     candidates = {'items': None}

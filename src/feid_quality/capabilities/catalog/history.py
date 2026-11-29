@@ -441,6 +441,30 @@ def _failure(ctx: CapabilityContext, data: FailureInput) -> FailureOutput:
     return FailureOutput(failure=failure_of_view(ctx.connection, source_view(ctx, data), data.within_flow))
 
 
+class ExplainInput(RecordRef):
+    send: bool = Field(False, description='false: solo lo que se enviaría (para mostrarlo antes); true: preguntarle')
+
+
+class ExplainOutput(BaseModel):
+    system: str
+    user: str = Field(description='Lo que sale de esta máquina, con los secretos ya quitados')
+    answer: str | None = Field(description='La explicación del modelo (Markdown), si se le preguntó')
+
+
+def _explain(ctx: CapabilityContext, data: ExplainInput) -> ExplainOutput:
+    """The model's explanation of why a run failed, from its ltw.failure/1 brief; first, what would be sent."""
+    brief = failure_of_view(ctx.connection, source_view(ctx, data), within_flow=False)
+    system, user = execution.explanation_messages(brief)
+    user = governance.redact_secrets(ctx.connection, user)
+    answer = None
+    if data.send:
+        try:
+            answer = governance.ask_model(ctx.connection, system, user)
+        except governance.ModelUnavailable as exc:
+            raise PreconditionFailed(str(exc)) from exc
+    return ExplainOutput(system=system, user=user, answer=answer)
+
+
 # --------------------------------------------------------------------------- its evidence, into a ticket
 
 class DestinationOut(BaseModel):
@@ -518,6 +542,9 @@ CAPABILITIES = [
     Capability('execution.verdict.ask', 'Pide al modelo de IA conectado un veredicto razonado sobre la corrida de un '
                'Caso API o UI. No guarda nada.', EffectClass.SUGGEST, RecordRef, VerdictOutput, _verdict,
                requires_project=True),
+    Capability('execution.failure.explain', 'Lo que el modelo de IA conectado explica de una corrida que falló (qué '
+               'pasó, causa probable, dónde corregir); sin `send`, solo lo que se le enviaría. No guarda nada.',
+               EffectClass.SUGGEST, ExplainInput, ExplainOutput, _explain, requires_project=True),
     Capability('execution.failure.get', 'Por qué falló una corrida (ltw.failure/1): lo enviado, lo esperado, lo '
                'recibido, un diagnóstico heurístico, dónde mirar y cómo reproducirlo.', EffectClass.READ, FailureInput,
                FailureOutput, _failure, requires_project=True),

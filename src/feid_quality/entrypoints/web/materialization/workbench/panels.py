@@ -362,10 +362,128 @@ def _render_agent(context: WorkbenchContext) -> None:
         ui.label('Detalle del formato en AGENTS.md. Esquema: GET /agent/v1/schema').classes('text-xs text-gray-500')
 
 
+# --------------------------------------------------------------------------- the AI model on the tab's request
+
+def _render_ai(context: WorkbenchContext) -> None:
+    """Optional model assistant: explain the last failure, generate cases. Off until a connection works; nothing
+    it answers is saved unless a person imports it."""
+    state = {'answer': None, 'generated': None, 'busy': False}
+    out = {}
+
+    def ref():
+        execution = context.run()
+        return {'record_id': execution['id']} if context.counted() else {'unsaved': execution}
+
+    @ui.refreshable
+    def view():
+        model = session.invoke('governance.model.status')
+        failing_now = failing(context.run())
+        with ui.row().classes('items-center gap-2 mt-2'):
+            ui.icon('psychology', color='primary' if model['ready'] else 'grey')
+            ui.label('Asistente con modelo de lenguaje').classes('font-medium')
+            ui.badge(model['summary'], color='positive' if model['ready'] and model['local']
+                     else ('warning' if model['ready'] else 'grey')).props('outline')
+        if not model['ready']:
+            ui.label(model['problem'] + ' Registra un modelo en «Modelos de IA»: sin conexión el asistente no hace nada.') \
+                .classes('text-xs text-amber-700')
+            ui.button('Ir a Modelos de IA', icon='smart_toy', on_click=lambda: ui.navigate.to('/models', new_tab=True)) \
+                .props('outline dense size=sm no-caps')
+            return
+        registered = session.invoke('governance.model.profiles')
+        if registered['profiles']:
+            def pick(event):
+                try:
+                    session.invoke('governance.model.activate', {'profile_id': event.value})
+                except ValueError as exc:
+                    ui.notify(str(exc), type='negative', multi_line=True)
+                view.refresh()
+            ui.select({p['id']: p['name'] for p in registered['profiles']}, value=registered['active_id'],
+                      label='Modelo activo').props('outlined dense').classes('w-full').on_value_change(pick)
+        with ui.expansion('Explicar el último fallo', icon='bug_report', value=failing_now).classes('w-full border rounded'):
+            if not failing_now:
+                ui.label('Cuando una petición con pruebas falle, aquí podrás pedirle una explicación al modelo.') \
+                    .classes('text-xs text-gray-500')
+            else:
+                preview = session.invoke('execution.failure.explain', {**ref(), 'send': False},
+                                         project_id=context.project_id or session.active_project_id())
+                with ui.expansion('Ver exactamente lo que se enviará', icon='visibility') \
+                        .classes('w-full border rounded').props('dense'):
+                    ui.code(preview['user'], language='markdown').classes('w-full').style('max-height:200px;overflow:auto')
+                ui.button('Explicar con el modelo', icon='auto_awesome', on_click=guard(explain)) \
+                    .props('dense size=sm no-caps').set_enabled(not state['busy'])
+                if state['answer']:
+                    ui.markdown(state['answer']).classes('w-full text-sm')
+                    ui.label('Sugerencia del modelo: contrástala con la evidencia antes de actuar.') \
+                        .classes('text-xs text-gray-500')
+        with ui.expansion('Generar casos con el modelo', icon='playlist_add_check').classes('w-full border rounded'):
+            description = ui.textarea('Qué quieres probar').props('outlined dense autogrow').classes('w-full')
+            components = session.invoke('test_items.items.list', {'kind': 'COMPONENT'},
+                                        project_id=context.project_id)['items'] if context.project_id else []
+            component = ui.select({None: '(sin contrato)', **{c['id']: c['name'] for c in components}}, value=None,
+                                  label='Contrato OpenAPI como contexto').props('outlined dense').classes('w-full')
+            ui.button('Generar especificación', icon='auto_awesome',
+                      on_click=guard(lambda: generate(description.value, component.value))) \
+                .props('dense size=sm no-caps').set_enabled(not state['busy'])
+            result = state['generated']
+            if result:
+                for e in result['errors']:
+                    ui.label(f'✗ {e["path"]}: {e["message"]}').classes('text-sm text-red-700')
+                if result['valid']:
+                    ui.label(f'✓ Especificación válida (intentos: {result["attempts"]}). Revísala: no se guarda nada '
+                             'hasta que la importes.').classes('text-sm text-green-800')
+                    text = json.dumps(result['spec'], indent=2, ensure_ascii=False)
+                    out['col'] = ui.column().classes('w-full gap-0')
+                    with ui.row().classes('gap-1'):
+                        ui.button('Cargar el primer caso', icon='input',
+                                  on_click=guard(lambda: import_spec(context, text, False, out['col']))) \
+                            .props('dense size=sm no-caps')
+                        ui.button('Importar todo al proyecto', icon='playlist_add',
+                                  on_click=guard(lambda: import_spec(context, text, True, out['col']))) \
+                            .props('outline dense size=sm no-caps')
+                    ui.code(text, language='json').classes('w-full').style('max-height:260px;overflow:auto')
+                else:
+                    ui.label('El modelo no logró una especificación válida; esto es lo que devolvió:') \
+                        .classes('text-xs text-gray-500')
+                    ui.code(result['raw'][:3000], language='json').classes('w-full').style('max-height:200px;overflow:auto')
+
+    async def explain():
+        state['busy'] = True
+        ui.notify('Consultando al modelo…')
+        try:
+            asked = await run.io_bound(session.in_background(
+                'execution.failure.explain', {**ref(), 'send': True},
+                project_id=context.project_id or session.active_project_id()))
+            state['answer'] = asked['answer']
+        except ValueError as exc:
+            state['answer'] = None
+            ui.notify(str(exc), type='negative', multi_line=True)
+        finally:
+            state['busy'] = False
+            view.refresh()
+
+    async def generate(text, component_id):
+        if not context.project_id:
+            raise ValueError('Elige un proyecto activo para generar casos')
+        state['busy'] = True
+        ui.notify('Generando con el modelo… los modelos locales pueden tardar')
+        try:
+            state['generated'] = await run.io_bound(session.in_background(
+                'agents.specs.generate', {'description': text or '', 'component_id': component_id},
+                project_id=context.project_id))
+        except ValueError as exc:
+            state['generated'] = None
+            ui.notify(str(exc), type='negative', multi_line=True)
+        finally:
+            state['busy'] = False
+            view.refresh()
+    view()
+
+
 EXTENSIONS = [
     Extension('capture', 'Capturas', 'photo_camera', _render_capture, placement='toolbar', kinds=('api', 'ui')),
     Extension('defect', 'Reportar defecto', 'bug_report', _render_report_defect, placement='toolbar',
               kinds=('api', 'ui')),
     Extension('batch', 'Lote', 'table_rows', _render_batch, kinds=('api',)),
     Extension('agent', 'Agente', 'smart_toy', _render_agent, kinds=('api',)),
+    Extension('ai', 'Asistente IA', 'psychology', _render_ai, kinds=('api',)),
 ]

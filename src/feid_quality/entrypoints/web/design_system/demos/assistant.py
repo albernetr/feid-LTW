@@ -6,7 +6,7 @@ from feid_quality.entrypoints.web.design_system.components.assistant import Assi
 
 # Un solo adaptador para todo el proceso de demo — mismo espíritu que el ASSISTANT_THREADS de hoy en
 # user_stories.py/test_case_specs.py (se pierde al reiniciar el servidor; los adaptadores reales persisten
-# de verdad, ver app/assistant_memory.py).
+# de verdad, ver entrypoints/web/shared/assistant_memory.py).
 _MEMORY = InMemoryAdapter()
 
 

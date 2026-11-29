@@ -379,3 +379,18 @@ option_labels = _conversation.option_labels
 from .application.datasets import MAX_DATASET_BYTES, parse_dataset_file  # noqa: E402
 
 __all__ += ['MAX_DATASET_BYTES', 'parse_dataset_file']
+
+
+# --------------------------------------------------------------------------- what the AI model is asked (CR-3)
+from .application import conversation_ai as _conversation_ai  # noqa: E402
+from .application import failure_explanation as _failure_explanation  # noqa: E402
+
+__all__ += ['explanation_messages', 'conversation_verdict_messages', 'read_conversation_verdict', 'turn_messages',
+            'read_turn', 'assistant_messages', 'read_assistant']
+explanation_messages = _failure_explanation.messages
+conversation_verdict_messages = _conversation_ai.verdict_messages
+read_conversation_verdict = _conversation_ai.read_verdict
+turn_messages = _conversation_ai.turn_messages
+read_turn = _conversation_ai.read_turn
+assistant_messages = _conversation_ai.assistant_messages
+read_assistant = _conversation_ai.read_assistant

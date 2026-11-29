@@ -13,7 +13,9 @@ from feid_quality.entrypoints.web.design_system.components.assistant import Assi
 from feid_quality.entrypoints.web.requirements import screen
 from feid_quality.entrypoints.web.requirements.host import Extension, ListAction, set_host
 
-from .. import assistant_memory, core, llm, spec_report, v2_bridge
+from feid_quality.entrypoints.web.shared import assistant_memory as shared_assistant_memory
+
+from .. import core, llm, spec_report, v2_bridge
 from .common import (fmt_time, frame, guard, open_evidence_in_new_tab, protected_page, read_upload, render_spec_download,
                      require_project, status_badge)
 from .test_design_host import STATUS_LABELS as SPEC_STATUS_LABELS, TYPE_LABELS as SPEC_TYPE_LABELS
@@ -210,7 +212,7 @@ def _render_assistant(context):
     """The v1 assistant: generate a requirement from a description, refine it, or (once saved) propose its test
     cases. What it proposes goes into the form for review; nothing is saved on its own."""
     pid, requirement, form = context.project_id, context.requirement, context.form
-    memory = assistant_memory.get_adapter()
+    memory = shared_assistant_memory.adapter()
     thread_key = f'user_story:{requirement["id"] if requirement else "new"}'
     thread = memory.load(thread_key)
     draft_cases = {'items': None}

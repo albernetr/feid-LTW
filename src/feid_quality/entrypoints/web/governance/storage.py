@@ -11,6 +11,8 @@ import os
 from nicegui import run, ui
 from feid_quality.entrypoints.web.design_system.components import confirm, guard
 
+from feid_quality.entrypoints.web.shared import assistant_memory
+
 from .storage_host import host
 
 
@@ -174,7 +176,7 @@ def storage_settings():
                       'Chat) cuando «Recordar esta conversación» está activado — independiente del backend de '
                       'datos de arriba.').classes('text-sm text-gray-500')
             mem_env_driven = bool(os.environ.get('LTW_ASSISTANT_MEMORY_BACKEND', '').strip())
-            mem_active = host().active_backend()
+            mem_active = assistant_memory.active_backend()
             if mem_env_driven:
                 ui.label('Fijado por la variable de entorno LTW_ASSISTANT_MEMORY_BACKEND: para cambiarlo, cambiá '
                           'esa variable y reiniciá — esta pantalla no puede anularla.').classes('text-xs text-amber-700')
@@ -183,14 +185,14 @@ def storage_settings():
                                                label='Backend de memoria').props('outlined dense').classes('w-64').mark('assistant-memory-backend-select')
 
                 def save_mem_backend():
-                    host().set_active(mem_backend_select.value)
+                    assistant_memory.set_active(mem_backend_select.value)
                     ui.notify('Guardado y en efecto ya mismo — a diferencia del backend de datos, este no necesita reiniciar.',
                              type='positive', multi_line=True)
                     ui.navigate.reload()
                 ui.button('Guardar', icon='save', on_click=guard(save_mem_backend)).props('outline').mark('assistant-memory-backend-save')
 
             ui.separator().classes('my-2')
-            memory_adapter = host().get_adapter()
+            memory_adapter = assistant_memory.adapter()
             threads = sorted(memory_adapter.list_threads(), key=lambda r: r.get('updated_at') or '', reverse=True)
             if not threads:
                 ui.label('No hay hilos guardados todavía.').classes('text-sm text-gray-400')

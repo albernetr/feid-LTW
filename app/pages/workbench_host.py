@@ -10,120 +10,17 @@ import json
 from contextlib import contextmanager
 from urllib.parse import urlencode
 
-from nicegui import run, ui
+from nicegui import ui
 
-from feid_quality.entrypoints.web.materialization.workbench import drafts, panels, screen
+from feid_quality.entrypoints.web.materialization.workbench import drafts, screen
 from feid_quality.entrypoints.web.materialization.workbench.host import Extension, set_host
 
-from .. import agent, automation, core, llm, v2_bridge
+from .. import agent, automation, core, v2_bridge
 from feid_quality.entrypoints.web.exploration import chat as chat_page
 from feid_quality.entrypoints.web.materialization import workflows_list as suites_page
-from .common import frame, guard, protected_page
+from .common import frame, protected_page
 from feid_quality.entrypoints.web.materialization.widgets import assertion_rows
 
-# --------------------------------------------------------------------------- agent protocol and model assistant
-
-def _render_ai(context):
-    """The model assistant on the tab's request (its own stage, E6.5): explain the last failure, generate cases."""
-    _llm_section(context)
-
-
-def _llm_section(context):
-    """Optional model assistant: explain the last failure, generate cases. Off until a connection works."""
-    state_ = {'answer': None, 'generated': None, 'busy': False}
-    out = {}
-
-    @ui.refreshable
-    def view():
-        state = llm.status()
-        run_doc = context.run()
-        failing = panels.failing(run_doc)
-        with ui.row().classes('items-center gap-2 mt-2'):
-            ui.icon('psychology', color='primary' if state['ready'] else 'grey')
-            ui.label('Asistente con modelo de lenguaje').classes('font-medium')
-            ui.badge(state['summary'], color='positive' if state['ready'] and state['local'] else ('warning' if state['ready'] else 'grey')).props('outline')
-        if not state['ready']:
-            ui.label(state['problem'] + ' Registra un modelo en «Modelos de IA»: sin conexión el asistente no hace nada.') \
-                .classes('text-xs text-amber-700')
-            ui.button('Ir a Modelos de IA', icon='smart_toy', on_click=lambda: ui.navigate.to('/models', new_tab=True)) \
-                .props('outline dense size=sm no-caps')
-            return
-        profiles = llm.list_profiles()
-        if profiles:
-            def pick(event):
-                try:
-                    llm.activate_profile(event.value)
-                except (llm.LLMError, ValueError) as exc:
-                    ui.notify(str(exc), type='negative', multi_line=True)
-                view.refresh()
-            ui.select({p['id']: p['name'] for p in profiles}, value=llm.active_profile_id(), label='Modelo activo') \
-                .props('outlined dense').classes('w-full').on_value_change(pick)
-        with ui.expansion('Explicar el último fallo', icon='bug_report', value=failing).classes('w-full border rounded'):
-            if not failing:
-                ui.label('Cuando una petición con pruebas falle, aquí podrás pedirle una explicación al modelo.').classes('text-xs text-gray-500')
-            else:
-                brief = panels.failure_of(context)
-                _, user_text = llm.explain_messages(brief)
-                with ui.expansion('Ver exactamente lo que se enviará', icon='visibility').classes('w-full border rounded').props('dense'):
-                    ui.code(user_text, language='markdown').classes('w-full').style('max-height:200px;overflow:auto')
-                ui.button('Explicar con el modelo', icon='auto_awesome', on_click=guard(lambda: explain(brief))) \
-                    .props('dense size=sm no-caps').set_enabled(not state_['busy'])
-                if state_['answer']:
-                    ui.markdown(state_['answer']).classes('w-full text-sm')
-                    ui.label('Sugerencia del modelo: contrástala con la evidencia antes de actuar.').classes('text-xs text-gray-500')
-        with ui.expansion('Generar casos con el modelo', icon='playlist_add_check').classes('w-full border rounded'):
-            description = ui.textarea('Qué quieres probar').props('outlined dense autogrow').classes('w-full')
-            modules = {m['id']: m['name'] for m in core.list_items('modules')}
-            module_select = ui.select({None: '(sin contrato)', **modules}, value=None, label='Contrato OpenAPI como contexto') \
-                .props('outlined dense').classes('w-full')
-            ui.button('Generar especificación', icon='auto_awesome', on_click=guard(lambda: generate(description.value, module_select.value))) \
-                .props('dense size=sm no-caps').set_enabled(not state_['busy'])
-            result = state_['generated']
-            if result:
-                for e in result['errors']:
-                    ui.label(f'✗ {e["path"]}: {e["message"]}').classes('text-sm text-red-700')
-                if result['valid']:
-                    ui.label(f'✓ Especificación válida (intentos: {result["attempts"]}). Revísala: no se guarda nada hasta que la importes.') \
-                        .classes('text-sm text-green-800')
-                    text = json.dumps(result['spec'], indent=2, ensure_ascii=False)
-                    out['col'] = ui.column().classes('w-full gap-0')
-                    with ui.row().classes('gap-1'):
-                        ui.button('Cargar el primer caso', icon='input', on_click=guard(lambda: panels.import_spec(context, text, False, out['col']))) \
-                            .props('dense size=sm no-caps')
-                        ui.button('Importar todo al proyecto', icon='playlist_add', on_click=guard(lambda: panels.import_spec(context, text, True, out['col']))) \
-                            .props('outline dense size=sm no-caps')
-                    ui.code(text, language='json').classes('w-full').style('max-height:260px;overflow:auto')
-                else:
-                    ui.label('El modelo no logró una especificación válida; esto es lo que devolvió:').classes('text-xs text-gray-500')
-                    ui.code(result['raw'][:3000], language='json').classes('w-full').style('max-height:200px;overflow:auto')
-
-    async def explain(brief):
-        state_['busy'] = True
-        ui.notify('Consultando al modelo…')
-        try:
-            state_['answer'] = await run.io_bound(llm.explain_failure, brief)
-        except llm.LLMError as exc:
-            state_['answer'] = None
-            ui.notify(str(exc), type='negative', multi_line=True)
-        finally:
-            state_['busy'] = False
-            view.refresh()
-
-    async def generate(text, module_id):
-        state_['busy'] = True
-        ui.notify('Generando con el modelo… los modelos locales pueden tardar')
-        try:
-            module = core.get('modules', module_id) if module_id else None
-            names = sorted({e['name'] for e in core.list_items('environments')
-                            if not context.project_id or e.get('project_id') == context.project_id})
-            state_['generated'] = await run.io_bound(llm.generate_spec, text, module, names)
-        except llm.LLMError as exc:
-            state_['generated'] = None
-            ui.notify(str(exc), type='negative', multi_line=True)
-        finally:
-            state_['busy'] = False
-            view.refresh()
-    view()
 
 
 # --------------------------------------------------------------------------- conversations (E6.2b-2d)
@@ -293,8 +190,7 @@ class V1WorkbenchHost:
         return assertion_rows(get_rules, get_results, get_paths=get_paths)
 
     def extensions(self):
-        return [Extension('ai', 'Asistente IA', 'psychology', _render_ai, kinds=('api',)),
-                Extension('chat_params', 'Parámetros', 'tune', _chat_panel('params'), kinds=('chat',)),
+        return [Extension('chat_params', 'Parámetros', 'tune', _chat_panel('params'), kinds=('chat',)),
                 Extension('chat_ai', 'Asistente de IA', 'smart_toy', _chat_panel('ai'), placement='assistant',
                           kinds=('chat',)),
                 Extension('chat_assistant', 'Hablale al Asistente', 'forum', _chat_panel('assistant'),

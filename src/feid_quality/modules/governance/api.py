@@ -231,3 +231,39 @@ def ask_model(connection: Connection, system: str, user: str, *, max_tokens: int
 
 def redact_secrets(connection: Connection, text: str) -> str:
     return _model_access.redact(text, secret_names(connection), read_secret)
+
+
+# --------------------------------------------------------------------------- the registered models (CR-3)
+__all__ += ['MODEL_SETTING', 'MODEL_KEY_SECRET', 'ACTIVE_MODEL_SETTING', 'MODEL_FIELDS', 'model_profile_secret']
+MODEL_SETTING = _model_access.SETTING
+MODEL_KEY_SECRET = _model_access.KEY_SECRET
+ACTIVE_MODEL_SETTING = 'llm_active_profile'
+MODEL_FIELDS = tuple(_model_access.DEFAULTS)
+
+
+def model_profile_secret(profile_id: str) -> str:
+    """The secret that keeps a registered model's own key."""
+    return f'LTW_LLM_PROFILE_{profile_id}'
+
+
+# --------------------------------------------------------------------------- the AI assistant's memory (CR-3)
+from .infrastructure import assistant_memory as _assistant_memory  # noqa: E402
+
+__all__ += ['configure_data_folder', 'assistant_memory', 'MEMORY_BACKENDS']
+MEMORY_BACKENDS = _assistant_memory.BACKENDS
+_data_folder: list = [None]
+
+
+def configure_data_folder(provider) -> None:
+    """`provider()`: the installation's folder of local files (where the assistant's memory is kept)."""
+    _data_folder[0] = provider
+
+
+def _folder():
+    if _data_folder[0] is None:
+        raise RuntimeError('La carpeta de datos de la instalación no está configurada (governance.configure_data_folder)')
+    from pathlib import Path
+    return Path(_data_folder[0]())
+
+
+assistant_memory = _assistant_memory.AssistantMemory(_folder)

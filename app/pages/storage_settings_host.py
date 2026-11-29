@@ -2,7 +2,7 @@
 routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.governance import storage_host as _host
 
-from .. import assistant_memory, assistant_memory_config, azure_sql_backend, core, storage_config, storage_sync
+from .. import azure_sql_backend, core, storage_config, storage_sync
 from . import common  # noqa: F401
 from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 
@@ -16,15 +16,14 @@ def _v1(value):
 class V1StorageHost:
     AzureSqlConfigError = _v1(azure_sql_backend.AzureSqlConfigError)
     _config = _v1(azure_sql_backend._config)
-    active_backend = _v1(assistant_memory_config.active_backend)
+    active_backend = _v1(storage_config.active_backend)
     azure_sql_connection_config = _v1(storage_config.azure_sql_connection_config)
     confirm_with_phrase = _v1(common.confirm_with_phrase)
     describe_error = _v1(azure_sql_backend.describe_error)
     evidence_folder = _v1(core.evidence_folder)
     frame = _v1(common.frame)
-    get_adapter = _v1(assistant_memory.get_adapter)
     preview_sync = _v1(storage_sync.preview_sync)
-    set_active = _v1(assistant_memory_config.set_active)
+    set_active = _v1(storage_config.set_active)
     set_azure_sql = _v1(storage_config.set_azure_sql)
     set_evidence_folder = _v1(core.set_evidence_folder)
     sync = _v1(storage_sync.sync)

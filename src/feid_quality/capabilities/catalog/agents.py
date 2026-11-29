@@ -12,9 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from feid_quality.modules.execution import api as execution
 from feid_quality.modules.governance import api as governance
 from feid_quality.modules.materialization import api as materialization
+from feid_quality.modules.test_items import api as test_items
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
-from feid_quality.shared_kernel.errors import InvalidValue
+from feid_quality.shared_kernel.errors import InvalidValue, PreconditionFailed
+from feid_quality.shared_kernel.model_text import json_object
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
@@ -150,6 +152,55 @@ def _import(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
     return ImportOutput(environments=environments, cases=cases, suites=suites, warnings=report['warnings'])
 
 
+class GenerateInput(_Model):
+    description: str = Field(..., max_length=20000, description='Qué hay que probar')
+    component_id: str | None = Field(None, max_length=36, description='Un componente cuyo contrato va como contexto')
+
+
+class GenerateOutput(BaseModel):
+    spec: dict | None
+    valid: bool
+    errors: list[dict]
+    warnings: list[dict]
+    raw: str = Field(description='Lo último que respondió el modelo')
+    attempts: int
+
+
+def _generate(ctx: CapabilityContext, data: GenerateInput) -> GenerateOutput:
+    """An ltw.spec/1 written by the connected model, validated; one repair round when it does not validate.
+    Nothing is saved: a person reviews it and imports it."""
+    if not data.description.strip():
+        raise InvalidValue('Describe qué quieres probar.')
+    component = None
+    if data.component_id:
+        item = test_items.get_item(ctx.connection, data.component_id)
+        if item is not None:
+            component = {'name': item.name, 'version': item.definition.get('version', ''),
+                         'operations': item.definition.get('operations') or []}
+    names = _known_environments(ctx)
+    system, user = materialization.spec_generation_messages(data.description, component, names)
+    user = governance.redact_secrets(ctx.connection, user)
+    raw, spec, errors = '', None, []
+    for attempt in (1, 2):
+        try:
+            raw = governance.ask_model(ctx.connection, system, user)
+        except governance.ModelUnavailable as exc:
+            raise PreconditionFailed(str(exc)) from exc
+        try:
+            spec = json_object(raw)
+            result = materialization.validate_spec(spec, names, execution.SENSITIVE_HEADERS)
+        except ValueError as exc:
+            spec, result = None, {'valid': False, 'errors': [{'path': '$', 'message': f'JSON no válido: {exc}'}],
+                                  'warnings': []}
+        if result['valid']:
+            return GenerateOutput(spec=spec, valid=True, errors=[], warnings=result['warnings'], raw=raw,
+                                  attempts=attempt)
+        errors = result['errors']
+        user = governance.redact_secrets(ctx.connection, materialization.spec_repair_prompt(user, errors))
+    return GenerateOutput(spec=spec if isinstance(spec, dict) else None, valid=False, errors=errors, warnings=[],
+                          raw=raw, attempts=2)
+
+
 class FromRequestInput(_Model):
     request: RequestIn
 
@@ -221,6 +272,9 @@ CAPABILITIES = [
     Capability('agents.specs.import', 'Importa un ltw.spec/1 al proyecto: ambientes, pruebas y flujos, actualizando por '
                'nombre los que ya existen.', EffectClass.WRITE, ImportInput, ImportOutput, _import,
                events=('test_implementation.saved', 'test_workflow.saved'), requires_project=True),
+    Capability('agents.specs.generate', 'Un ltw.spec/1 escrito por el modelo de IA conectado a partir de una '
+               'descripción (y el contrato de un componente), ya validado. No guarda nada.', EffectClass.SUGGEST,
+               GenerateInput, GenerateOutput, _generate, requires_project=True),
     Capability('agents.specs.from_request', 'Una petición del banco como el ltw.spec/1 que enviaría un agente.',
                EffectClass.READ, FromRequestInput, SpecOutput, _from_request),
     Capability('agents.token.get', 'El token de la API local para agentes (se crea la primera vez).', EffectClass.WRITE,

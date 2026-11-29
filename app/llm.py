@@ -6,7 +6,7 @@ Whatever the model returns is advice: generated specs go through the same valida
 import json
 import re
 from feid_quality.platform.llm import transport as _transport
-from . import core, agent
+from . import core
 
 SETTING = 'llm_config'
 KEY_SECRET = 'LTW_LLM_API_KEY'
@@ -110,16 +110,9 @@ def delete_profile(profile_id):
 
 
 def activate_profile(profile_id):
-    """Makes a registered model the one ask()/status() actually use, copying its key into the single live slot
-    so switching never mixes one model's credentials with another's."""
-    profile = get_profile(profile_id)
-    if not profile:
-        raise ValueError('Ese modelo ya no existe; actualiza la lista.')
-    key = core.secret_get(profile_secret_name(profile_id))
-    if not key:
-        core.secret_delete(KEY_SECRET)
-    save_config({field: profile[field] for field in PROFILE_FIELDS}, api_key=key or None)
-    core.set_setting(ACTIVE_PROFILE_SETTING, profile_id)
+    """Its rule lives in governance.model.activate (CR-3)."""
+    from . import v2_bridge
+    v2_bridge.invoke('governance.model.activate', {'profile_id': profile_id})
 
 
 def status(config=None):
@@ -177,51 +170,7 @@ def _clip(text, limit=MAX_PROMPT_CHARS):
     return text if len(text) <= limit else text[:limit] + '\n… [recortado]'
 
 
-EXPLAIN_SYSTEM = (
-    'Eres un ingeniero senior de QA y backend. Recibes el informe de una prueba de API que falló, generado por Local Test Workspace. '
-    'Responde en español, breve y concreto, con estas secciones en Markdown: **Qué pasó**, **Causa más probable**, **Dónde corregir** y **Siguiente paso**. '
-    'Reglas: la corrección va en el servicio, nunca debilitando ni borrando aserciones (salvo que el contrato haya cambiado a propósito, y entonces dilo). '
-    'El diagnóstico del informe es heurístico: contrástalo con la evidencia. No inventes archivos ni funciones que no aparezcan en el informe; si falta información, di cuál.')
-
-
-def explain_messages(failure):
-    """(system, user) exactly as they will be sent - the UI shows this before anything leaves the machine."""
-    return EXPLAIN_SYSTEM, redact(_clip(failure['brief_markdown']))
-
-
-def explain_failure(failure, config=None):
-    system, user = explain_messages(failure)
-    return ask(system, user, config)
-
-
-# --------------------------------------------------------------------------- generating cases
-
-GENERATE_SYSTEM = f'''Eres un ingeniero de QA. Conviertes una descripción (y, si se da, un resumen de contrato OpenAPI) en una especificación JSON de pruebas de API con formato "ltw.spec/1".
-Responde SOLO con un objeto JSON válido, sin texto antes ni después. Estructura:
-{{"format": "ltw.spec/1", "name": "...", "environments": [{{"name": "...", "base_url": "http://..."}}],
- "cases": [{{"name": "...", "method": "GET|POST|PUT|PATCH|DELETE", "path": "/ruta", "environment": "...", "headers": {{}}, "query": {{}}, "body": {{}},
-   "assertions": [{{"type": "status", "expected": 200}}, {{"type": "json_exists", "path": "$.id"}}], "extract": [{{"name": "id", "source": "json", "path": "$.id"}}], "tags": []}}],
- "suites": [{{"name": "...", "steps": [{{"case": "nombre de un caso", "alias": "paso1", "enrich": [{{"action": "set", "target": "headers", "path": "Authorization", "source": {{"type": "template", "value": "Bearer {{{{@paso1:$.token}}}}"}}}}]}}]}}]}}
-Tipos de aserción válidos: {', '.join(sorted(core.ASSERTION_TYPES))}.
-Reglas: rutas JSON con sintaxis $.a.b[0].c; variables {{{{nombre}}}}; secretos solo por nombre como {{{{secret:NOMBRE}}}}, JAMÁS valores reales de credenciales; cada caso con al menos una aserción de estado y otra sobre el cuerpo cuando haya cuerpo JSON;
-los nombres de casos y ambientes son únicos; los pasos de una suite solo pueden enriquecerse con pasos anteriores; no inventes endpoints que no estén en la descripción o el contrato; si usas ambientes ya existentes, repite su nombre sin definirlos de nuevo.'''
-
-
-def operations_digest(module, limit=60):
-    """Compact text of an imported OpenAPI module: enough for the model, small enough for a local one."""
-    lines = [f'Contrato «{module["name"]}» {module.get("version", "")}']
-    for operation in module.get('operations', [])[:limit]:
-        params = ', '.join(f'{p.get("name")}({p.get("in")}{"*" if p.get("required") else ""})' for p in operation.get('parameters', []) if isinstance(p, dict))
-        body = ''
-        for media in ((operation.get('requestBody') or {}).get('content') or {}).values():
-            props = ((media.get('schema') or {}).get('properties') or {}) if isinstance(media, dict) else {}
-            body = ' body{' + ', '.join(f'{k}:{(v or {}).get("type", "?")}' for k, v in list(props.items())[:15]) + '}' if props else ''
-        codes = ','.join(sorted(str(c) for c in (operation.get('responses') or {})))
-        lines.append(f'- {operation["method"]} {operation["path"]} — {operation.get("summary", "")} [{params}]{body} → {codes}')
-    if len(module.get('operations', [])) > limit:
-        lines.append(f'… y {len(module["operations"]) - limit} operaciones más')
-    return '\n'.join(lines)
-
+# --------------------------------------------------------------------------- reading a JSON answer
 
 def _extract_json(text):
     fenced = re.search(r'```(?:json)?\s*(.*?)```', text, flags=re.S)
@@ -230,221 +179,6 @@ def _extract_json(text):
     if start < 0 or end <= start:
         raise ValueError('La respuesta no contiene un objeto JSON')
     return json.loads(candidate[start:end + 1])
-
-
-def generate_messages(description, module=None, environment_names=()):
-    parts = [f'Descripción de lo que hay que probar:\n{description.strip()}']
-    if module:
-        parts.append(operations_digest(module))
-    if environment_names:
-        parts.append('Ambientes que ya existen (úsalos por nombre): ' + ', '.join(environment_names))
-    return GENERATE_SYSTEM, redact(_clip('\n\n'.join(parts)))
-
-
-def generate_spec(description, module=None, environment_names=(), config=None, attempts=2):
-    """{'spec', 'valid', 'errors', 'warnings', 'raw', 'attempts'}. One automatic repair round when the validator complains."""
-    if not (description or '').strip():
-        raise LLMError('Describe qué quieres probar.')
-    system, user = generate_messages(description, module, environment_names)
-    raw, errors, spec = '', [], None
-    for attempt in range(1, attempts + 1):
-        raw = ask(system, user, config)
-        try:
-            spec = _extract_json(raw)
-            result = agent.validate_spec(spec, known_environments=environment_names)
-        except ValueError as exc:
-            spec, result = None, {'valid': False, 'errors': [{'path': '$', 'message': f'JSON no válido: {exc}'}], 'warnings': []}
-        if result['valid']:
-            return {'spec': spec, 'valid': True, 'errors': [], 'warnings': result['warnings'], 'raw': raw, 'attempts': attempt}
-        errors = result['errors']
-        user = redact(_clip(user.split('\n\nTu respuesta anterior')[0] + '\n\nTu respuesta anterior tenía estos errores de validación; devuelve el JSON completo corregido:\n' +
-                            '\n'.join(f'- {e["path"]}: {e["message"]}' for e in errors[:15])))
-    return {'spec': spec, 'valid': False, 'errors': errors, 'warnings': [], 'raw': raw, 'attempts': attempts}
-
-
-# --------------------------------------------------------------------------- judging a chat conversation
-# Not "did the request match the contract" (that's what assertions already check on a saved turn-as-case) but
-# "does this conversation actually satisfy what it was meant to prove" — a chat has no assertions of its own
-# until a turn gets frozen into a case, and even then they're mechanical (status code, a field exists). The
-# three sources of criteria (explicit HU text, a linked Funcionalidad, or just the case's own name/notes) are
-# resolved by the caller (chat_page.py knows about Funcionalidades; this module doesn't) and handed in as one
-# `context_text` string — empty means "infer it from the conversation itself", which the prompt already covers.
-
-VERDICT_SYSTEM_FINAL = (
-    'Eres un QA senior. Te paso una conversación con un chatbot y, si existe, el criterio contra el que debe '
-    'evaluarse (una historia de usuario, criterios de aceptación, o la descripción del caso de prueba). '
-    'Responde SOLO con un objeto JSON válido, sin texto antes ni después: {"pass": true|false, "reasoning": "..."}. '
-    'reasoning: 2-4 frases concretas, en español, citando turnos puntuales cuando corresponda. '
-    'Si no hay criterio explícito, inferilo del nombre/notas del caso y de la propia conversación, y decilo en el razonamiento.')
-
-VERDICT_SYSTEM_ONGOING = (
-    'Eres un QA senior. Te paso una conversación con un chatbot, TODAVÍA EN CURSO (no necesariamente terminada), '
-    'y si existe, el criterio contra el que debe evaluarse (una historia de usuario, criterios de aceptación, o '
-    'la descripción del caso de prueba). Responde SOLO con un objeto JSON válido, sin texto antes ni después: '
-    '{"pass": true|false, "reasoning": "..."}. pass: true si, hasta donde llegó, va bien encaminada hacia el '
-    'criterio (no hace falta que ya lo haya cumplido del todo); false si ya se desvió o algo contradice el '
-    'criterio. reasoning: 2-4 frases concretas sobre cómo va hasta ahora, no un cierre definitivo. Si no hay '
-    'criterio explícito, inferilo del nombre/notas del caso y de la propia conversación.')
-
-
-def _transcript(messages):
-    """'Vos: ...' / 'Bot: ...' por turno, en orden — mismo texto que ya arma conversation_evidence_dialog."""
-    who_labels = {'user': 'Vos', 'bot': 'Bot', 'error': 'Error'}
-    return '\n'.join(f'{who_labels.get(turn.get("who"), turn.get("who"))}: {turn.get("text", "")}' for turn in messages)
-
-
-def verdict_messages(messages, context_text='', mode='final'):
-    """(system, user) exactly as they will be sent - the UI shows this before anything leaves the machine.
-    mode: 'final' (¿pasa o no, de punta a punta?) u 'ongoing' (¿va bien encaminada hasta donde llegó? — para
-    «Analizar hasta acá», sobre una conversación que puede seguir, no un cierre definitivo)."""
-    system = VERDICT_SYSTEM_FINAL if mode == 'final' else VERDICT_SYSTEM_ONGOING
-    parts = []
-    if (context_text or '').strip():
-        parts.append(f'Criterio contra el que evaluar:\n{context_text.strip()}')
-    parts.append(f'Conversación:\n{_transcript(messages)}')
-    return system, redact(_clip('\n\n'.join(parts)))
-
-
-def judge_conversation(messages, context_text='', mode='final', config=None):
-    """{'pass': bool, 'reasoning': str, 'raw': str}. `messages` son los turnos tal como vive S['messages'] en
-    chat_page.py ({'who', 'text', ...}); `context_text` es la HU/criterio ya resuelto por el caller (vacío si
-    hay que inferirlo); `mode` ver verdict_messages. Parsea el JSON de la respuesta con _extract_json; si no
-    parsea o le faltan campos, es un LLMError claro — nunca un veredicto inventado."""
-    if not messages:
-        raise LLMError('No hay turnos todavía para evaluar.')
-    system, user = verdict_messages(messages, context_text, mode)
-    raw = ask(system, user, config)
-    try:
-        data = _extract_json(raw)
-    except ValueError as exc:
-        raise LLMError(f'La respuesta del modelo no es el JSON esperado: {exc}') from exc
-    if not isinstance(data, dict) or 'pass' not in data or 'reasoning' not in data:
-        raise LLMError('La respuesta del modelo no tiene el formato esperado (pass/reasoning).')
-    return {'pass': bool(data['pass']), 'reasoning': str(data['reasoning']), 'raw': raw}
-
-
-# --------------------------------------------------------------------------- veredicto con argumento, Fase 6: el
-# mismo mecanismo de judge_conversation, aplicado a UN run de Caso API/UI en vez de a una conversación de Chat —
-# «¿esta corrida cumple el objetivo, y por qué?», no solo el resultado mecánico de sus aserciones.
-
-
-# --------------------------------------------------------------------------- conversación conducida por el modelo
-# El modelo hace de PERSONA USUARIA (no del bot): a partir de una instrucción/objetivo y, si corresponde, un
-# objetivo de datos a conseguir, sugiere el próximo turno — texto libre o, si el bot acaba de ofrecer opciones de
-# respuesta rápida, cuál de ellas tomar. `chat_page.py` decide qué hacer con la sugerencia (mandarla de corrido o
-# mostrarla editable antes de mandarla); acá no se manda nada solo.
-
-TURN_SYSTEM = (
-    'Actuás como la persona USUARIA (no el bot) en una conversación de prueba con un chatbot, siguiendo el '
-    'objetivo que te paso. Si el bot ofreció opciones de respuesta rápida para elegir, se te informan aparte: '
-    'elegí la que más se ajuste al objetivo y devolvé su texto EXACTO en "option" (nunca inventes una opción que '
-    'el bot no ofreció); si ninguna encaja o no hay opciones, "option" va en null y escribís el mensaje libre en '
-    '"text". Si la instrucción menciona una preferencia para cierto punto de la conversación, respetala al pie '
-    'de la letra cuando llegues ahí. Responde SOLO con un objeto JSON válido, sin texto antes ni después: '
-    '{"text": "...", "option": "..."|null, "done": true|false, "collected": {}}. "collected": de los datos que '
-    'se piden conseguir (si los hay), los que ya se puedan confirmar con lo visto hasta ahora — puede ir vacío. '
-    'done=true cuando el objetivo (o los datos pedidos) ya se cumplieron, o cuando ya no tiene sentido seguir '
-    '(el bot quedó en un error o en un bucle, por ejemplo); ahí "text"/"option" pueden ir vacíos.')
-
-
-def _offered_options(messages):
-    if messages and messages[-1].get('who') == 'bot':
-        return messages[-1].get('options') or []
-    return []
-
-
-def turn_messages(messages, instruction, data_goals=None):
-    """(system, user) exactly as they will be sent - mismo criterio que verdict_messages: la UI lo puede mostrar
-    antes de mandarlo. `instruction`: el objetivo/instrucción inicial que escribió la persona (puede incluir
-    opciones preferidas, ver TURN_SYSTEM). `data_goals`: lista de strings con lo que se busca conseguir."""
-    parts = []
-    if (instruction or '').strip():
-        parts.append(f'Objetivo de la conversación:\n{instruction.strip()}')
-    if data_goals:
-        parts.append('Datos a conseguir durante la conversación:\n' + '\n'.join(f'- {g}' for g in data_goals))
-    parts.append(f'Conversación hasta ahora:\n{_transcript(messages)}' if messages else
-                 'Conversación hasta ahora: todavía no empezó — este es el primer mensaje.')
-    offered = _offered_options(messages)
-    if offered:
-        parts.append('El bot acaba de ofrecer estas opciones de respuesta rápida: ' + ' | '.join(offered))
-    return TURN_SYSTEM, redact(_clip('\n\n'.join(parts)))
-
-
-def suggest_next_turn(messages, instruction, data_goals=None, config=None):
-    """{'text': str, 'option': str|None, 'done': bool, 'collected': dict} — el próximo turno que escribiría la
-    persona usuaria, sugerido por el modelo. Mismo parseo robusto que judge_conversation: si la respuesta no es
-    el JSON esperado, LLMError claro — nunca un turno inventado de este lado."""
-    system, user = turn_messages(messages, instruction, data_goals)
-    raw = ask(system, user, config)
-    try:
-        data = _extract_json(raw)
-    except ValueError as exc:
-        raise LLMError(f'La respuesta del modelo no es el JSON esperado: {exc}') from exc
-    if not isinstance(data, dict) or 'done' not in data:
-        raise LLMError('La respuesta del modelo no tiene el formato esperado (text/option/done).')
-    collected = data.get('collected')
-    return {'text': str(data.get('text') or ''), 'option': (str(data['option']) if data.get('option') else None),
-            'done': bool(data['done']), 'collected': collected if isinstance(collected, dict) else {}}
-
-
-# --------------------------------------------------------------------------- chat libre con el Asistente de IA
-# («Hablale al Asistente», Fase A): a diferencia de TURN_SYSTEM (que SOLO redacta el próximo turno de «vos» para
-# el bot), acá el modelo conversa CON la persona que está probando — puede simplemente responder, anotar algo
-# para después, o decidir que le están pidiendo avanzar la conversación actual con el bot ahora mismo (un turno
-# puntual para revisar, o varios seguidos sin pedir revisión). chat_page.py decide qué hacer con cada acción;
-# acá no se manda ni se guarda nada solo.
-
-ASSISTANT_CHAT_SYSTEM = (
-    'Sos el Asistente de IA de Local Test Workspace, dentro del Chat: hablás con la persona que está probando un '
-    'chatbot/API conversacional — no sos el bot que se está probando, sos quien la ayuda a probarlo. Tenés la '
-    'conversación de prueba tal como va hasta ahora y el historial de esta charla con vos. Respondé en español, '
-    'corto y concreto. Responde SOLO con un objeto JSON válido, sin texto antes ni después: '
-    '{"reply": "...", "action": "chat"|"note"|"continue", "autopilot": true|false, "instruction": "..."}. '
-    '"reply": lo que le decís a la persona — confirmá qué vas a hacer, o respondé derecho si solo preguntó algo. '
-    '"action": "chat" si solo te está preguntando o charlando (nada para ejecutar); "note" si te da una '
-    'instrucción, dato o restricción para tener en cuenta más adelante (antes de que arranque una corrida, o para '
-    'una ya en curso) pero no te pide avanzar la conversación con el bot ahora mismo; "continue" si te pide '
-    'explícitamente que sigas, avances, mandes el próximo turno, o lleves vos la conversación actual con el bot. '
-    '"autopilot": solo junto con action="continue" — true si pidió que la lleves toda o varios turnos sin que '
-    'revises cada uno («de corrido», «llevala vos sola/sin pausas», «seguí hasta terminar»); false si pidió un '
-    'solo turno puntual o no lo aclaró (ante la duda, false: un turno a la vez, revisable, es más seguro). '
-    '"instruction": el objetivo/instrucciones/restricciones a seguir, en tus palabras, juntando TODO lo relevante '
-    'de este mensaje y de mensajes previos de este mismo mini-chat que sigan aplicando; vacío si action="chat".')
-
-
-def _assistant_chat_transcript(assistant_messages):
-    who_labels = {'user': 'Vos', 'assistant': 'Asistente'}
-    return '\n'.join(f'{who_labels.get(turn.get("who"), turn.get("who"))}: {turn.get("text", "")}' for turn in assistant_messages)
-
-
-def assistant_chat_messages(conversation_messages, assistant_messages, text, ai_run_active):
-    """(system, user) exactly as they will be sent - the UI shows this before anything leaves the machine.
-    `conversation_messages`: S['messages'] (la charla CON EL BOT). `assistant_messages`: el historial de ESTE
-    mini-chat hasta ahora (sin el mensaje nuevo, que va aparte en `text`). `ai_run_active`: si ya hay una
-    Conversación conducida por IA corriendo (para que el modelo no trate "continue" como redundante sin saberlo)."""
-    parts = [f'Mensaje nuevo de la persona: {text.strip()}',
-             '¿Hay una Conversación conducida por IA corriendo ahora mismo? ' + ('Sí.' if ai_run_active else 'No.')]
-    if assistant_messages:
-        parts.append(f'Charla con vos hasta ahora (este mini-chat, sin contar el mensaje nuevo):\n{_assistant_chat_transcript(assistant_messages)}')
-    parts.append(f'Conversación de prueba con el bot hasta ahora:\n{_transcript(conversation_messages)}' if conversation_messages else
-                 'Conversación de prueba con el bot: todavía no empezó.')
-    return ASSISTANT_CHAT_SYSTEM, redact(_clip('\n\n'.join(parts)))
-
-
-def assistant_reply(conversation_messages, assistant_messages, text, ai_run_active, config=None):
-    """{'reply': str, 'action': 'chat'|'note'|'continue', 'autopilot': bool, 'instruction': str}. Mismo parseo
-    robusto que suggest_next_turn: si la respuesta no es el JSON esperado, LLMError claro."""
-    system, user = assistant_chat_messages(conversation_messages, assistant_messages, text, ai_run_active)
-    raw = ask(system, user, config)
-    try:
-        data = _extract_json(raw)
-    except ValueError as exc:
-        raise LLMError(f'La respuesta del modelo no es el JSON esperado: {exc}') from exc
-    if not isinstance(data, dict) or 'reply' not in data:
-        raise LLMError('La respuesta del modelo no tiene el formato esperado (reply/action).')
-    action = data.get('action') if data.get('action') in ('chat', 'note', 'continue') else 'chat'
-    return {'reply': str(data['reply']), 'action': action, 'autopilot': bool(data.get('autopilot')),
-            'instruction': str(data.get('instruction') or '')}
 
 
 # --------------------------------------------------------------------------- Especificación: generar/refinar HU y

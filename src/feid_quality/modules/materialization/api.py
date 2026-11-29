@@ -140,3 +140,11 @@ SPEC_METHODS = _spec_protocol.METHODS
 validate_spec = _spec_protocol.validate
 spec_digest = _spec_protocol.digest
 spec_default_environment = _spec_protocol.default_environment
+
+
+# --------------------------------------------------------------------------- an ltw.spec/1 written by the AI model (CR-3)
+from .application import spec_generation as _spec_generation  # noqa: E402
+
+__all__ += ['spec_generation_messages', 'spec_repair_prompt']
+spec_generation_messages = _spec_generation.messages
+spec_repair_prompt = _spec_generation.repair_prompt

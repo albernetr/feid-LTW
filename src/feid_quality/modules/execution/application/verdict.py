@@ -3,10 +3,7 @@ response or the executed steps, the result of its checks — and, if there is on
 against; and reading the answer, which must be {pass, reasoning} or it is refused (never an invented verdict)."""
 from __future__ import annotations
 
-import json
-import re
-
-MAX_PROMPT_CHARS = 14000
+from feid_quality.shared_kernel.model_text import MAX_PROMPT_CHARS, clip, json_object  # noqa: F401
 
 SYSTEM = (
     'Eres un QA senior. Te paso la corrida de un caso de prueba (API o UI) — la petición y la respuesta, o los '
@@ -20,10 +17,6 @@ SYSTEM = (
 
 class UnusableAnswer(ValueError):
     """The model answered something that is not the expected verdict."""
-
-
-def clip(text: str, limit: int = MAX_PROMPT_CHARS) -> str:
-    return text if len(text) <= limit else text[:limit] + '\n… [recortado]'
 
 
 def transcript(view: dict) -> str:
@@ -64,13 +57,8 @@ def messages(view: dict, criterion: str = '') -> tuple[str, str]:
 
 def read_answer(raw: str) -> dict:
     """{pass, reasoning} from the model's answer; UnusableAnswer when it is not that."""
-    fenced = re.search(r'```(?:json)?\s*(.*?)```', raw, flags=re.S)
-    candidate = fenced.group(1) if fenced else raw
-    start, end = candidate.find('{'), candidate.rfind('}')
-    if start < 0 or end <= start:
-        raise UnusableAnswer('La respuesta del modelo no es el JSON esperado: la respuesta no contiene un objeto JSON')
     try:
-        data = json.loads(candidate[start:end + 1])
+        data = json_object(raw)
     except ValueError as exc:
         raise UnusableAnswer(f'La respuesta del modelo no es el JSON esperado: {exc}') from exc
     if not isinstance(data, dict) or 'pass' not in data or 'reasoning' not in data:

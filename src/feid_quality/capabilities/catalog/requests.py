@@ -19,7 +19,7 @@ from feid_quality.modules.test_items import api as test_items
 from feid_quality.platform.http.client import http_client
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
-from feid_quality.shared_kernel.errors import InvalidValue, NotFound
+from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
@@ -526,6 +526,86 @@ def _messages(ctx: CapabilityContext, data: MessagesInput) -> MessagesOutput:
     return MessagesOutput(messages=messages, chat=chat or None)
 
 
+# --------------------------------------------------------------------------- the AI model on a conversation
+
+class Turn(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    who: str
+    text: str = ''
+    options: list[str] = []
+
+
+class JudgeInput(_Model):
+    messages: list[Turn]
+    criterion: str = Field('', max_length=20000, description='Contra qué evaluarla (vacío: se infiere)')
+    mode: str = Field('final', pattern='^(final|ongoing)$', description='final: de punta a punta; ongoing: hasta acá')
+
+
+class JudgeOutput(BaseModel):
+    passed: bool
+    reasoning: str
+
+
+class SuggestInput(_Model):
+    messages: list[Turn]
+    instruction: str = Field('', max_length=20000)
+    data_goals: list[str] = []
+
+
+class SuggestOutput(BaseModel):
+    text: str
+    option: str | None
+    done: bool
+    collected: dict
+
+
+class AssistantInput(_Model):
+    conversation: list[Turn] = Field(description='La conversación con el bot')
+    assistant: list[dict] = Field([], description='La charla con el asistente hasta ahora ({who, text})')
+    text: str = Field(..., min_length=1, max_length=20000)
+    ai_run_active: bool = False
+
+
+class AssistantOutput(BaseModel):
+    reply: str
+    action: str = Field(description='chat | note | continue')
+    autopilot: bool
+    instruction: str
+
+
+def _ask(ctx: CapabilityContext, messages: tuple[str, str], read):
+    """One round trip to the connected model, the secrets kept out; refused when it cannot be used or its answer
+    is not what was asked (never an invented answer)."""
+    system, user = messages
+    try:
+        return read(governance.ask_model(ctx.connection, system, governance.redact_secrets(ctx.connection, user)))
+    except (governance.ModelUnavailable, execution.UnusableVerdict) as exc:
+        raise PreconditionFailed(str(exc)) from exc
+
+
+def _turns(turns: list[Turn]) -> list[dict]:
+    return [t.model_dump() for t in turns]
+
+
+def _judge(ctx: CapabilityContext, data: JudgeInput) -> JudgeOutput:
+    try:
+        messages = execution.conversation_verdict_messages(_turns(data.messages), data.criterion, data.mode)
+    except execution.UnusableVerdict as exc:
+        raise PreconditionFailed(str(exc)) from exc
+    answer = _ask(ctx, messages, execution.read_conversation_verdict)
+    return JudgeOutput(passed=answer['pass'], reasoning=answer['reasoning'])
+
+
+def _suggest(ctx: CapabilityContext, data: SuggestInput) -> SuggestOutput:
+    messages = execution.turn_messages(_turns(data.messages), data.instruction, data.data_goals)
+    return SuggestOutput(**_ask(ctx, messages, execution.read_turn))
+
+
+def _assistant(ctx: CapabilityContext, data: AssistantInput) -> AssistantOutput:
+    messages = execution.assistant_messages(_turns(data.conversation), data.assistant, data.text, data.ai_run_active)
+    return AssistantOutput(**_ask(ctx, messages, execution.read_assistant))
+
+
 # --------------------------------------------------------------------------- what the bench saves
 
 CHAT_MAPPING = ('message_path', 'thread_request_path', 'thread_response_path', 'reply_path')
@@ -724,6 +804,15 @@ CAPABILITIES = [
     Capability('execution.conversations.messages_of', 'Los mensajes de un flujo guardado desde una conversación, '
                'en orden, para volver a enviarlos.', EffectClass.READ, MessagesInput, MessagesOutput, _messages,
                requires_project=True),
+    Capability('execution.conversations.judge', 'El veredicto razonado del modelo de IA sobre una conversación con un '
+               'chatbot (al final, o cómo va hasta acá). No guarda nada.', EffectClass.SUGGEST, JudgeInput, JudgeOutput,
+               _judge),
+    Capability('execution.conversations.suggest_turn', 'El próximo turno que escribiría la persona usuaria, sugerido '
+               'por el modelo de IA según un objetivo (no se envía solo).', EffectClass.SUGGEST, SuggestInput,
+               SuggestOutput, _suggest),
+    Capability('execution.conversations.assistant_reply', 'La respuesta del asistente de IA a quien prueba una '
+               'conversación, y si le pide seguirla. No envía ni guarda nada.', EffectClass.SUGGEST, AssistantInput,
+               AssistantOutput, _assistant),
     Capability('execution.requests.sample', 'Una petición de ejemplo para una operación del contrato de un '
                'componente: su query y su body armados desde lo que el contrato declara.', EffectClass.READ,
                SampleInput, SampleOutput, _sample),
