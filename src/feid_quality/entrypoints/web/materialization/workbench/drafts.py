@@ -108,6 +108,7 @@ def from_workflow(workflow: dict) -> dict:
 
 
 MEMBER_TYPES = {'WORKFLOW': 'flow', 'IMPLEMENTATION': 'case'}
+MEMBER_KINDS = {v: k for k, v in MEMBER_TYPES.items()}
 
 
 def from_suite(suite: dict) -> dict:
@@ -143,6 +144,35 @@ def browser_test_of(draft: dict) -> dict:
     """A UI draft as the test `execution.ui.run` takes."""
     return {'name': title_of(draft), 'steps': copy.deepcopy(draft.get('steps') or []),
             'environment_id': draft.get('env_id') or '', **{k: draft[k] for k in UI_SETTINGS if k in draft}}
+
+
+def workflow_of(draft: dict) -> dict:
+    """A flow tab as what `materialization.workflows.create/update` take; what the flow keeps besides (its
+    attributes) is carried from what the tab came from."""
+    attributes = copy.deepcopy((draft.get('source') or {}).get('attributes') or {})
+    attributes.pop('feature_id', None)
+    if draft.get('feature_id'):
+        attributes['feature_id'] = draft['feature_id']
+    seq_start = draft.get('seq_start')
+    return {'title': (draft.get('name') or '').strip(), 'environment_id': draft.get('env_id') or None,
+            'on_failure': str(draft.get('on_failure') or 'continue').upper(), 'retries': int(draft.get('retries') or 0),
+            'retry_delay_s': float(draft.get('retry_delay_s') or 0),
+            'variables': {k: v for k, v in (draft.get('variables') or {}).items() if k.strip()},
+            'seq_start': None if seq_start in (None, '') else int(seq_start),
+            'draws': [{'alias': (d.get('alias') or '').strip(), 'dataset': (d.get('dataset') or '').strip()}
+                      for d in draft.get('draws') or []],
+            'steps': [{'implementation_id': s['case_id'], 'alias': (s.get('alias') or '').strip(),
+                       'environment_id': s.get('environment_id') or None, 'enrich': copy.deepcopy(s.get('enrich') or [])}
+                      for s in draft.get('steps') or []],
+            'attributes': attributes}
+
+
+def suite_of(draft: dict) -> dict:
+    """A suite tab as what `test_design.suites.create/update` take."""
+    return {'title': (draft.get('name') or '').strip(), 'environment_id': draft.get('env_id') or None,
+            'on_failure': str(draft.get('on_failure') or 'continue').upper(),
+            'members': [{'member_type': MEMBER_KINDS[m['type']], 'member_id': m['id']} for m in draft.get('members') or []],
+            'attributes': copy.deepcopy((draft.get('source') or {}).get('attributes') or {})}
 
 
 def from_technical(name: str, technical: dict, env_id: str = '') -> dict:

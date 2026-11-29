@@ -17,10 +17,8 @@ class V1SchedulesListHost:
     FREQUENCIES = _v1(automation.FREQUENCIES)
     MISSED_POLICIES = _v1(automation.MISSED_POLICIES)
     create_schedule = _v1(automation.create_schedule)
-    current_user_id = _v1(common.current_user_id)
     delete = _v1(core.delete)
     describe_schedule = _v1(automation.describe_schedule)
-    execute_suite = _v1(automation.execute_suite)
     fmt_time = _v1(common.fmt_time)
     frame = _v1(common.frame)
     get = _v1(core.get)
@@ -30,7 +28,6 @@ class V1SchedulesListHost:
     require_project = _v1(common.require_project)
     save = _v1(core.save)
     scheduler_active = _v1(lambda: v2_bridge.invoke('execution.scheduler.status')['running'])
-    show_run = _v1(common.show_run)
 
 
 _host.set_host(V1SchedulesListHost())

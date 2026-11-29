@@ -17,13 +17,17 @@ import uuid
 
 from feid_quality.bootstrap.runtime import Runtime, build_runtime, default_database_url
 from feid_quality.capabilities import CapabilityError
-from feid_quality.modules.governance.api import Actor, ActorKind
+from feid_quality.modules.governance.api import Actor, ActorKind, AutonomyLevel
 
 from . import core, storage_config
 
 LEDGER_FILE = 'feid_quality_migrations.json'
 # Calls made without a logged-in person (CLI, scheduler, tests) act as the person running this installation.
 LOCAL_ACTOR = Actor('v1-local', ActorKind.HUMAN, 'Usuario local (v1)')
+# What runs a flow on its own: the scheduler and an agent through the CLI or the local API. They may only run.
+_RUNS = frozenset({'execution.runs.start', 'execution.runs.advance', 'execution.runs.cancel'})
+SCHEDULER_ACTOR = Actor('scheduler', ActorKind.AUTOMATION, 'Programación automática', AutonomyLevel.ACT_REVERSIBLE, _RUNS)
+AGENT_ACTOR = Actor('agent', ActorKind.AGENT, 'Agente (CLI / API)', AutonomyLevel.ACT_REVERSIBLE, _RUNS)
 
 _lock = threading.RLock()
 _runtimes: dict[str, Runtime] = {}

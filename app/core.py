@@ -1249,17 +1249,6 @@ def _get_run(run_id):
     return _run_record(run) if run is not None and _history_record(run) else None
 
 
-def _ensure_parent_run(connection, run_id, kind, item):
-    """The run a step belongs to is recorded when it finishes; until then it is kept as RUNNING."""
-    execution_api = _execution_api()
-    if execution_api.get_run(connection, run_id) is not None:
-        return None
-    placeholder = {'id': run_id, 'type': kind, 'project_id': item.get('project_id'), 'started_at': item.get('started_at'),
-                   'executed_by': item.get('executed_by'),
-                   ('suite_id' if kind == 'suite' else 'group_id'): item.get('suite_id' if kind == 'suite' else 'suite_group_id')}
-    return run_parts(placeholder)
-
-
 def _run_project(item):
     """The project a v1 record belongs to: its own, or the one of what it ran (an explored request has no case
     yet, but it has its environment)."""
@@ -1284,38 +1273,16 @@ def _save_run(item):
     if not project_id:
         raise ValueError('La ejecución necesita un proyecto')
     item['project_id'] = project_id
-    execution_api = _execution_api()
-    if item.get('type') in RUN_RECORD_TYPES:
-        parts = run_parts(item)
-        if item.get('parent_run_id'):
-            with _v2().reading() as connection:
-                parent = _ensure_parent_run(connection, item['parent_run_id'], 'suite_group',
-                                            {**item, 'suite_group_id': None})
-            if parent:
-                _v2().invoke('execution.runs.record', parent, project_id=project_id)
-        _v2().invoke('execution.runs.record', parts, project_id=project_id)
-        return item
     with _v2().reading() as connection:
         implementation = _materialization().get_implementation(connection, item['case_id']) if item.get('case_id') else None
-        parts = run_record_parts(item, implementation)
-        run = None
-        if item.get('suite_run_id'):
-            parts['run_id'] = item['suite_run_id']
-            run = _ensure_parent_run(connection, item['suite_run_id'], 'suite', item)
-        elif item.get('suite_group_run_id'):
-            parts['run_id'] = item['suite_group_run_id']
-            run = _ensure_parent_run(connection, item['suite_group_run_id'], 'suite_group', item)
-        else:
-            run = {'id': item['id'], 'trigger': _trigger(item.get('executed_by')),
-                   'target_type': 'CAPTURE' if item.get('type') in ('screenshot', 'video') else 'IMPLEMENTATION',
-                   'target_id': item.get('case_id'), 'requested_by': item.get('executed_by'),
-                   'environment_id': item.get('environment_id'), 'execution_status': parts['execution_status'],
-                   'outcome': parts['outcome'], 'started_at': parts['started_at'], 'finished_at': parts['finished_at'],
-                   'duration_ms': parts['duration_ms'], 'correlation_id': item['id']}
-    payload = {'execution': parts}
-    if run is not None:
-        payload['run'] = run
-    _v2().invoke('execution.executions.record', payload, project_id=project_id)
+    parts = run_record_parts(item, implementation)
+    run = {'id': item['id'], 'trigger': _trigger(item.get('executed_by')),
+           'target_type': 'CAPTURE' if item.get('type') in ('screenshot', 'video') else 'IMPLEMENTATION',
+           'target_id': item.get('case_id'), 'requested_by': item.get('executed_by'),
+           'environment_id': item.get('environment_id'), 'execution_status': parts['execution_status'],
+           'outcome': parts['outcome'], 'started_at': parts['started_at'], 'finished_at': parts['finished_at'],
+           'duration_ms': parts['duration_ms'], 'correlation_id': item['id']}
+    _v2().invoke('execution.executions.record', {'execution': parts, 'run': run}, project_id=project_id)
     return item
 
 
@@ -2002,69 +1969,27 @@ def suite_steps(suite):
 
 
 def save_suite(name, environment_id, case_ids, project_id=None, **options):
-    """Creates/updates a suite after checking that environment and cases share its project.
+    """Creates/updates a flow (v1 table `suites`). Every rule of a well-formed flow is checked once, by
+    materialization.workflows.create/update (CR-3); this only gives the v1 callers their record shape.
 
-    options: id, on_failure ('continue'|'stop'), retries, retry_delay_s, variables, feature_id (qué capacidad de
-             negocio valida este flujo; opcional),
-             steps (list of {case_id, alias, environment_id, enrich}: a flow across modules; replaces case_ids),
-             created_by (id de `users` que lo creó; quien llama decide si preservarlo en una edición o asignarlo
-             recién, igual que ya hace con `id`), expected_updated_at (refuse the write if someone else saved
-             the suite meanwhile), chat (el mapeo {message_path, thread_request_path, thread_response_path,
-             reply_path, options_path} con el que se grabó, si este Flujo salió de una conversación — así
-             «Retomar un Flujo guardado» funciona sin depender de qué chat esté abierto en pantalla; si no se
-             pasa en una edición, se conserva el que ya tenía guardado).
-    """
+    options: id, on_failure, retries, retry_delay_s, variables, feature_id, seq_start, draws, steps (list of
+             {case_id, alias, environment_id, enrich}; replaces case_ids), created_by, expected_updated_at, chat
+             (kept from the saved flow when an edit does not pass it)."""
     steps = options.get('steps')
     if steps is not None:
         case_ids = [step.get('case_id') for step in steps]
-    if not (name or '').strip():
-        raise ValueError('El nombre de la suite es obligatorio')
-    environment = get('environments', environment_id)
-    if environment is None:
-        raise ValueError('Ambiente inexistente')
-    if not case_ids:
-        raise ValueError('Selecciona al menos un caso')
-    if project_id is not None and environment.get('project_id') != project_id:
-        raise ValueError('El ambiente no pertenece al proyecto activo')
-    for case_id in case_ids:
-        case = get('cases', case_id)
-        if case is None:
-            raise ValueError('Caso inexistente')
-        if project_id is not None and case.get('project_id') != project_id:
-            raise ValueError('Un caso no pertenece al proyecto activo')
-    on_failure = options.get('on_failure', 'continue')
-    if on_failure not in ('continue', 'stop'):
-        raise ValueError('Política de fallo inválida')
-    retries = int(options.get('retries', 0))
-    if not 0 <= retries <= 5:
-        raise ValueError('Los reintentos deben estar entre 0 y 5')
-    delay = float(options.get('retry_delay_s', 0))
-    if not 0 <= delay <= 300:
-        raise ValueError('La espera entre reintentos debe estar entre 0 y 300 s')
-    variables = options.get('variables') or {}
-    if not isinstance(variables, dict):
-        raise ValueError('Las variables de suite deben ser un objeto')
     seq_start = options.get('seq_start')
-    if seq_start not in (None, ''):
-        try:
-            seq_start = int(seq_start)
-        except (TypeError, ValueError):
-            raise ValueError('El consecutivo inicial debe ser un número entero')
-    else:
-        seq_start = None
-    feature_id = options.get('feature_id') or None
-    if feature_id:
-        feature = get('features', feature_id)
-        if feature is None:
-            raise ValueError('Funcionalidad inexistente')
-        if project_id is not None and feature.get('project_id') != project_id:
-            raise ValueError('La funcionalidad no pertenece al proyecto activo')
-    draws = _validated_draws(options.get('draws') or [], project_id)
-    item = {'name': name.strip(), 'environment_id': environment_id, 'case_ids': list(case_ids),
-            'on_failure': on_failure, 'retries': retries, 'retry_delay_s': delay, 'variables': variables,
-            'seq_start': seq_start, 'feature_id': feature_id, 'draws': draws, 'created_by': options.get('created_by')}
+    item = {'name': (name or '').strip(), 'environment_id': environment_id, 'case_ids': list(case_ids or []),
+            'on_failure': options.get('on_failure', 'continue'), 'retries': options.get('retries', 0),
+            'retry_delay_s': options.get('retry_delay_s', 0), 'variables': options.get('variables') or {},
+            'seq_start': None if seq_start in (None, '') else seq_start, 'feature_id': options.get('feature_id') or None,
+            'draws': [{'alias': (d.get('alias') or '').strip(), 'dataset': (d.get('dataset') or '').strip()}
+                      for d in options.get('draws') or []],
+            'created_by': options.get('created_by')}
     if steps is not None:
-        item['steps'] = _validated_steps(steps, environment, project_id)
+        item['steps'] = [{'case_id': step['case_id'], 'alias': (step.get('alias') or '').strip(),
+                          'environment_id': step.get('environment_id') or None,
+                          'enrich': copy.deepcopy(step.get('enrich') or [])} for step in steps]
     if options.get('id'):
         item['id'] = options['id']
         if 'chat' in options:
@@ -2080,51 +2005,6 @@ def save_suite(name, environment_id, case_ids, project_id=None, **options):
     if 'expected_updated_at' in options:
         return save('suites', item, expected_updated_at=options['expected_updated_at'])
     return save('suites', item)
-
-
-def _validated_steps(steps, default_environment, project_id):
-    clean, taken = [], []
-    for index, step in enumerate(steps, 1):
-        alias = (step.get('alias') or '').strip() or slugify_alias((get('cases', step['case_id']) or {}).get('name') or 'paso', taken)
-        if not ALIAS_RE.fullmatch(alias):
-            raise ValueError(f'Paso {index}: el nombre «{alias}» no es válido (letras, números, _ y -; máx. 41)')
-        if alias in taken:
-            raise ValueError(f'Paso {index}: el nombre «{alias}» está repetido en la suite')
-        env_id = step.get('environment_id') or None
-        if env_id:
-            env = get('environments', env_id)
-            if env is None:
-                raise ValueError(f'Paso {index}: ambiente inexistente')
-            if project_id is not None and env.get('project_id') != project_id:
-                raise ValueError(f'Paso {index}: el ambiente no pertenece al proyecto de la suite')
-        problems = validate_enrichment(step.get('enrich') or [], taken)
-        if problems:
-            raise ValueError(f'Paso {index} («{alias}»): ' + '; '.join(problems))
-        taken.append(alias)
-        clean.append({'case_id': step['case_id'], 'alias': alias, 'environment_id': env_id, 'enrich': copy.deepcopy(step.get('enrich') or [])})
-    return clean
-
-
-def _validated_draws(draws, project_id):
-    """Sorteos de la suite: una fila al azar de un conjunto de datos, elegida UNA vez por corrida y compartida por
-    todos los pasos como {{draw:alias.columna}} — para que, por ejemplo, el nombre y el RFC de «la misma persona»
-    no cambien de un paso al otro dentro de la misma conversación. Distinto de {{random:conjunto.columna}}, que
-    sortea de nuevo en cada request."""
-    clean, taken = [], []
-    for index, draw in enumerate(draws, 1):
-        alias = (draw.get('alias') or '').strip()
-        if not ALIAS_RE.fullmatch(alias):
-            raise ValueError(f'Sorteo {index}: el nombre «{alias}» no es válido (letras, números, _ y -; máx. 41)')
-        if alias in taken:
-            raise ValueError(f'Sorteo {index}: el nombre «{alias}» está repetido')
-        dataset_name = (draw.get('dataset') or '').strip()
-        if not dataset_name:
-            raise ValueError(f'Sorteo {index} («{alias}»): elige un conjunto de datos')
-        if not [d for d in list_project_items('datasets', project_id) if d['name'].strip().lower() == dataset_name.lower()]:
-            raise ValueError(f'Sorteo {index} («{alias}»): el conjunto de datos «{dataset_name}» no existe en este proyecto')
-        taken.append(alias)
-        clean.append({'alias': alias, 'dataset': dataset_name})
-    return clean
 
 
 def materialize_suite_variants(suite, count):
@@ -2189,53 +2069,6 @@ def exploration_tree_for_case(case_id, project_id):
 
 
 # --------------------------------------------------------------------------- suite groups ("Suites": grupos de Flujos/Casos)
-
-def save_suite_group(name, project_id, members, **options):
-    """Una Suite: un grupo que junta varios Flujos y/o Casos sueltos para correrlos todos de una vez y sacar un
-    solo reporte combinado — a diferencia de un Flujo (tabla `suites`), que es UNA secuencia ordenada de pasos
-    encadenados. Cada miembro es {'type': 'flow'|'case', 'id': ...}; el orden de la lista es el orden de corrida.
-    `environment_id` es el ambiente que usan los miembros tipo 'case' (un Flujo ya trae el suyo propio)."""
-    if not (name or '').strip():
-        raise ValueError('El nombre de la suite es obligatorio')
-    if not members:
-        raise ValueError('Selecciona al menos un flujo o caso')
-    clean = []
-    for index, member in enumerate(members, 1):
-        kind, member_id = member.get('type'), member.get('id')
-        if kind not in ('flow', 'case'):
-            raise ValueError(f'Miembro {index}: tipo inválido')
-        item = get('suites' if kind == 'flow' else 'cases', member_id)
-        if item is None:
-            raise ValueError(f'Miembro {index}: {"flujo" if kind == "flow" else "caso"} inexistente')
-        if project_id is not None and item.get('project_id') != project_id:
-            raise ValueError(f'Miembro {index}: no pertenece al proyecto activo')
-        clean.append({'type': kind, 'id': member_id})
-    on_failure = options.get('on_failure', 'continue')
-    if on_failure not in ('continue', 'stop'):
-        raise ValueError('Política de fallo inválida')
-    environment_id = options.get('environment_id') or None
-    if environment_id:
-        env = get('environments', environment_id)
-        if env is None:
-            raise ValueError('Ambiente inexistente')
-        if project_id is not None and env.get('project_id') != project_id:
-            raise ValueError('El ambiente no pertenece al proyecto activo')
-    elif any(m['type'] == 'case' for m in clean):
-        raise ValueError('Elige un ambiente: lo necesitan los casos sueltos del grupo')
-    item = {'name': name.strip(), 'members': clean, 'on_failure': on_failure, 'environment_id': environment_id,
-            'created_by': options.get('created_by')}
-    if options.get('id'):
-        item['id'] = options['id']
-    if project_id is not None:
-        item['project_id'] = project_id
-    if 'expected_updated_at' in options:
-        return save('suite_groups', item, expected_updated_at=options['expected_updated_at'])
-    return save('suite_groups', item)
-
-
-def suite_group_members(group):
-    return copy.deepcopy(group.get('members') or [])
-
 
 # --------------------------------------------------------------------------- integrations (Jira / Azure DevOps)
 

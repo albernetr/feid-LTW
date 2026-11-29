@@ -7,7 +7,9 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.execution import api as execution
 from feid_quality.modules.materialization import api as materialization
+from feid_quality.modules.projects import api as projects
 from feid_quality.modules.test_design import api as test_design
 from feid_quality.modules.traceability import api as traceability
 from feid_quality.platform.persistence.schema import utc_now
@@ -28,7 +30,7 @@ class _Input(BaseModel):
 
 class StepIn(_Input):
     id: str | None = Field(None, max_length=36)
-    alias: str = Field(..., max_length=64)
+    alias: str = Field('', max_length=64, description='Vacío: se deriva del nombre de su caso')
     implementation_id: str = Field(..., max_length=36)
     environment_id: str | None = Field(None, max_length=36)
     enrich: list[dict] = []
@@ -89,12 +91,61 @@ def _workflow(ctx: CapabilityContext, workflow_id: str) -> materialization.TestW
 
 
 def _check_steps(ctx: CapabilityContext, steps: list[StepIn]) -> None:
+    """Each step runs a case of the project; a step without a name takes one from its case's title."""
+    taken = [step.alias.strip() for step in steps if step.alias.strip()]
     for index, step in enumerate(steps, 1):
         found = materialization.get_implementation(ctx.connection, step.implementation_id)
         if found is None:
             raise InvalidValue(f'Paso {index}: caso inexistente')
         if found.project_id != ctx.project_id:
             raise InvalidValue(f'Paso {index}: el caso no pertenece al proyecto del flujo')
+        if not step.alias.strip():
+            step.alias = materialization.slugify_alias(found.title or 'paso', taken)
+            taken.append(step.alias)
+        if step.environment_id:
+            _check_environment(ctx, step.environment_id, f'Paso {index}: ')
+
+
+def _check_environment(ctx: CapabilityContext, environment_id: str | None, where: str = '') -> None:
+    """The flow's environment (and a step's own one) exists and is of the flow's project."""
+    found = execution.get_environment(ctx.connection, environment_id) if environment_id else None
+    if found is None:
+        raise InvalidValue(f'{where}ambiente inexistente' if where else 'Ambiente inexistente')
+    if found.project_id != ctx.project_id:
+        raise InvalidValue(f'{where}el ambiente no pertenece al proyecto del flujo' if where
+                           else 'El ambiente no pertenece al proyecto activo')
+
+
+def _check_draws(ctx: CapabilityContext, draws: list) -> None:
+    """Each draw takes its rows from a dataset of the project (by name, ignoring capitalization)."""
+    names = {d.name.strip().lower() for d in execution.list_datasets(ctx.connection, ctx.project_id)}
+    for index, draw in enumerate(draws, 1):
+        if (draw.dataset or '').strip().lower() not in names:
+            raise InvalidValue(f'Sorteo {index} («{draw.alias}»): el conjunto de datos «{draw.dataset}» no existe '
+                               'en este proyecto')
+
+
+def _check_feature(ctx: CapabilityContext, attributes: dict | None) -> None:
+    """The Funcionalidad a flow validates (attributes.feature_id), if any, is of the project."""
+    feature_id = (attributes or {}).get('feature_id')
+    if not feature_id:
+        return
+    found = projects.get_feature(ctx.connection, feature_id)
+    if found is None:
+        raise InvalidValue('Funcionalidad inexistente')
+    if found.project_id != ctx.project_id:
+        raise InvalidValue('La funcionalidad no pertenece al proyecto activo')
+
+
+def _check(ctx: CapabilityContext, data: BaseModel, given: set[str]) -> None:
+    if 'environment_id' in given:
+        _check_environment(ctx, data.environment_id)
+    if 'steps' in given:
+        _check_steps(ctx, data.steps or [])
+    if 'draws' in given:
+        _check_draws(ctx, data.draws or [])
+    if 'attributes' in given:
+        _check_feature(ctx, data.attributes)
 
 
 def _specification(ctx: CapabilityContext, specification_id: str | None):
@@ -171,8 +222,8 @@ def _values(data: BaseModel, given: set[str]) -> dict:
 
 
 def _create(ctx: CapabilityContext, data: CreateInput) -> WorkflowOutput:
-    _check_steps(ctx, data.steps)
     given = set(type(data).model_fields) - {'id', 'specification_id'}
+    _check(ctx, data, given)
     values = _values(data, given)
     values['specification'] = _specification(ctx, data.specification_id)
     workflow_id = data.id or str(uuid.uuid4())
@@ -186,8 +237,7 @@ def _create(ctx: CapabilityContext, data: CreateInput) -> WorkflowOutput:
 def _update(ctx: CapabilityContext, data: UpdateInput) -> WorkflowOutput:
     current = _workflow(ctx, data.workflow_id)
     given = data.model_fields_set - {'workflow_id'}
-    if 'steps' in given:
-        _check_steps(ctx, data.steps or [])
+    _check(ctx, data, given)
     values = _values(data, given)
     if 'specification_id' in given:
         values['specification'] = _specification(ctx, data.specification_id)

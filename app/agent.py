@@ -21,7 +21,9 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlsplit
-from . import core, automation
+from feid_quality.entrypoints.worker.runs import run_to_end
+
+from . import core, v2_bridge
 
 FORMAT_SPEC, FORMAT_REPORT, FORMAT_FAILURE = 'ltw.spec/1', 'ltw.report/1', 'ltw.failure/1'
 METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
@@ -291,7 +293,6 @@ def ensure_project(name):
     if found:
         return found
     # Same as before: no built-in templates adopted (create_project's job for people), only the project.
-    from . import v2_bridge
     project = core._project_dict(v2_bridge.invoke('projects.create', {'name': name, 'description': 'Creado por el protocolo de agentes'}))
     if core.get_active_project_id() is None:
         core.set_active_project(project['id'])
@@ -549,6 +550,10 @@ def brief_markdown(f):
 
 # --------------------------------------------------------------------------- running a spec
 
+def _as_agent(capability_id, payload, *, project_id):
+    return v2_bridge.invoke(capability_id, payload, project_id=project_id, actor=v2_bridge.AGENT_ACTOR)
+
+
 def run_spec(spec, project_name=None, overrides=None, only=None, ltw_command=None):
     """Imports the spec and runs it (suites, then cases that belong to no suite). Returns an `ltw.report/1` dict."""
     started = time.perf_counter()
@@ -572,7 +577,9 @@ def run_spec(spec, project_name=None, overrides=None, only=None, ltw_command=Non
     for item in spec.get('suites', []):
         if only and not {s['case'] for s in item['steps']} & only:
             continue
-        suite_run = automation.execute_suite(suites[item['name']], executed_by='agent')
+        finished = run_to_end(_as_agent, 'WORKFLOW', suites[item['name']]['id'], project_id=project['id'],
+                              trigger='AGENT')
+        suite_run = core.get('runs', finished['id'])
         for entry in suite_run['case_runs']:
             if entry.get('run_id'):
                 collect(entry['run_id'], suite_run, entry.get('alias'))

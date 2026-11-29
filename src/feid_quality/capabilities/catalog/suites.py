@@ -7,6 +7,7 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.execution import api as execution
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.test_design import api as test_design
 from feid_quality.modules.traceability import api as traceability
@@ -72,6 +73,19 @@ def _check_members(ctx: CapabilityContext, members: list[MemberIn]) -> None:
             raise InvalidValue(f'Miembro {index}: no pertenece al proyecto activo')
 
 
+def _check_environment(ctx: CapabilityContext, environment_id: str | None, members) -> None:
+    """Its loose cases run in the suite's environment: it must exist in the project, and it is required when the
+    suite has any loose case."""
+    if environment_id:
+        found = execution.get_environment(ctx.connection, environment_id)
+        if found is None:
+            raise InvalidValue('Ambiente inexistente')
+        if found.project_id != ctx.project_id:
+            raise InvalidValue('El ambiente no pertenece al proyecto activo')
+    elif any(m.member_type.upper() == 'IMPLEMENTATION' for m in members or []):
+        raise InvalidValue('Elige un ambiente: lo necesitan los casos sueltos del grupo')
+
+
 def _first_version(ctx: CapabilityContext, suite_id: str) -> int:
     history = traceability.artifact_history(ctx.connection, SUITE, suite_id)
     return history[-1].version + 1 if history else 1
@@ -116,6 +130,7 @@ def _values(data: BaseModel, given: set[str]) -> dict:
 
 def _create(ctx: CapabilityContext, data: CreateInput) -> SuiteOutput:
     _check_members(ctx, data.members)
+    _check_environment(ctx, data.environment_id, data.members)
     suite_id = data.id or str(uuid.uuid4())
     suite = test_design.create_suite(ctx.connection, project_id=ctx.project_id, by=ctx.actor.id, at=utc_now(),
                                      id=suite_id, version=_first_version(ctx, suite_id),   # back with the same id
@@ -129,6 +144,11 @@ def _update(ctx: CapabilityContext, data: UpdateInput) -> SuiteOutput:
     given = data.model_fields_set - {'suite_id'}
     if 'members' in given:
         _check_members(ctx, data.members or [])
+    if given & {'members', 'environment_id'}:
+        members = data.members if 'members' in given else [
+            MemberIn(member_type=m.member_type.value, member_id=m.member_id) for m in current.members]
+        _check_environment(ctx, data.environment_id if 'environment_id' in given else current.environment_id,
+                           members)
     before, after = test_design.update_suite(ctx.connection, current.id, by=ctx.actor.id, at=utc_now(),
                                              **_values(data, given))
     _versioned(ctx, before, after, 'Suite actualizada')

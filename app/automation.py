@@ -8,7 +8,9 @@ from feid_quality.modules.execution import api as _execution
 from feid_quality.modules.materialization import api as _materialization
 from feid_quality.shared_kernel.errors import DomainError
 
-from . import core, logs
+from feid_quality.entrypoints.worker.runs import run_to_end
+
+from . import core, logs, v2_bridge
 from feid_quality.modules.execution.infrastructure import recorder
 
 recorder.set_data_folder(lambda: core.ROOT)
@@ -150,87 +152,6 @@ def new_cancel_token():
     return threading.Event()
 
 
-def _run_case(case, environment, variables, context=None, enrich=None, meta=None):
-    if case.get('type') == 'ui':
-        return execute_ui(case, environment, variables, meta=meta)
-    return core.execute_api(case, environment, variables, context=context, enrich=enrich, meta=meta)
-
-
-# --------------------------------------------------------------------------- flows and suites
-# The orchestrator lives in execution (E6.3c-2); these build its plans from the v1 records and keep the names.
-
-def workflow_plan(suite):
-    steps = tuple(_execution.WorkflowStepPlan(alias=s['alias'], implementation_id=s['case_id'],
-                                              environment_id=s.get('environment_id') or None,
-                                              enrich=tuple(s.get('enrich') or ()))
-                  for s in core.suite_steps(suite))
-    return _execution.WorkflowPlan(
-        id=suite['id'], name=suite.get('name', ''), project_id=suite.get('project_id'),
-        environment_id=suite.get('environment_id'), steps=steps, on_failure=suite.get('on_failure', 'continue'),
-        retries=int(suite.get('retries', 0)), retry_delay_s=float(suite.get('retry_delay_s', 0)),
-        variables=dict(suite.get('variables') or {}),
-        draws=tuple((d['alias'], d['dataset']) for d in suite.get('draws') or []), seq_start=suite.get('seq_start'))
-
-
-def suite_plan(group):
-    return _execution.SuitePlan(
-        id=group['id'], name=group.get('name', ''), project_id=group.get('project_id'),
-        environment_id=group.get('environment_id') or None, on_failure=group.get('on_failure') or 'continue',
-        members=tuple(_execution.SuiteMemberPlan(m['type'], m['id']) for m in core.suite_group_members(group)))
-
-
-def _workflow_of(suite_id):
-    suite = core.get('suites', suite_id)
-    return workflow_plan(suite) if suite else None
-
-
-def orchestrator_ports():
-    """The orchestrator's ports over the v1, looked up on every call so tests can patch them."""
-    return _execution.OrchestratorPorts(
-        implementation=lambda i: core.get('cases', i), environment=lambda i: core.get('environments', i),
-        workflow=_workflow_of, run_step=lambda *args: _run_case(*args),
-        draw=lambda dataset, project_id: core.dataset_sample(dataset, project_id),
-        recorded_context=lambda steps: core.history_context(steps), record=lambda record: core.save('runs', record),
-        new_id=core.uid, now=core.now, sleep=lambda seconds: time.sleep(seconds), log=logs.event)
-
-
-def execute_suite(suite, cancel=None, on_progress=None, only_aliases=None, executed_by=None, parent_run_id=None):
-    """Runs a flow: its steps in order with shared variables, retries, failure policy and cooperative cancel. With
-    `only_aliases`, every OTHER step is skipped (its last recorded answer still feeds the context): a partial retest.
-    `executed_by` (a users.id, or one of core.AUTH_SENTINELS) is stamped on the run and on every step's own run."""
-    return _execution.run_workflow(workflow_plan(suite), orchestrator_ports(), cancel=cancel, on_progress=on_progress,
-                                   only_aliases=only_aliases, executed_by=executed_by, parent_run_id=parent_run_id)
-
-
-def execute_suite_group(group, cancel=None, on_progress=None, executed_by=None):
-    """Runs a Suite (group): each Flow whole, each loose Case once against the group's environment; one combined
-    run of type 'suite_group' with the flows' runs inside it."""
-    return _execution.run_suite(suite_plan(group), orchestrator_ports(), cancel=cancel, on_progress=on_progress,
-                                executed_by=executed_by)
-
-
-def execute_suite_many(suite, count, cancel=None, on_run=None, executed_by=None):
-    """The same flow `count` times in a row; each run draws its data again. Nothing else is saved."""
-    return _execution.run_many(lambda: execute_suite(suite, cancel=cancel, executed_by=executed_by), count,
-                               cancel=cancel, on_run=on_run)
-
-
-def execute_suites(suite_ids, cancel=None, on_run=None, executed_by=None):
-    """Each Flow of `suite_ids`, in that order, once: «Ejecutar todos» and «Ejecutar seleccionados» alike."""
-    def one(suite_id):
-        suite = core.get('suites', suite_id)
-        return execute_suite(suite, cancel=cancel, executed_by=executed_by) if suite else None
-    return _execution.run_each(list(suite_ids), one, cancel=cancel, on_run=on_run)
-
-
-def execute_suite_groups(group_ids, cancel=None, on_run=None, executed_by=None):
-    """Like execute_suites, for Suites (groups)."""
-    def one(group_id):
-        group = core.get('suite_groups', group_id)
-        return execute_suite_group(group, cancel=cancel, executed_by=executed_by) if group else None
-    return _execution.run_each(list(group_ids), one, cancel=cancel, on_run=on_run)
-
-
 # --------------------------------------------------------------------------- schedules (execution, E6.3c-2)
 
 FREQUENCIES = _execution.FREQUENCY_LABELS
@@ -284,8 +205,14 @@ def _advance(schedule, **changes):
 
 
 def _run_scheduled(workflow_id):
+    """A due schedule runs its flow as the scheduler (execution.runs.start + advance, CR-3)."""
     suite = core.get('suites', workflow_id)
-    return execute_suite(suite, executed_by='scheduler') if suite else None
+    if suite is None:
+        return None
+    finished = run_to_end(lambda capability_id, payload, project_id: v2_bridge.invoke(
+        capability_id, payload, project_id=project_id, actor=v2_bridge.SCHEDULER_ACTOR),
+        'WORKFLOW', suite['id'], project_id=suite['project_id'], trigger='SCHEDULED')
+    return {'id': finished['id'], 'status': (finished.get('outcome') or '').lower()}
 
 
 def dispatch_due(now_utc=None, grace_seconds=120):

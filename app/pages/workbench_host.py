@@ -503,11 +503,6 @@ def _render_report_defect(context):
 
 # --------------------------------------------------------------------------- the host
 
-def _executed_by(actor_id):
-    """Who ran it, as the v1 run history records it (none for the local v1 user)."""
-    return None if not actor_id or actor_id == v2_bridge.LOCAL_ACTOR.id else actor_id
-
-
 class V1WorkbenchHost:
     def invoke(self, capability_id, payload=None, *, project_id=None):
         return v2_bridge.invoke(capability_id, payload, project_id=project_id)
@@ -538,48 +533,7 @@ class V1WorkbenchHost:
         chat_page.build(tab={'draft': context.draft(), 'state': context.state()},
                         bench={'saved': context.mark_saved, 'explore': context.explore, 'refresh': context.refresh})
 
-    # ------------------------------------------------------------------ flows and suites (E6.2b-2e)
-
-    def save_composite(self, project_id, draft, saved_id, expected_updated_at):
-        kind = drafts.kind_of(draft)
-        capability, key = ('materialization.workflows.get', 'workflow') if kind == 'flow' \
-            else ('test_design.suites.get', 'suite')
-        if saved_id:     # someone else may have changed it while the tab was open
-            current = v2_bridge.invoke(capability, {f'{key}_id': saved_id}, project_id=project_id)[key]
-            if str(current['updated_at']) != expected_updated_at:
-                raise ValueError(f'Otra persona cambió este {drafts.KINDS[kind].lower()} mientras lo editabas: ábrelo de '
-                                 'nuevo desde el árbol y vuelve a aplicar tus cambios (o guárdalo como nuevo).')
-        table = 'suites' if kind == 'flow' else 'suite_groups'
-        created_by = (core.get(table, saved_id) or {}).get('created_by') if saved_id else None
-        created_by = created_by or _executed_by(v2_bridge.current_actor().id)
-        if kind == 'flow':
-            saved = core.save_suite(draft.get('name') or '', draft.get('env_id'), [], project_id, id=saved_id,
-                                    on_failure=draft.get('on_failure') or 'continue',
-                                    retries=int(draft.get('retries') or 0),
-                                    retry_delay_s=float(draft.get('retry_delay_s') or 0),
-                                    variables={k: v for k, v in (draft.get('variables') or {}).items() if k.strip()},
-                                    seq_start=draft.get('seq_start'), steps=draft.get('steps') or [],
-                                    feature_id=draft.get('feature_id'), draws=draft.get('draws') or [],
-                                    created_by=created_by)
-        else:
-            saved = core.save_suite_group(draft.get('name') or '', project_id, draft.get('members') or [],
-                                          id=saved_id, on_failure=draft.get('on_failure') or 'continue',
-                                          environment_id=draft.get('env_id') or None, created_by=created_by)
-        return saved['id']
-
-    def run_composite(self, kind, saved_id, cancel, actor_id=None):
-        if kind == 'flow':
-            flow = core.get('suites', saved_id)
-            if flow is None:
-                raise ValueError('El flujo ya no existe')
-            return automation.execute_suite(flow, cancel, None, executed_by=_executed_by(actor_id))
-        group = core.get('suite_groups', saved_id)
-        if group is None:
-            raise ValueError('La suite ya no existe')
-        return automation.execute_suite_group(group, cancel, None, executed_by=_executed_by(actor_id))
-
-    def cancel_token(self):
-        return automation.new_cancel_token()
+    # ------------------------------------------------------------------ flows (E6.2b-2e)
 
     def enrich_dialog(self, steps, index, on_close):
         suites_page.enrichment_dialog(steps, index, on_close)
@@ -735,9 +689,6 @@ class V1WorkbenchHost:
 
     def describe_rule(self, rule):
         return agent.describe_rule(rule)
-
-    def show_run(self, run_doc):
-        show_run(run_doc)
 
     def render_assertions(self, get_rules, get_results, get_paths):
         return assertion_rows(get_rules, get_results, get_paths=get_paths)

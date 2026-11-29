@@ -141,6 +141,47 @@ def _history_project(connection, environment: dict | None, active_id: str | None
     return project_id if project_id and projects.get_project(connection, project_id) else None
 
 
+UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
+
+
+def ui_ports() -> execution.UiPorts:
+    return execution.UiPorts(
+        driver_for=lambda mode: execution.ui_driver(mode, lambda environment_id: execution.ui_session(
+            governance.read_secret, environment_id)),
+        resolve_secret=governance.read_secret, validate_steps=materialization.ui_steps_problems)
+
+
+def run_once(ctx: CapabilityContext, kind: str, spec: dict, environment: dict, snapshot: dict, *,
+             saved: materialization.TestImplementation | None = None, project_id: str | None = None,
+             executed_by: str | None = None, variables: dict | None = None, context: dict | None = None,
+             enrich: list | None = None, meta: dict | None = None) -> tuple[dict, ExecutionModel]:
+    """One run of a request (`kind` api: `spec` is its technical part) or of a browser test (ui: `spec` holds its
+    steps and settings) against an environment, by its engine. Answers the run as the engines describe it (secrets
+    scrubbed) and as an execution; recording it is the caller's decision. `saved`: the test of the project it is
+    an execution of. `variables`/`context`/`enrich`/`meta`: what a flow adds to a step."""
+    item = {'id': str(uuid.uuid4()), 'case_id': saved.id if saved else None, 'case_name': snapshot.get('name', ''),
+            'type': kind, 'started_at': utc_now().isoformat(), 'environment_id': environment['id'],
+            'project_id': project_id, 'case_snapshot': snapshot, 'executed_by': executed_by, **(meta or {})}
+    if kind == 'ui':
+        item['steps'] = []
+        settings = {key: spec[key] for key in UI_SETTINGS if key in spec}
+        outcome = execution.run_ui(item['id'], spec.get('steps', []), environment, settings, ui_ports(),
+                                   variables=variables)
+    else:
+        outcome = execution.run_http(spec, environment, _Ports(ctx).http(), variables=variables, context=context,
+                                     enrich=enrich, project_id=project_id)
+    item.update(outcome.fields)
+    item = execution.scrub(item, outcome.secrets_used)
+    item['finished_at'] = utc_now().isoformat()
+    execution.log_event('run.finished', run_id=item['id'], case=item['case_name'], status=item['status'], type=kind,
+                        persisted=saved is not None)
+    payload = execution.execution_payload(
+        item, implementation_version=saved.version if saved else None,
+        specification_id=saved.specification_id if saved else None,
+        specification_version=saved.specification_version if saved else None)
+    return item, ExecutionModel(**payload)
+
+
 def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
     request = data.request.model_dump()
     chosen = _environment(ctx.connection, request['environment_id'])
@@ -157,26 +198,14 @@ def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
         snapshot = materialization.case_of(materialization.implementation_data(saved))
         technical = saved.steps[0].technical
     project_id = snapshot.get('project_id') or (saved.project_id if saved else None)
-    started = utc_now().isoformat()
-    outcome = execution.run_http(technical, environment, _Ports(ctx).http(), project_id=project_id)
-    item = {'id': str(uuid.uuid4()), 'case_id': saved.id if saved else None, 'case_name': snapshot['name'],
-            'type': 'api', 'started_at': started, 'environment_id': environment['id'], 'project_id': project_id,
-            'case_snapshot': snapshot, 'executed_by': ctx.actor.id if saved else None, **outcome.fields}
-    item = execution.scrub(item, outcome.secrets_used)
-    item['finished_at'] = utc_now().isoformat()
-    execution.log_event('run.finished', run_id=item['id'], case=item['case_name'], status=item['status'], type='api',
-                        persisted=saved is not None)
-    payload = execution.execution_payload(
-        item, implementation_version=saved.version if saved else None,
-        specification_id=saved.specification_id if saved else None,
-        specification_version=saved.specification_version if saved else None)
-    model = ExecutionModel(**payload)
+    item, model = run_once(ctx, 'api', technical, environment, snapshot, saved=saved, project_id=project_id,
+                           executed_by=ctx.actor.id if saved else None)
     if saved is not None:   # an execution of the saved test: it enters the run history and counts
         found = execution_from_model(ctx, model)
         execution.record_execution(ctx.connection, found, execution.standalone_run(found, execution.RunTrigger.MANUAL))
-    return SendOutput(result=execution.result_of(outcome.fields, exploration.MAX_BODY_STORED),
+    return SendOutput(result=execution.result_of(item, exploration.MAX_BODY_STORED),
                       key=key,
-                      resolved_url=(outcome.fields.get('request') or {}).get('url'),
+                      resolved_url=(item.get('request') or {}).get('url'),
                       project_id=_history_project(ctx.connection, chosen, ctx.project_id), counted=saved is not None,
                       execution=model)
 
@@ -203,9 +232,6 @@ def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> Placeholde
 
 
 # --------------------------------------------------------------------------- running a browser test
-
-UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
-
 
 class BrowserTestIn(_Model):
     name: str = Field('', max_length=255)
@@ -248,25 +274,8 @@ def _run_ui(ctx: CapabilityContext, data: RunUiInput) -> RunUiOutput:
         case = {'id': None, 'project_id': environment.get('project_id') or ctx.project_id, 'type': 'ui',
                 'name': test.name, 'steps': list(test.steps),
                 **{k: getattr(test, k) for k in UI_SETTINGS if getattr(test, k) is not None}}
-    item = {'id': str(uuid.uuid4()), 'case_id': case['id'], 'case_name': case.get('name', ''), 'type': 'ui',
-            'project_id': case.get('project_id'), 'case_snapshot': case, 'environment_id': environment['id'],
-            'started_at': utc_now().isoformat(), 'steps': [], 'executed_by': ctx.actor.id}
-    ports = execution.UiPorts(
-        driver_for=lambda mode: execution.ui_driver(mode, lambda environment_id: execution.ui_session(
-            governance.read_secret, environment_id)),
-        resolve_secret=governance.read_secret, validate_steps=materialization.ui_steps_problems)
-    settings = {key: case[key] for key in UI_SETTINGS if key in case}
-    outcome = execution.run_ui(item['id'], case.get('steps', []), environment, settings, ports)
-    item.update(outcome.fields)
-    item = execution.scrub(item, outcome.secrets_used)
-    item['finished_at'] = utc_now().isoformat()
-    execution.log_event('run.finished', run_id=item['id'], case=item['case_name'], status=item['status'], type='ui',
-                        persisted=saved is not None)
-    payload = execution.execution_payload(
-        item, implementation_version=saved.version if saved else None,
-        specification_id=saved.specification_id if saved else None,
-        specification_version=saved.specification_version if saved else None)
-    model = ExecutionModel(**payload)
+    item, model = run_once(ctx, 'ui', case, environment, case, saved=saved, project_id=case.get('project_id'),
+                           executed_by=ctx.actor.id)
     if saved is not None:
         found = execution_from_model(ctx, model)
         execution.record_execution(ctx.connection, found, execution.standalone_run(found, execution.RunTrigger.MANUAL))

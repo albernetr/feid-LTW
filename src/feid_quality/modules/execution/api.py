@@ -77,8 +77,8 @@ def delete_for_project(connection: Connection, project_id: str) -> int:
 # --------------------------------------------------------------------------- orchestration and schedules (E6.3c-2)
 from .application import schedules as _schedules  # noqa: E402
 from .application.orchestrator import (  # noqa: E402
-    OrchestratorPorts, SuiteMemberPlan, SuitePlan, WorkflowPlan, WorkflowStepPlan, run_each, run_many, run_suite,
-    run_workflow)
+    RUNNING, OrchestratorPorts, SuiteMemberPlan, SuitePlan, WorkflowPlan, WorkflowStepPlan, advance, recorded_answer,
+    run_each, run_fields, run_many, run_suite, run_workflow, start_suite, start_workflow)
 from .application.schedules import DispatchPorts, dispatch_due  # noqa: E402
 from .domain.schedule import (  # noqa: E402
     FREQUENCY_LABELS, MISSED_POLICY_LABELS, Frequency, MissedPolicy, Schedule, next_due)
@@ -87,7 +87,8 @@ from .infrastructure.scheduler_lock import SchedulerLock, SchedulerLockError, sc
 
 __all__ += [
     'WorkflowPlan', 'WorkflowStepPlan', 'SuitePlan', 'SuiteMemberPlan', 'OrchestratorPorts', 'run_workflow',
-    'run_suite', 'run_many', 'run_each', 'Schedule', 'Frequency', 'MissedPolicy', 'FREQUENCY_LABELS',
+    'run_suite', 'run_many', 'run_each', 'start_workflow', 'start_suite', 'advance', 'run_fields', 'recorded_answer',
+    'RUNNING', 'Schedule', 'Frequency', 'MissedPolicy', 'FREQUENCY_LABELS',
     'MISSED_POLICY_LABELS', 'next_due', 'DispatchPorts', 'dispatch_due', 'SchedulerLock', 'SchedulerLockError',
     'scheduler_active', 'get_schedule', 'list_schedules', 'create_schedule', 'update_schedule', 'delete_schedule',
     'delete_schedules_for_project', 'migrate_schedule',

@@ -1,8 +1,9 @@
 """Moved from the v1 `app/pages/schedules.py` as it was (no redesign). Every name it takes from the v1 goes through the
 host (`schedules_list_host.py`), whose Protocol is the exact inventory of what still lives there.
 """
-from nicegui import ui, run
+from nicegui import ui
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
 from .schedules_list_host import host
 
@@ -72,7 +73,9 @@ def schedules():
                         target = host().get('suites', s['suite_id'])
                         if target is None:
                             raise ValueError('El flujo ya no existe')
-                        host().show_run(await run.io_bound(host().execute_suite, target, executed_by=host().current_user_id()))
+                        finished = await run_follow.run_and_follow('WORKFLOW', target['id'], target['name'],
+                                                                   project_id=target['project_id'])
+                        execution_detail.show(target['project_id'], finished['id'])
                     ui.button(icon='play_arrow', on_click=guard(now)).props('flat round dense color=positive').tooltip('Ejecutar ahora')
 
                     def remove(s=item):

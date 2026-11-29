@@ -11,7 +11,7 @@
 
 | Elemento | Contenido |
 |---|---|
-| `id` | `<contexto>.<verbo>` en inglés, estable: `requirements.create`, `test_runs.start` |
+| `id` | `<contexto>.<verbo>` en inglés, estable: `requirements.create`, `execution.runs.start` |
 | Propósito | Una frase |
 | Entrada / salida | Contratos Pydantic con JSON Schema generado (lo leen la API, MCP y los agentes) |
 | Clase de efecto | Una de las seis de §3 |
@@ -116,9 +116,10 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 |---|---|---|
 | `environments.create` · `environments.update` | WRITE | Con autenticación por **nombre** de secreto |
 | `environments.list` · `environments.get` | READ | |
-| `test_runs.start` | EXECUTE | Ejecuta una o varias implementaciones en un ambiente; devuelve el `TestRun` de inmediato (asíncrono) |
-| `test_runs.get` | READ | Estado, resultados por ejecución y por paso, evaluaciones, evidencia |
-| `test_runs.cancel` | EXECUTE | Cancelación cooperativa |
+| `execution.runs.start` | EXECUTE | Empieza la corrida de un flujo o una suite guardados: toma sus sorteos y devuelve el `TestRun` en curso (`RUNNING`) sin ejecutar ningún paso |
+| `execution.runs.advance` | EXECUTE | Ejecuta el siguiente paso y registra su ejecución; el último termina la corrida. Cada paso es su propia unidad de trabajo: quien la conduce (el worker de la app, el programador, un agente) muestra el avance y puede detenerla entre pasos |
+| `execution.runs.get` | READ | Estado, resultados por ejecución y por paso, evaluaciones, evidencia |
+| `execution.runs.cancel` | WRITE | Cancelación cooperativa: lo que falta queda cancelado sin ejecutarse |
 | `test_executions.explain` | SUGGEST (IA) | Explica un fallo a partir del `FailureBrief` y propone la causa probable |
 
 ### Defectos y trazabilidad
@@ -157,7 +158,7 @@ Total del corte: 48 capacidades (contando por separado las agrupadas con «·»)
 1. `requirements.create` → `acceptance_criteria.generate` (IA propone) → `requirements.update` (se aceptan los criterios).
 2. `test_specifications.generate` (IA propone) → `test_specifications.create`.
 3. `test_specifications.materialize` → `test_implementations.suggest_http` (IA propone peticiones y aserciones) → `test_implementations.update`.
-4. `test_runs.start` → `test_runs.get`.
+4. `execution.runs.start` → `execution.runs.advance` (hasta `done`) → `execution.runs.get`.
 5. Si falla: `test_executions.explain` (IA) → `defects.report_from_execution` → `defects.export`.
 6. En cualquier momento: `traceability.coverage`.
 

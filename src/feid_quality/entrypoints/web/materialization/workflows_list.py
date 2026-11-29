@@ -5,31 +5,16 @@ import asyncio
 import json
 from nicegui import ui, run
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
 from .workflows_list_host import host
 
 
 async def run_suite(suite):
-    token = host().new_cancel_token()
-    progress = []
-    with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
-        ui.label(f'Ejecutando «{suite["name"]}»').classes('text-lg font-semibold')
-        ui.linear_progress(show_value=False).props('indeterminate')
-        status = ui.label('Iniciando…').classes('text-gray-600 text-sm')
-
-        def cancel():
-            token.set()
-            status.set_text('Cancelando tras el caso en curso…')
-        ui.button('Cancelar ejecución', icon='stop', on_click=cancel).props('outline color=negative')
-    dialog.open()
-    timer = ui.timer(0.5, lambda: status.set_text(f'{len(progress)} de {len(suite["case_ids"])} casos terminados'))
-    try:
-        result = await run.io_bound(host().execute_suite, suite, token, progress.append, executed_by=host().current_user_id())
-    finally:
-        timer.cancel()
-        dialog.close()
-    host().show_run(result)
-    return result
+    run = await run_follow.run_and_follow('WORKFLOW', suite['id'], suite['name'], project_id=suite['project_id'])
+    execution_detail.show(suite['project_id'], run['id'])
+    return run
 
 
 def _ask_count(title, hint, run_label):
@@ -55,50 +40,14 @@ def _ask_count(title, hint, run_label):
     return result
 
 
-def _show_batch_result(summary, label):
-    """`label(index, run_doc)` arma el texto de cada fila. Mismo diálogo de resumen para «ejecutar N veces» y
-    para «ejecutar todos/seleccionados» — ambos devuelven el mismo `{total, completed, passed, failed, runs}`."""
-    with ui.dialog() as result_dialog, ui.card().classes('w-[520px] max-w-full'):
-        ok = summary['passed'] == summary['completed'] and summary['completed'] == summary['total']
-        ui.label(f'{summary["passed"]} de {summary["completed"]} pasaron' + (f' (se canceló tras {summary["completed"]} de {summary["total"]})' if summary['completed'] < summary['total'] else '')) \
-            .classes('text-lg font-semibold ' + ('text-positive' if ok else 'text-negative'))
-        with ui.column().classes('w-full gap-1').style('max-height:300px;overflow:auto'):
-            for index, run_doc in enumerate(summary['runs'], 1):
-                with ui.row().classes('items-center gap-2'):
-                    host().status_badge(run_doc['status'])
-                    ui.label(label(index, run_doc)).classes('text-sm')
-                    ui.button('Ver', on_click=lambda _, r=run_doc: host().show_run(r)).props('flat dense size=sm')
-        ui.button('Cerrar', on_click=result_dialog.close).props('color=primary')
-    result_dialog.open()
-
-
 async def run_many_suites(ids, title):
     if not ids:
         raise ValueError('No hay flujos para ejecutar')
-    token = host().new_cancel_token()
-    progress = {'done': 0, 'passed': 0}
-    with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
-        ui.label(title).classes('text-lg font-semibold')
-        ui.linear_progress(show_value=False).props('indeterminate')
-        status = ui.label('Iniciando…').classes('text-gray-600 text-sm')
-
-        def cancel():
-            token.set()
-            status.set_text('Cancelando tras el flujo en curso…')
-        ui.button('Cancelar', icon='stop', on_click=cancel).props('outline color=negative')
-    dialog.open()
-
-    def on_run(index, result):
-        progress['done'] = index
-        if result['status'] == 'passed':
-            progress['passed'] += 1
-    timer = ui.timer(0.5, lambda: status.set_text(f'{progress["done"]} de {len(ids)} flujo(s) terminados · {progress["passed"]} pasaron'))
-    try:
-        summary = await run.io_bound(host().execute_suites, ids, token, on_run, executed_by=host().current_user_id())
-    finally:
-        timer.cancel()
-        dialog.close()
-    _show_batch_result(summary, lambda index, r: r.get('suite_name') or f'#{index}')
+    project_id = session.active_project_id()
+    names = {s['id']: s['name'] for s in host().list_project_items('suites', project_id)}
+    summary = await run_follow.run_batch([('WORKFLOW', i, names.get(i) or f'#{n}') for n, i in enumerate(ids, 1)],
+                                         title, project_id=project_id)
+    run_follow.show_batch(summary, project_id)
 
 
 def _ask_steps(suite):
@@ -136,56 +85,19 @@ async def run_suite_partial(suite):
         return
     if not only:
         raise ValueError('Elegí al menos un paso')
-    token = host().new_cancel_token()
-    progress = []
-    with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
-        ui.label(f'Ejecutando «{suite["name"]}» ({len(only)} paso(s) seleccionados)').classes('text-lg font-semibold')
-        ui.linear_progress(show_value=False).props('indeterminate')
-        status = ui.label('Iniciando…').classes('text-gray-600 text-sm')
-
-        def cancel():
-            token.set()
-            status.set_text('Cancelando tras el caso en curso…')
-        ui.button('Cancelar ejecución', icon='stop', on_click=cancel).props('outline color=negative')
-    dialog.open()
-    timer = ui.timer(0.5, lambda: status.set_text(f'{len(progress)} de {len(host().suite_steps(suite))} paso(s) terminados'))
-    try:
-        result = await run.io_bound(host().execute_suite, suite, token, progress.append, only, executed_by=host().current_user_id())
-    finally:
-        timer.cancel()
-        dialog.close()
-    host().show_run(result)
-    return result
+    run = await run_follow.run_and_follow('WORKFLOW', suite['id'], f'{suite["name"]} ({len(only)} paso(s) seleccionados)',
+                                          project_id=suite['project_id'], only_aliases=sorted(only))
+    execution_detail.show(suite['project_id'], run['id'])
+    return run
 
 
 async def run_suite_many(suite):
     count = await _ask_count(f'Ejecutar «{suite["name"]}» varias veces', 'Cada corrida vuelve a sortear sus Sorteos y sus {{random:…}} de forma independiente. Queda registrada en el Historial, no se guarda nada nuevo.', 'Ejecutar')
     if not count:
         return
-    token = host().new_cancel_token()
-    progress = {'done': 0, 'passed': 0}
-    with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
-        ui.label(f'Ejecutando «{suite["name"]}» × {count}').classes('text-lg font-semibold')
-        ui.linear_progress(show_value=False).props('indeterminate')
-        status = ui.label('Iniciando…').classes('text-gray-600 text-sm')
-
-        def cancel():
-            token.set()
-            status.set_text('Cancelando tras la corrida en curso…')
-        ui.button('Cancelar', icon='stop', on_click=cancel).props('outline color=negative')
-    dialog.open()
-
-    def on_run(index, result):
-        progress['done'] = index
-        if result['status'] == 'passed':
-            progress['passed'] += 1
-    timer = ui.timer(0.5, lambda: status.set_text(f'{progress["done"]} de {count} corridas · {progress["passed"]} pasaron'))
-    try:
-        summary = await run.io_bound(host().execute_suite_many, suite, count, token, on_run, executed_by=host().current_user_id())
-    finally:
-        timer.cancel()
-        dialog.close()
-    _show_batch_result(summary, lambda index, r: f'Corrida {index}')
+    summary = await run_follow.run_batch([('WORKFLOW', suite['id'], f'Corrida {n}') for n in range(1, count + 1)],
+                                         f'Ejecutando «{suite["name"]}» × {count}', project_id=suite['project_id'])
+    run_follow.show_batch(summary, suite['project_id'])
 
 
 async def generate_suite_variants(suite):

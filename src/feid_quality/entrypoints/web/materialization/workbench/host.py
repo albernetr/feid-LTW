@@ -69,16 +69,6 @@ class WorkbenchHost(Protocol):
         """The whole editor of a conversation tab (E6.2b-2d, option B: the v1 conversation, inside the tab). Its
         panels for the inspector come as extensions of kind `chat`; each live turn is exploration."""
 
-    def save_composite(self, project_id: str, draft: dict, saved_id: str | None,
-                       expected_updated_at: str | None) -> str:
-        """Saves a flow or a suite tab (E6.2b-2e) with the checks of its kind (environments and tests of the
-        project, enrichment only from earlier steps…); `saved_id` updates that one. Answers its id. Raises
-        ValueError with a message to show (also when someone else changed it meanwhile)."""
-
-    def run_composite(self, kind: str, saved_id: str, cancel, actor_id: str | None = None) -> dict:
-        """Runs a saved flow or suite (blocking): it always counts. Answers the run summary (status, case_runs or
-        member runs) in the v1 shape."""
-
     def export_collection(self, collection: dict, fmt: str) -> dict:
         """A collection (or one page: a collection of one item) as a document — `fmt` md, html, pdf or docx —
         with each item's request, note and pinned response: {filename, content_base64}. Blocking (a PDF prints
@@ -92,9 +82,6 @@ class WorkbenchHost(Protocol):
 
     def datasets(self, project_id: str) -> list[dict]:
         """[{name, columns, rows}] of the project's datasets a flow can draw rows from."""
-
-    def cancel_token(self):
-        """Something with `set()` that asks a running flow or suite to stop after the step in course."""
 
     def enrich_dialog(self, steps: list[dict], index: int, on_close) -> None:
         """The dialog with the rules that feed a flow step from earlier steps' responses."""
@@ -149,8 +136,6 @@ class WorkbenchHost(Protocol):
     def diff(self, previous_body: str, body: str) -> list[str]: ...
 
     def describe_rule(self, rule: dict) -> str: ...
-
-    def show_run(self, run: dict) -> None: ...
 
     def render_assertions(self, get_rules: Callable[[], list], get_results: Callable[[], list],
                           get_paths: Callable[[], list]) -> Callable:

@@ -29,7 +29,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
-from feid_quality.entrypoints.web.shared import execution_detail
+from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
 from . import collections_view, composite_editor, drafts, ui_editor
 from .host import WorkbenchContext, host
@@ -451,17 +451,10 @@ class _Workbench:
         if not saved_id:
             raise ValueError(f'Guarda el {drafts.KINDS[kind].lower()} antes de ejecutarlo: lo que se ejecuta de un '
                              f'{drafts.KINDS[kind].lower()} siempre cuenta (o usa «Guardar y ejecutar»)')
-        cancel = self.h.cancel_token()
-        with ui.dialog().props('persistent') as busy, ui.card().classes('w-80'):
-            ui.label(f'Ejecutando «{drafts.title_of(tab["draft"])}»').classes('text-lg font-semibold')
-            ui.linear_progress(show_value=False).props('indeterminate')
-            ui.button('Cancelar tras el paso en curso', icon='stop', on_click=cancel.set) \
-                .props('outline color=negative no-caps')
-        busy.open()
-        try:
-            tab['result'] = await run.io_bound(self.h.run_composite, kind, saved_id, cancel, self.actor)
-        finally:
-            busy.close()
+        source = tab['draft'].get('source') or {}
+        tab['result'] = await run_follow.run_and_follow(
+            'WORKFLOW' if kind == 'flow' else 'SUITE', saved_id, drafts.title_of(tab['draft']),
+            project_id=source.get('project_id') or self.pid)
         tab['counted'] = True
         self.response_view.refresh()
 
@@ -541,10 +534,19 @@ class _Workbench:
 
     def _save_composite(self, tab, kind, project_id, source):
         draft = tab['draft']
-        saved_id = self.h.save_composite(project_id, draft, (source or {}).get('id'), (source or {}).get('updated_at'))
-        capability, key = ('materialization.workflows.get', 'workflow') if kind == 'flow' \
-            else ('test_design.suites.get', 'suite')
-        found = self.h.invoke(capability, {f'{key}_id': saved_id}, project_id=project_id)[key]
+        family, key = ('materialization.workflows', 'workflow') if kind == 'flow' else ('test_design.suites', 'suite')
+        payload = drafts.workflow_of(draft) if kind == 'flow' else drafts.suite_of(draft)
+        if source:
+            current = self.h.invoke(f'{family}.get', {f'{key}_id': source['id']}, project_id=project_id)[key]
+            if str(current['updated_at']) != source.get('updated_at'):   # someone else changed it meanwhile
+                raise ValueError(f'Otra persona cambió este {drafts.KINDS[kind].lower()} mientras lo editabas: ábrelo '
+                                 'de nuevo desde el árbol y vuelve a aplicar tus cambios (o guárdalo como nuevo).')
+            for step, kept in zip(payload.get('steps') or [], current.get('steps') or []):
+                step['id'] = kept['id']     # a step keeps its identity while it is edited
+            found = self.h.invoke(f'{family}.update', {f'{key}_id': source['id'], **payload},
+                                  project_id=project_id)[key]
+        else:
+            found = self.h.invoke(f'{family}.create', payload, project_id=project_id)[key]
         fresh = drafts.from_workflow(found) if kind == 'flow' else drafts.from_suite(found)
         draft['source'] = fresh['source']
         tab['clean'] = drafts.fingerprint(draft)

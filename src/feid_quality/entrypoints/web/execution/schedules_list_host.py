@@ -11,10 +11,8 @@ class SchedulesListHost(Protocol):
     FREQUENCIES: Any     # v1 `automation.FREQUENCIES`
     MISSED_POLICIES: Any     # v1 `automation.MISSED_POLICIES`
     create_schedule: Any     # v1 `automation.create_schedule`
-    current_user_id: Any     # v1 `common.current_user_id`
     delete: Any     # v1 `core.delete`
     describe_schedule: Any     # v1 `automation.describe_schedule`
-    execute_suite: Any     # v1 `automation.execute_suite`
     fmt_time: Any     # v1 `common.fmt_time`
     frame: Any     # v1 `common.frame`
     get: Any     # v1 `core.get`
@@ -24,7 +22,6 @@ class SchedulesListHost(Protocol):
     require_project: Any     # v1 `common.require_project`
     save: Any     # v1 `core.save`
     scheduler_active: Any     # v1 `automation.scheduler_active`
-    show_run: Any     # v1 `common.show_run`
 
 
 _host: SchedulesListHost | None = None

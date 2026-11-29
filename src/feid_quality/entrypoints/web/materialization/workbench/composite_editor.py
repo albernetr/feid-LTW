@@ -11,6 +11,7 @@ import unicodedata
 from nicegui import ui
 
 from feid_quality.entrypoints.web.design_system.components import badge, dict_editor, guard
+from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
 from . import drafts
 
@@ -293,14 +294,16 @@ def draw_result(wb):
             ui.icon('playlist_play', size='xl')
             ui.label('Guarda y pulsa Ejecutar: la corrida cuenta y queda en el historial de ejecuciones.')
         return
-    entries = result.get('case_runs') if result.get('type') == 'suite' else result.get('item_runs')
+    entries = run_follow.entries_of(result)
+    flow = result.get('target_type') == 'WORKFLOW'
+    project_id = (tab['draft'].get('source') or {}).get('project_id') or wb.pid
     with ui.row().classes('items-center gap-3 px-3 py-2'):
-        _status(result.get('status')).mark('wb-composite-status')
-        ui.label(f'{len(entries or [])} paso(s)' if result.get('type') == 'suite' else f'{len(entries or [])} miembro(s)') \
-            .classes('text-sm text-gray-600')
-        ui.button('Ver detalle y evidencia', icon='fact_check', on_click=lambda: wb.h.show_run(wb.tab['result'])) \
+        _status(run_follow.status_of(result)).mark('wb-composite-status')
+        ui.label(f'{len(entries)} paso(s)' if flow else f'{len(entries)} miembro(s)').classes('text-sm text-gray-600')
+        ui.button('Ver detalle y evidencia', icon='fact_check',
+                  on_click=lambda: execution_detail.show(project_id, result['id'])) \
             .props('flat dense size=sm no-caps color=grey-8').mark('wb-evidence')
-    for entry in entries or []:
+    for entry in entries:
         with ui.row().classes('items-center gap-2 px-3 no-wrap'):
             _status(entry.get('status'))
             ui.label(entry.get('alias') or entry.get('name') or entry.get('case_name') or '—').classes('text-sm font-medium')
