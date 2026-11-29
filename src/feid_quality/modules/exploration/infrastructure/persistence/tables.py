@@ -92,3 +92,11 @@ EXPLORATION_COLLECTION_ITEMS = Table(
     *json_checks('summary', nullable=False),
     Index(None, 'collection_id', 'position'),
 )
+
+
+# Records moved from the v1 as they were (shared_kernel/records.py)
+from feid_quality.platform.persistence.records import record_table  # noqa: E402
+
+TAPS = record_table('taps')
+OBSERVED_INTERFACES = record_table('observed_interfaces')
+CONVERSATION_EXPLORATIONS = record_table('conversation_explorations')

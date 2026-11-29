@@ -164,3 +164,35 @@ def delete_environment(connection: Connection, environment_id: str) -> Environme
 
 def delete_environments_for_project(connection: Connection, project_id: str) -> int:
     return _environments.SqlEnvironmentRepository(connection).delete_for_project(project_id)
+
+
+# --------------------------------------------------------------------------- records moved from the v1
+
+from feid_quality.shared_kernel import records as _records  # noqa: E402
+from .domain.records import Dataset  # noqa: E402,F401
+from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
+
+
+def get_dataset(connection: Connection, record_id: str) -> Dataset | None:
+    return _record_repos.datasets(connection).get(record_id)
+
+
+def list_datasets(connection: Connection, project_id: str | None = None) -> list[Dataset]:
+    """Newest first; without a project, all of them."""
+    return _record_repos.datasets(connection).list(project_id)
+
+
+def create_dataset(connection: Connection, **fields) -> Dataset:
+    return _records.create(_record_repos.datasets(connection), Dataset, **fields)
+
+
+def update_dataset(connection: Connection, record_id: str, **fields) -> Dataset:
+    return _records.change(_record_repos.datasets(connection), record_id, **fields)
+
+
+def delete_dataset(connection: Connection, record_id: str) -> Dataset:
+    return _records.remove(_record_repos.datasets(connection), record_id)
+
+
+def delete_datasets_for_project(connection: Connection, project_id: str) -> int:
+    return _record_repos.datasets(connection).delete_for_project(project_id)

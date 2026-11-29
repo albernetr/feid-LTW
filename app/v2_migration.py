@@ -1191,7 +1191,49 @@ def migrate_environments(current: Runtime, *, apply: bool, previous: dict | None
                            insert=_insert_environment)
 
 
-CONTEXTS = [('projects', migrate_projects), ('test_items', migrate_test_items),
+def _insert_record(connection, table, item, created) -> str:
+    module, noun, one, prefix, scoped, has_name = core.V2_RECORDS[table]
+    facade = core._records_facade(module)
+    if getattr(facade, f'get_{one}')(connection, item['id']) is not None:
+        return 'unchanged'
+    if scoped and projects.get_project(connection, item.get('project_id') or '') is None:
+        raise ValueError('Su proyecto no existe en la base nueva')
+    parts = core._record_parts(table, item)
+    at = max(_timestamp(item.get('updated_at')) or created, created)
+    getattr(facade, f'create_{one}')(connection, by=MIGRATION_ACTOR, at=at, id=item['id'],
+                                     project_id=item.get('project_id') if scoped else None, **parts)
+    return 'new'
+
+
+def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """The v1 features, sequences, datasets, taps, interfaces, exploration trees, model profiles, users and settings
+    (CR-12 to CR-27): each one a record of its v2 module with the same id; the v1 record in `attributes`."""
+    report = {'context': 'records', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for table in core.V2_RECORDS:
+                rows = _v1_rows(table)
+                report['total'] += len(rows)
+                for item, created in _created_in_order(rows):
+                    try:
+                        with connection.begin_nested():
+                            if not item.get('id'):
+                                raise ValueError('Sin identificador')
+                            outcome = _insert_record(connection, table, item, created)
+                    except Exception as exc:
+                        report['rejected'].append({'table': table, 'id': item.get('id'), 'reason': str(exc)})
+                        continue
+                    report[outcome] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
+CONTEXTS = [('projects', migrate_projects), ('records', migrate_records), ('test_items', migrate_test_items),
             ('environments', migrate_environments), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),

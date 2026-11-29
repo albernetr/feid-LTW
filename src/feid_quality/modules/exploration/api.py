@@ -99,3 +99,85 @@ def update_item(connection: Connection, item_id: str, **fields) -> CollectionIte
 
 def delete_item(connection: Connection, item_id: str, **fields) -> CollectionItem:
     return _collections.delete_item(SqlCollectionRepository(connection), item_id, **fields)
+
+
+# --------------------------------------------------------------------------- records moved from the v1
+
+from feid_quality.shared_kernel import records as _records  # noqa: E402
+from .domain.records import Tap, ObservedInterface, ConversationExploration  # noqa: E402,F401
+from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
+
+
+def get_tap(connection: Connection, record_id: str) -> Tap | None:
+    return _record_repos.taps(connection).get(record_id)
+
+
+def list_taps(connection: Connection, project_id: str | None = None) -> list[Tap]:
+    """Newest first; without a project, all of them."""
+    return _record_repos.taps(connection).list(project_id)
+
+
+def create_tap(connection: Connection, **fields) -> Tap:
+    return _records.create(_record_repos.taps(connection), Tap, **fields)
+
+
+def update_tap(connection: Connection, record_id: str, **fields) -> Tap:
+    return _records.change(_record_repos.taps(connection), record_id, **fields)
+
+
+def delete_tap(connection: Connection, record_id: str) -> Tap:
+    return _records.remove(_record_repos.taps(connection), record_id)
+
+
+def delete_taps_for_project(connection: Connection, project_id: str) -> int:
+    return _record_repos.taps(connection).delete_for_project(project_id)
+
+
+def get_interface(connection: Connection, record_id: str) -> ObservedInterface | None:
+    return _record_repos.interfaces(connection).get(record_id)
+
+
+def list_interfaces(connection: Connection, project_id: str | None = None) -> list[ObservedInterface]:
+    """Newest first; without a project, all of them."""
+    return _record_repos.interfaces(connection).list(project_id)
+
+
+def create_interface(connection: Connection, **fields) -> ObservedInterface:
+    return _records.create(_record_repos.interfaces(connection), ObservedInterface, **fields)
+
+
+def update_interface(connection: Connection, record_id: str, **fields) -> ObservedInterface:
+    return _records.change(_record_repos.interfaces(connection), record_id, **fields)
+
+
+def delete_interface(connection: Connection, record_id: str) -> ObservedInterface:
+    return _records.remove(_record_repos.interfaces(connection), record_id)
+
+
+def delete_interfaces_for_project(connection: Connection, project_id: str) -> int:
+    return _record_repos.interfaces(connection).delete_for_project(project_id)
+
+
+def get_conversation(connection: Connection, record_id: str) -> ConversationExploration | None:
+    return _record_repos.conversations(connection).get(record_id)
+
+
+def list_conversations(connection: Connection, project_id: str | None = None) -> list[ConversationExploration]:
+    """Newest first; without a project, all of them."""
+    return _record_repos.conversations(connection).list(project_id)
+
+
+def create_conversation(connection: Connection, **fields) -> ConversationExploration:
+    return _records.create(_record_repos.conversations(connection), ConversationExploration, **fields)
+
+
+def update_conversation(connection: Connection, record_id: str, **fields) -> ConversationExploration:
+    return _records.change(_record_repos.conversations(connection), record_id, **fields)
+
+
+def delete_conversation(connection: Connection, record_id: str) -> ConversationExploration:
+    return _records.remove(_record_repos.conversations(connection), record_id)
+
+
+def delete_conversations_for_project(connection: Connection, project_id: str) -> int:
+    return _record_repos.conversations(connection).delete_for_project(project_id)

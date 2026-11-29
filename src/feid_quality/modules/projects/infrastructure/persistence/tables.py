@@ -35,3 +35,10 @@ ARTIFACT_CODE_COUNTERS = Table(
     Column('next_value', Number, nullable=False),
     enum_check('artifact_type', _CODED),
 )
+
+
+# Records moved from the v1 as they were (shared_kernel/records.py)
+from feid_quality.platform.persistence.records import record_table  # noqa: E402
+
+FEATURES = record_table('features')
+SEQUENCES = record_table('sequences')

@@ -70,3 +70,11 @@ CONNECTIVITY_POLICIES = Table(
     Index(None, 'connector_id', 'scope'),
     Index(None, 'project_id'),
 )
+
+
+# Records moved from the v1 as they were (shared_kernel/records.py)
+from feid_quality.platform.persistence.records import record_table  # noqa: E402
+
+MODEL_PROFILES = record_table('model_profiles')
+USER_ACCOUNTS = record_table('user_accounts')
+SETTINGS = record_table('settings')

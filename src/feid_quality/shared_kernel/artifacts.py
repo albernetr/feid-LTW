@@ -24,6 +24,15 @@ class ArtifactType(str, enum.Enum):
     TEST_PLAN = 'TEST_PLAN'
     TEST_ITEM = 'TEST_ITEM'              # a module, a component… (CR-5/CR-6)
     ENVIRONMENT = 'ENVIRONMENT'          # not versioned yet: configuration with audit (CR-7)
+    FEATURE = 'FEATURE'
+    SEQUENCE = 'SEQUENCE'
+    DATASET = 'DATASET'
+    TAP = 'TAP'
+    OBSERVED_INTERFACE = 'OBSERVED_INTERFACE'
+    CONVERSATION_EXPLORATION = 'CONVERSATION_EXPLORATION'
+    MODEL_PROFILE = 'MODEL_PROFILE'
+    USER_ACCOUNT = 'USER_ACCOUNT'
+    SETTING = 'SETTING'
 
 
 class LifecycleStatus(str, enum.Enum):

@@ -70,3 +70,60 @@ def next_codes(connection: Connection, project_id: str, artifact_type: ArtifactT
 
 def migrate_project(connection: Connection, project: Project, counters: list[CodeCounter]) -> str:
     return _projects.migrate(SqlProjectRepository(connection), project, counters)
+
+
+# --------------------------------------------------------------------------- records moved from the v1
+
+from feid_quality.shared_kernel import records as _records  # noqa: E402
+from .domain.records import Feature, Sequence  # noqa: E402,F401
+from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
+
+
+def get_feature(connection: Connection, record_id: str) -> Feature | None:
+    return _record_repos.features(connection).get(record_id)
+
+
+def list_features(connection: Connection, project_id: str | None = None) -> list[Feature]:
+    """Newest first; without a project, all of them."""
+    return _record_repos.features(connection).list(project_id)
+
+
+def create_feature(connection: Connection, **fields) -> Feature:
+    return _records.create(_record_repos.features(connection), Feature, **fields)
+
+
+def update_feature(connection: Connection, record_id: str, **fields) -> Feature:
+    return _records.change(_record_repos.features(connection), record_id, **fields)
+
+
+def delete_feature(connection: Connection, record_id: str) -> Feature:
+    return _records.remove(_record_repos.features(connection), record_id)
+
+
+def delete_features_for_project(connection: Connection, project_id: str) -> int:
+    return _record_repos.features(connection).delete_for_project(project_id)
+
+
+def get_sequence(connection: Connection, record_id: str) -> Sequence | None:
+    return _record_repos.sequences(connection).get(record_id)
+
+
+def list_sequences(connection: Connection, project_id: str | None = None) -> list[Sequence]:
+    """Newest first; without a project, all of them."""
+    return _record_repos.sequences(connection).list(project_id)
+
+
+def create_sequence(connection: Connection, **fields) -> Sequence:
+    return _records.create(_record_repos.sequences(connection), Sequence, **fields)
+
+
+def update_sequence(connection: Connection, record_id: str, **fields) -> Sequence:
+    return _records.change(_record_repos.sequences(connection), record_id, **fields)
+
+
+def delete_sequence(connection: Connection, record_id: str) -> Sequence:
+    return _records.remove(_record_repos.sequences(connection), record_id)
+
+
+def delete_sequences_for_project(connection: Connection, project_id: str) -> int:
+    return _record_repos.sequences(connection).delete_for_project(project_id)

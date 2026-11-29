@@ -186,7 +186,16 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'integrations': "get('integrations') / list_project_items('integrations') (governance connectors)",
                 'module_groups': "get('module_groups') / save('module_groups') / delete('module_groups') (test_items)",
                 'modules': "get('modules') / save('modules') / delete('modules') (test_items)",
-                'environments': "get('environments') / save('environments') / delete('environments') (execution)"}
+                'environments': "get('environments') / save('environments') / delete('environments') (execution)",
+                'features': "get('features') / save('features') / delete('features') (projects)",
+                'sequences': "get('sequences') / save('sequences') / delete('sequences') (projects)",
+                'datasets': "get('datasets') / save('datasets') / delete('datasets') (execution)",
+                'taps': "get('taps') / save('taps') / delete('taps') (exploration)",
+                'interfaces': "get('interfaces') / save('interfaces') / delete('interfaces') (exploration)",
+                'exploration_trees': "get('exploration_trees') / save('exploration_trees') / delete('exploration_trees') (exploration)",
+                'llm_profiles': "get('llm_profiles') / save('llm_profiles') / delete('llm_profiles') (governance)",
+                'users': "get('users') / save('users') / delete('users') (governance)",
+                'settings': "get('settings') / save('settings') / delete('settings') (governance)"}
 
 
 def _not_moved(table):
@@ -210,6 +219,8 @@ def list_items(table):
         return _list_integrations()
     if table in V2_CONFIG_TABLES:
         return _list_config(table)
+    if table in V2_RECORDS:
+        return _list_records(table)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -239,6 +250,9 @@ def list_project_items(table, project_id):
         return _list_integrations(project_id)
     if table in V2_CONFIG_TABLES:
         return _list_config(table, project_id)
+    if table in V2_RECORDS:
+        return _list_records(table, project_id) if V2_RECORDS[table][4] or project_id is None else \
+            [i for i in _list_records(table) if i.get('project_id') == project_id]
     items = list_items(table)
     if project_id is None:
         return items
@@ -263,6 +277,8 @@ def get(table, identifier):
         return _get_integration(identifier)
     if table in V2_CONFIG_TABLES:
         return _get_config(table, identifier)
+    if table in V2_RECORDS:
+        return _get_record(table, identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -290,6 +306,8 @@ def save(table, item, expected_updated_at=_UNSET):
         return _save_integration(item)
     if table in V2_CONFIG_TABLES:
         return _save_config(table, item, expected_updated_at)
+    if table in V2_RECORDS:
+        return _save_record(table, item, expected_updated_at)
     _not_moved(table)
     initialize()
     item = copy.deepcopy(item)
@@ -325,6 +343,8 @@ def delete(table, identifier):
         return _delete_integration(identifier)
     if table in V2_CONFIG_TABLES:
         return _delete_config(table, identifier)
+    if table in V2_RECORDS:
+        return _delete_record(table, identifier)
     _not_moved(table)
     initialize()
     if azure_sql_backend.enabled():
@@ -544,8 +564,8 @@ def delete_project(project_id):
         set_active_project(None)
 
 
-CASCADE_TABLES = ('features', 'taps', 'datasets',
-                  )   # modules, components, environments, integrations, stories, specifications, implementations (cases included), flows, suites and the history live in the new database: projects.delete removes them
+CASCADE_TABLES = (
+                  )   # features, taps, datasets, modules, components, environments, integrations, stories, specifications, implementations (cases included), flows, suites and the history live in the new database: projects.delete removes them
 
 
 def delete_project_cascade(project_id):
@@ -2914,6 +2934,103 @@ def _delete_config(table, identifier):
         _v2().invoke('test_items.items.delete', {'test_item_id': found.id}, project_id=found.project_id)
 
 
+# --------------------------------------------------------------------------- records moved as they were (CR-12 to CR-27)
+# features, sequences, datasets, taps, interfaces, exploration trees, model profiles, users and settings: each one
+# is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
+
+V2_RECORDS = {
+    'features': ('projects', 'features', 'feature', 'projects.features', True, True),
+    'sequences': ('projects', 'sequences', 'sequence', 'projects.sequences', False, False),
+    'datasets': ('execution', 'datasets', 'dataset', 'execution.datasets', True, True),
+    'taps': ('exploration', 'taps', 'tap', 'exploration.taps', True, True),
+    'interfaces': ('exploration', 'interfaces', 'interface', 'exploration.interfaces', True, False),
+    'exploration_trees': ('exploration', 'conversations', 'conversation', 'exploration.conversations', True, True),
+    'llm_profiles': ('governance', 'model_profiles', 'model_profile', 'governance.model_profiles', False, True),
+    'users': ('governance', 'users', 'user', 'governance.users', False, False),
+    'settings': ('governance', 'settings', 'setting', 'governance.settings', False, False),
+}
+
+
+def _records_facade(module):
+    import importlib
+    return importlib.import_module(f'feid_quality.modules.{module}.api')
+
+
+def _record_dict(table, r):
+    has_name = V2_RECORDS[table][5]
+    if isinstance(r, dict):
+        attributes, rid, project_id, name, updated_at = r['attributes'], r['id'], r['project_id'], r['name'], r['updated_at']
+    else:
+        attributes, rid, project_id, name, updated_at = r.attributes, r.id, r.project_id, r.name, r.updated_at
+    record = copy.deepcopy(attributes or {})
+    record['id'] = rid
+    if project_id is not None:
+        record['project_id'] = project_id
+    if has_name:
+        record['name'] = name
+    record['updated_at'] = _iso(updated_at)
+    return record
+
+
+def _record_parts(table, item):
+    has_name = V2_RECORDS[table][5]
+    rest = {k: copy.deepcopy(v) for k, v in item.items() if k not in ('id', 'project_id', 'updated_at')}
+    name = ''
+    if has_name:
+        name = str(rest.pop('name', '') or '')[:255]
+    return {'name': name, 'attributes': rest}
+
+
+def _record_found(table, identifier):
+    if not identifier:
+        return None
+    module, noun, one, *_ = V2_RECORDS[table]
+    with _v2().reading() as connection:
+        return getattr(_records_facade(module), f'get_{one}')(connection, identifier)
+
+
+def _list_records(table, project_id=None):
+    module, noun, *_ = V2_RECORDS[table]
+    with _v2().reading() as connection:
+        found = getattr(_records_facade(module), f'list_{noun}')(connection, project_id)
+    return [_record_dict(table, r) for r in found]
+
+
+def _get_record(table, identifier):
+    found = _record_found(table, identifier)
+    return _record_dict(table, found) if found is not None else None
+
+
+def _save_record(table, item, expected_updated_at=_UNSET):
+    """Creates or replaces the record (as the v1 save did), through the capabilities of its module."""
+    item = copy.deepcopy(item)
+    module, noun, one, prefix, scoped, has_name = V2_RECORDS[table]
+    project_id = item.get('project_id') if scoped else None
+    if scoped and not project_id:
+        raise ValueError('Necesita un proyecto: elige el proyecto activo primero')
+    current = _record_found(table, item.get('id'))
+    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
+        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
+    if current is not None and scoped and current.project_id != project_id:
+        raise ValueError('No cambia de proyecto: créalo de nuevo en el otro proyecto')
+    parts = _record_parts(table, item)
+    if current is None:
+        item.setdefault('id', uid())
+        saved = _v2().invoke(f'{prefix}.create', dict(parts, id=item['id']), project_id=project_id)
+    else:
+        saved = _v2().invoke(f'{prefix}.update', dict(parts, record_id=current.id), project_id=project_id)
+    found = _record_found(table, saved['record']['id'])   # the facade's copy: a capability masks secrets
+    return _record_dict(table, found)
+
+
+def _delete_record(table, identifier):
+    found = _record_found(table, identifier)
+    if found is None:
+        return
+    module, noun, one, prefix, scoped, has_name = V2_RECORDS[table]
+    _v2().invoke(f'{prefix}.delete', {'record_id': found.id}, project_id=found.project_id if scoped else None)
+
+
 INTEGRATION_FIELDS = {'jira': ('site_url', 'email', 'secret'), 'azdo': ('organization', 'project', 'secret')}
 
 
@@ -4898,7 +5015,7 @@ def import_workspace(source, strategy='merge'):
     for table, obj in prepared:
         if table == 'test_case_specs' and _import_spec(obj, strategy):
             imported['test_case_specs'] += 1
-    for moved in V2_CONFIG_TABLES:   # modules, components and environments live in the new database (CR-5 to CR-7)
+    for moved in V2_CONFIG_TABLES + tuple(V2_RECORDS):   # they live in the new database (CR-5 to CR-27)
         for table, obj in prepared:
             if table == moved and _import_moved(table, obj, strategy):
                 imported[table] += 1
@@ -4909,7 +5026,7 @@ def import_workspace(source, strategy='merge'):
     with transaction() as con:
         for table, obj in prepared:
             if table in ('projects', 'cases', 'user_stories', 'test_case_specs', 'suites', 'suite_groups', 'schedules') \
-                    or table in V2_CONFIG_TABLES:
+                    or table in V2_CONFIG_TABLES or table in V2_RECORDS:
                 continue
             exists = con.execute(f'SELECT 1 FROM {table} WHERE id=?', (obj['id'],)).fetchone()
             if exists and strategy == 'merge':

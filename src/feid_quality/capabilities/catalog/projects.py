@@ -171,6 +171,11 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     execution.delete_schedules_for_project(ctx.connection, ctx.project_id)
     execution.delete_environments_for_project(ctx.connection, ctx.project_id)   # its configuration (CR-7)
     test_items.delete_for_project(ctx.connection, ctx.project_id)   # its modules and components (CR-5/CR-6)
+    projects.delete_features_for_project(ctx.connection, ctx.project_id)   # records moved from the v1
+    execution.delete_datasets_for_project(ctx.connection, ctx.project_id)
+    exploration.delete_taps_for_project(ctx.connection, ctx.project_id)
+    exploration.delete_interfaces_for_project(ctx.connection, ctx.project_id)
+    exploration.delete_conversations_for_project(ctx.connection, ctx.project_id)
     exploration.delete_for_project(ctx.connection, ctx.project_id)   # the project's history goes too
     test_design.delete_suites_for_project(ctx.connection, ctx.project_id)
     for workflow in materialization.delete_workflows_for_project(ctx.connection, ctx.project_id):

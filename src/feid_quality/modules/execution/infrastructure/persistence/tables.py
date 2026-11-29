@@ -185,3 +185,9 @@ ENVIRONMENTS = Table(
     *json_checks('attributes', nullable=False),
     Index(None, 'project_id'),
 )
+
+
+# Records moved from the v1 as they were (shared_kernel/records.py)
+from feid_quality.platform.persistence.records import record_table  # noqa: E402
+
+DATASETS = record_table('datasets')
