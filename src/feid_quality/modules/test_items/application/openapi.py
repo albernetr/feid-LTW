@@ -124,3 +124,28 @@ def contract_tags(raw):
             if tag not in seen:
                 seen.append(tag)
     return sorted(seen)
+
+
+def module_base_url(module):
+    """Absolute base URL a module declares (relative servers are resolved against where the contract came from); None if it cannot be known."""
+    for server in module.get('servers') or []:
+        target = (server or {}).get('url', '')
+        if '{' in target:
+            continue
+        if target.startswith(('http://', 'https://')):
+            return target.rstrip('/')
+        if module.get('source_url') and target:
+            return urljoin(module['source_url'], target).rstrip('/')
+    if not module.get('servers') and module.get('source_url'):                       # e.g. FastAPI declares none: the service lives where its contract was served
+        parts = urlparse(module['source_url'])
+        return f'{parts.scheme}://{parts.netloc}'
+    return None
+
+
+def operation_response_schema(operation, status='200'):
+    """JSON Schema declared by the contract for a response, if any (OpenAPI 3 / Swagger 2)."""
+    response = (operation.get('responses') or {}).get(str(status)) or {}
+    for media in (response.get('content') or {}).values():
+        if isinstance(media, dict) and isinstance(media.get('schema'), dict):
+            return media['schema']
+    return response.get('schema') if isinstance(response.get('schema'), dict) else None

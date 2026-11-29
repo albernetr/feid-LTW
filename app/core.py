@@ -3451,20 +3451,7 @@ def refresh_token(environment, variables=None):
     return token
 
 
-def module_base_url(module):
-    """Absolute base URL a module declares (relative servers are resolved against where the contract came from); None if it cannot be known."""
-    for server in module.get('servers') or []:
-        target = (server or {}).get('url', '')
-        if '{' in target:
-            continue
-        if target.startswith(('http://', 'https://')):
-            return target.rstrip('/')
-        if module.get('source_url') and target:
-            return urljoin(module['source_url'], target).rstrip('/')
-    if not module.get('servers') and module.get('source_url'):                       # e.g. FastAPI declares none: the service lives where its contract was served
-        parts = urlparse(module['source_url'])
-        return f'{parts.scheme}://{parts.netloc}'
-    return None
+from feid_quality.modules.test_items.application.openapi import module_base_url, operation_response_schema  # noqa: E402,F401  moved (CR-6)
 
 
 def ensure_environment_for_module(project_id, module):
@@ -3483,15 +3470,6 @@ def ensure_environment_for_module(project_id, module):
                                 'auth': {'type': 'none', 'secret': '', 'env_var': '', 'header': 'X-API-Key'}, 'variables': {},
                                 'is_backend': True, 'is_frontend': False})   # always comes from an OpenAPI contract: unambiguously a backend
     return env, True
-
-
-def operation_response_schema(operation, status='200'):
-    """JSON Schema declared by the contract for a response, if any (OpenAPI 3 / Swagger 2)."""
-    response = (operation.get('responses') or {}).get(str(status)) or {}
-    for media in (response.get('content') or {}).values():
-        if isinstance(media, dict) and isinstance(media.get('schema'), dict):
-            return media['schema']
-    return response.get('schema') if isinstance(response.get('schema'), dict) else None
 
 
 # --------------------------------------------------------------------------- secrets
@@ -3796,194 +3774,12 @@ def check_assertions(response, assertions, duration_ms=None):
     return _execution.check_assertions(_response_view(response), assertions, duration_ms)
 
 
-_VOLATILE_KEY = re.compile(r'created|updated|modified|timestamp|expires|date|time|nonce|trace|request_?id|session|token|uuid|etag', re.I)
-_VOLATILE_VALUE = re.compile(r'^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', re.I)
-MAX_SUGGESTED_PATHS = 500
+from feid_quality.modules.materialization.application.authoring import (  # noqa: E402,F401  moved (CR-3)
+    MAX_SUGGESTED_PATHS, infer_schema, json_paths, sample_request_for_operation, sample_value_for_schema,
+    snapshot_assertions, suggest_volatile_paths)
 
 
-def _path_segment(key):
-    return f'.{key}' if re.fullmatch(r'[A-Za-z_][\w-]*', key) else f"['{key}']"
-
-
-def suggest_volatile_paths(data):
-    """Paths whose values usually change between calls (dates, uuids, tokens, epoch times): candidates to ignore."""
-    found = set()
-
-    def walk(node, path):
-        if isinstance(node, dict):
-            for key, value in node.items():
-                walk(value, path + _path_segment(str(key)))
-        elif isinstance(node, list):
-            if node:
-                walk(node[0], path + '[*]')
-        else:
-            key = re.split(r'[.\[\]\']+', path.rstrip(']'))[-1] if path else ''
-            if isinstance(node, str) and _VOLATILE_VALUE.search(node):
-                found.add(path)
-            elif isinstance(node, (int, float)) and not isinstance(node, bool) and (node >= 10 ** 12 or (_VOLATILE_KEY.search(key) and node >= 10 ** 9)):
-                found.add(path)
-            elif isinstance(node, str) and _VOLATILE_KEY.search(key) and re.search(r'token|nonce|session|etag|trace', key, re.I):
-                found.add(path)
-    walk(data, '$')
-    return sorted(found)
-
-
-def json_paths(data, limit=MAX_SUGGESTED_PATHS):
-    """Every JSONPath reachable in a sample value, with a short preview of what's there — so a path can be picked
-    from what a response (or request) actually contains instead of typed from memory. Document order; `$` itself
-    is left out since assertions always target something inside it."""
-    found = []
-
-    def preview(value):
-        if isinstance(value, str):
-            text = json.dumps(value, ensure_ascii=False)
-            return text if len(text) <= 60 else text[:57] + '…"'
-        if isinstance(value, bool) or value is None:
-            return json.dumps(value)
-        if isinstance(value, (int, float)):
-            return str(value)
-        if isinstance(value, list):
-            return f'[{len(value)} elemento{"s" if len(value) != 1 else ""}]'
-        return f'{{{len(value)} campo{"s" if len(value) != 1 else ""}}}'
-
-    def walk(node, path):
-        if len(found) >= limit:
-            return
-        if path != '$':
-            found.append((path, preview(node)))
-        if isinstance(node, dict):
-            for key, value in node.items():
-                walk(value, path + _path_segment(str(key)))
-        elif isinstance(node, list):
-            for index, value in enumerate(node):
-                walk(value, f'{path}[{index}]')
-    walk(data, '$')
-    return found
-
-
-def infer_schema(value):
-    """Small JSON Schema describing the structure (types, required keys, first array item)."""
-    if isinstance(value, bool):
-        return {'type': 'boolean'}
-    if isinstance(value, int):
-        return {'type': 'integer'}
-    if isinstance(value, float):
-        return {'type': 'number'}
-    if isinstance(value, str):
-        return {'type': 'string'}
-    if value is None:
-        return {'type': 'null'}
-    if isinstance(value, list):
-        schema = {'type': 'array'}
-        if value:
-            schema['items'] = infer_schema(value[0])
-        return schema
-    return {'type': 'object', 'required': sorted(value), 'properties': {k: infer_schema(v) for k, v in value.items()}}
-
-
-def sample_value_for_schema(schema):
-    """Un valor plausible para un fragmento de JSON Schema: prioriza 'example'/'default'/'enum' si el contrato
-    los declara, si no cae a un placeholder según el tipo. No adivina el significado de negocio — solo deja
-    la petición lista para completar en vez de vacía."""
-    if not isinstance(schema, dict):
-        return ''
-    if 'example' in schema:
-        return schema['example']
-    if 'default' in schema:
-        return schema['default']
-    if schema.get('enum'):
-        return schema['enum'][0]
-    kind = schema.get('type')
-    if kind in ('integer', 'number'):
-        return 0
-    if kind == 'boolean':
-        return False
-    if kind == 'array':
-        item = sample_value_for_schema(schema.get('items') or {})
-        return [item] if item not in ('', None) else []
-    if kind == 'object' or schema.get('properties'):
-        return {k: sample_value_for_schema(v) for k, v in (schema.get('properties') or {}).items()}
-    return ''
-
-
-def sample_request_for_operation(operation):
-    """Query params (con sus nombres, listos para completar) y un body de ejemplo armados desde lo que el
-    contrato OpenAPI declara para esta operación — para que «Probar» no abra una petición vacía que el propio
-    endpoint va a rechazar por faltarle lo mínimo que exige."""
-    query = {}
-    for param in operation.get('parameters') or []:
-        if param.get('in') == 'query':
-            query[param['name']] = sample_value_for_schema(param.get('schema') or {})
-    body = None
-    content = (operation.get('requestBody') or {}).get('content') or {}
-    json_schema = (content.get('application/json') or {}).get('schema')
-    if json_schema:
-        body = sample_value_for_schema(json_schema)
-    return {'query': query, 'body': body}
-
-
-def snapshot_assertions(status, body_text, mode='exact', ignore=()):
-    """Turns an observed response into deterministic assertions.
-
-    mode: 'status' (only the HTTP code), 'structure' (code + inferred JSON Schema), 'exact' (code + identical body).
-    """
-    if mode not in ('status', 'structure', 'exact'):
-        raise ValueError('Modo de respuesta esperada inválido')
-    rules = [{'type': 'status', 'expected': int(status)}]
-    if mode == 'status':
-        return rules
-    try:
-        parsed = json.loads(body_text)
-    except (TypeError, ValueError):
-        parsed = None
-        is_json = False
-    else:
-        is_json = True
-    if mode == 'structure':
-        if not is_json:
-            raise ValueError('La respuesta no es JSON: usa «exacta» o «solo código»')
-        rules.append({'type': 'json_schema', 'schema': infer_schema(parsed)})
-    elif is_json:
-        wanted = copy.deepcopy(parsed)
-        paths = [p for p in ignore if p]
-        for path in paths:
-            remove_path(wanted, path)
-        rules.append({'type': 'json_matches', 'expected': wanted, 'ignore': paths})
-    else:
-        rules.append({'type': 'body_equals', 'expected': body_text})
-    return rules
-
-
-def normalize_url(value, scheme='https'):
-    """'google.com/x' -> 'https://google.com/x'. Values that already carry http(s):// are returned untouched."""
-    value = (value or '').strip()
-    if not value or '://' in value:
-        return value
-    if scheme not in ('http', 'https'):
-        raise ValueError('Protocolo inválido (http o https)')
-    return f'{scheme}://{value.lstrip("/")}'
-
-
-def validate_base_url(url, required=True):
-    """Same rule as split_url (http/https, hostname, no embedded user:pass) without discarding the path/query."""
-    value = (url or '').strip()
-    if not value:
-        if required:
-            raise ValueError('URL base inválida (use http:// o https:// sin usuario/clave)')
-        return value
-    parsed = urlparse(value)
-    if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError('URL base inválida (use http:// o https:// sin usuario/clave)')
-    return value
-
-
-def validate_hostname(value):
-    """A bare hostname (no scheme, no path, no port needed) for `environments.trusted_hosts` — un host de SSO
-    al que un Caso UI puede navegar además de la URL base (ver automation.execute_ui)."""
-    value = (value or '').strip()
-    if not value or '/' in value or ' ' in value or urlparse('http://' + value).hostname != value.lower():
-        raise ValueError(f'«{value}» no es un host válido (sin http://, sin ruta — solo el dominio, p. ej. auth.miempresa.com)')
-    return value.lower()
+from feid_quality.modules.execution.domain.urls import normalize_url, split_url, validate_base_url, validate_hostname  # noqa: E402,F401  moved (CR-7)
 
 
 def ui_session_secret_name(environment_id):
@@ -4020,15 +3816,6 @@ def clear_ui_session(environment_id):
     env = dict(environment)
     env.pop('ui_session_saved_at', None)
     save('environments', env)
-
-
-def split_url(url):
-    """'https://h:8443/a/b?x=1' -> ('https://h:8443', '/a/b?x=1'); raises ValueError on invalid URLs."""
-    parsed = urlparse((url or '').strip())
-    if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
-        raise ValueError('URL inválida (use http:// o https:// sin usuario/clave)')
-    path = parsed.path or '/'
-    return f'{parsed.scheme}://{parsed.netloc}', path + (f'?{parsed.query}' if parsed.query else '')
 
 
 def ensure_environment_for_url(project_id, url):
@@ -4088,53 +3875,12 @@ def add_cases_to_suite(suite_id, case_ids, origin=None):
                       retry_delay_s=suite.get('retry_delay_s', 0), variables=suite.get('variables'), feature_id=suite.get('feature_id'), **extra)
 
 
+from feid_quality.modules.execution.infrastructure import connectivity as _connectivity  # noqa: E402  moved (CR-7)
+
+
 def check_connectivity(url, timeout=5.0):
-    """DNS -> TCP -> TLS -> HTTP probe of a URL. Never raises for network failures; reports each step."""
-    origin, path = split_url(url)
-    parsed = urlparse(origin)
-    host, https = parsed.hostname, parsed.scheme == 'https'
-    port = parsed.port or (443 if https else 80)
-    steps = []
-
-    def step(name, ok, ms, detail):
-        steps.append({'name': name, 'ok': ok, 'ms': round(ms, 1), 'detail': detail})
-        return ok
-
-    started = time.perf_counter()
-    try:
-        addresses = sorted({info[4][0] for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)})
-        step('DNS', True, (time.perf_counter() - started) * 1000, ', '.join(addresses[:3]))
-    except OSError as exc:
-        step('DNS', False, (time.perf_counter() - started) * 1000, f'No se pudo resolver «{host}»: {exc}')
-        return {'url': url, 'ok': False, 'steps': steps}
-    started = time.perf_counter()
-    try:
-        sock = socket.create_connection((host, port), timeout=timeout)
-        step('TCP', True, (time.perf_counter() - started) * 1000, f'Conexión al puerto {port}')
-    except OSError as exc:
-        step('TCP', False, (time.perf_counter() - started) * 1000, f'Puerto {port} inaccesible: {exc}')
-        return {'url': url, 'ok': False, 'steps': steps}
-    try:
-        if https:
-            started = time.perf_counter()
-            try:
-                with ssl.create_default_context().wrap_socket(sock, server_hostname=host) as tls:
-                    cert = tls.getpeercert() or {}
-                    step('TLS', True, (time.perf_counter() - started) * 1000, f'{tls.version()} · vence {cert.get("notAfter", "n/d")}')
-            except (ssl.SSLError, OSError) as exc:
-                step('TLS', False, (time.perf_counter() - started) * 1000, f'Certificado/handshake: {exc}')
-                return {'url': url, 'ok': False, 'steps': steps}
-    finally:
-        sock.close()
-    started = time.perf_counter()
-    try:
-        with _httpx_client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
-            response = client.get(origin + path)
-        step('HTTP', True, (time.perf_counter() - started) * 1000,
-             f'{response.status_code} {response.reason_phrase} · {len(response.content)} bytes' + (f' · {response.headers["server"]}' if 'server' in response.headers else ''))
-    except httpx.HTTPError as exc:
-        step('HTTP', False, (time.perf_counter() - started) * 1000, str(exc)[:200] or type(exc).__name__)
-    return {'url': url, 'ok': all(item['ok'] for item in steps), 'steps': steps}
+    """Moved to execution (CR-7); the client comes from `_httpx_client` here, which callers and tests patch."""
+    return _connectivity.check_connectivity(url, timeout, client_factory=_httpx_client)
 
 
 def dataset_cases(template, rows, project_id, mode='exact', ignore=()):
