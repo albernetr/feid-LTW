@@ -18,7 +18,6 @@ import httpx
 from . import core, logs
 from feid_quality.modules.exploration.api import interface_id, normalize_path  # noqa: F401  moved (CR-1)
 from feid_quality.modules.exploration.api import template_regex as _template_regex  # noqa: F401  moved (CR-1)
-from feid_quality.modules.exploration.application.observed_summary import module_summaries as _module_summaries  # moved (CR-2)
 
 SENSITIVE_KEY = re.compile(r'pass(word|wd)?|secret|token|authorization|api[_-]?key|cookie|credential|session', re.I)
 MAX_BODY = 5_000_000
@@ -298,12 +297,6 @@ def list_interfaces(project_id=None, module=None):
     if module:
         items = [i for i in items if i['module'].lower() == module.lower()]
     return sorted(items, key=lambda i: (i['module'].lower(), i['path_template'], i['method']))
-
-
-def module_summaries(project_id=None):
-    """One row per observed module (one rule: feid_quality exploration/application/observed_summary.py)."""
-    taps = [t for t in core.list_items('taps') if project_id is None or t.get('project_id') == project_id]
-    return _module_summaries(list_interfaces(project_id), taps)
 
 
 # --------------------------------------------------------------------------- history source

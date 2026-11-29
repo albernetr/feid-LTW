@@ -348,11 +348,6 @@ class SchedulerLock(_execution.SchedulerLock):
         super().__init__(core.ROOT)
 
 
-def scheduler_active():
-    """True when a live scheduler holds the lock (used by the UI)."""
-    return _execution.scheduler_active(core.ROOT)
-
-
 def serve_scheduler(interval=30, should_stop=None):
     core.initialize()
     lock = SchedulerLock().acquire()

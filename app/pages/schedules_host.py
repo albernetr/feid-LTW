@@ -2,7 +2,7 @@
 routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.execution import schedules_list_host as _host
 
-from .. import automation, core
+from .. import automation, core, v2_bridge
 from . import common  # noqa: F401
 from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 
@@ -29,7 +29,7 @@ class V1SchedulesListHost:
     next_due = _v1(automation.next_due)
     require_project = _v1(common.require_project)
     save = _v1(core.save)
-    scheduler_active = _v1(automation.scheduler_active)
+    scheduler_active = _v1(lambda: v2_bridge.invoke('execution.scheduler.status')['running'])
     show_run = _v1(common.show_run)
 
 

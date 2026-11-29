@@ -330,3 +330,24 @@ CAPABILITIES += [
     Capability('exploration.collections.items.delete', 'Quita un elemento de su colección.', EffectClass.WRITE, ItemRef,
                DeleteOutput, _delete_item),
 ]
+
+
+# --------------------------------------------------------------------------- what the Observer saw (CR-2, CR-16)
+
+class ObservedModulesInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class ObservedModulesOutput(BaseModel):
+    modules: list[dict] = Field(description='{module, interfaces, calls, drift, unbaselined, last_seen, company?, owner?}')
+
+
+def _observed_modules(ctx: CapabilityContext, data: ObservedModulesInput) -> ObservedModulesOutput:
+    return ObservedModulesOutput(modules=exploration.observed_modules(ctx.connection, ctx.project_id))
+
+
+CAPABILITIES += [
+    Capability('exploration.observed_modules', 'Lo que el Observador vio, por componente observado: interfaces, '
+               'llamadas, cambios pendientes y sin línea base.', EffectClass.READ, ObservedModulesInput,
+               ObservedModulesOutput, _observed_modules, requires_project=True),
+]

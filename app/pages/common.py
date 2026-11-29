@@ -26,6 +26,7 @@ STATUS_LABEL = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancel
 # The frame, the route guard and the session moved to the v2 web (CR-4/CR-30): the v1 screens that still live
 # here use the same ones.
 from feid_quality.entrypoints.web import session  # noqa: E402
+from feid_quality.entrypoints.web.shared import execution_detail  # noqa: E402
 
 session.configure(v2_bridge.invoke, data_folder=lambda: core.ROOT, background=v2_bridge.background_invoke)   # the v2 web uses the runtime and folder the v1 opened
 from feid_quality.entrypoints.web.shell.frame import (  # noqa: E402,F401
@@ -551,7 +552,22 @@ def _resolve_run_verdict_context(run_doc):
 
 
 def show_run(run_doc):
-    """Dialog with the full detail of a run (api / ui / suite)."""
+    """The detail of a run. One that is in the history opens the v2 detail (shared/execution_detail, CR-1); a run
+    that was never saved (a try in the bench, a conversation turn) still opens the v1 one below, until the bench
+    (CR-3) and Conversaciones (CR-15) move."""
+    record_id = (run_doc or {}).get('id')
+    project_id = (run_doc or {}).get('project_id') or session.active_project_id()
+    if record_id and project_id:
+        try:
+            execution_detail.show(project_id, record_id)
+            return
+        except ValueError:   # not in the history: an unsaved run
+            pass
+    _show_unsaved_run(run_doc)
+
+
+def _show_unsaved_run(run_doc):
+    """Dialog with the full detail of a run that is not in the history (api / ui)."""
     V = {'verdict': None, 'busy': False}   # veredicto del modelo (Fase 6) — vacío para suite/suite_group, que no piden uno propio
     with ui.dialog() as dialog, ui.card().classes('w-[820px] max-w-full'):
         with ui.row().classes('items-center gap-3'):

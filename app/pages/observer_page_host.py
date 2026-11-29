@@ -2,7 +2,7 @@
 routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.exploration import observer_host as _host
 
-from .. import core, observer
+from .. import core, observer, v2_bridge
 from . import common  # noqa: F401
 from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 
@@ -26,7 +26,7 @@ class V1ObserverHost:
     list_interfaces = _v1(observer.list_interfaces)
     list_items = _v1(core.list_items)
     list_project_items = _v1(core.list_project_items)
-    module_summaries = _v1(observer.module_summaries)
+    module_summaries = _v1(lambda project_id: v2_bridge.invoke('exploration.observed_modules', project_id=project_id)['modules'])
     normalize_url = _v1(core.normalize_url)
     observe_runs = _v1(observer.observe_runs)
     observed_schema = _v1(observer.observed_schema)
