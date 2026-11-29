@@ -66,16 +66,6 @@ def build_case(draft, name=None, assertions=None):
     return case, env
 
 
-def draft_from_case(case, env_id=''):
-    d = new_draft()
-    d.update({'name': case['name'], 'method': case.get('method', 'GET'), 'env_id': env_id, 'url': case.get('path', ''), 'timeout': case.get('timeout', 20),
-              'body': json.dumps(case['body'], indent=2, ensure_ascii=False) if case.get('body') is not None else '',
-              'headers': dict_to_rows(case.get('headers')), 'query': dict_to_rows(case.get('query')), 'variables': dict_to_rows(case.get('variables')),
-              'assertions': copy.deepcopy(case.get('assertions') or []), 'extract': copy.deepcopy(case.get('extract') or []),
-              'chat': copy.deepcopy(case.get('chat')), 'source': {'type': 'case', 'id': case['id'], 'updated_at': case.get('updated_at')}})
-    return d
-
-
 # --------------------------------------------------------------------------- history
 
 def request_key(draft):

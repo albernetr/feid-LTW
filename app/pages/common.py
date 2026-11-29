@@ -363,19 +363,6 @@ def _run_js(client, code, timeout):
     return ui.run_javascript(code, timeout=timeout)
 
 
-def notify_via_client(client, message, **options):
-    """Mismo motivo que _run_js: `ui.notify` también resuelve el cliente «actual» vía context.client — con un
-    slot ya viejo, ni siquiera el AVISO DE ERROR del propio guard() se llega a mostrar (las dos resoluciones
-    fallan igual, en silencio). Replica lo mínimo de nicegui.functions.notify.notify con un cliente ya resuelto."""
-    if client is None:
-        ui.notify(message, **options)
-        return
-    arg_map = {'close_button': 'closeBtn', 'multi_line': 'multiLine'}
-    payload = {arg_map.get(k, k): v for k, v in options.items() if v is not None}
-    payload['message'] = str(message)
-    client.outbox.enqueue_message('notify', payload, client.id)
-
-
 def show_run(run_doc):
     """The detail of a run (shared/execution_detail): an entry of the history by its id, or a run that was never
     saved (a try in the bench, a conversation turn) as it was executed."""

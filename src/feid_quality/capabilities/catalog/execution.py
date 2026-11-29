@@ -272,6 +272,64 @@ def _get_run(ctx: CapabilityContext, data: RunRef) -> GetRunOutput:
         execution_model(e) for e in execution.list_executions(ctx.connection, ctx.project_id, found.id)])
 
 
+# --------------------------------------------------------------------------- datasets
+
+DATASET = ArtifactType.DATASET.value
+
+
+class DatasetFileInput(_Model):
+    filename: str = Field(..., max_length=255)
+    content_base64: str = Field(..., max_length=20_000_000)
+
+
+class DatasetRowsOutput(BaseModel):
+    columns: list[str]
+    rows: list[dict]
+    max_bytes: int = Field(description='El tamaño máximo de un archivo de datos')
+
+
+def _read_dataset_file(ctx: CapabilityContext, data: DatasetFileInput) -> DatasetRowsOutput:
+    """The columns and rows of an uploaded .txt / .csv / .json (nothing is saved)."""
+    try:
+        columns, rows = execution.parse_dataset_file(data.filename, base64.b64decode(data.content_base64))
+    except ValueError as exc:
+        raise InvalidValue(str(exc)) from exc
+    return DatasetRowsOutput(columns=columns, rows=rows, max_bytes=execution.MAX_DATASET_BYTES)
+
+
+class DatasetSaveInput(_Model):
+    name: str = Field(..., max_length=255)
+    columns: list[str]
+    rows: list[dict]
+    dataset_id: str | None = Field(None, max_length=36, description='El que se reemplaza, si es una actualización')
+
+
+class DatasetOutput(BaseModel):
+    id: str
+    name: str
+
+
+def _save_dataset(ctx: CapabilityContext, data: DatasetSaveInput) -> DatasetOutput:
+    """A dataset of the project: a name of its own in the project, and at least one column and one row."""
+    name = data.name.strip()
+    if not name:
+        raise InvalidValue('El nombre del conjunto de datos es obligatorio')
+    if not data.columns or not data.rows:
+        raise InvalidValue('El conjunto de datos necesita al menos una columna y una fila')
+    if any(d.name.strip().lower() == name.lower() and d.id != data.dataset_id
+           for d in execution.list_datasets(ctx.connection, ctx.project_id)):
+        raise InvalidValue(f'Ya existe un conjunto de datos llamado «{name}» en este proyecto')
+    attributes = {'columns': list(data.columns), 'rows': data.rows}
+    if data.dataset_id:
+        found = execution.update_dataset(ctx.connection, data.dataset_id, by=ctx.actor.id, at=utc_now(), name=name,
+                                         attributes=attributes)
+    else:
+        found = execution.create_dataset(ctx.connection, by=ctx.actor.id, at=utc_now(), id=None, name=name,
+                                         attributes=attributes, project_id=ctx.project_id)
+    ctx.touch(DATASET, found.id, found.revision)
+    return DatasetOutput(id=found.id, name=found.name)
+
+
 _REF = dict(requires_project=True)
 CAPABILITIES = [
     Capability('execution.runs.record', 'Registra o completa una corrida (una implementación, un flujo, una suite '
@@ -283,6 +341,11 @@ CAPABILITIES = [
     Capability('execution.captures.record', 'Guarda una captura de la pantalla (imagen o video) como evidencia, con '
                'su propia ejecución en el historial.', EffectClass.WRITE, CaptureInput, CaptureOutput, _record_capture,
                events=('test_execution.finished',), **_REF),
+    Capability('execution.datasets.read_file', 'Lee las columnas y filas de un archivo de datos (.txt, .csv, .json) '
+               'sin guardarlo.', EffectClass.READ, DatasetFileInput, DatasetRowsOutput, _read_dataset_file),
+    Capability('execution.datasets.save', 'Guarda un conjunto de datos del proyecto (nombre propio en el proyecto, al '
+               'menos una columna y una fila).', EffectClass.WRITE, DatasetSaveInput, DatasetOutput, _save_dataset,
+               **_REF),
     Capability('execution.runs.get', 'Devuelve una corrida y sus ejecuciones.', EffectClass.READ, RunRef,
                GetRunOutput, _get_run, **_REF),
     Capability('execution.executions.list', 'Lista las ejecuciones del proyecto, las más recientes primero (de una '

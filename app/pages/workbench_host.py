@@ -248,7 +248,8 @@ class V1WorkbenchHost:
 
     def render_conversation(self, context):
         chat_page.build(tab={'draft': context.draft(), 'state': context.state()},
-                        bench={'saved': context.mark_saved, 'explore': context.explore, 'refresh': context.refresh})
+                        bench={'saved': context.mark_saved, 'explore': context.explore, 'refresh': context.refresh,
+                               'open': context.open_saved})
 
     # ------------------------------------------------------------------ flows (E6.2b-2e)
 

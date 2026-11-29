@@ -2917,18 +2917,10 @@ from feid_quality.modules.execution.application.datasets import (  # noqa: E402,
 
 
 def save_dataset(name, project_id, columns, rows, id=None):
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre del conjunto de datos es obligatorio')
-    if not columns or not rows:
-        raise ValueError('El conjunto de datos necesita al menos una columna y una fila')
-    others = [d for d in list_project_items('datasets', project_id) if d['name'].strip().lower() == name.lower() and d['id'] != id]
-    if others:
-        raise ValueError(f'Ya existe un conjunto de datos llamado «{name}» en este proyecto')
-    item = {'name': name, 'project_id': project_id, 'columns': list(columns), 'rows': rows}
-    if id:
-        item['id'] = id
-    return save('datasets', item)
+    """Its rules live in execution.datasets.save (CR-3); this keeps the v1 record shape for its callers."""
+    found = _v2().invoke('execution.datasets.save', {'name': name or '', 'columns': list(columns or []), 'rows': rows or [],
+                                                      'dataset_id': id}, project_id=project_id)
+    return get('datasets', found['id'])
 
 
 def dataset_sample(name, project_id):

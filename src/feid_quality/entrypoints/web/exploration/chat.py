@@ -9,19 +9,17 @@ test was saved, and records each live turn as exploration. `/chat` opens the wor
 The AI parts stay as they are until their own stage.
 """
 import asyncio
+import base64
 import copy
-import datetime as dt
 import json
 from pathlib import Path
 from nicegui import ui, run, context
 from feid_quality.entrypoints.web.design_system.components.assistant import assistant_memory_menu_items
-from feid_quality.entrypoints.web.design_system.layouts import Panel, workspace_layout
-from feid_quality.entrypoints.web.design_system.components import guard
+from feid_quality.entrypoints.web.design_system.components import guard, key_value_rows, notify_on
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
-from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 
 from feid_quality.entrypoints.web import session as web_session
-from feid_quality.entrypoints.web.shared import execution_detail
+from feid_quality.entrypoints.web.shared import execution_detail, screen_capture, variable_hints
 from feid_quality.entrypoints.web.shared.request_draft import request_of
 
 from .chat_host import host
@@ -29,7 +27,7 @@ from .chat_host import host
 
 def show_detail(run_doc):
     """The detail of a turn (an execution that was not saved: a live turn is exploration) or of a capture."""
-    project_id = host().get_active_project_id()
+    project_id = web_session.active_project_id()
     if run_doc.get('saved'):
         execution_detail.show(project_id, run_doc['id'])
     else:
@@ -42,6 +40,7 @@ HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('+ Accept', 'Accept', 'application/json'), ('+ Bearer', 'Authorization', 'Bearer {{secret:TOKEN}}'))
 
 
+MAX_FILE_BYTES = 10_000_000     # the same limit as a dataset (execution.datasets.read_file says so too)
 CASE_SOURCES = ('case', 'implementation')     # a saved conversation: the v1 source, or a workbench tab's
 
 
@@ -50,21 +49,18 @@ def _new_state():
             'replay': None, 'ai_run': None}
 
 
-def build(preset_case_id=None, tab=None, bench=None):
-    """`tab` ({draft, state}) and `bench` ({saved(id, clean), explore(kind, request, response, summary, project_id),
-    refresh()}): inside a workbench tab. Without them, the old full screen (kept for nothing but its own code)."""
-    projects_by_id = {p['id']: p['name'] for p in host().list_projects()}
-    all_envs = [e for e in host().list_items('environments') if e.get('name')]
+def build(tab, bench):
+    """A conversation inside a workbench tab: `tab` ({draft, state}) and `bench` ({saved(id, clean),
+    explore(kind, request, response, summary, project_id), refresh(), open(implementation_id, resume)})."""
+    projects_by_id = {p['id']: p['name'] for p in web_session.invoke('projects.list')['projects']}
+    all_envs = [e for pid in projects_by_id
+                for e in web_session.invoke('execution.environments.list', project_id=pid)['environments'] if e.get('name')]
     fresh = False
-    if tab is not None:
-        d = tab['draft']
-        S = tab['state'].get('chat')
-        if S is None:
-            S = tab['state']['chat'] = _new_state()
-            fresh = True
-    else:
-        d = host().new_draft()
-        S = _new_state()
+    d = tab['draft']
+    S = tab['state'].get('chat')
+    if S is None:
+        S = tab['state']['chat'] = _new_state()
+        fresh = True
     # Memoria del Asistente de IA (charla libre, "Hablale al Asistente" — ver assistant_chat_view más abajo):
     # un hilo por caso de chat guardado (o 'draft' sin guardar), re-sincronizado cada vez que load_case/new_chat
     # cambian cuál caso está activo — por eso `chat_assistant['thread']` no es la misma lista para siempre, a
@@ -95,14 +91,19 @@ def build(preset_case_id=None, tab=None, bench=None):
     W = {}
 
     def resolve_project():
-        project_id = host().get_active_project_id()
+        project_id = web_session.active_project_id()
         if not project_id:
             raise ValueError('Elige un proyecto activo arriba a la derecha antes de guardar')
         return project_id
 
+    def history_project():
+        """The project a turn is explored in: its environment's, else the active one."""
+        environment = next((e for e in all_envs if e['id'] == d.get('env_id')), None)
+        return (environment or {}).get('project_id') or web_session.active_project_id()
+
     def conversation_project():
         """The project of the saved conversation the screen shows (else the active one)."""
-        return (d.get('source') or {}).get('project_id') or host().get_active_project_id()
+        return (d.get('source') or {}).get('project_id') or web_session.active_project_id()
 
     def persist_session():
         """Guarda la transcripción (mensajes, hilo, suite en progreso) en el caso, para poder retomarla más tarde
@@ -121,72 +122,29 @@ def build(preset_case_id=None, tab=None, bench=None):
         if bench is not None:
             bench['saved'](saved['id'], False)   # the tab keeps pointing at the conversation as it is now
 
-    def sync_url():
-        """Refleja el caso activo en la URL del navegador (sin recargar la página — `history.replaceState`, no
-        `ui.navigate.to`). Si no se hace esto, la URL se queda en «/chat» pelado mientras toda la conversación
-        vive solo en memoria del lado del servidor: si el socket se cae más de los 3s que NiceGUI espera por
-        defecto para reconectar (típico cuando la pestaña queda inactiva un rato — no al estar escribiendo, que
-        mantiene tráfico), el navegador reconecta pero el servidor ya no reconoce a ese cliente y fuerza una
-        recarga completa — y esa recarga cae en «/chat» sin caso, como si fuera la primera vez, aunque la
-        conversación sigue intacta en la base. Con la URL sincronizada, esa recarga (forzada o un F5 cualquiera)
-        vuelve a pasar por `preset_case_id` y restaura todo tal como quedó."""
-        if tab is not None:
-            return     # the workbench remembers its tabs
-        source = d.get('source') or {}
-        case_id = source.get('id') if source.get('type') in CASE_SOURCES else None
-        ui.navigate.history.replace(f'/chat?case={case_id}' if case_id else '/chat')
-
-    def load_case(case_doc, resume=True):
-        """resume=False carga la configuración (headers/body/variables/mapeo) pero arranca una conversación en
-        blanco — así una plantilla sirve para empezar muchas conversaciones nuevas sin heredar la anterior."""
-        env_id = case_doc.get('environment_id') or ''
-        if env_id and host().get('environments', env_id) is None:
-            env_id = ''
-        if not env_id:
-            envs = host().list_project_items('environments', case_doc.get('project_id'))
-            env_id = envs[0]['id'] if len(envs) == 1 else ''
-        d.clear()
-        d.update(host().draft_from_case(case_doc, env_id))
-        d['hu_text'] = case_doc.get('hu_text') or ''   # workspace.draft_from_case no sabe de esto (es propio del chat)
-        d['feature_id'] = case_doc.get('feature_id')
-        d['context_data'] = case_doc.get('context_data')   # un .csv cargado «solo para esta exploración» (Fase 5)
-        session = (case_doc.get('chat_session') or {}) if resume else {}
-        S.update(messages=list(session.get('messages') or []), thread_id=session.get('thread_id') or '',
-                 suite_id=session.get('suite_id'), last_request=None, last_response=None)
-        refresh_all()
-        sync_url()
-        if not env_id:
-            ui.notify('Elige el ambiente donde quieres conversar', type='info')
-
-    def start_from_template(case_doc):
-        load_case(case_doc, resume=False)
-        ui.notify(f'Plantilla «{case_doc["name"]}» cargada: conversación nueva', type='positive')
-
-    def new_chat():
-        d.clear()
-        d.update(host().new_draft())
-        S.update(messages=[], thread_id='', last_request=None, last_response=None, suite_id=None)
-        refresh_all()
-        sync_url()
+    def start_from_template(implementation_id):
+        """A template opens in its tab with a blank conversation: one configuration, many conversations."""
+        bench['open'](implementation_id, False)
 
     def refresh_all():
         _sync_assistant_thread()
-        for name in ('params_view', 'chat_view', 'debug_view', 'case_picker', 'template_picker', 'thread_label', 'left_panel',
+        for name in ('params_view', 'chat_view', 'debug_view', 'template_picker', 'thread_label',
                      'assistant_chat_view', 'assistant_memory_button'):
             if name in W:
                 W[name].refresh()
 
-    if tab is not None and fresh:
+    if fresh:
         source = d.get('source') or {}
-        existing = host().get('cases', source['id']) if source.get('id') and source.get('type') in CASE_SOURCES else None
-        session = (existing or {}).get('chat_session') or {}
+        session = {}
+        if source.get('id') and source.get('type') in CASE_SOURCES and tab['state'].pop('resume', True):
+            try:
+                found = web_session.invoke('materialization.implementations.get', {'implementation_id': source['id']},
+                                           project_id=conversation_project())['implementation']
+                session = found['attributes'].get('chat_session') or {}
+            except ValueError:      # it was deleted meanwhile
+                pass
         S.update(messages=list(session.get('messages') or []), thread_id=session.get('thread_id') or '',
                  suite_id=session.get('suite_id'))
-    if preset_case_id and tab is None:
-        existing = host().get('cases', preset_case_id)
-        if existing:
-            load_case(existing)
-
     # ------------------------------------------------------------ contexto adicional (Fase 5, y ahora también
     # usado por el chat libre con el Asistente — Fase A siguiente): sacado a nivel de build() para que tanto
     # Parámetros como la pestaña Asistente de IA lo llamen sin duplicar nada. Lee/escribe el widget vivo de la
@@ -216,7 +174,8 @@ def build(preset_case_id=None, tab=None, bench=None):
                 name = (name_input.value or '').strip()
                 if not name:
                     raise ValueError('Ponele un nombre al Conjunto de datos')
-                host().save_dataset(name, resolve_project(), columns, rows)
+                web_session.invoke('execution.datasets.save', {'name': name, 'columns': columns, 'rows': rows},
+                                   project_id=resolve_project())
                 ui.notify(f'Conjunto de datos «{name}» guardado — reusable en cualquier caso/suite del proyecto', type='positive')
                 dlg.close()
             with ui.row().classes('justify-end gap-2 w-full pt-2'):
@@ -233,10 +192,12 @@ def build(preset_case_id=None, tab=None, bench=None):
         ext = Path(filename).suffix.lower()
         if ext not in CONTEXT_FILE_EXTENSIONS:
             raise ValueError(f'Extensión no soportada «{ext or filename}» — usa .md, .txt o .csv')
-        if len(raw) > host().MAX_DATASET_BYTES:
-            raise ValueError(f'El archivo pesa más de {host().MAX_DATASET_BYTES // 1_000_000} MB')
+        if len(raw) > MAX_FILE_BYTES:
+            raise ValueError(f'El archivo pesa más de {MAX_FILE_BYTES // 1_000_000} MB')
         if ext == '.csv':
-            columns, rows = host().parse_dataset_file(filename, raw)
+            found = web_session.invoke('execution.datasets.read_file', {'filename': filename,
+                                                                        'content_base64': base64.b64encode(raw).decode('ascii')})
+            columns, rows = found['columns'], found['rows']
             csv_offer_dialog(filename, columns, rows)
             return
         try:
@@ -275,12 +236,12 @@ def build(preset_case_id=None, tab=None, bench=None):
     def params_view():
         with ui.column().classes('w-full gap-2 p-3'):
             ui.label('Headers').classes('font-medium text-sm')
-            W['headers_view'] = host().kv_rows(lambda: d['headers'], 'Header', 'Valor', None, HEADER_SUGGESTIONS)
+            W['headers_view'] = key_value_rows(lambda: d['headers'], 'Header', 'Valor', None, HEADER_SUGGESTIONS)
             ui.separator().classes('my-1')
             ui.label('Variables').classes('font-medium text-sm')
             ui.label('Ponés {{nombre}} en el body (o en headers) y cambiás el valor acá cuando quieras, sin tocar el JSON.').classes('text-xs text-gray-500')
-            W['variables_view'] = host().kv_rows(lambda: d['variables'], 'Nombre', 'Valor')
-            host().dynamic_variable_chips()
+            W['variables_view'] = key_value_rows(lambda: d['variables'], 'Nombre', 'Valor')
+            variable_hints.dynamic_variable_chips()
             ui.separator().classes('my-1')
             ui.label('Body base (JSON)').classes('font-medium text-sm')
             ui.label('Lo que no cambia turno a turno (status, source, campaign, attributes…) — distinto caso a caso. '
@@ -310,8 +271,9 @@ def build(preset_case_id=None, tab=None, bench=None):
             hu_text = ui.textarea('Historia de usuario / criterios de aceptación', value=d.get('hu_text') or '') \
                 .props('outlined dense').classes('w-full').mark('chat-hu-text')
             W['hu_text'] = hu_text
-            active_project_id = host().get_active_project_id()
-            features = host().list_project_items('features', active_project_id) if active_project_id else []
+            active_project_id = web_session.active_project_id()
+            features = web_session.invoke('projects.features.list', project_id=active_project_id)['records'] \
+                if active_project_id else []
             feature_id = ui.select({f['id']: f['name'] for f in features}, label='O ligar a una Funcionalidad', clearable=True,
                                     value=d.get('feature_id')).props('outlined dense').classes('w-full').mark('chat-feature-id')
 
@@ -332,7 +294,7 @@ def build(preset_case_id=None, tab=None, bench=None):
                 except ValueError as exc:
                     ui.notify(str(exc), type='negative', multi_line=True)
             ui.upload(label='Subir archivo (.md/.txt/.csv)', on_upload=on_context_upload, auto_upload=True,
-                      max_file_size=host().MAX_DATASET_BYTES).props('accept=.md,.txt,.csv flat bordered').classes('w-full').mark('chat-context-upload')
+                      max_file_size=MAX_FILE_BYTES).props('accept=.md,.txt,.csv flat bordered').classes('w-full').mark('chat-context-upload')
 
             with ui.row().classes('w-full items-center gap-2'):
                 context_path = ui.input('O cargar por ruta local (.md/.txt/.csv)').props('outlined dense').classes('grow').mark('chat-context-path')
@@ -385,8 +347,6 @@ def build(preset_case_id=None, tab=None, bench=None):
                 ui.notify(f'Plantilla «{saved["title"]}» guardada: la vas a encontrar en «Plantilla» la próxima vez', type='positive')
                 W['params_view'].refresh()
                 W['template_picker'].refresh()
-                if 'left_panel' in W:
-                    W['left_panel'].refresh()
                 chat_view.refresh()
             ui.button('Guardar configuración', icon='check', on_click=guard(activate)).props('color=primary dense no-caps').mark('chat-activate')
     W['params_view'] = params_view
@@ -419,29 +379,29 @@ def build(preset_case_id=None, tab=None, bench=None):
         y abrirlo silenciosamente no hace nada (ver _show_run_if_possible). Con client (ver handle_assistant_message)
         hay una vía que sí funciona ahí: abrir el archivo tal cual en una pestaña nueva — ver Fase B."""
         if client is not None:
-            host().open_evidence_in_new_tab(run_doc['id'], filename, client=client)
+            execution_detail.open_in_new_tab(run_doc['id'], filename, client=client)
         else:
             _show_run_if_possible(run_doc)
 
     async def do_capture_screenshot(client=None):
-        run_doc = await host().capture_screenshot('.ltw-capture-pane', suite_name.value or 'Chat', host().get_active_project_id(), client=client)
-        host().notify_via_client(client, 'Captura guardada', type='positive')
+        run_doc = await screen_capture.screenshot('.ltw-capture-pane', suite_name.value or 'Chat', web_session.active_project_id(), client=client)
+        notify_on(client, 'Captura guardada', type='positive')
         _reveal_run(run_doc, run_doc['screenshot'], client)
 
     async def toggle_recording(client=None):
         if ui_state['recording']:
-            run_doc = await host().stop_screen_recording(suite_name.value or 'Chat', host().get_active_project_id(), client=client)
+            run_doc = await screen_capture.stop_recording(suite_name.value or 'Chat', web_session.active_project_id(), client=client)
             ui_state['recording'] = False
             W['top_actions'].refresh()
             W['bottom_actions'].refresh()
-            host().notify_via_client(client, 'Video guardado', type='positive')
+            notify_on(client, 'Video guardado', type='positive')
             _reveal_run(run_doc, run_doc['video'], client)
         else:
-            await host().start_screen_recording('.ltw-capture-pane', client=client)
+            await screen_capture.start_recording('.ltw-capture-pane', client=client)
             ui_state['recording'] = True
             W['top_actions'].refresh()
             W['bottom_actions'].refresh()
-            host().notify_via_client(client, 'Grabando — tocá de nuevo para detener', type='info')
+            notify_on(client, 'Grabando — tocá de nuevo para detener', type='info')
 
     def conversation_action_buttons(suffix=''):
         ui.button(icon='playlist_add_check', on_click=guard(lambda: save_all_pending(suite_name.value))) \
@@ -712,7 +672,7 @@ def build(preset_case_id=None, tab=None, bench=None):
                              {'key': f'CHAT {d.get("name") or ""}: {text[:120]}', 'name': d.get('name') or '',
                               'message': text, 'status': run_doc.get('status'), 'http_status': run_doc.get('http_status'),
                               'duration_ms': run_doc.get('duration_ms'), 'error': run_doc.get('error')},
-                             host()._history_project(d))
+                             history_project())
         except Exception as exc:     # the turn itself already happened: a failed record never breaks it
             ui.notify(f'No se pudo guardar el turno en tu historial: {exc}', type='warning')
 
@@ -735,7 +695,7 @@ def build(preset_case_id=None, tab=None, bench=None):
         payload = {'request': request_of(d), 'message': text, 'thread_id': S['thread_id'] or ''}
         try:
             turn = await run.io_bound(web_session.in_background('execution.conversations.turn', payload,
-                                                            project_id=host()._history_project(d)))
+                                                            project_id=history_project()))
         except ValueError as exc:     # it could not even be built (no environment, a body that is not JSON…)
             S['messages'].append({'who': 'error', 'text': str(exc)})
             chat_view.refresh()
@@ -744,7 +704,7 @@ def build(preset_case_id=None, tab=None, bench=None):
         if turn is None:
             # run.io_bound devuelve None (no una excepción) si la llamada se canceló — puede pasar si este turno viene
             # de un diálogo (p. ej. «Reproducir conversación») que ya se cerró: se repite en este hilo.
-            turn = web_session.invoke('execution.conversations.turn', payload, project_id=host()._history_project(d))
+            turn = web_session.invoke('execution.conversations.turn', payload, project_id=history_project())
         run_doc = {**turn['run'], 'execution': turn['execution']}
         S['last_request'] = turn['sent_body']   # con {{variables}} ya resueltas, lo que de verdad viajó
         raw_body = (run_doc.get('response') or {}).get('body', '')
@@ -814,8 +774,6 @@ def build(preset_case_id=None, tab=None, bench=None):
         turn['saved'], turn['turn_number'] = True, turn_number
         persist_session()
         chat_view.refresh()
-        if 'left_panel' in W:
-            W['left_panel'].refresh()
         if bench is not None:
             bench['refresh']()
         ui.notify(f'Turno {turn_number} guardado en el flujo «{suite["name"]}» ({projects_by_id.get(project_id, "")})', type='positive')
@@ -843,9 +801,13 @@ def build(preset_case_id=None, tab=None, bench=None):
             return hu, 'historia de usuario / criterios escritos'
         feature_id = d.get('feature_id')
         if feature_id:
-            feature = host().get('features', feature_id)
-            if feature and (feature.get('description') or '').strip():
-                return feature['description'].strip(), f'Funcionalidad «{feature["name"]}»'
+            try:
+                feature = web_session.invoke('projects.features.get', {'record_id': feature_id},
+                                             project_id=conversation_project())['record']
+            except ValueError:
+                feature = None
+            if feature and (feature['attributes'].get('description') or '').strip():
+                return feature['attributes']['description'].strip(), f'Funcionalidad «{feature["name"]}»'
         name = (d.get('name') or '').strip()
         return (f'Nombre del caso: {name}' if name else ''), 'inferido de la conversación (sin HU ni Funcionalidad)'
 
@@ -883,7 +845,7 @@ def build(preset_case_id=None, tab=None, bench=None):
             with ui.column().classes('w-full gap-0').style('max-height:50vh;overflow:auto'):
                 for index in indices:
                     turn_run = S['runs'][index]
-                    status_word = host().STATUS_LABEL.get(turn_run.get('status'), turn_run.get('status'))
+                    status_word = execution_detail.STATUS_LABEL.get(turn_run.get('status'), turn_run.get('status'))
                     label = f'{turn_run.get("case_name") or f"Turno {index}"} · {status_word}'
                     cb = ui.checkbox(label, value=True).mark(f'chat-evidence-all-cb-{index}')
                     cb.on_value_change(lambda e, i=index: checked.__setitem__(i, e.value))
@@ -917,43 +879,37 @@ def build(preset_case_id=None, tab=None, bench=None):
             verdict_view()
             ui.separator().classes('my-1')
 
-            async def download(kind):
-                chosen = [S['runs'][i] for i in indices if checked[i]]
+            def evidence(action, kind='html'):
+                """The evidence of the turns chosen (execution.evidence_report.of_conversation), or None."""
+                chosen = [S['runs'][i]['execution'] for i in indices if checked[i]]
                 if not chosen:
                     ui.notify('Elegí al menos un turno', type='warning')
+                    return None
+                verdict = {'passed': V['verdict']['pass'], 'reasoning': V['verdict']['reasoning']} if V['verdict'] else None
+                return web_session.invoke('execution.evidence_report.of_conversation', {
+                    'title': (suite_name.value or d.get('name') or 'Conversación').strip(), 'executions': chosen,
+                    'format': kind, 'verdict': verdict, 'action': action}, project_id=history_project())
+
+            async def download(kind):
+                out = evidence('export', kind)
+                if out is None:
                     return
-                title = (suite_name.value or d.get('name') or 'Conversación').strip()
-                data = host().build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
-                content, _ = await host().render_evidence(data, kind)
-                ui.download(content, f'{title.replace(" ", "_")}.{kind}')
+                ui.download(base64.b64decode(out['content_base64']), out['filename'])
                 ui.notify('Evidencia generada', type='positive')
                 dialog.close()
 
             async def view_in_tab():
-                chosen = [S['runs'][i] for i in indices if checked[i]]
-                if not chosen:
-                    ui.notify('Elegí al menos un turno', type='warning')
+                out = evidence('view')
+                if out is None:
                     return
-                title = (suite_name.value or d.get('name') or 'Conversación').strip()
-                data = host().build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
-                html = host().render_evidence_html(data)
-                view_id = host().uid()
-                filename = f'{view_id}-view.html'
-                (host().ARTIFACTS / filename).write_text(html, encoding='utf-8')
-                host().open_evidence_in_new_tab(view_id, filename)
+                execution_detail.open_in_new_tab(out['view_id'], out['file'])
                 dialog.close()
 
             async def save_to_folder():
-                chosen = [S['runs'][i] for i in indices if checked[i]]
-                if not chosen:
-                    ui.notify('Elegí al menos un turno', type='warning')
+                out = evidence('save')
+                if out is None:
                     return
-                title = (suite_name.value or d.get('name') or 'Conversación').strip()
-                data = host().build_multi_report_data(title, chosen, llm_verdict=V['verdict'])
-                html = host().render_evidence_html(data)
-                stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')
-                target = host().save_evidence_file(f'{title.replace(" ", "_")}-{stamp}.html', html)
-                ui.notify(f'Evidencia guardada en {target}', type='positive', multi_line=True)
+                ui.notify(f'Evidencia guardada en {out["path"]}', type='positive', multi_line=True)
                 dialog.close()
             with ui.row().classes('items-center gap-2 pt-2'):
                 ui.label('Descargar:').classes('text-sm text-gray-600')
@@ -1043,33 +999,24 @@ def build(preset_case_id=None, tab=None, bench=None):
                 ui.button('Reproducir', icon='play_circle', on_click=guard(start)).props('color=primary no-caps').mark('chat-replay-confirm')
         dialog.open()
 
-    def _extract_texts_from_suite(suite_doc):
-        """Usa el mapeo con el que se guardó el propio Flujo (independiente de qué chat esté abierto en
-        pantalla); solo cae al mapeo del chat actual para Flujos guardados antes de que esto existiera."""
-        chat = suite_doc.get('chat') or d.get('chat') or {}
-        message_path = chat.get('message_path')
-        if not message_path:
-            return []
-        texts = []
-        for step in host().suite_steps(suite_doc):
-            case = host().get('cases', step['case_id'])
-            if not case:
-                continue
-            try:
-                value = host().extract_path(case.get('body') or {}, message_path)
-            except host().PathError:
-                continue
-            if isinstance(value, str) and value:
-                texts.append(value)
-        return texts
+    def _flow_messages(workflow_id):
+        """(messages, mapping) of a flow saved from a conversation: read with its own mapping (the open chat's, for
+        flows saved before that was kept)."""
+        found = web_session.invoke('execution.conversations.messages_of', {'workflow_id': workflow_id, 'chat': d.get('chat')},
+                                   project_id=web_session.active_project_id())
+        return found['messages'], found['chat']
+
+    def _flows():
+        project_id = web_session.active_project_id()
+        return web_session.invoke('materialization.workflows.list', project_id=project_id)['workflows'] if project_id else []
 
     def replay_from_suite_dialog(preselected_suite_id=None):
         """Retomar un Flujo ya guardado (del proyecto activo) como punto de partida de una conversación en vivo
         — reconstruye sus turnos mandándolos de verdad, sin tener que volver a tipear cada uno. `preselected_suite_id`:
         quien llama (p. ej. una fila del panel izquierdo, «Flujos») ya sabe cuál — se lo deja elegido de entrada,
         sin tener que volver a buscarlo en el desplegable."""
-        project_id = host().get_active_project_id()
-        suites = host().list_project_items('suites', project_id) if project_id else []
+        project_id = web_session.active_project_id()
+        suites = _flows()
         if not suites:
             ui.notify('No hay Flujos guardados en el proyecto activo', type='info')
             return
@@ -1078,7 +1025,7 @@ def build(preset_case_id=None, tab=None, bench=None):
             ui.label('Reproduce en vivo, en orden, los mensajes de ese Flujo — reemplaza la conversación actual.') \
                 .classes('text-sm text-gray-600')
             default_value = preselected_suite_id if any(s['id'] == preselected_suite_id for s in suites) else None
-            picker = ui.select({s['id']: s['name'] for s in suites}, value=default_value, label='Flujo') \
+            picker = ui.select({s['id']: s['title'] for s in suites}, value=default_value, label='Flujo') \
                 .props('outlined dense options-dense').classes('w-full').mark('chat-replay-suite-picker')
             new_thread = ui.checkbox('Usar un hilo nuevo (el bot arranca de cero)', value=True).mark('chat-replay-suite-newthread')
             step_mode = ui.checkbox('Empezar pausado (paso a paso)', value=True).mark('chat-replay-suite-stepmode')
@@ -1086,15 +1033,14 @@ def build(preset_case_id=None, tab=None, bench=None):
             async def start():
                 if not picker.value:
                     raise ValueError('Elige un Flujo')
-                suite_doc = host().get('suites', picker.value)
-                texts = _extract_texts_from_suite(suite_doc)
+                texts, flow_chat = _flow_messages(picker.value)
                 if not texts:
                     raise ValueError('Ese Flujo no tiene turnos compatibles con su mapeo de chat (revisa «Ruta del mensaje saliente» al guardarlo)')
-                if not d.get('chat') and suite_doc.get('chat'):
+                if not d.get('chat') and flow_chat:
                     # Este chat todavía no tiene su propio mapeo guardado (p. ej. uno nuevo, sin "Guardar
                     # configuración"): toma el del Flujo que se está retomando, para poder seguir conversando
                     # en vivo después de la reproducción sin que se pierdan los mensajes silenciosamente.
-                    d['chat'] = copy.deepcopy(suite_doc['chat'])
+                    d['chat'] = copy.deepcopy(flow_chat)
                     W['params_view'].refresh()
                 start_playing, use_new_thread = not step_mode.value, new_thread.value
                 dialog.close()
@@ -1292,8 +1238,7 @@ def build(preset_case_id=None, tab=None, bench=None):
         dialog.open()
 
     def ai_conversation_dialog():
-        project_id = host().get_active_project_id()
-        suites = host().list_project_items('suites', project_id) if project_id else []
+        suites = _flows()
         state = host().status()
         with ui.dialog() as dialog, ui.card().classes('w-[560px] max-w-full'):
             ui.label('Conversación conducida por IA').classes('text-lg font-semibold')
@@ -1306,7 +1251,7 @@ def build(preset_case_id=None, tab=None, bench=None):
                 .props('outlined dense').classes('w-full').mark('chat-ai-run-instruction')
             data_goals_input = ui.textarea('Objetivo de datos a obtener (opcional, uno por línea — p. ej. «id del lead»)') \
                 .props('outlined dense').classes('w-full').mark('chat-ai-run-data-goals')
-            resume_picker = ui.select({'': '— Empezar de cero —', **{s['id']: s['name'] for s in suites}}, value='', label='Retomar un Flujo guardado (opcional)') \
+            resume_picker = ui.select({'': '— Empezar de cero —', **{s['id']: s['title'] for s in suites}}, value='', label='Retomar un Flujo guardado (opcional)') \
                 .props('outlined dense options-dense').classes('w-full').mark('chat-ai-run-resume-picker')
             max_turns = ui.number('Máximo de turnos a generar', value=12, min=1, max=50).props('outlined dense').classes('w-56').mark('chat-ai-run-max-turns')
             new_thread = ui.checkbox('Usar un hilo nuevo (el bot arranca de cero)', value=True).mark('chat-ai-run-newthread')
@@ -1319,10 +1264,9 @@ def build(preset_case_id=None, tab=None, bench=None):
                     raise ValueError('El asistente de IA no está configurado — revisá Modelos de IA')
                 preset_texts = []
                 if resume_picker.value:
-                    suite_doc = host().get('suites', resume_picker.value)
-                    preset_texts = _extract_texts_from_suite(suite_doc)
-                    if not d.get('chat') and suite_doc.get('chat'):
-                        d['chat'] = copy.deepcopy(suite_doc['chat'])
+                    preset_texts, flow_chat = _flow_messages(resume_picker.value)
+                    if not d.get('chat') and flow_chat:
+                        d['chat'] = copy.deepcopy(flow_chat)
                         W['params_view'].refresh()
                 elif not d.get('chat'):
                     raise ValueError('Completa el mapeo del chat en «Parámetros» antes de arrancar de cero')
@@ -1521,7 +1465,7 @@ def build(preset_case_id=None, tab=None, bench=None):
             except ValueError as exc:
                 ui.notify(str(exc), type='negative', multi_line=True)
         ui.upload(label='Subir archivo (.md/.txt/.csv)', on_upload=on_assistant_upload, auto_upload=True,
-                  max_file_size=host().MAX_DATASET_BYTES).props('accept=.md,.txt,.csv flat bordered dense').classes('w-full').mark('chat-assistant-upload')
+                  max_file_size=MAX_FILE_BYTES).props('accept=.md,.txt,.csv flat bordered dense').classes('w-full').mark('chat-assistant-upload')
     W['assistant_chat_view'] = assistant_chat_view
 
     def section_header(title, info, marker=None):
@@ -1561,42 +1505,6 @@ def build(preset_case_id=None, tab=None, bench=None):
                 assistant_memory_button()
             assistant_chat_view()
 
-    # ------------------------------------------------------------ panel izquierdo: conversaciones y Flujos
-    # guardados en el proyecto activo — mismo patrón de pestañas que ya usa workspace_page.py, pero sin
-    # «Historial»: el Chat no persiste turno a turno a propósito (para poder explorar sin quedar registrado),
-    # así que acá no hay un equivalente real a eso.
-    @ui.refreshable
-    def left_panel():
-        with ui.tabs().props('dense align=justify').classes('w-full') as left_tabs:
-            t_conv = ui.tab('Conversaciones', icon='forum')
-            t_flows = ui.tab('Flujos', icon='playlist_play')
-        with ui.tab_panels(left_tabs, value=t_conv).classes('w-full'):
-            with ui.tab_panel(t_conv).classes('p-2 gap-0'):
-                project_id = host().get_active_project_id()
-                cases = sorted((c for c in host().list_project_items('cases', project_id) if c.get('chat')) if project_id else [],
-                                key=lambda c: (c.get('name') or '').lower())
-                if not cases:
-                    ui.label('No hay conversaciones guardadas en este proyecto.').classes('text-xs text-gray-500')
-                for case in cases:
-                    with ui.row().classes('w-full items-center gap-1 cursor-pointer hover:bg-gray-100 rounded px-1 py-1 no-wrap') \
-                            .on('click', lambda _, c=case: load_case(c)).mark(f'chat-left-case-{case["id"]}'):
-                        ui.icon('forum', size='xs').classes('text-gray-400 shrink-0')
-                        ui.label(case['name']).classes('text-sm truncate')
-            with ui.tab_panel(t_flows).classes('p-2 gap-0'):
-                project_id = host().get_active_project_id()
-                # Solo Flujos con mapeo propio (ver «Retomar un Flujo guardado»): los que no lo tienen son suites
-                # de API comunes, no algo que haya salido de una conversación — listarlos acá confundiría.
-                suites = sorted((s for s in host().list_project_items('suites', project_id) if s.get('chat')) if project_id else [],
-                                 key=lambda s: (s.get('name') or '').lower())
-                if not suites:
-                    ui.label('No hay Flujos guardados desde una conversación en este proyecto.').classes('text-xs text-gray-500')
-                for suite in suites:
-                    with ui.row().classes('w-full items-center gap-1 cursor-pointer hover:bg-gray-100 rounded px-1 py-1 no-wrap') \
-                            .on('click', lambda _, s=suite: replay_from_suite_dialog(s['id'])).mark(f'chat-left-flow-{suite["id"]}'):
-                        ui.icon('playlist_play', size='xs').classes('text-gray-400 shrink-0')
-                        ui.label(suite['name']).classes('text-sm truncate')
-    W['left_panel'] = left_panel
-
     # ------------------------------------------------------------ panel central: todo lo que antes ocupaba toda
     # la pantalla — selector de caso/plantilla, ambiente/método/URL, hilo, conversación y barra de escribir.
     def center_panel():
@@ -1606,29 +1514,14 @@ def build(preset_case_id=None, tab=None, bench=None):
 
             @ui.refreshable
             def template_picker():
-                project_id = host().get_active_project_id()
-                templates = [c for c in host().list_project_items('cases', project_id) if c.get('chat_template')] if project_id else []
-                options = {'': 'Elegir plantilla…', **{c['id']: c['name'] for c in templates}}
-                ui.select(options, value='', label='Plantilla', on_change=lambda e: start_from_template(host().get('cases', e.value)) if e.value else None) \
-                    .props('outlined dense options-dense').classes('w-48').mark('chat-template-picker') \
-                    .tooltip('Endpoint configurado una vez (URL, headers, body, mapeo) para arrancar conversaciones nuevas sin recargarlo cada vez')
+                project_id = web_session.active_project_id()
+                found = web_session.invoke('materialization.implementations.list', {'kind': 'CONVERSATION'},
+                                           project_id=project_id)['implementations'] if project_id else []
+                options = {'': 'Elegir plantilla…', **{i['id']: i['title'] for i in found if i['attributes'].get('chat_template')}}
+                ui.select(options, value='', label='Plantilla', on_change=lambda e: start_from_template(e.value) if e.value else None)                     .props('outlined dense options-dense').classes('w-48').mark('chat-template-picker')                     .tooltip('Endpoint configurado una vez (URL, headers, body, mapeo) para arrancar conversaciones nuevas sin recargarlo cada vez')
             W['template_picker'] = template_picker
             template_picker()
 
-            @ui.refreshable
-            def case_picker():
-                project_id = host().get_active_project_id()
-                # Solo casos con mapeo de chat configurado: los «Turno N: …» que genera cada suite al guardar una
-                # conversación son casos API comunes (chat=None, un paso suelto dentro del flujo) y no se pueden
-                # retomar como chat — listarlos acá solo confundía (el chat quedaba en blanco al elegir uno).
-                cases = [c for c in host().list_project_items('cases', project_id) if c.get('chat')] if project_id else []
-                options = {'': 'Caso nuevo (sin guardar)', **{c['id']: c['name'] for c in cases}}
-                ui.select(options, value='', label='Retomar conversación', on_change=lambda e: load_case(host().get('cases', e.value)) if e.value else None) \
-                    .props('outlined dense options-dense').classes('w-56').tooltip('Continúa una conversación guardada exactamente donde quedó')
-            W['case_picker'] = case_picker
-            if tab is None:      # in the workbench, the tree and «+» open and start conversations
-                case_picker()
-                ui.button(icon='note_add', on_click=guard(new_chat)).props('flat round dense').tooltip('Nuevo chat en blanco (otro endpoint)')
         with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
             ui.select({'': 'URL completa', **{e['id']: f'{projects_by_id.get(e.get("project_id"), "sin proyecto")} · {e["name"]}' for e in all_envs}}, label='Ambiente') \
                 .props('outlined dense options-dense').classes('w-48').bind_value(d, 'env_id')
@@ -1674,50 +1567,11 @@ def build(preset_case_id=None, tab=None, bench=None):
 
     def render_center():
         nonlocal suite_name, box
-        # .ltw-capture-pane: host().capture_screenshot/host().start_screen_recording buscan este selector — antes lo ponía el
+        # .ltw-capture-pane: screen_capture.screenshot/start_recording buscan este selector — antes lo ponía el
         # div que envolvía center_panel() desde afuera; acá se pone un nivel más adentro, mismo selector igual.
         with ui.element('div').classes('ltw-capture-pane w-full h-full').style('display:flex;flex-direction:column'):
             suite_name, box = center_panel()
 
-    # ------------------------------------------------------------ panel derecho: parámetros + asistente de IA,
-    # como una carrilera vertical de pestañas, vía workspace_layout (Nivel 1) — con el centro (la conversación)
-    # como único panel central fijo, mismo patrón que ui_cases.py y workspace_page.py.
-    def right_panel():
-        # El original no persistía el ancho del split interno (siempre arrancaba en 72/28) — acá sí se
-        # recuerda (clave nueva, chat_rail_split_width), con el mismo punto de partida.
-        def get_pref(key, default):
-            return remembered('chat_rail_split_width' if key.endswith('_split_value') else key, 72)[0]
-
-        def set_pref(key, value):
-            remembered('chat_rail_split_width' if key.endswith('_split_value') else key, 72)[1](value)
-
-        # prefix='chat' (no 'chat-rail'): workspace_layout genera los marcadores del riel como f'{prefix}-rail-
-        # {key}' — con 'chat' da chat-rail-Params/Asistente/ChatAsistente, igual que los hardcodeados de antes.
-        workspace_layout(
-            side_panels=[
-                Panel('Params', 'Parámetros', 'tune', params_view, draggable=False),
-                Panel('Asistente', 'Asistente de IA', 'smart_toy', ai_tab, draggable=False),
-                Panel('ChatAsistente', 'Hablale al Asistente', 'forum', assistant_chat_tab, draggable=False),
-            ],
-            center_anchors=[Panel('chat', '', '', render_center)],
-            prefix='chat', get_pref=get_pref, set_pref=set_pref,
-            collapsible=False, side_title='', split_limits=(35, 90), fill_height=True,
-        )
-
-    if tab is not None:
-        # inside a workbench tab: the conversation here, its panels for the inspector (the host's extensions)
-        tab['state']['panels'] = {'params': params_view, 'ai': ai_tab, 'assistant': assistant_chat_tab}
-        render_center()
-        return
-
-    # ------------------------------------------------------------ layout: izquierda (conversaciones/Flujos) +
-    # el resto (centro + riel derecho), vía workspace_layout — el panel izquierdo queda fuera, igual que en
-    # ui_cases.py/workspace_page.py: no es parte del contrato riel-colapsable de Nivel 1.
-    with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
-        with ui.splitter(value=18, limits=(12, 35)).classes('w-full').style('height:100%') as outer:
-            with outer.before:
-                with ui.element('div').classes('layout-pane'):
-                    left_panel()
-            with outer.after:
-                with ui.element('div').classes('layout-pane').style('height:100%'):
-                    right_panel()
+    # inside a workbench tab: the conversation here, its panels for the inspector (the host's extensions)
+    tab['state']['panels'] = {'params': params_view, 'ai': ai_tab, 'assistant': assistant_chat_tab}
+    render_center()

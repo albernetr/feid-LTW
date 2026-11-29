@@ -495,6 +495,37 @@ def _save_turn(ctx: CapabilityContext, data: SaveTurnInput) -> SaveTurnOutput:
     return SaveTurnOutput(implementation_id=test.id, workflow_id=flow.id, workflow_title=flow.title)
 
 
+class MessagesInput(_Model):
+    workflow_id: str = Field(..., max_length=36)
+    chat: dict | None = Field(None, description='El mapeo a usar si el flujo no guardó el suyo')
+
+
+class MessagesOutput(BaseModel):
+    messages: list[str] = Field(description='El mensaje de cada paso, en orden')
+    chat: dict | None = Field(description='El mapeo con que se leyeron')
+
+
+def _messages(ctx: CapabilityContext, data: MessagesInput) -> MessagesOutput:
+    """The messages of a flow saved from a conversation, to send them again: read with the flow's own mapping (the
+    one given, for flows saved before it was kept)."""
+    flow = materialization.get_workflow(ctx.connection, data.workflow_id)
+    if flow is None or flow.project_id != ctx.project_id:
+        raise NotFound('El flujo ya no existe', workflow_id=data.workflow_id)
+    chat = flow.attributes.get('chat') or data.chat or {}
+    path = chat.get('message_path')
+    messages = []
+    for step in sorted(flow.steps, key=lambda s: s.position) if path else []:
+        test = materialization.get_implementation(ctx.connection, step.implementation_id)
+        body = (test.steps[0].technical.get('body') if test and test.steps else None) or {}
+        try:
+            value = execution.extract_path(body, path)
+        except execution.PathError:
+            continue
+        if isinstance(value, str) and value:
+            messages.append(value)
+    return MessagesOutput(messages=messages, chat=chat or None)
+
+
 # --------------------------------------------------------------------------- what the bench saves
 
 CHAT_MAPPING = ('message_path', 'thread_request_path', 'thread_response_path', 'reply_path')
@@ -690,6 +721,9 @@ CAPABILITIES = [
                'como paso del flujo de esa conversación (el hilo viene del paso anterior); el primero crea el flujo.',
                EffectClass.WRITE, SaveTurnInput, SaveTurnOutput, _save_turn,
                events=('test_implementation.saved', 'test_workflow.saved'), requires_project=True),
+    Capability('execution.conversations.messages_of', 'Los mensajes de un flujo guardado desde una conversación, '
+               'en orden, para volver a enviarlos.', EffectClass.READ, MessagesInput, MessagesOutput, _messages,
+               requires_project=True),
     Capability('execution.requests.sample', 'Una petición de ejemplo para una operación del contrato de un '
                'componente: su query y su body armados desde lo que el contrato declara.', EffectClass.READ,
                SampleInput, SampleOutput, _sample),

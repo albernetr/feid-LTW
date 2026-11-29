@@ -279,7 +279,7 @@ class _Workbench:
                                 refresh=lambda: self.tree_list.refresh(),
                                 state=lambda: tab['state'], mark_saved=lambda i, clean: self.mark_saved(tab, i, clean),
                                 record=lambda: tab.get('record_id'),
-                                explore=explore)
+                                explore=explore, open_saved=self.open_conversation)
 
     def mark_saved(self, tab, implementation_id, clean):
         """The host saved the tab's test by itself (a conversation keeps its transcript in the test): the tab now
@@ -335,6 +335,16 @@ class _Workbench:
         self.open_tab(drafts.from_implementation(implementation, env_id))
         if not env_id:
             ui.notify('Elige el ambiente donde quieres ejecutar esta prueba', type='info')
+
+    def open_conversation(self, implementation_id, resume=True):
+        """A saved conversation in its tab; `resume=False` (a template): its configuration with a blank
+        conversation, also when its tab is already open."""
+        self.open_implementation_id(implementation_id)
+        tab = self.tab
+        if not resume and (tab['draft'].get('source') or {}).get('id') == implementation_id:
+            tab['state'].pop('chat', None)
+            tab['state']['resume'] = False
+            self._redraw()
 
     def open_implementation_id(self, implementation_id):
         try:

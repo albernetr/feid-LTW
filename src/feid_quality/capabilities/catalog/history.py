@@ -6,6 +6,7 @@ import base64
 import datetime as dt
 import json
 import re
+import uuid
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -247,6 +248,52 @@ def _view(ctx: CapabilityContext, data: EvidenceInput) -> ViewOutput:
     return ViewOutput(record_id=record_id, file=execution.write_evidence_view(record_id, content.decode('utf-8')))
 
 
+class ConversationEvidenceInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    title: str = Field('Conversación', max_length=250)
+    executions: list[ExecutionModel] = Field(..., min_length=1, description='Los turnos elegidos (no guardados)')
+    format: str = Field('html', pattern='^(html|pdf|docx|md)$')
+    verdict: VerdictIn | None = Field(None, description='El veredicto del modelo sobre la conversación, si se pidió')
+    action: str = Field('export', pattern='^(export|view|save)$',
+                        description='export: el archivo; view: dejarlo para abrir en una pestaña; save: a la carpeta '
+                                    'del equipo')
+
+
+class ConversationEvidenceOutput(BaseModel):
+    filename: str
+    media_type: str
+    content_base64: str | None = None
+    view_id: str | None = Field(None, description='view: abrirlo en /evidence/<view_id>/<file>')
+    file: str | None = None
+    path: str | None = Field(None, description='save: dónde quedó')
+
+
+def _conversation_evidence(ctx: CapabilityContext, data: ConversationEvidenceInput) -> ConversationEvidenceOutput:
+    """The evidence of a whole conversation: the turns chosen, each as a step, and the verdict if there is one."""
+    fmt = 'html' if data.action == 'view' else data.format
+    views = [source_view(ctx, RecordRef(unsaved=e)) for e in data.executions]
+    verdict = {'pass': data.verdict.passed, 'reasoning': data.verdict.reasoning} if data.verdict else None
+    generated = utc_now().isoformat()
+    report = execution.evidence_report_of_many(data.title.strip() or 'Conversación', views, generated, verdict)
+    content = representation.export_document(report['title'], {'body': evidence_blocks(report)}, fmt,
+                                             meta=f'Conversación · generada {generated}')
+    filename = f'{re.sub(r"[\\/:*?<>|]+", "_", report["title"]).replace(" ", "_")}.{fmt}'
+    out = ConversationEvidenceOutput(filename=filename, media_type=MEDIA[fmt])
+    if data.action == 'export':
+        out.content_base64 = base64.b64encode(content).decode('ascii')
+    elif data.action == 'view':
+        out.view_id = str(uuid.uuid4())
+        out.file = execution.write_evidence_view(out.view_id, content.decode('utf-8'))
+    else:
+        local = dt.datetime.now().astimezone()
+        stamped = f'{Path(filename).stem}-{local.strftime("%Y%m%d-%H%M%S")}{Path(filename).suffix}'
+        try:
+            out.path = str(evidence_folder.save_unique(team_folder(ctx.connection), stamped, content))
+        except ValueError as exc:
+            raise PreconditionFailed(str(exc)) from exc
+    return out
+
+
 def team_folder(connection) -> Path:
     setting = governance.get_setting(connection, TEAM_FOLDER_SETTING)
     folder = (setting.attributes.get('value') if setting else None) or ''
@@ -460,6 +507,10 @@ CAPABILITIES = [
                requires_project=True),
     Capability('execution.evidence_report.view', 'Deja la evidencia en HTML junto a los archivos de la entrada, para '
                'abrirla en una pestaña.', EffectClass.WRITE, EvidenceInput, ViewOutput, _view, requires_project=True),
+    Capability('execution.evidence_report.of_conversation', 'La evidencia de una conversación (los turnos elegidos, '
+               'cada uno como paso, y el veredicto si se pidió): el archivo, para abrirlo en una pestaña o en la '
+               'carpeta del equipo.', EffectClass.WRITE, ConversationEvidenceInput, ConversationEvidenceOutput,
+               _conversation_evidence, requires_project=True),
     Capability('execution.team_folder.save', 'Guarda un archivo (un video, una captura) en la carpeta de evidencia del '
                'equipo, sin pisar archivos.', EffectClass.WRITE, TeamFileInput, SavedOutput, _save_team_file),
     Capability('execution.verdict.criterion', 'Contra qué evaluaría el modelo una corrida (y de dónde sale ese '

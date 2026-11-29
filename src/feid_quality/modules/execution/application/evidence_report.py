@@ -72,3 +72,17 @@ def build(view: dict, lookup: Lookup, generated_at: str, verdict: dict | None = 
             'summary': {'total': len(steps), 'passed': sum(s['status'] == 'passed' for s in steps),
                         'failed': sum(s['status'] in ('failed', 'error') for s in steps),
                         'skipped': sum(s['status'] in ('skipped', 'cancelled') for s in steps)}}
+
+
+def build_many(title: str, views: list[dict], generated_at: str, verdict: dict | None = None) -> dict:
+    """Several executions chosen by hand under one title (the turns of a conversation, which never enter the
+    history), each one as a step of the report."""
+    steps = [leaf(view) for view in views]
+    failed = sum(s['status'] in ('failed', 'error') for s in steps)
+    return {'format': FORMAT, 'title': title, 'run_id': None, 'run_type': 'conversation',
+            'status': 'passed' if failed == 0 else 'failed',
+            'started_at': views[0]['started_at'] if views else None,
+            'finished_at': views[-1]['finished_at'] if views else None,
+            'generated_at': generated_at, 'llm_verdict': verdict, 'steps': steps,
+            'summary': {'total': len(steps), 'passed': sum(s['status'] == 'passed' for s in steps), 'failed': failed,
+                        'skipped': sum(s['status'] in ('skipped', 'cancelled') for s in steps)}}

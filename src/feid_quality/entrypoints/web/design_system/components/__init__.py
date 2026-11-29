@@ -1,6 +1,6 @@
 """Generic components that meet the six minimum criteria (W4)."""
 from .badges import badge
-from .feedback import confirm, empty_state, guard
+from .feedback import confirm, empty_state, guard, notify_on
 from .formatting import local_time
 from .key_value import dict_editor, format_bulk, key_value_rows, parse_bulk, row
 

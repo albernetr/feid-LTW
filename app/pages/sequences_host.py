@@ -5,6 +5,7 @@ from feid_quality.entrypoints.web.projects import sequences_host as _host
 from .. import core
 from . import common  # noqa: F401
 from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
+from feid_quality.entrypoints.web.shared import variable_hints
 
 
 def _v1(value):
@@ -14,7 +15,7 @@ def _v1(value):
 
 
 class V1SequencesHost:
-    DYNAMIC_VAR_HINTS = _v1(widgets.DYNAMIC_VAR_HINTS)
+    DYNAMIC_VAR_HINTS = _v1(variable_hints.DYNAMIC_VAR_HINTS)
     current_sequence = _v1(core.current_sequence)
     delete = _v1(core.delete)
     frame = _v1(common.frame)

@@ -210,9 +210,10 @@ HISTORY_RUN_TYPES = tuple(_record_view.KINDS_OF_RUN)   # the runs that are an en
 
 from .application import evidence_report as _evidence_report  # noqa: E402
 
-__all__ += ['EVIDENCE_FORMAT', 'evidence_report']
+__all__ += ['EVIDENCE_FORMAT', 'evidence_report', 'evidence_report_of_many']
 EVIDENCE_FORMAT = _evidence_report.FORMAT
 evidence_report = _evidence_report.build
+evidence_report_of_many = _evidence_report.build_many
 
 from .application import verdict as _verdict  # noqa: E402
 
@@ -372,3 +373,9 @@ saved_turn_checks = _conversation.saved_turn_checks
 thread_from = _conversation.thread_from
 conversation_answer = _conversation.read_answer
 option_labels = _conversation.option_labels
+
+
+# --------------------------------------------------------------------------- a dataset from a file (CR-3)
+from .application.datasets import MAX_DATASET_BYTES, parse_dataset_file  # noqa: E402
+
+__all__ += ['MAX_DATASET_BYTES', 'parse_dataset_file']

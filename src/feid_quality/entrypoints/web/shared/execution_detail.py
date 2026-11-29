@@ -32,9 +32,11 @@ def evidence_url(record_id: str, filename: str) -> str:
     return f'/evidence/{record_id}/{filename}'
 
 
-def open_in_new_tab(record_id: str, filename: str) -> None:
-    """window.open instead of navigating: the evidence route serves a file, not a page."""
-    ui.run_javascript(f'window.open({json.dumps(evidence_url(record_id, filename))}, "_blank")')
+def open_in_new_tab(record_id: str, filename: str, client=None) -> None:
+    """window.open instead of navigating: the evidence route serves a file, not a page. `client`: the page resolved
+    beforehand, when a refresh in the same handler left the current slot stale."""
+    code = f'window.open({json.dumps(evidence_url(record_id, filename))}, "_blank")'
+    (client.run_javascript if client is not None else ui.run_javascript)(code)
 
 
 def _shown(value) -> str:

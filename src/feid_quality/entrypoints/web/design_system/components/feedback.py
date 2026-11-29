@@ -4,6 +4,18 @@ from typing import Callable, Optional
 from nicegui import ui
 
 
+def notify_on(client, message, **options) -> None:
+    """`ui.notify` on a page resolved beforehand: after a refresh in the same handler, resolving the «current»
+    client can fail silently. Without `client`, a plain notify."""
+    if client is None:
+        ui.notify(message, **options)
+        return
+    names = {'close_button': 'closeBtn', 'multi_line': 'multiLine'}
+    payload = {names.get(k, k): v for k, v in options.items() if v is not None}
+    payload['message'] = str(message)
+    client.outbox.enqueue_message('notify', payload, client.id)
+
+
 def guard(func):
     """Wraps a click handler so exceptions become a toast instead of a silent failure.
 
