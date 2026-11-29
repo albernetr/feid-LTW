@@ -10,10 +10,11 @@ import unicodedata
 
 from nicegui import ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, dict_editor, guard
 from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
-from . import drafts
+from . import drafts, enrichment
 
 POLICIES = {'continue': 'Continuar tras un fallo', 'stop': 'Detener al primer fallo'}
 STATUS_TONES = {'passed': ('Pasó', 'positive'), 'failed': ('Falló', 'negative'), 'error': ('Error', 'negative'),
@@ -30,7 +31,7 @@ def tests_of(wb, project_id):
     """{id: implementation} of the project's standalone tests a flow can run (API requests and browser tests)."""
     if not project_id:
         return {}
-    found = wb.h.invoke('materialization.implementations.list', {'standalone': True},
+    found = session.invoke('materialization.implementations.list', {'standalone': True},
                         project_id=project_id)['implementations']
     return {i['id']: i for i in found if i['kind'] in ('HTTP', 'UI')}
 
@@ -38,7 +39,7 @@ def tests_of(wb, project_id):
 def flows_of(wb, project_id):
     if not project_id:
         return {}
-    return {w['id']: w for w in wb.h.invoke('materialization.workflows.list', {}, project_id=project_id)['workflows']}
+    return {w['id']: w for w in session.invoke('materialization.workflows.list', {}, project_id=project_id)['workflows']}
 
 
 def _alias_base(title):
@@ -86,7 +87,7 @@ def _header(wb, draft, kind):
 
 
 def _environments(wb, project_id):
-    return {e['id']: e['name'] for e in wb.h.environments() if e.get('project_id') == project_id}
+    return {e['id']: e['name'] for e in wb.environments() if e.get('project_id') == project_id}
 
 
 def draw_flow(wb):
@@ -132,7 +133,7 @@ def draw_flow(wb):
                 if (test or {}).get('kind') == 'HTTP':
                     count = len(step.get('enrich') or [])
                     ui.button(f'Enriquecer ({count})' if count else 'Enriquecer', icon='auto_fix_high',
-                              on_click=lambda _, i=index: wb.h.enrich_dialog(draft['steps'], i, steps_view.refresh)) \
+                              on_click=lambda _, i=index: enrichment.enrichment_dialog((draft.get('source') or {}).get('project_id') or wb.pid, draft['steps'], i, steps_view.refresh)) \
                         .props('outline dense no-caps' + (' color=primary' if count else '')) \
                         .tooltip('Agregar o cambiar campos de este paso con datos de pasos anteriores')
 
@@ -181,7 +182,7 @@ def draw_flow(wb):
 
 
 def _draw_flow_options(wb, draft, project_id):
-    features = wb.h.features(project_id) if project_id else {}
+    features = wb.features(project_id) if project_id else {}
     if draft.get('feature_id') not in features:
         draft['feature_id'] = None
     ui.select({None: 'Sin funcionalidad', **features}, label='Funcionalidad (opcional)') \
@@ -192,7 +193,7 @@ def _draw_flow_options(wb, draft, project_id):
     dict_editor(draft.setdefault('variables', {}), 'Variable', 'Valor')
     ui.number('Consecutivo propio del flujo (opcional)', precision=0).props('outlined dense clearable').classes('w-72') \
         .bind_value(draft, 'seq_start').tooltip('{{seq}} arranca en este número y sube de a uno por paso en cada corrida')
-    datasets = wb.h.datasets(project_id) if project_id else []
+    datasets = wb.datasets(project_id) if project_id else []
     ui.label('Sorteos (una fila al azar por corrida, compartida por todos los pasos: {{draw:alias.columna}})') \
         .classes('text-sm font-medium mt-2')
 

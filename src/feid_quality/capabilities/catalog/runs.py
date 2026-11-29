@@ -126,6 +126,56 @@ def _record(ctx: CapabilityContext, summary: dict, trigger: execution.RunTrigger
     return execution.record_run(ctx.connection, execution.TestRun(project_id=ctx.project_id, **model.model_dump()))
 
 
+# --------------------------------------------------------------------------- what a flow step would send
+
+class PreviewStep(_Model):
+    implementation_id: str = Field(..., max_length=36)
+    alias: str = Field(..., max_length=200)
+    enrich: list[dict] = []
+
+
+class PreviewInput(_Model):
+    steps: list[PreviewStep] = Field(..., min_length=1, description='Los pasos del flujo, como están en el editor')
+    index: int = Field(..., ge=0, description='El paso a previsualizar')
+
+
+class PreviewOutput(BaseModel):
+    problems: list[str] = Field(description='Lo que está mal en sus reglas; si hay, no se previsualiza')
+    method: str | None = None
+    request: dict | None = Field(None, description='{path, headers, query, body} tal como saldría (sin secretos)')
+    applied: list[str] = []
+    failed: list[str] = Field([], description='Reglas que no se pudieron aplicar con los datos registrados')
+    without_history: list[str] = Field([], description='Pasos anteriores sin una respuesta registrada')
+
+
+def _preview_step(ctx: CapabilityContext, data: PreviewInput) -> PreviewOutput:
+    """What a step would send after its enrichment, fed by the latest recorded answer of each earlier step; nothing
+    is called."""
+    if data.index >= len(data.steps):
+        raise InvalidValue('index', 'no hay un paso en esa posición')
+    step, earlier = data.steps[data.index], data.steps[:data.index]
+    problems = materialization.enrichment_problems(step.enrich, [s.alias for s in earlier])
+    if problems:
+        return PreviewOutput(problems=problems)
+    found = materialization.get_implementation(ctx.connection, step.implementation_id)
+    if found is None or found.project_id != ctx.project_id:
+        raise NotFound('implementación', step.implementation_id)
+    case = materialization.case_of(materialization.implementation_data(found))
+    executions = execution.list_executions(ctx.connection, ctx.project_id)
+    context = {}
+    for previous in earlier:
+        answer = execution.recorded_answer(executions, previous.implementation_id)
+        if answer is not None:
+            context[previous.alias] = answer
+    request = {'path': case.get('path', ''), 'headers': dict(case.get('headers') or {}),
+               'query': dict(case.get('query') or {}), 'body': case.get('body')}
+    applied, failed = execution.apply_enrichment(request, step.enrich, context, dict(case.get('variables') or {}),
+                                                 strict=False)
+    request['headers'] = execution.redact_headers(request['headers'])   # tokens are never displayed
+    return PreviewOutput(problems=[], method=case.get('method'), request=request, applied=applied, failed=failed,
+                         without_history=[s.alias for s in earlier if s.alias not in context])
+
+
 # --------------------------------------------------------------------------- the capabilities
 
 class StartInput(_Model):
@@ -216,4 +266,7 @@ CAPABILITIES = [
                events=('test_run.finished',), **_REF),
     Capability('execution.runs.cancel', 'Cancela una corrida en curso: lo que falta queda cancelado sin ejecutarse.',
                EffectClass.WRITE, RunRef, ProgressOutput, _cancel, events=('test_run.finished',), **_REF),
+    Capability('materialization.workflows.preview_step', 'Lo que enviaría un paso de un flujo tras sus reglas de '
+               'enriquecimiento, con la última respuesta registrada de cada paso anterior. No envía nada.',
+               EffectClass.READ, PreviewInput, PreviewOutput, _preview_step, **_REF),
 ]

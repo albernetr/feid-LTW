@@ -100,5 +100,4 @@ def suite_groups_list():
                     ui.button(icon='delete', on_click=lambda _, g=group, r=remove: confirm(f'¿Eliminar la suite «{g["name"]}»?', r)).props('flat round color=negative')
 
 
-# The suite editor is a tab of the workbench since E6.2b-2e (app/pages/workbench_host.py redirects
-# /suite-groups/edit there).
+# The suite editor is a tab of the workbench since E6.2b-2e (its route /suite-groups/edit opens it there).

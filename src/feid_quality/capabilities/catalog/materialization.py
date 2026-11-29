@@ -333,6 +333,26 @@ def _vocabulary(ctx: CapabilityContext, data: _NoInput) -> VocabularyOutput:
     return VocabularyOutput(actions=materialization.STEP_ACTIONS, locator_kinds=list(materialization.LOCATOR_KINDS))
 
 
+class AssertionVocabularyOutput(BaseModel):
+    types: dict[str, dict] = Field(description='{tipo: {label, fields}} de las reglas de una respuesta')
+    json_types: list[str]
+
+
+def _assertion_vocabulary(ctx: CapabilityContext, data: _NoInput) -> AssertionVocabularyOutput:
+    return AssertionVocabularyOutput(types=materialization.ASSERTION_TYPES, json_types=list(materialization.JSON_TYPES))
+
+
+class EnrichmentVocabularyOutput(BaseModel):
+    actions: dict[str, str] = Field(description='{acción: etiqueta} de una regla de enriquecimiento')
+    targets: dict[str, str] = Field(description='{destino: etiqueta}: qué parte del request cambia')
+    source_types: dict[str, str] = Field(description='{origen: etiqueta}: de dónde sale el valor')
+
+
+def _enrichment_vocabulary(ctx: CapabilityContext, data: _NoInput) -> EnrichmentVocabularyOutput:
+    return EnrichmentVocabularyOutput(actions=materialization.ENRICH_ACTIONS, targets=materialization.ENRICH_TARGETS,
+                                      source_types=materialization.SOURCE_TYPES)
+
+
 class CodegenInput(_Input):
     script: str = Field(..., max_length=500_000, description='Script Python de Playwright Codegen (no se ejecuta)')
 
@@ -377,6 +397,12 @@ CAPABILITIES = [
                _keep_session, events=_EVENTS, **_REF),
     Capability('materialization.ui_steps.vocabulary', 'Las acciones y los localizadores de los pasos de una prueba de '
                'navegador.', EffectClass.READ, _NoInput, VocabularyOutput, _vocabulary),
+    Capability('materialization.assertions.vocabulary', 'Los tipos de regla con que se prueba una respuesta y los '
+               'tipos JSON que una regla puede esperar.', EffectClass.READ, _NoInput, AssertionVocabularyOutput,
+               _assertion_vocabulary),
+    Capability('materialization.workflows.enrichment_vocabulary', 'Las acciones, destinos y orígenes de las reglas '
+               'que alimentan un paso de un flujo con datos de pasos anteriores.', EffectClass.READ, _NoInput,
+               EnrichmentVocabularyOutput, _enrichment_vocabulary),
     Capability('materialization.ui_steps.from_codegen', 'Traduce un script de Playwright Codegen a pasos de una prueba '
                'de navegador, sin ejecutarlo; informa lo que no se pudo traducir.', EffectClass.READ, CodegenInput,
                StepsOutput, _from_codegen),

@@ -14,9 +14,6 @@ def _v1(value):
 
 
 class V1WorkflowsListHost:
-    ENRICH_ACTIONS = _v1(core.ENRICH_ACTIONS)
-    ENRICH_TARGETS = _v1(core.ENRICH_TARGETS)
-    SOURCE_TYPES = _v1(core.SOURCE_TYPES)
     delete = _v1(core.delete)
     frame = _v1(common.frame)
     get = _v1(core.get)
@@ -25,15 +22,11 @@ class V1WorkflowsListHost:
     list_items = _v1(core.list_items)
     list_project_items = _v1(core.list_project_items)
     materialize_suite_variants = _v1(core.materialize_suite_variants)
-    parse_value = _v1(common.parse_value)
-    preview_step = _v1(core.preview_step)
     require_project = _v1(common.require_project)
     save = _v1(core.save)
-    show_value = _v1(common.show_value)
     status_badge = _v1(common.status_badge)
     suite_steps = _v1(core.suite_steps)
     user_display_name = _v1(core.user_display_name)
-    validate_enrichment = _v1(core.validate_enrichment)
 
 
 _host.set_host(V1WorkflowsListHost())

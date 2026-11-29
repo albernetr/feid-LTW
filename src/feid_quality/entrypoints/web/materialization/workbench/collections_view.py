@@ -10,6 +10,7 @@ import base64
 
 from nicegui import run, ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard
 
 from . import drafts
@@ -19,13 +20,14 @@ EXPORTS = (('md', 'Markdown', 'code'), ('html', 'HTML', 'language'), ('pdf', 'PD
            ('docx', 'Word', 'description'))
 
 
-def _invoke(wb, capability, payload, project_id):
-    return wb.h.invoke(capability, payload, project_id=project_id)
+def _invoke(capability, payload, project_id):
+    """A collection capability on the project the collection (or item) belongs to."""
+    return session.invoke(capability, payload, project_id=project_id)
 
 
 def visible(wb, full=False):
     """The collections the person sees from the active project (and their own loose ones)."""
-    return _invoke(wb, 'exploration.collections.list', {'full': full}, wb.pid)['collections']
+    return _invoke('exploration.collections.list', {'full': full}, wb.pid)['collections']
 
 
 # --------------------------------------------------------------------------- tree
@@ -104,14 +106,14 @@ def _collection_menu(wb, collection):
 
 
 def _share(wb, collection):
-    _invoke(wb, 'exploration.collections.update', {'collection_id': collection['id'],
+    _invoke('exploration.collections.update', {'collection_id': collection['id'],
                                                    'shared': not collection['shared']}, collection['project_id'])
     ui.notify('Ahora la ve el proyecto' if not collection['shared'] else 'Ahora es solo tuya', type='positive')
     wb.tree_list.refresh()
 
 
 def _delete(wb, collection):
-    _invoke(wb, 'exploration.collections.delete', {'collection_id': collection['id']}, collection['project_id'])
+    _invoke('exploration.collections.delete', {'collection_id': collection['id']}, collection['project_id'])
     for tab in wb.tabs:      # open tabs of its items are kept, as unsaved drafts
         source = tab['draft'].get('source') or {}
         if source.get('type') == 'collection_item' and source.get('collection_id') == collection['id']:
@@ -131,7 +133,7 @@ def new_collection_dialog(wb, on_created=None):
             ui.label('Sin proyecto activo queda personal y suelta.').classes('text-xs text-gray-500')
 
         def create():
-            created = _invoke(wb, 'exploration.collections.create',
+            created = _invoke('exploration.collections.create',
                               {'title': (name.value or '').strip(), 'shared': bool(shared.value)}, wb.pid)['collection']
             dialog.close()
             ui.notify(f'Colección «{created["title"]}» creada', type='positive')
@@ -150,7 +152,7 @@ def rename_dialog(wb, collection):
         name = ui.input('Nombre', value=collection['title']).props('outlined dense autofocus').classes('w-full')
 
         def rename():
-            _invoke(wb, 'exploration.collections.update', {'collection_id': collection['id'],
+            _invoke('exploration.collections.update', {'collection_id': collection['id'],
                                                            'title': (name.value or '').strip()}, collection['project_id'])
             dialog.close()
             wb.tree_list.refresh()
@@ -161,7 +163,7 @@ def rename_dialog(wb, collection):
 
 
 def open_item(wb, collection, item):
-    full = _invoke(wb, 'exploration.collections.items.get', {'item_id': item['id']}, collection['project_id'])['item']
+    full = _invoke('exploration.collections.items.get', {'item_id': item['id']}, collection['project_id'])['item']
     result = drafts.result_of_record({'summary': full['summary'], 'response': full['response']}) if full['pinned'] else None
     wb.open_tab(drafts.from_item(full, collection), result)
 
@@ -205,7 +207,7 @@ def add_dialog(wb, *, title, kind, request, response, summary, source_record_id=
         def add():
             collection_id, project_id = target.value, None
             if (new_name.value or '').strip():
-                created = _invoke(wb, 'exploration.collections.create',
+                created = _invoke('exploration.collections.create',
                                   {'title': new_name.value.strip(), 'shared': bool(shared.value) and bool(wb.pid)},
                                   wb.pid)['collection']
                 collection_id, project_id = created['id'], created['project_id']
@@ -213,7 +215,7 @@ def add_dialog(wb, *, title, kind, request, response, summary, source_record_id=
                 project_id = next(c['project_id'] for c in found if c['id'] == collection_id)
             else:
                 raise ValueError('Elige una colección o escribe el nombre de una nueva')
-            item = _invoke(wb, 'exploration.collections.items.add', {
+            item = _invoke('exploration.collections.items.add', {
                 'collection_id': collection_id, 'kind': kind, 'title': (name.value or '').strip() or title,
                 'request': request, 'response': response if pinned.value else {},
                 'summary': summary if pinned.value else {}, 'note': note.value or '',
@@ -292,10 +294,10 @@ def save_item(wb, tab):
     """«Guardar» of an item's tab: updates what it runs (P13), unless someone changed it meanwhile."""
     draft = tab['draft']
     source = draft['source']
-    current = _invoke(wb, 'exploration.collections.items.get', {'item_id': source['id']}, source['project_id'])['item']
+    current = _invoke('exploration.collections.items.get', {'item_id': source['id']}, source['project_id'])['item']
     if str(current['updated_at']) != source.get('updated_at'):
         raise ValueError('Otra persona cambió este elemento mientras lo editabas: ábrelo de nuevo desde la colección.')
-    saved = _invoke(wb, 'exploration.collections.items.update',
+    saved = _invoke('exploration.collections.items.update',
                     {'item_id': source['id'], 'title': drafts.title_of(draft), 'request': drafts.snapshot(draft)},
                     source['project_id'])['item']
     source.update(updated_at=str(saved['updated_at']))
@@ -316,7 +318,7 @@ def draw_item_details(wb):
         .classes('text-xs text-gray-500')
 
     def update(**fields):
-        saved = _invoke(wb, 'exploration.collections.items.update', {'item_id': source['id'], **fields},
+        saved = _invoke('exploration.collections.items.update', {'item_id': source['id'], **fields},
                         source['project_id'])['item']
         source.update(updated_at=str(saved['updated_at']), pinned=saved['pinned'], note=saved['note'],
                       converted_to=saved.get('converted_to'))
@@ -369,7 +371,7 @@ def convert(wb):
         tab['draft']['source'] = source
         raise
     implementation_id = (tab['draft'].get('source') or {}).get('id')
-    _invoke(wb, 'exploration.collections.items.update', {'item_id': source['id'], 'converted_to': implementation_id},
+    _invoke('exploration.collections.items.update', {'item_id': source['id'], 'converted_to': implementation_id},
             source['project_id'])
     ui.notify(f'Convertida en prueba del proyecto; sigue en «{source.get("collection_title")}»', type='positive')
     wb.tree_list.refresh()
@@ -377,7 +379,7 @@ def convert(wb):
 
 def remove_item(wb):
     source = wb.tab['draft']['source']
-    _invoke(wb, 'exploration.collections.items.delete', {'item_id': source['id']}, source['project_id'])
+    _invoke('exploration.collections.items.delete', {'item_id': source['id']}, source['project_id'])
     wb.tab['draft']['source'] = None
     wb.tab['clean'] = None
     ui.notify('Quitado de la colección: la pestaña queda abierta, sin guardar', type='positive')
@@ -408,6 +410,21 @@ def _full(wb, collection_id):
     return found
 
 
+def _document(collection):
+    """What `exploration.collections.export/brief` take of a collection as the screen holds it."""
+    return {'title': collection['title'], 'description': collection.get('description') or '',
+            'shared': bool(collection.get('shared')),
+            'items': [{'title': i['title'], 'kind': i.get('kind') or 'HTTP', 'request': i.get('request') or {},
+                       'response': i.get('response'), 'summary': i.get('summary'), 'note': i.get('note') or '',
+                       'pinned': bool(i.get('pinned')), 'converted_to': i.get('converted_to')}
+                      for i in collection.get('items') or []]}
+
+
+def _exporting(collection, fmt):
+    """The export as a call to run in a thread (a PDF prints with a browser)."""
+    return session.in_background('exploration.collections.export', {'collection': _document(collection), 'format': fmt})
+
+
 def _download(exported):
     ui.download(base64.b64decode(exported['content_base64']), exported['filename'])
     ui.notify(f'Exportado: {exported["filename"]}', type='positive')
@@ -415,11 +432,11 @@ def _download(exported):
 
 async def export(wb, collection_id, fmt):
     """Rendering (a PDF prints with a browser) runs outside the event loop."""
-    _download(await run.io_bound(wb.h.export_collection, _full(wb, collection_id), fmt))
+    _download(await run.io_bound(_exporting(_full(wb, collection_id), fmt)))
 
 
 def copy_brief(wb, collection_id):
-    ui.clipboard.write(wb.h.collection_brief(_full(wb, collection_id)))
+    ui.clipboard.write(session.invoke('exploration.collections.brief', {'collection': _document(_full(wb, collection_id))})['markdown'])
     ui.notify('Brief copiado: pégalo a otro agente', type='positive')
 
 
@@ -432,6 +449,5 @@ async def export_page(wb, fmt):
             'title': drafts.title_of(tab['draft']), 'request': drafts.snapshot(tab['draft']),
             'response': response, 'summary': summary, 'note': source.get('note') or '', 'pinned': bool(response),
             'converted_to': source.get('converted_to')}
-    _download(await run.io_bound(wb.h.export_collection,
-                                 {'title': item['title'], 'shared': False, 'items': [item],
-                                  'description': f'De la colección «{source.get("collection_title")}»'}, fmt))
+    _download(await run.io_bound(_exporting({'title': item['title'], 'shared': False, 'items': [item],
+                                             'description': f'De la colección «{source.get("collection_title")}»'}, fmt)))

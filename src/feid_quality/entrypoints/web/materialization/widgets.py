@@ -1,14 +1,20 @@
-"""Moved from the v1 `app/pages/widgets.py` as it was (no redesign). Every name it takes from the v1 goes through the
-host (`widgets_host.py`), whose Protocol is the exact inventory of what still lives there.
-
-Small editors shared by the workspace. They take GETTERS so they keep working when the draft is replaced.
-"""
+"""Small editors shared by the screens that build tests (moved from the v1 `app/pages/widgets.py`). They take
+GETTERS so they keep working when the draft is replaced."""
 import json
+
 from nicegui import ui
-from feid_quality.entrypoints.web.design_system.components import badge, key_value_rows
+
+from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.design_system.components import badge, key_value_rows, parse_value, show_value
+
+_VOCABULARY: dict = {}
 
 
-from .widgets_host import host
+def _assertion_vocabulary() -> dict:
+    """{types, json_types} of the rules a response is tested with (fixed: asked once)."""
+    if not _VOCABULARY:
+        _VOCABULARY.update(session.invoke('materialization.assertions.vocabulary'))
+    return _VOCABULARY
 
 
 STRING_ONLY = ('contains', 'not_contains', 'regex', 'json_regex', 'header_equals', 'header_contains', 'body_equals')
@@ -63,9 +69,9 @@ def assertion_rows(get_rules, get_results=lambda: [], on_change=None, get_paths=
                         r.clear()
                         r['type'] = event.value
                         view.refresh()
-                    ui.select({k: v['label'] for k, v in host().ASSERTION_TYPES.items()}, value=rule['type'], on_change=change_type).props('outlined dense options-dense').classes('grow')
+                    ui.select({k: v['label'] for k, v in _assertion_vocabulary()['types'].items()}, value=rule['type'], on_change=change_type).props('outlined dense options-dense').classes('grow')
                     ui.button(icon='close', on_click=lambda _, r=rule: (rules.remove(r), view.refresh(), on_change and on_change())).props('flat round dense size=sm color=grey')
-                fields = host().ASSERTION_TYPES.get(rule['type'], {}).get('fields', [])
+                fields = _assertion_vocabulary()['types'].get(rule['type'], {}).get('fields', [])
                 with ui.row().classes('w-full gap-1 no-wrap'):
                     if 'path' in fields:
                         path_options = {path: f'{path}   ·   {preview}' for path, preview in get_paths()}
@@ -79,12 +85,12 @@ def assertion_rows(get_rules, get_results=lambda: [], on_change=None, get_paths=
                     if 'name' in fields:
                         ui.input('Header', value=rule.get('name', '')).props('outlined dense').classes('grow').on_value_change(lambda e, r=rule: r.__setitem__('name', e.value))
                     if 'expected' in fields and rule['type'] == 'json_type':
-                        ui.select(list(host().JSON_TYPES), value=rule.get('expected'), label='Tipo').props('outlined dense').classes('w-32') \
+                        ui.select(list(_assertion_vocabulary()['json_types']), value=rule.get('expected'), label='Tipo').props('outlined dense').classes('w-32') \
                             .on_value_change(lambda e, r=rule: r.__setitem__('expected', e.value))
                     elif 'expected' in fields and rule['type'] not in ('json_matches',):
                         def set_expected(e, r=rule):
-                            r['expected'] = e.value if r['type'] in STRING_ONLY else host().parse_value(e.value)
-                        ui.input('Esperado', value=host().show_value(rule['expected']) if 'expected' in rule else '').props('outlined dense').classes('w-32').on_value_change(set_expected)
+                            r['expected'] = e.value if r['type'] in STRING_ONLY else parse_value(e.value)
+                        ui.input('Esperado', value=show_value(rule['expected']) if 'expected' in rule else '').props('outlined dense').classes('w-32').on_value_change(set_expected)
                 if rule['type'] == 'json_matches':
                     ui.label('JSON esperado').classes('text-xs text-gray-500')
                     json_box(rule.get('expected', {}), lambda v, r=rule: r.__setitem__('expected', v))
@@ -97,7 +103,7 @@ def assertion_rows(get_rules, get_results=lambda: [], on_change=None, get_paths=
                         .on_value_change(lambda e, r=rule: r.__setitem__('ignore', [p.strip() for p in (e.value or '').split(',') if p.strip()])) \
                         .tooltip('Lo deja fuera del schema (ni requerido ni validado) — útil para campos volátiles como fechas')
                 if index < len(results) and not results[index]['passed']:
-                    ui.label('→ obtenido: ' + host().show_value(results[index]['actual'])[:200]).classes('text-xs text-red-700 whitespace-pre-wrap')
+                    ui.label('→ obtenido: ' + show_value(results[index]['actual'])[:200]).classes('text-xs text-red-700 whitespace-pre-wrap')
         ui.button('Agregar prueba', icon='add', on_click=lambda: (rules.append({'type': 'status', 'expected': 200}), view.refresh(), on_change and on_change())).props('flat dense color=primary size=sm')
     view()
     return view

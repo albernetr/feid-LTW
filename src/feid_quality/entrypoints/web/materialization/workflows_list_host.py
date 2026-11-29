@@ -8,9 +8,6 @@ from typing import Any, Protocol
 class WorkflowsListHost(Protocol):
     __test__ = False
 
-    ENRICH_ACTIONS: Any     # v1 `core.ENRICH_ACTIONS`
-    ENRICH_TARGETS: Any     # v1 `core.ENRICH_TARGETS`
-    SOURCE_TYPES: Any     # v1 `core.SOURCE_TYPES`
     delete: Any     # v1 `core.delete`
     frame: Any     # v1 `common.frame`
     get: Any     # v1 `core.get`
@@ -19,15 +16,11 @@ class WorkflowsListHost(Protocol):
     list_items: Any     # v1 `core.list_items`
     list_project_items: Any     # v1 `core.list_project_items`
     materialize_suite_variants: Any     # v1 `core.materialize_suite_variants`
-    parse_value: Any     # v1 `common.parse_value`
-    preview_step: Any     # v1 `core.preview_step`
     require_project: Any     # v1 `common.require_project`
     save: Any     # v1 `core.save`
-    show_value: Any     # v1 `common.show_value`
     status_badge: Any     # v1 `common.status_badge`
     suite_steps: Any     # v1 `core.suite_steps`
     user_display_name: Any     # v1 `core.user_display_name`
-    validate_enrichment: Any     # v1 `core.validate_enrichment`
 
 
 _host: WorkflowsListHost | None = None

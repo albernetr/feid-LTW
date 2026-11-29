@@ -3092,10 +3092,6 @@ EnrichmentError = _execution.EnrichmentError
 
 
 ALIAS_RE = re.compile(r'^[A-Za-z_][\w-]{0,40}$')
-ENRICH_TARGETS = {'body': 'Body', 'headers': 'Header', 'query': 'Query', 'path': 'Ruta'}
-ENRICH_ACTIONS = {'set': 'Asignar / agregar', 'remove': 'Quitar', 'merge': 'Combinar objeto'}
-SOURCE_TYPES = {'literal': 'Valor fijo', 'step': 'Respuesta de un paso anterior', 'var': 'Variable', 'template': 'Texto con referencias'}
-STEP_REF = _execution.STEP_REF
 
 
 def slugify_alias(name, taken=()):
@@ -3120,81 +3116,6 @@ def resolve_source(source, context, variables):
 def apply_enrichment(request, ops, context, variables=None, strict=True):
     """Modifies request {'path','headers','query','body'} in place. Returns (applied, problems). Moved to execution."""
     return _execution.apply_enrichment(request, ops, context, variables, strict, lambda name: secret_get(name))
-
-
-def validate_enrichment(ops, previous_aliases):
-    """Static checks for the editor and for save_suite. References may only point at EARLIER steps."""
-    problems = []
-    if not isinstance(ops, list):
-        return ['las reglas de enriquecimiento deben ser una lista']
-    for number, op in enumerate(ops, 1):
-        label = f'regla {number}'
-        if not isinstance(op, dict) or op.get('action') not in ENRICH_ACTIONS or op.get('target') not in ENRICH_TARGETS:
-            problems.append(f'{label}: acción o destino inválidos')
-            continue
-        action, target, key = op['action'], op['target'], (op.get('path') or '').strip()
-        if target in ('headers', 'query') and action != 'merge' and not key:
-            problems.append(f'{label}: indica el nombre del {"header" if target == "headers" else "parámetro"}')
-        if target == 'path' and action != 'set':
-            problems.append(f'{label}: la ruta solo admite «Asignar»')
-        if target == 'body' and action == 'remove' and not key:
-            problems.append(f'{label}: indica qué campo quitar')
-        if target == 'body' and key and not key.startswith('$'):
-            problems.append(f'{label}: la ruta del body debe empezar con $ (p. ej. $.cliente.id)')
-        if action == 'remove':
-            continue
-        source = op.get('source') or {}
-        kind = source.get('type')
-        if kind not in SOURCE_TYPES:
-            problems.append(f'{label}: elige el origen del valor')
-        elif kind == 'literal' and 'value' not in source:
-            problems.append(f'{label}: falta el valor fijo')
-        elif kind == 'var' and not (source.get('name') or '').strip():
-            problems.append(f'{label}: falta el nombre de la variable')
-        elif kind == 'step' and source.get('step') not in previous_aliases:
-            problems.append(f'{label}: el paso «{source.get("step")}» no existe o no es anterior a este')
-        elif kind == 'template':
-            for alias in STEP_REF.findall(str(source.get('value', ''))):
-                if alias[0] not in previous_aliases:
-                    problems.append(f'{label}: el paso «{alias[0]}» no existe o no es anterior a este')
-    return problems
-
-
-def _parse_body(text):
-    try:
-        return json.loads(text)
-    except (TypeError, ValueError):
-        return text
-
-
-def history_context(steps):
-    """Response of the latest recorded run of each step's case (what a preview can use without calling anything)."""
-    runs = list_items('runs')
-    context = {}
-    for step in steps:
-        for run in runs:
-            if run.get('case_id') == step['case_id'] and run.get('type') == 'api' and run.get('response') is not None:
-                context[step['alias']] = {'http_status': run.get('http_status'), 'headers': run['response'].get('headers', {}),
-                                          'body': _parse_body(run['response'].get('body'))}
-                break
-    return context
-
-
-def preview_step(suite_or_steps, index, extra_context=None):
-    """What step `index` would send after its enrichment, using recorded responses of earlier steps."""
-    steps = suite_steps(suite_or_steps) if isinstance(suite_or_steps, dict) else suite_or_steps
-    step = steps[index]
-    case = get('cases', step['case_id'])
-    if case is None:
-        raise ValueError('El caso del paso ya no existe')
-    context = {**history_context(steps[:index]), **(extra_context or {})}
-    request = {'path': case.get('path', ''), 'headers': redact_headers(copy.deepcopy(case.get('headers') or {})),
-               'query': copy.deepcopy(case.get('query') or {}), 'body': copy.deepcopy(case.get('body'))}
-    variables = {**(case.get('variables') or {})}
-    applied, problems = apply_enrichment(request, step.get('enrich') or [], context, variables, strict=False)
-    request['headers'] = redact_headers(request['headers'])          # same as the history: tokens are never displayed
-    waiting = [s['alias'] for s in steps[:index] if s['alias'] not in context]
-    return {'method': case.get('method'), 'request': request, 'applied': applied, 'problems': problems, 'without_history': waiting}
 
 
 def run_extractions(response, rules):

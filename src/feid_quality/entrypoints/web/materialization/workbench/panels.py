@@ -1,5 +1,5 @@
 """The workbench's own panels (CR-3): what a tab offers besides its editor — capturing the bench as evidence and
-reporting a defect with what the tab tried. Each one is an `Extension` like the host's, drawn by the screen in its
+reporting a defect with what the tab tried. Each one is an `Extension` like the conversation's, drawn by the screen in its
 place; everything goes through capabilities."""
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from feid_quality.entrypoints.web.shared import execution_detail, screen_capture
 from feid_quality.entrypoints.web.shared.defect_report import report_dialog
 
 from . import drafts
-from .host import Extension, WorkbenchContext
+from .context import Extension, WorkbenchContext
 
 CAPTURE_PANE = '.ltw-capture-pane'
 

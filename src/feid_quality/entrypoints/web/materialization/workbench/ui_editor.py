@@ -38,7 +38,7 @@ def draw(wb):
     draft = tab['draft']
     context = wb.context()
     actions = vocabulary(wb)
-    environments = [e for e in wb.h.environments()
+    environments = [e for e in wb.environments()
                     if not (draft.get('source') or {}).get('project_id')
                     or e.get('project_id') == draft['source']['project_id'] or e['id'] == draft.get('env_id')]
     with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-2'):

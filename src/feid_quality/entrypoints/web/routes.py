@@ -8,6 +8,7 @@ from nicegui import app
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.execution.summary import screen as summary
+from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import screen as projects
 from feid_quality.entrypoints.web.shell.home import screen as home
 from feid_quality.entrypoints.web.test_items import module_groups
@@ -33,3 +34,4 @@ def register() -> None:
     summary.register()
     projects.register()
     module_groups.register()
+    workbench.register()

@@ -1,7 +1,7 @@
 """The workbench (E6.2b-2b, E6.2b-2c): one screen to explore and to keep what is worth keeping, in three zones —
 the tree of the project's tests (grouped by component) and the person's own history (exploration) | the open tabs,
 each with the editor of its kind (an API request, a browser test) and its result | the inspector (details, links and
-the host's panels).
+the panels of the tab's kind).
 
 Two ways in (soft focus): the full workbench (`/workbench`) mixes every kind — where mixed flows are built — and
 «Casos API» / «Casos UI» open it focused on one kind: the tree, the new tabs and the panels are only of that kind,
@@ -10,19 +10,20 @@ person, in the browser session (not in the database).
 
 Trying a tab: a saved test without unsaved changes runs as an execution of that test (it counts); anything else is
 exploration and only enters the person's history. «Guardar» saves the tab directly (P13): it updates the test the
-tab came from, or creates a standalone one in the active project. A conversation tab (E6.2b-2d) is drawn by the
-host — the v1 conversation, inside the tab, with its panels in the inspector — and each live turn is exploration.
+tab came from, or creates a standalone one in the active project. A conversation tab (E6.2b-2d, `conversation`) is
+drawn inside the tab, with its panels in the inspector, and each live turn is exploration.
 Flows and suites (E6.2b-2e) are tabs of the full workbench too: mixed compositions of API requests and browser tests
 (and, in a suite, flows), built with a selector or the «+» each item of the tree shows while one is open; running
 one always counts, so it runs what is saved. Collections (E6.2b-2f, in `collections_view`) keep at hand what is
 not a test: «Guardar» of a never-saved tab asks only where (a test of the project, or a collection), and running a
-collection item never counts. Talks only to capabilities (R4); the v1 engines come from the host."""
+collection item never counts. Talks only to capabilities (R4)."""
 from __future__ import annotations
 
 import copy
 import datetime as dt
 import json
 import uuid
+from urllib.parse import urlencode
 
 from nicegui import run, ui
 
@@ -31,8 +32,11 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
-from . import collections_view, composite_editor, drafts, panels, ui_editor
-from .host import WorkbenchContext, host
+from feid_quality.entrypoints.web.materialization.widgets import assertion_rows
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page
+
+from . import collections_view, composite_editor, conversation, drafts, panels, ui_editor
+from .context import WorkbenchContext
 
 ROUTE = '/workbench'
 FOCUS = {'': ('Banco de trabajo', ROUTE), 'api': ('Casos API', '/cases'), 'ui': ('Casos UI', '/ui-cases'),
@@ -89,7 +93,7 @@ def workbench_page(item: str = '', method: str = '', path: str = '', environment
                    focus: str = '', name: str = '', url: str = '', flow: str = '', suite: str = '', new: str = ''):
     focus = focus if focus in FOCUS else ''
     title, route = FOCUS[focus]
-    with host().frame(title, route, wide=True):
+    with frame(title, route, wide=True):
         prefill = None
         if not item and method:
             prefill = ('api', (method, path, environment, module))
@@ -108,14 +112,13 @@ def _tabs_key(actor_id, focus):
 
 class _Workbench:
     def __init__(self, focus=''):
-        self.h = host()
-        self.actor = self.h.actor_id()     # taken here: the engines run in a thread without the session
+        self.actor = session.signed_in_id()     # taken here: the engines run in a thread without the session
         self.focus = focus
-        self.pid = self.h.active_project_id()
-        self.projects = self.h.projects()
+        self.projects = {p['id']: p['name'] for p in session.invoke('projects.list')['projects']}
+        self.pid = session.active_project_id()
         if self.pid not in self.projects:
             self.pid = None
-        stored, self._store = remembered(_tabs_key(self.h.actor_id(), focus), {})
+        stored, self._store = remembered(_tabs_key(self.actor, focus), {})
         self.tabs = []
         # tabs remembered with another fingerprint would all look changed: they are taken as they are
         same_version = (stored or {}).get('version') == drafts.FINGERPRINT_VERSION
@@ -130,10 +133,37 @@ class _Workbench:
         self.tree_mode, self._set_tree_mode = remembered('workbench_tree_mode', 'saved')
         self.inspector_tab, self._set_inspector_tab = remembered('workbench_inspector_tab', 'details')
         self.query = ''
-        self.extensions = panels.EXTENSIONS + self.h.extensions()
+        self.extensions = panels.EXTENSIONS + conversation.EXTENSIONS
         self._persisted = None
         self._dirty_seen = None
         self.W = {}
+
+    # ------------------------------------------------------------------ what the tabs choose from
+
+    def environments(self):
+        """[{id, name, project_id, base_url}] of every project the person sees: a request can go to any of them."""
+        return [{'id': e['id'], 'name': e['name'], 'project_id': e['project_id'], 'base_url': e['base_url']}
+                for project_id in self.projects
+                for e in session.invoke('execution.environments.list', project_id=project_id)['environments']
+                if e.get('name')]
+
+    @staticmethod
+    def modules(project_id):
+        """{id: name} of the project's components (the tree groups saved items by them)."""
+        return {c['id']: c['name'] for c in session.invoke('test_items.items.list', {'kind': 'COMPONENT'},
+                                                           project_id=project_id)['items']}
+
+    @staticmethod
+    def features(project_id):
+        """{id: name} of the project's features a flow can validate."""
+        return {f['id']: f['name'] for f in session.invoke('projects.features.list', project_id=project_id)['records']}
+
+    @staticmethod
+    def datasets(project_id):
+        """[{name, columns, rows}] of the project's datasets a flow can draw rows from."""
+        return [{'name': d['name'], 'columns': (d.get('attributes') or {}).get('columns') or [],
+                 'rows': len((d.get('attributes') or {}).get('rows') or [])}
+                for d in session.invoke('execution.datasets.list', project_id=project_id)['records']]
 
     # ------------------------------------------------------------------ tabs
 
@@ -221,7 +251,7 @@ class _Workbench:
     def widen(self):
         """«Abrir en el banco completo»: the focused tabs join the full workbench's (none is duplicated)."""
         self.persist()
-        full, set_full = remembered(_tabs_key(self.h.actor_id(), ''), {})
+        full, set_full = remembered(_tabs_key(self.actor, ''), {})
         tabs = list((full or {}).get('tabs') or [])
         known = {((t.get('draft') or {}).get('source') or {}).get('id') for t in tabs} - {None}
         for tab in self.tabs:
@@ -261,14 +291,14 @@ class _Workbench:
         self._redraw()
 
     def context(self, tab=None):
-        """What the host may do with one tab; every callable stays bound to that tab."""
+        """What an editor or a panel may do with one tab; every callable stays bound to that tab."""
         tab = tab or self.tab
 
         def load(draft):
             self.open_tab(draft)      # in a tab of its own: never over a saved test that is open
 
         def explore(kind, request, response, summary, project_id):
-            record = self.h.invoke('exploration.records.add', {'kind': kind, 'request': request, 'response': response,
+            record = session.invoke('exploration.records.add', {'kind': kind, 'request': request, 'response': response,
                                                                'summary': summary}, project_id=project_id)['record']
             tab['record_id'] = record['id']
             if self.tree_mode == 'history':
@@ -282,10 +312,10 @@ class _Workbench:
                                 explore=explore, open_saved=self.open_conversation)
 
     def mark_saved(self, tab, implementation_id, clean):
-        """The host saved the tab's test by itself (a conversation keeps its transcript in the test): the tab now
+        """An editor saved the tab's test by itself (a conversation keeps its transcript in the test): the tab now
         points to it as it is in the database; with `clean`, what the tab shows is what was saved."""
         project_id = (tab['draft'].get('source') or {}).get('project_id') or self.pid
-        found = self.h.invoke('materialization.implementations.get', {'implementation_id': implementation_id},
+        found = session.invoke('materialization.implementations.get', {'implementation_id': implementation_id},
                               project_id=project_id)['implementation']
         tab['draft']['source'] = drafts.from_implementation(found)['source']
         if clean:
@@ -302,7 +332,7 @@ class _Workbench:
     def _environment_of(self, project_id, environment_id=None):
         """The environment a tab opens with: the one given, if it still exists; else the project's only one; else ''
         (the person chooses)."""
-        known = self.h.environments()
+        known = self.environments()
         if environment_id and any(e['id'] == environment_id for e in known):
             return environment_id
         mine = [e for e in known if e.get('project_id') == project_id]
@@ -311,10 +341,10 @@ class _Workbench:
     def _prefilled(self, method, path, environment_id, component_id):
         """«Probar» an operation of a component's contract: its query and body sampled from the contract."""
         draft = {**drafts.new_draft(), 'method': (method or 'GET').upper(), 'url': path or '',
-                 'env_id': environment_id if environment_id and any(e['id'] == environment_id for e in self.h.environments())
+                 'env_id': environment_id if environment_id and any(e['id'] == environment_id for e in self.environments())
                  else '', 'module_id': component_id or None}
         if component_id:
-            sample = self.h.invoke('execution.requests.sample', {'component_id': component_id, 'method': draft['method'],
+            sample = session.invoke('execution.requests.sample', {'component_id': component_id, 'method': draft['method'],
                                                                  'path': path or ''})
             if sample['query']:
                 draft['query'] = drafts.dict_to_rows(sample['query'])
@@ -348,7 +378,7 @@ class _Workbench:
 
     def open_implementation_id(self, implementation_id):
         try:
-            found = self.h.invoke('materialization.implementations.get', {'implementation_id': implementation_id},
+            found = session.invoke('materialization.implementations.get', {'implementation_id': implementation_id},
                                   project_id=self.pid)['implementation']
         except ValueError:
             ui.notify('Lo que intentas abrir ya no existe en el proyecto activo.', type='warning')
@@ -363,7 +393,7 @@ class _Workbench:
         capability, key = ('materialization.workflows.get', 'workflow') if kind == 'flow' \
             else ('test_design.suites.get', 'suite')
         try:
-            found = self.h.invoke(capability, {f'{key}_id': saved_id}, project_id=self.pid)[key]
+            found = session.invoke(capability, {f'{key}_id': saved_id}, project_id=self.pid)[key]
         except ValueError:
             ui.notify('Lo que intentas abrir ya no existe en el proyecto activo.', type='warning')
             return
@@ -394,7 +424,7 @@ class _Workbench:
         """The latest earlier response to the same method + URL, from the person's own history (for Diff)."""
         if not key:
             return None
-        found = self.h.invoke('exploration.records.list', {'query': key[:255], 'limit': 50, 'kind': 'HTTP'},
+        found = session.invoke('exploration.records.list', {'query': key[:255], 'limit': 50, 'kind': 'HTTP'},
                               project_id=project_id)['records']
         return next((r for r in found if r['summary'].get('key') == key and r['id'] != exclude
                      and (r['response'] or {}).get('body')), None)
@@ -409,7 +439,7 @@ class _Workbench:
             return
         previous = tab['previous']
         answered = result.get('status') != 'error'
-        tab['inspection'] = self.h.invoke('execution.responses.inspect', {
+        tab['inspection'] = session.invoke('execution.responses.inspect', {
             'body': (result.get('body') or '') if answered else '',
             'rules': [item['rule'] for item in result.get('assertions') or []],
             'previous_body': None if previous is None else ((previous.get('response') or {}).get('body') or '')})
@@ -459,7 +489,7 @@ class _Workbench:
     def _explore(self, kind, draft, response, summary, project_id):
         """Records a try that does not count in the person's own history; answers the record's id."""
         request = copy.deepcopy({k: v for k, v in draft.items() if k != 'source'})
-        return self.h.invoke('exploration.records.add', {'kind': kind, 'request': request, 'response': response,
+        return session.invoke('exploration.records.add', {'kind': kind, 'request': request, 'response': response,
                                                          'summary': summary}, project_id=project_id)['record']['id']
 
     async def run_ui(self):
@@ -526,7 +556,7 @@ class _Workbench:
         self.response_view.refresh()
 
     def copy_curl(self):
-        ui.clipboard.write(self.h.invoke('execution.requests.curl', {'request': drafts.request_of(self.tab['draft'])},
+        ui.clipboard.write(session.invoke('execution.requests.curl', {'request': drafts.request_of(self.tab['draft'])},
                                          project_id=self.pid)['command'])
         ui.notify('Comando curl copiado', type='positive')
 
@@ -551,7 +581,7 @@ class _Workbench:
         if kind in drafts.COMPOSITES:
             self._save_composite(tab, kind, project_id, source if editing else None)
             return
-        parts = self.h.invoke('execution.requests.implementation_parts', drafts.parts_input(draft),
+        parts = session.invoke('execution.requests.implementation_parts', drafts.parts_input(draft),
                               project_id=project_id)
         attributes = copy.deepcopy(source.get('attributes') or {}) if editing else {}
         attributes.update(parts.pop('attributes', None) or {})     # what the kind keeps besides its steps
@@ -559,7 +589,7 @@ class _Workbench:
         if draft.get('module_id'):
             attributes['module_id'] = draft['module_id']
         if editing:
-            current = self.h.invoke('materialization.implementations.get', {'implementation_id': source['id']},
+            current = session.invoke('materialization.implementations.get', {'implementation_id': source['id']},
                                     project_id=project_id)['implementation']
             if str(current['updated_at']) != source.get('updated_at'):
                 raise ValueError('Otra persona cambió esta petición mientras la editabas: ábrela de nuevo desde el '
@@ -567,11 +597,11 @@ class _Workbench:
             for step, kept in zip(parts['steps'], source.get('step_ids') or [source.get('step_id')]):
                 if kept:
                     step['id'] = kept       # a step keeps its identity while it is edited
-            saved = self.h.invoke('materialization.implementations.update',
+            saved = session.invoke('materialization.implementations.update',
                                   {'implementation_id': source['id'], **parts, 'attributes': attributes},
                                   project_id=project_id)['implementation']
         else:
-            saved = self.h.invoke('materialization.implementations.create', {**parts, 'attributes': attributes},
+            saved = session.invoke('materialization.implementations.create', {**parts, 'attributes': attributes},
                                   project_id=project_id)['implementation']
         draft['source'] = drafts.from_implementation(saved)['source']
         if not draft.get('name'):
@@ -587,16 +617,16 @@ class _Workbench:
         family, key = ('materialization.workflows', 'workflow') if kind == 'flow' else ('test_design.suites', 'suite')
         payload = drafts.workflow_of(draft) if kind == 'flow' else drafts.suite_of(draft)
         if source:
-            current = self.h.invoke(f'{family}.get', {f'{key}_id': source['id']}, project_id=project_id)[key]
+            current = session.invoke(f'{family}.get', {f'{key}_id': source['id']}, project_id=project_id)[key]
             if str(current['updated_at']) != source.get('updated_at'):   # someone else changed it meanwhile
                 raise ValueError(f'Otra persona cambió este {drafts.KINDS[kind].lower()} mientras lo editabas: ábrelo '
                                  'de nuevo desde el árbol y vuelve a aplicar tus cambios (o guárdalo como nuevo).')
             for step, kept in zip(payload.get('steps') or [], current.get('steps') or []):
                 step['id'] = kept['id']     # a step keeps its identity while it is edited
-            found = self.h.invoke(f'{family}.update', {f'{key}_id': source['id'], **payload},
+            found = session.invoke(f'{family}.update', {f'{key}_id': source['id'], **payload},
                                   project_id=project_id)[key]
         else:
-            found = self.h.invoke(f'{family}.create', payload, project_id=project_id)[key]
+            found = session.invoke(f'{family}.create', payload, project_id=project_id)[key]
         fresh = drafts.from_workflow(found) if kind == 'flow' else drafts.from_suite(found)
         draft['source'] = fresh['source']
         tab['clean'] = drafts.fingerprint(draft)
@@ -612,7 +642,7 @@ class _Workbench:
             kind, ('materialization.implementations.delete', 'implementation_id'))
 
         def remove():
-            self.h.invoke(capability, {key: source['id']}, project_id=source['project_id'])
+            session.invoke(capability, {key: source['id']}, project_id=source['project_id'])
             self.tab['draft']['source'] = None
             self.tab['clean'] = None
             ui.notify('Eliminada: la pestaña queda abierta, sin guardar', type='positive')
@@ -710,13 +740,13 @@ class _Workbench:
             return
         query = self.query.strip().lower()
         kinds = {KIND_OF_STEP[self.focus]} if self.focus else {'HTTP', 'UI', 'CONVERSATION'}
-        implementations = [i for i in self.h.invoke('materialization.implementations.list', {'standalone': True},
+        implementations = [i for i in session.invoke('materialization.implementations.list', {'standalone': True},
                                                      project_id=self.pid)['implementations']
                            if i['kind'] in kinds and (not query or query in i['title'].lower())]
         flows = [] if self.focus else \
-            [w for w in self.h.invoke('materialization.workflows.list', {}, project_id=self.pid)['workflows']
+            [w for w in session.invoke('materialization.workflows.list', {}, project_id=self.pid)['workflows']
              if not query or query in w['title'].lower()]
-        modules = self.h.modules(self.pid)
+        modules = self.modules(self.pid)
         groups = {}
         for implementation in implementations:
             module_id = (implementation.get('attributes') or {}).get('module_id')
@@ -731,7 +761,7 @@ class _Workbench:
         if not implementations and not flows:
             ui.label('Nada guardado todavía: prueba algo y pulsa «Guardar».').classes('text-gray-500 text-sm')
         suites = [] if self.focus else \
-            [x for x in self.h.invoke('test_design.suites.list', {}, project_id=self.pid)['suites']
+            [x for x in session.invoke('test_design.suites.list', {}, project_id=self.pid)['suites']
              if not query or query in x['title'].lower()]
         composing = drafts.kind_of(self.tab['draft']) in drafts.COMPOSITES
         for label, icon, items, kind in (('Flujos', 'account_tree', flows, 'flow'),
@@ -774,7 +804,7 @@ class _Workbench:
                     .tooltip('Agregar al flujo o a la suite abierta').mark('wb-tree-add')
 
     def _draw_history(self):
-        records = self.h.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200,
+        records = session.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200,
                                                              'kind': KIND_OF_STEP.get(self.focus)},
                                 project_id=self.pid)['records']
         if not records:
@@ -827,12 +857,12 @@ class _Workbench:
             'conservan).', guard(self._clear), 'Limpiar')).props('flat dense size=sm color=grey')
 
     def _star(self, record):
-        self.h.invoke('exploration.records.star', {'record_id': record['id'], 'starred': not record['starred']},
+        session.invoke('exploration.records.star', {'record_id': record['id'], 'starred': not record['starred']},
                       project_id=record['project_id'])
         self.tree_list.refresh()
 
     def _clear(self):
-        removed = self.h.invoke('exploration.records.clear', {'kind': KIND_OF_STEP.get(self.focus)},
+        removed = session.invoke('exploration.records.clear', {'kind': KIND_OF_STEP.get(self.focus)},
                                 project_id=self.pid)['removed']
         ui.notify(f'{removed} petición(es) quitadas del historial', type='positive')
         self.tree_list.refresh()
@@ -904,7 +934,7 @@ class _Workbench:
             return
         if drafts.kind_of(self.tab['draft']) == 'chat':
             with ui.column().classes('w-full grow no-wrap gap-0 ltw-chat-scroll').style('min-height:0;overflow:auto'):
-                self.h.render_conversation(self.context())
+                conversation.draw(self.context())
             return
         if drafts.kind_of(self.tab['draft']) == 'flow':
             composite_editor.draw_flow(self)
@@ -915,7 +945,7 @@ class _Workbench:
         tab = self.tab
         draft = tab['draft']
         context = self.context()
-        environments = self.h.environments()
+        environments = self.environments()
         with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-2'):
             ui.input(placeholder='Petición sin nombre').props('borderless dense').classes('text-lg font-medium grow') \
                 .bind_value(draft, 'name').mark('wb-name')
@@ -1034,9 +1064,9 @@ class _Workbench:
     def _draw_tests(self, tab):
         draft = tab['draft']
         ui.label('El resultado de la última respuesta aparece junto a cada regla.').classes('text-xs text-gray-500')
-        self.W['tests_refresh'] = self.h.render_assertions(lambda: draft['assertions'],
-                                                           lambda: (self.tab['result'] or {}).get('assertions') or [],
-                                                           self._response_paths)
+        self.W['tests_refresh'] = assertion_rows(lambda: draft['assertions'],
+                                                 lambda: (self.tab['result'] or {}).get('assertions') or [],
+                                                 get_paths=self._response_paths)
         ui.separator()
         ui.label('Generar desde la respuesta actual').classes('font-medium text-sm')
         mode = ui.select(GENERATE_MODES, value='exact').props('outlined dense options-dense').classes('w-full')
@@ -1049,7 +1079,7 @@ class _Workbench:
             if not result or result.get('status') == 'error':
                 raise ValueError('Primero envía una petición que obtenga respuesta')
             paths = [p.strip() for p in (ignore.value or '').split(',') if p.strip()]
-            draft['assertions'] = self.h.invoke('materialization.assertions.snapshot', {
+            draft['assertions'] = session.invoke('materialization.assertions.snapshot', {
                 'http_status': result['http_status'], 'body': result.get('body') or '', 'mode': mode.value,
                 'ignore': paths})['assertions']
             self.W['tests_refresh']()
@@ -1252,7 +1282,7 @@ class _Workbench:
             ui.label('Sin guardar y sin proyecto activo: elige uno para poder guardarla.').classes('text-sm text-amber-700') \
                 .mark('wb-details-state')
         if project_id and drafts.kind_of(draft) not in drafts.COMPOSITES:
-            modules = self.h.modules(project_id)
+            modules = self.modules(project_id)
             if draft.get('module_id') and draft['module_id'] not in modules:
                 draft['module_id'] = None
             ui.select({None: NO_MODULE, **modules}, label='Componente').props('outlined dense options-dense') \
@@ -1289,10 +1319,15 @@ class _Workbench:
                 .classes('text-sm text-gray-500')
             return
         project_id = source['project_id']
-        found = self.h.invoke('materialization.implementations.get', {'implementation_id': source['id']},
-                              project_id=project_id)
+        try:
+            found = session.invoke('materialization.implementations.get', {'implementation_id': source['id']},
+                                   project_id=project_id)
+        except ValueError:   # a remembered tab whose test was deleted meanwhile: the page still opens
+            ui.label('La prueba de esta pestaña ya no existe; «Guardar» la crea de nuevo.') \
+                .classes('text-sm text-amber-700')
+            return
         implementation = found['implementation']
-        specifications = self.h.invoke('test_design.specifications.list', {}, project_id=project_id)['specifications']
+        specifications = session.invoke('test_design.specifications.list', {}, project_id=project_id)['specifications']
         options = {s['id']: f'{s.get("code") or ""} {s["title"]}'.strip() for s in specifications}
         ui.label('Implementa el caso de prueba').classes('text-sm font-medium')
 
@@ -1300,7 +1335,7 @@ class _Workbench:
             if event.value == implementation['specification_id']:
                 return
             try:
-                saved = self.h.invoke('materialization.implementations.update',
+                saved = session.invoke('materialization.implementations.update',
                                       {'implementation_id': source['id'], 'specification_id': event.value or None},
                                       project_id=project_id)['implementation']
             except ValueError as exc:
@@ -1319,7 +1354,7 @@ class _Workbench:
                      'para ponerla al día.').classes('text-xs text-amber-700')
         elif not options:
             ui.label('Este proyecto no tiene casos de prueba todavía.').classes('text-xs text-gray-500')
-        flows = [w for w in self.h.invoke('materialization.workflows.list', {}, project_id=project_id)['workflows']
+        flows = [w for w in session.invoke('materialization.workflows.list', {}, project_id=project_id)['workflows']
                  if any(s['implementation_id'] == source['id'] for s in w['steps'])]
         ui.label('Flujos que la usan').classes('text-sm font-medium mt-3')
         if not flows:
@@ -1331,7 +1366,7 @@ class _Workbench:
     def _draw_flow_links(self, source):
         """A flow can implement a test specification (E6.3c-1); the suites that run it."""
         project_id = source['project_id']
-        specifications = self.h.invoke('test_design.specifications.list', {}, project_id=project_id)['specifications']
+        specifications = session.invoke('test_design.specifications.list', {}, project_id=project_id)['specifications']
         options = {s['id']: f'{s.get("code") or ""} {s["title"]}'.strip() for s in specifications}
         current = source.get('specification_id')
         ui.label('Implementa el caso de prueba').classes('text-sm font-medium')
@@ -1340,7 +1375,7 @@ class _Workbench:
             if event.value == current:
                 return
             try:
-                saved = self.h.invoke('materialization.workflows.update',
+                saved = session.invoke('materialization.workflows.update',
                                       {'workflow_id': source['id'], 'specification_id': event.value or None},
                                       project_id=project_id)['workflow']
             except ValueError as exc:
@@ -1354,7 +1389,7 @@ class _Workbench:
         ui.select(options, value=current if current in options else None, clearable=True, label='Caso de prueba',
                   with_input=True).props('outlined dense options-dense').classes('w-full').mark('wb-implements') \
             .on_value_change(link)
-        suites = [x for x in self.h.invoke('test_design.suites.list', {}, project_id=project_id)['suites']
+        suites = [x for x in session.invoke('test_design.suites.list', {}, project_id=project_id)['suites']
                   if any(m['member_type'] == 'WORKFLOW' and m['member_id'] == source['id'] for m in x['members'])]
         ui.label('Suites que lo usan').classes('text-sm font-medium mt-3')
         if not suites:
@@ -1362,3 +1397,80 @@ class _Workbench:
         for item in suites:
             ui.label(item['title']).classes('text-sm text-primary cursor-pointer') \
                 .on('click', lambda _, x=item: guard(lambda: self.open_saved_composite('suite', x['id']))())
+
+
+# --------------------------------------------------------------------------- its routes
+
+def _to_workbench(**params):
+    query = urlencode({k: v for k, v in params.items() if v})
+    ui.navigate.to(ROUTE + (f'?{query}' if query else ''))
+
+
+def workbench_route(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = '',
+                    focus: str = '', name: str = '', url: str = '', flow: str = '', suite: str = '', new: str = ''):
+    workbench_page(item, method, path, environment, module, focus, name, url, flow, suite, new)
+
+
+def cases_route():
+    """Casos API is the workbench focused on API requests (E6.2b-2c)."""
+    _to_workbench(focus='api')
+
+
+def case_edit_route(id: str = '', module: str = '', op: int = -1):
+    """An API case opens in the focused workbench; «create from an operation» of a component opens a new tab for it."""
+    if id:
+        _to_workbench(focus='api', item=id)
+        return
+    operations = []
+    if module:
+        try:
+            component = session.invoke('test_items.items.get', {'test_item_id': module},
+                                       project_id=session.active_project_id())['item']
+            operations = component['definition'].get('operations') or []
+        except ValueError:   # the component is gone, or is not of the active project
+            operations = []
+    if 0 <= op < len(operations):
+        _to_workbench(focus='api', method=operations[op]['method'], path=operations[op]['path'], module=module)
+        return
+    _to_workbench(focus='api')
+
+
+def flow_edit_route(id: str = ''):
+    """A flow is a tab of the full workbench (E6.2b-2e); the list of flows (/suites) keeps its batch actions."""
+    _to_workbench(flow=id) if id else _to_workbench(new='flow')
+
+
+def suite_edit_route(id: str = ''):
+    """A suite is a tab of the full workbench (E6.2b-2e); the list of suites keeps its batch actions."""
+    _to_workbench(suite=id) if id else _to_workbench(new='suite')
+
+
+def chat_route(case: str = ''):
+    """Conversaciones is the workbench focused on conversations (E6.2b-2d)."""
+    _to_workbench(focus='chat', item=case)
+
+
+def ui_cases_route(id: str = '', name: str = '', url: str = ''):
+    """Casos UI is the workbench focused on browser tests; a view of a component starts a new one at its route."""
+    _to_workbench(focus='ui', item=id, name=name, url=url)
+
+
+def workspace_redirect(case: str = '', method: str = '', path: str = '', environment: str = '', module: str = ''):
+    """The old Workspace is the workbench now (E6.2b-2b): old links keep working."""
+    _to_workbench(item=case, method=method, path=path, environment=environment, module=module)
+
+
+def lab_redirect():
+    ui.navigate.to(ROUTE)
+
+
+def register() -> None:
+    protected_page(ROUTE)(workbench_route)
+    protected_page('/cases')(cases_route)
+    protected_page('/cases/edit')(case_edit_route)
+    protected_page('/suites/edit')(flow_edit_route)
+    protected_page('/suite-groups/edit')(suite_edit_route)
+    protected_page('/chat')(chat_route)
+    protected_page('/ui-cases')(ui_cases_route)
+    protected_page('/workspace')(workspace_redirect)
+    protected_page('/lab')(lab_redirect)

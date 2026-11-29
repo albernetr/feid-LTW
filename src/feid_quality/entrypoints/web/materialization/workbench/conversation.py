@@ -1,11 +1,11 @@
-"""Moved from the v1 `app/pages/chat_page.py`; since CR-3 everything it does goes through capabilities.
+"""A conversation tab of the workbench (E6.2b-2d, moved from the v1 `app/pages/chat_page.py`; everything it does goes
+through capabilities).
 
 Conversations: talk live with a chatbot / conversational API, one message at a time, instead of writing the turns
-beforehand as a suite. Since E6.2b-2d (option B) a conversation is a tab of the workbench: `build(tab=…, bench=…)`
-draws the conversation inside the tab (its request, mapping and transcript live in the tab), leaves its panels
-(Parámetros, Asistente de IA, Hablale al Asistente) for the inspector, tells the workbench when the conversation's
-test was saved, and records each live turn as exploration. `/chat` opens the workbench focused on conversations.
-"""
+beforehand as a suite. `draw(context)` draws the conversation inside the tab (its request, mapping and transcript
+live in the tab), leaves its panels (Parámetros, Asistente de IA, Hablale al Asistente) for the inspector
+(`EXTENSIONS`), tells the workbench when the conversation's test was saved, and records each live turn as
+exploration. `/chat` opens the workbench focused on conversations."""
 import asyncio
 import base64
 import copy
@@ -19,6 +19,8 @@ from feid_quality.entrypoints.web.design_system.components.editors import read_u
 from feid_quality.entrypoints.web import session as web_session
 from feid_quality.entrypoints.web.shared import assistant_memory, execution_detail, screen_capture, variable_hints
 from feid_quality.entrypoints.web.shared.request_draft import request_of
+
+from .context import Extension
 
 
 
@@ -1595,6 +1597,32 @@ def build(tab, bench):
         with ui.element('div').classes('ltw-capture-pane w-full h-full').style('display:flex;flex-direction:column'):
             suite_name, box = center_panel()
 
-    # inside a workbench tab: the conversation here, its panels for the inspector (the host's extensions)
+    # inside a workbench tab: the conversation here, its panels for the inspector (EXTENSIONS)
     tab['state']['panels'] = {'params': params_view, 'ai': ai_tab, 'assistant': assistant_chat_tab}
     render_center()
+
+
+def draw(context):
+    """The whole editor of a conversation tab; each live turn is exploration."""
+    build(tab={'draft': context.draft(), 'state': context.state()},
+          bench={'saved': context.mark_saved, 'explore': context.explore, 'refresh': context.refresh,
+                 'open': context.open_saved})
+
+
+def _panel(name):
+    """A panel of the conversation drawn in the tab, for the inspector."""
+    def render(context):
+        panel = (context.state().get('panels') or {}).get(name)
+        if panel is None:
+            ui.label('Abre la conversación para ver este panel.').classes('text-sm text-gray-500')
+            return
+        panel()
+    return render
+
+
+EXTENSIONS = [
+    Extension('chat_params', 'Parámetros', 'tune', _panel('params'), kinds=('chat',)),
+    Extension('chat_ai', 'Asistente de IA', 'smart_toy', _panel('ai'), placement='assistant', kinds=('chat',)),
+    Extension('chat_assistant', 'Hablale al Asistente', 'forum', _panel('assistant'), placement='assistant',
+              kinds=('chat',)),
+]

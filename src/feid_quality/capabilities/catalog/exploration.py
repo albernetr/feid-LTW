@@ -2,11 +2,17 @@
 session, in the given project or in the loose one (no project); nobody else sees it (scope USER)."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
+import json
+import re
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.execution import api as execution
 from feid_quality.modules.exploration import api as exploration
+from feid_quality.modules.materialization import api as materialization
+from feid_quality.modules.representation import api as representation
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.artifacts import ArtifactType
 from feid_quality.shared_kernel.effects import EffectClass
@@ -117,6 +123,155 @@ def _clear(ctx: CapabilityContext, data: ClearInput) -> ClearOutput:
     return ClearOutput(removed=exploration.clear_history(ctx.connection, owner_id=ctx.actor.id,
                                                          project_id=ctx.project_id, include_loose=data.include_loose,
                                                          kind=data.kind))
+
+
+# --------------------------------------------------------------------------- a collection as a document
+
+ITEM_KIND_LABELS = {'HTTP': 'Petición API', 'UI': 'Prueba UI', 'CONVERSATION': 'Conversación'}
+EXPORT_MEDIA = {'html': 'text/html', 'pdf': 'application/pdf', 'md': 'text/markdown',
+                'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
+BRIEF_INTRO = ('Contexto para otro agente: estas peticiones y pruebas se guardaron a mano desde el banco de trabajo de '
+               'Local Test Workspace (no son pruebas del proyecto). Cada una trae lo que se envió y, si se fijó, lo que '
+               'respondió.')
+
+
+class CollectionItemDoc(BaseModel):
+    model_config = ConfigDict(extra='allow')
+    title: str
+    kind: str = 'HTTP'
+    request: dict = {}
+    response: dict | None = None
+    summary: dict | None = None
+    note: str = ''
+    pinned: bool = False
+    converted_to: str | None = None
+
+
+class CollectionDoc(_Input):
+    title: str = Field(..., min_length=1, max_length=500)
+    description: str = ''
+    shared: bool = False
+    items: list[CollectionItemDoc] = []
+
+
+class ExportInput(_Input):
+    collection: CollectionDoc = Field(description='La colección (o una página: una colección de un elemento) tal '
+                                                  'como la ve la persona')
+    format: str = Field('html', pattern='^(html|pdf|docx|md)$')
+
+
+class ExportOutput(BaseModel):
+    filename: str
+    media_type: str
+    content_base64: str
+
+
+class BriefInput(_Input):
+    collection: CollectionDoc
+
+
+class BriefOutput(BaseModel):
+    markdown: str
+
+
+def _pretty(text) -> str:
+    try:
+        return json.dumps(json.loads(text), indent=2, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return text or ''
+
+
+def _enabled(rows) -> dict:
+    """{key: value} of the rows a draft keeps for headers or query (the ones switched on)."""
+    if isinstance(rows, dict):
+        return {str(k): str(v) for k, v in rows.items()}
+    return {r['key'].strip(): str(r.get('value', '')) for r in rows or []
+            if isinstance(r, dict) and r.get('on', True) and (r.get('key') or '').strip()}
+
+
+def _rule_label(rule_type) -> str:
+    return materialization.ASSERTION_TYPES.get(rule_type, {}).get('label', rule_type)
+
+
+class _Labels:
+    rule_label = staticmethod(_rule_label)
+
+
+def _request_view(kind: str, request: dict) -> tuple[list, str, str]:
+    """What the item runs, readable: (kv rows, code text, code language)."""
+    if kind == 'UI':
+        actions = {k: v['label'] for k, v in materialization.STEP_ACTIONS.items()}
+        steps = []
+        for number, step in enumerate(request.get('steps') or [], 1):
+            locator = step.get('locator') or {}
+            target = locator.get('name') or locator.get('value') or step.get('url') or ''
+            value = step.get('value') or step.get('expected') or ''
+            steps.append(f'{number}. {actions.get(step.get("action"), step.get("action"))} {target} {value}'.strip())
+        return [('Pasos', str(len(steps)))], '\n'.join(steps), ''
+    rows = [('Petición', f'{request.get("method", "GET")} {request.get("url", "")}')]
+    if kind == 'CONVERSATION' and request.get('turn'):
+        rows.append(('Mensaje', str(request['turn'].get('message', ''))))
+    headers, query, parts = _enabled(request.get('headers')), _enabled(request.get('query')), []
+    if headers:
+        parts.append('Headers: ' + json.dumps(headers, indent=2, ensure_ascii=False))
+    if query:
+        parts.append('Query: ' + json.dumps(query, indent=2, ensure_ascii=False))
+    if (request.get('body') or '').strip():
+        parts.append(_pretty(request['body']))
+    if request.get('assertions'):
+        rows.append(('Pruebas', '; '.join(execution.describe_rule(r, _Labels) for r in request['assertions'])))
+    return rows, '\n\n'.join(parts), 'json'
+
+
+def collection_blocks(collection: CollectionDoc) -> list:
+    rd = representation.blocks
+    blocks = [rd.text(collection.description)] if collection.description else []
+    for item in collection.items:
+        blocks.append(rd.heading(item.title, 2))
+        rows, code, language = _request_view(item.kind, item.request)
+        rows.insert(0, ('Tipo', ITEM_KIND_LABELS.get(item.kind, item.kind)))
+        if item.converted_to:
+            rows.append(('Prueba del proyecto', 'sí, se convirtió en una'))
+        blocks.append(rd.kv(rows))
+        if code:
+            blocks.append(rd.code(code, language))
+        if item.note:
+            blocks.append(rd.text(f'Nota: {item.note}'))
+        response, summary = item.response or {}, item.summary or {}
+        if item.pinned or response:
+            status = summary.get('http_status') or summary.get('status') or '—'
+            blocks.append(rd.heading('Respuesta fijada', 3))
+            blocks.append(rd.kv([('Resultado', str(status)), ('Duración', f'{summary.get("duration_ms", "—")} ms')]
+                                + ([('Error', str(summary['error']))] if summary.get('error') else [])))
+            if item.kind == 'UI':
+                blocks.append(rd.bullet_list([f'Paso {s.get("index", 0) + 1}: {"pasó" if s.get("passed") else "falló"}'
+                                              for s in response.get('steps') or []]))
+            elif response.get('body'):
+                blocks.append(rd.code(_pretty(response['body'])[:20000], 'json'))
+            elif response.get('reply'):
+                blocks.append(rd.text(f'Respuesta del bot: {response["reply"]}'))
+    return blocks
+
+
+def _collection_meta(collection: CollectionDoc) -> str:
+    return (f'{"Colección compartida" if collection.shared else "Colección"} · {len(collection.items)} elemento(s) · '
+            f'generado {dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")}')
+
+
+def _export(ctx: CapabilityContext, data: ExportInput) -> ExportOutput:
+    collection = data.collection
+    content = representation.export_document(collection.title, {'body': collection_blocks(collection)}, data.format,
+                                             meta=_collection_meta(collection))
+    stem = re.sub(r'[^\w-]', '_', collection.title).strip('_') or 'coleccion'
+    return ExportOutput(filename=f'{stem}.{data.format}', media_type=EXPORT_MEDIA[data.format],
+                        content_base64=base64.b64encode(content).decode('ascii'))
+
+
+def _brief(ctx: CapabilityContext, data: BriefInput) -> BriefOutput:
+    collection = data.collection
+    markdown = representation.export_document(collection.title, {'body': collection_blocks(collection)}, 'md',
+                                              meta=_collection_meta(collection)).decode('utf-8')
+    return BriefOutput(markdown=f'{BRIEF_INTRO}\n\n{markdown}')
 
 
 CAPABILITIES = [
@@ -319,6 +474,11 @@ CAPABILITIES += [
                CollectionOutput, _update_collection),
     Capability('exploration.collections.delete', 'Elimina una colección con sus elementos (solo quien la creó).',
                EffectClass.WRITE, CollectionRef, CollectionDeleteOutput, _delete_collection),
+    Capability('exploration.collections.export', 'Una colección (o un elemento suyo) como documento —HTML, PDF, Word '
+               'o Markdown— con lo que ejecuta cada elemento, su nota y su respuesta fijada. No guarda nada.',
+               EffectClass.READ, ExportInput, ExportOutput, _export),
+    Capability('exploration.collections.brief', 'Una colección en Markdown, lista para pasársela a otro agente.',
+               EffectClass.READ, BriefInput, BriefOutput, _brief),
     Capability('exploration.collections.items.add', 'Agrega a una colección lo que se probó, con su respuesta '
                'fijada si se quiere; nunca cuenta como ejecución.', EffectClass.WRITE, ItemAddInput, ItemOutput,
                _add_item),

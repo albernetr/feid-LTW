@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 
 
 def local_time(value: str | dt.datetime | None) -> str:
@@ -14,3 +15,16 @@ def local_time(value: str | dt.datetime | None) -> str:
         except ValueError:
             return value
     return value.astimezone().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def parse_value(text):
+    """What a person typed in a value field: '5' -> 5, 'true' -> True, '"x"' -> 'x'; anything else stays text."""
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return text
+
+
+def show_value(value) -> str:
+    """A value in a field: text as it is, anything else as JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
