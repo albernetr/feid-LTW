@@ -1204,6 +1204,26 @@ def migrate_features(current: Runtime, *, apply: bool, previous: dict | None = N
     return _migrate_config(current, apply=apply, context='features', tables=('features',), insert=_insert_feature)
 
 
+def _insert_observed(connection, table, item, created) -> str:
+    if item['id'] in {found.id for found in (exploration.list_taps if table == 'taps' else exploration.list_interfaces)(connection)}:
+        return 'unchanged'
+    at = max(_timestamp(item.get('updated_at')) or created, created)
+    if table == 'taps':
+        exploration.create_tap(connection, project_id=item['project_id'], tap_id=item['id'], by=MIGRATION_ACTOR, at=at,
+                               name=item.get('name') or '', company=item.get('company') or '', owner=item.get('owner') or '',
+                               listen_port=int(item.get('listen_port') or 0), target=item.get('target') or '',
+                               test_item_id=item.get('module_id') or None)
+    else:
+        exploration.migrate_interface(connection, {k: v for k, v in item.items() if k != 'updated_at'}, created_by=MIGRATION_ACTOR,
+                                      created_at=at, updated_by=MIGRATION_ACTOR, updated_at=at)
+    return 'new'
+
+
+def migrate_observer(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 taps and observed interfaces -> exploration (CR-16), with the same ids."""
+    return _migrate_config(current, apply=apply, context='observer', tables=('taps', 'interfaces'), insert=_insert_observed)
+
+
 def _insert_record(connection, table, item, created) -> str:
     module, noun, one, prefix, scoped, has_name = core.V2_RECORDS[table]
     facade = core._records_facade(module)
@@ -1219,7 +1239,7 @@ def _insert_record(connection, table, item, created) -> str:
 
 
 def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
-    """The v1 sequences, datasets, taps, interfaces, exploration trees, model profiles, users and settings
+    """The v1 sequences, datasets, exploration trees, model profiles, users and settings
     (CR-15 to CR-27): each one a record of its v2 module with the same id; the v1 record in `attributes`."""
     report = {'context': 'records', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
               'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
@@ -1246,7 +1266,7 @@ def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = No
     return report
 
 
-CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('records', migrate_records), ('test_items', migrate_test_items),
+CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('records', migrate_records), ('observer', migrate_observer), ('test_items', migrate_test_items),
             ('environments', migrate_environments), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),

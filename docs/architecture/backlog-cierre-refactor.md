@@ -29,7 +29,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-13 | Pruebas | Flujos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-13») |
 | CR-14 | Pruebas | Suites | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-14») |
 | CR-15 | Pruebas | Conversaciones | 🟡 | 2026-11-29: la pantalla de conversaciones pasa a `entrypoints/web/exploration/chat.py` y sus árboles son registros `ConversationExploration` de `exploration`; el motor del chat y la IA siguen en la v1 (anfitrión: 45 nombres: `llm`, `workspace`, `core`) |
-| CR-16 | Automatización | Observador | 🟡 | 2026-11-29: taps e interfaces observadas son registros de `exploration` (tablas `taps`, `observed_interfaces`); pantalla en `entrypoints/web/exploration/observer.py`; el proxy y el aprendizaje (`observer.py`) siguen en la v1 (anfitrión: 26 nombres) |
+| CR-16 | Automatización | Observador | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-16») |
 | CR-17 | Automatización | Programaciones | 🟡 | 2026-11-29: pantalla en `entrypoints/web/execution/schedules_list.py` (anfitrión: 17 nombres de la v1) |
 | CR-18 | Automatización | Variables y secuencias | 🟡 | 2026-11-29: un consecutivo es un registro `Sequence` de `projects`; pantalla en `entrypoints/web/projects/sequences.py` (anfitrión: 7 nombres) |
 | CR-19 | Automatización | Conjuntos de datos | 🟡 | 2026-11-29: un conjunto de datos es un registro `Dataset` de `execution`; pantalla en `entrypoints/web/execution/datasets.py` (anfitrión: 9 nombres) |
@@ -207,6 +207,19 @@ Decisiones:
 - **Flujos y Suites comparten la página** (`shared/run_page.py`): marcar, correr una, las marcadas o todas, y eliminar.
 
 Borrado de la v1: `reporting.py` completo, `suite_groups_host`, el Protocolo `suites_list_host.py`, los reportes de salud y `render_evidence` de `common`, los `render_evidence_*` de `evidence_report` y `last_run_for_suite_group` de `core`.
+
+## Cierre de CR-16 (2026-11-30)
+
+Decisiones:
+
+- **`Tap` y `ObservedInterface` son entidades propias** de `exploration`; dejan de ser registros genéricos. Las ejecuciones de las que ya se aprendió son filas (`observed_executions`), sin el tope de 5000 que hacía contar dos veces. Migración `0020`, reversible.
+- **El proxy** es `platform/http/recording_proxy` (no conoce ningún módulo) y lo mantiene `entrypoints/worker/taps`; cada intercambio entra por `exploration.taps.record` a nombre de quien lo inició.
+- **Las reglas** (línea base, estado, schema observado, comparación con el contrato) están en el dominio; las capacidades son `exploration.taps.*` y `exploration.interfaces.*`. Una interfaz solo se lee y se toca desde su proyecto.
+- El caso de regresión creado desde una muestra queda con su ambiente.
+
+Corregido: en Windows un tap podía abrirse sobre un puerto que ya usaba otro programa; las peticiones por partes (`chunked`) se rechazaban y ahora se reenvían.
+
+Borrado de la v1: `observer.py`, `observer_page_host`, el Protocolo `exploration/observer_host.py` y, de `core`, `ensure_environment_for_url` y los alias que solo usaba el Observador.
 
 ## Ajustes después del cierre
 

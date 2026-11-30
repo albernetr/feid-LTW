@@ -204,3 +204,95 @@ def learn(doc: dict | None, *, project_id, module, method, path, query, request_
     for event in events:
         _register_drift(doc, event, now)
     return doc
+
+
+# --------------------------------------------------------------------------- reading what it learnt
+
+def baseline_of(doc: dict, now: str) -> dict:
+    """The shape it has now, as what is known and accepted."""
+    sections = {'request': doc['request'], **{f'response {status}': section for status, section in doc['responses'].items()}}
+    return {'at': now, 'count': doc['count'], 'statuses': sorted(doc['statuses']),
+            'signature': {where: signature(section) for where, section in sections.items()},
+            'required': {where: required_paths(section) for where, section in sections.items()}}
+
+
+def with_baseline(doc: dict, now: str) -> dict:
+    """Frozen: the changes pending are accepted (only how many is kept)."""
+    accepted = {'at': now, 'accepted_changes': len(doc.get('drift') or [])}
+    return {**doc, 'baseline': baseline_of(doc, now), 'drift': [],
+            'baseline_history': [*(doc.get('baseline_history') or []), accepted]}
+
+
+def state_of(doc: dict) -> str:
+    if not doc.get('baseline'):
+        return 'sin línea base'
+    return f'{len(doc["drift"])} cambio(s)' if doc['drift'] else 'sin cambios'
+
+
+def _child_key(path: str, parent: str) -> str | None:
+    rest = path[len(parent):]
+    if rest.startswith('.'):
+        return rest[1:]
+    return rest[2:-2] if rest.startswith("['") else None
+
+
+def observed_schema(section: dict) -> dict:
+    """JSON Schema of the observed shape (required: present every time, with 2+ observations)."""
+    fields = section['fields']
+    if '$' not in fields:
+        return {}
+    children: dict[str, list[str]] = {}
+    for path in fields:
+        parent = parent_path(path)
+        if parent is not None:
+            children.setdefault(parent, []).append(path)
+    enough = section['total'] >= 2
+
+    def build(path):
+        types = sorted(fields[path]['types'])
+        if set(types) == {'integer', 'number'}:
+            types = ['number']
+        schema = {'type': types[0] if len(types) == 1 else types}
+        props, required = {}, []
+        for child in children.get(path, []):
+            key = _child_key(child, path)
+            if key is not None:
+                props[key] = build(child)
+                if enough and fields[child]['count'] == fields[path]['count']:
+                    required.append(key)
+        if props:
+            schema['properties'] = props
+            if required:
+                schema['required'] = sorted(required)
+        if path + '[*]' in fields:
+            schema['items'] = build(path + '[*]')
+        return schema
+    return build('$')
+
+
+def field_rows(section: dict) -> list[dict]:
+    """{path, types, count, base (how many times it could have come), required, examples}, by path."""
+    fields, required = section['fields'], set(required_paths(section))
+    rows = []
+    for path in sorted(fields):
+        parent = parent_path(path)
+        rows.append({'path': path, 'types': sorted(fields[path]['types']), 'count': fields[path]['count'],
+                     'base': fields[parent]['count'] if parent in fields else section['total'],
+                     'required': path in required, 'examples': list(fields[path]['examples'])})
+    return rows
+
+
+def sections_of(doc: dict) -> list[dict]:
+    """What it sends and answers, part by part, for a person: only the parts with JSON observed."""
+    parts = [('Solicitud', doc['request'])] + [(f'Respuesta {status}', s) for status, s in sorted(doc['responses'].items())]
+    return [{'label': label, 'total': section['total'], 'fields': field_rows(section), 'schema': observed_schema(section)}
+            for label, section in parts if section['total']]
+
+
+def placeholders(value):
+    """A body to send again: each hidden value becomes a {{variable}} to fill in."""
+    if isinstance(value, dict):
+        return {k: '{{' + re.sub(r'\W+', '_', k) + '}}' if v == '***' else placeholders(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [placeholders(v) for v in value]
+    return value

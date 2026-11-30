@@ -411,7 +411,7 @@ class FailureReportPorts:
         template = exploration.normalize_path(path)
         found = exploration.get_interface(self._connection,
                                           exploration.interface_id(project_id, environment_name, method, template))
-        return list((found.attributes.get('drift') if found else None) or [])
+        return list((found.learnt.get('drift') if found else None) or [])
 
 
 class FailureOutput(BaseModel):

@@ -13,16 +13,16 @@ from feid_quality.capabilities import CapabilityError
 Invoke = Callable[..., dict]
 
 _invoke: Invoke | None = None
-_background: Callable[..., Callable[[], dict]] | None = None
+_background: Callable[..., Callable[..., dict]] | None = None
 _data_folder: Callable[[], Path] | None = None
 EVIDENCE = 'evidence'   # inside the data folder: what executions keep (screenshots, traces, videos, views)
 
 
 def configure(invoke: Invoke, *, data_folder: Callable[[], Path],
-              background: Callable[..., Callable[[], dict]]) -> None:
+              background: Callable[..., Callable[..., dict]]) -> None:
     """`data_folder`: where the installation keeps its data, asked each time (it can change while running).
     `background(capability_id, payload, project_id=)`: the same call, bound now to the person on this browser, to
-    run later in a thread (a thread has no browser session)."""
+    run later in a thread (a thread has no browser session), with another payload if it is given one."""
     global _invoke, _background, _data_folder
     _invoke, _background, _data_folder = invoke, background, data_folder
 
@@ -48,14 +48,15 @@ def invoke(capability_id: str, payload: dict | None = None, *, project_id: str |
 
 
 def in_background(capability_id: str, payload: dict | None = None, *, project_id: str | None = None):
-    """A call to hand to `run.io_bound`: whoever is on this browser now stays its actor in the thread."""
+    """A call to hand to `run.io_bound`: whoever is on this browser now stays its actor in the thread. Called with a
+    payload, that one goes instead (something that calls it again and again, like a tap)."""
     if _background is None:
         raise RuntimeError('La web no está configurada: falta session.configure(...) al arrancar')
     call = _background(capability_id, payload, project_id=project_id)
 
-    def run_it() -> dict:
+    def run_it(later: dict | None = None) -> dict:
         try:
-            return call()
+            return call(later)
         except CapabilityError as exc:
             raise ValueError(exc.message) from exc
     return run_it

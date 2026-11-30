@@ -141,6 +141,9 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `test_design.specifications.save` | WRITE | El caso con su automatización y el flujo de sus pasos probados: todo o nada. CR-9 |
 | `test_design.steps.try` · `test_design.steps.proven` | EXECUTE · READ | Probar un paso sin dejarlo en el historial; qué pasos siguen probados |
 | `test_design.specifications.coverage` | READ | Casos de prueba, qué los automatiza y su última corrida |
+| `exploration.taps.list` · `exploration.interfaces.list` · `.get` · `.compare` | READ | Los taps y lo que el Observador aprendió, también contra el contrato |
+| `exploration.taps.create` · `.record` · `exploration.interfaces.set_baseline` · `.learn_history` · `.create_case` | WRITE | Observar, fijar lo conocido y convertirlo en una prueba |
+| `exploration.taps.delete` · `exploration.interfaces.forget` | DESTRUCTIVE | Quita un tap u olvida una interfaz |
 | `test_design.suites.overview` | READ | Las suites con lo que juntan y su último resultado |
 | `representation.health_reports.get` · `.export` | READ | Cómo le ha ido a una suite o a un caso ejecutable |
 | `representation.health_reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |

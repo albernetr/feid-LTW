@@ -104,58 +104,8 @@ def delete_item(connection: Connection, item_id: str, **fields) -> CollectionIte
 # --------------------------------------------------------------------------- records moved from the v1
 
 from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
-from .domain.records import Tap, ObservedInterface, ConversationExploration  # noqa: E402,F401
+from .domain.records import ConversationExploration  # noqa: E402,F401
 from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
-
-
-def get_tap(connection: Connection, record_id: str) -> Tap | None:
-    return _record_repos.taps(connection).get(record_id)
-
-
-def list_taps(connection: Connection, project_id: str | None = None) -> list[Tap]:
-    """Newest first; without a project, all of them."""
-    return _record_repos.taps(connection).list(project_id)
-
-
-def create_tap(connection: Connection, **fields) -> Tap:
-    return _shared_records.create(_record_repos.taps(connection), Tap, **fields)
-
-
-def update_tap(connection: Connection, record_id: str, **fields) -> Tap:
-    return _shared_records.change(_record_repos.taps(connection), record_id, **fields)
-
-
-def delete_tap(connection: Connection, record_id: str) -> Tap:
-    return _shared_records.remove(_record_repos.taps(connection), record_id)
-
-
-def delete_taps_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.taps(connection).delete_for_project(project_id)
-
-
-def get_interface(connection: Connection, record_id: str) -> ObservedInterface | None:
-    return _record_repos.interfaces(connection).get(record_id)
-
-
-def list_interfaces(connection: Connection, project_id: str | None = None) -> list[ObservedInterface]:
-    """Newest first; without a project, all of them."""
-    return _record_repos.interfaces(connection).list(project_id)
-
-
-def create_interface(connection: Connection, **fields) -> ObservedInterface:
-    return _shared_records.create(_record_repos.interfaces(connection), ObservedInterface, **fields)
-
-
-def update_interface(connection: Connection, record_id: str, **fields) -> ObservedInterface:
-    return _shared_records.change(_record_repos.interfaces(connection), record_id, **fields)
-
-
-def delete_interface(connection: Connection, record_id: str) -> ObservedInterface:
-    return _shared_records.remove(_record_repos.interfaces(connection), record_id)
-
-
-def delete_interfaces_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.interfaces(connection).delete_for_project(project_id)
 
 
 def get_conversation(connection: Connection, record_id: str) -> ConversationExploration | None:
@@ -189,19 +139,6 @@ from .domain.interfaces import interface_id, normalize_path, template_regex  # n
 __all__ += ['interface_id', 'normalize_path', 'template_regex']
 
 
-# --------------------------------------------------------------------------- what the Observer saw (CR-2, CR-16)
-from .application.observed_summary import module_summaries as _module_summaries  # noqa: E402
-
-__all__ += ['observed_modules']
-
-
-def observed_modules(connection: Connection, project_id: str) -> list[dict]:
-    """One row per observed module of the project (see application/observed_summary.py)."""
-    interfaces = [dict(i.attributes) for i in list_interfaces(connection, project_id)]
-    taps = [{**t.attributes, 'name': t.name} for t in list_taps(connection, project_id)]
-    return _module_summaries(interfaces, taps)
-
-
 # --------------------------------------------------------------------------- the map of a bot's paths (CR-3)
 from .application.conversation_tree import _merge_exploration_path as merge_conversation_path  # noqa: E402
 from .application.conversation_tree import pending_branches  # noqa: E402
@@ -209,20 +146,93 @@ from .application.conversation_tree import pending_branches  # noqa: E402
 __all__ += ['merge_conversation_path', 'pending_branches']
 
 
-# --------------------------------------------------------------------------- learning an interface (CR-6, for CR-16)
-from .application import interfaces as _interfaces  # noqa: E402
-from .domain.interface_shape import (  # noqa: E402
-    SENSITIVE_KEY, flatten, mask, merge_section, new_section, parent_path, path_segment, required_paths, signature,
-    type_name)
+# --------------------------------------------------------------------------- the Observador (CR-16)
+from .application import interfaces as _interfaces, taps as _taps  # noqa: E402
+from .application.observed_summary import module_summaries as _module_summaries  # noqa: E402
+from .domain import contract_comparison, interface_shape  # noqa: E402
+from .domain.observed_interface import ObservedInterface  # noqa: E402
+from .domain.tap import Tap  # noqa: E402
+from .infrastructure.persistence.observer_repositories import (  # noqa: E402
+    SqlInterfaceRepository, SqlObservedExecutions, SqlTapRepository)
 
-__all__ += ['learn_interface', 'interface_document', 'SENSITIVE_KEY', 'flatten', 'mask', 'merge_section',
-            'new_section', 'parent_path', 'path_segment', 'required_paths', 'signature', 'type_name']
-interface_document = _interfaces.document_of
+__all__ += ['Tap', 'get_tap', 'list_taps', 'create_tap', 'delete_tap', 'delete_taps_for_project', 'suggested_tap_port',
+            'ObservedInterface', 'get_interface', 'list_interfaces', 'learn_interface', 'set_interface_baseline',
+            'forget_interface', 'delete_interfaces_for_project', 'observed_executions', 'mark_observed',
+            'observed_modules', 'interface_shape', 'contract_comparison']
+
+
+def get_tap(connection: Connection, tap_id: str, project_id: str) -> Tap:
+    return _taps.get(SqlTapRepository(connection), tap_id, project_id=project_id)
+
+
+def list_taps(connection: Connection, project_id: str | None = None) -> list[Tap]:
+    """Newest first; without a project, all of them."""
+    return SqlTapRepository(connection).list(project_id)
+
+
+def create_tap(connection: Connection, **fields) -> Tap:
+    return _taps.create(SqlTapRepository(connection), **fields)
+
+
+def delete_tap(connection: Connection, tap_id: str, project_id: str) -> Tap:
+    return _taps.delete(SqlTapRepository(connection), tap_id, project_id=project_id)
+
+
+def delete_taps_for_project(connection: Connection, project_id: str) -> int:
+    return SqlTapRepository(connection).delete_for_project(project_id)
+
+
+def suggested_tap_port(connection: Connection) -> int:
+    return _taps.suggested_port(SqlTapRepository(connection))
+
+
+def get_interface(connection: Connection, interface_id_: str) -> ObservedInterface | None:
+    return SqlInterfaceRepository(connection).get(interface_id_)
+
+
+def list_interfaces(connection: Connection, project_id: str | None = None) -> list[ObservedInterface]:
+    """Newest first; without a project, all of them."""
+    return SqlInterfaceRepository(connection).list(project_id)
 
 
 def learn_interface(connection: Connection, **observation) -> ObservedInterface:
     """One more request and response of an interface (see application/interfaces.py)."""
-    return _interfaces.learn(_record_repos.interfaces(connection), **observation)
+    return _interfaces.learn(SqlInterfaceRepository(connection), **observation)
+
+
+def set_interface_baseline(connection: Connection, interface_id_: str, **fields) -> ObservedInterface:
+    return _interfaces.set_baseline(SqlInterfaceRepository(connection), interface_id_, **fields)
+
+
+def forget_interface(connection: Connection, interface_id_: str, project_id: str) -> ObservedInterface:
+    return _interfaces.forget(SqlInterfaceRepository(connection), interface_id_, project_id=project_id)
+
+
+def migrate_interface(connection: Connection, document: dict, **audit) -> ObservedInterface:
+    found = ObservedInterface(**ObservedInterface.parts(document), revision=1, **audit)
+    SqlInterfaceRepository(connection).add(found)
+    return found
+
+
+def delete_interfaces_for_project(connection: Connection, project_id: str) -> int:
+    SqlObservedExecutions(connection).delete_for_project(project_id)
+    return SqlInterfaceRepository(connection).delete_for_project(project_id)
+
+
+def observed_executions(connection: Connection, project_id: str) -> set[str]:
+    """The executions of the project the Observador already learnt from."""
+    return SqlObservedExecutions(connection).of(project_id)
+
+
+def mark_observed(connection: Connection, project_id: str, execution_ids: list[str]) -> None:
+    SqlObservedExecutions(connection).add(project_id, execution_ids)
+
+
+def observed_modules(connection: Connection, project_id: str) -> list[dict]:
+    """One row per observed module of the project (see application/observed_summary.py)."""
+    interfaces = [i.document() for i in list_interfaces(connection, project_id)]
+    taps = [{'name': t.name, 'company': t.company, 'owner': t.owner} for t in list_taps(connection, project_id)]
+    return _module_summaries(interfaces, taps)
 
 
 # --------------------------------------------------------------------------- exploring a contract (CR-6)

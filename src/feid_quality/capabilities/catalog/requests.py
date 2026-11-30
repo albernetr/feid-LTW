@@ -477,7 +477,7 @@ def _save_turn(ctx: CapabilityContext, data: SaveTurnInput) -> SaveTurnOutput:
     technical.pop('chat', None)
     technical['body'] = execution.saved_turn_body(technical['body'], chat, data.message)
     technical['assertions'] = execution.saved_turn_checks(chat, data.http_status)
-    environment_id = _project_environment(ctx, environment)
+    environment_id = project_environment(ctx, environment)
     test = implementations._create(ctx, implementations.CreateInput(
         title=f'Turno {data.turn_number}: {data.message[:40]}', steps=[{'kind': 'HTTP', 'technical': technical}],
         environment_id=environment_id)).implementation
@@ -638,7 +638,7 @@ class PartsOutput(BaseModel):
     attributes: dict = {}
 
 
-def _project_environment(ctx: CapabilityContext, environment: dict) -> str:
+def project_environment(ctx: CapabilityContext, environment: dict) -> str:
     """Where a saved request runs: its environment when it is of the project; else the project's one with the same
     base URL, made (a copy of it, or a new one for that origin) when there is none."""
     if environment.get('id') != execution.TRANSIENT_ID and environment.get('project_id') == ctx.project_id:
@@ -693,7 +693,7 @@ def _parts(ctx: CapabilityContext, data: PartsInput) -> PartsOutput:
         attributes = {'chat_template': True, **(data.conversation or ConversationIn()).model_dump()}
     return PartsOutput(title=title, steps=[{'kind': 'CONVERSATION' if data.kind == 'chat' else 'HTTP',
                                             'technical': technical}],
-                       environment_id=_project_environment(ctx, environment), attributes=attributes)
+                       environment_id=project_environment(ctx, environment), attributes=attributes)
 
 
 class SampleInput(_Model):

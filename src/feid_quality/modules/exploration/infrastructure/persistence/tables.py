@@ -2,7 +2,7 @@
 from sqlalchemy import Boolean, Column, ForeignKey, Index, Table, Unicode, UnicodeText
 
 from feid_quality.platform.persistence.schema import (
-    METADATA, UUID, Json, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
+    METADATA, UUID, Json, Name, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 
 from ...domain.session import SessionKind, SessionScope, SessionStatus
 
@@ -94,9 +94,54 @@ EXPLORATION_COLLECTION_ITEMS = Table(
 )
 
 
+# --------------------------------------------------------------------------- the Observador (CR-16)
+
+TAPS = Table(
+    'taps', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('name', Name, nullable=False),
+    Column('company', Name, nullable=False, server_default=''),
+    Column('owner', Name, nullable=False, server_default=''),
+    Column('listen_port', Number, nullable=False, unique=True),
+    Column('target', Unicode(2000), nullable=False),
+    Column('test_item_id', UUID),                     # a component; it may be deleted later
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    Index(None, 'project_id'),
+)
+
+OBSERVED_INTERFACES = Table(
+    'observed_interfaces', METADATA,
+    Column('id', Unicode(64), primary_key=True),      # a hash of who it is
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('module', Name, nullable=False),
+    Column('method', Unicode(10), nullable=False),
+    Column('path_template', UnicodeText, nullable=False),
+    Column('origin', Unicode(2000)),
+    Column('learnt', Json, nullable=False, server_default='{}'),
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    *json_checks('learnt', nullable=False),
+    Index(None, 'project_id'),
+)
+
+# The executions the Observador already learnt from: each one counts once.
+OBSERVED_EXECUTIONS = Table(
+    'observed_executions', METADATA,
+    Column('execution_id', UUID, primary_key=True),   # it may be purged later
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Index(None, 'project_id'),
+)
+
+
 # Records moved from the v1 as they were (shared_kernel/records.py)
 from feid_quality.platform.persistence.records import record_table  # noqa: E402
 
-TAPS = record_table('taps')
-OBSERVED_INTERFACES = record_table('observed_interfaces')
 CONVERSATION_EXPLORATIONS = record_table('conversation_explorations')

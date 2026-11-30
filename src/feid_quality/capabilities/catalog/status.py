@@ -1,6 +1,6 @@
 """The executive status report (`ltw.status/1`, CR-2): traffic light, trend, what fails and since when, over the
 project's execution history, and the same report as a file (HTML, PDF, Markdown or JSON) through the document
-engine. What still lives in the v1 — the observed interfaces and whether the scheduler runs — comes in the input."""
+engine."""
 from __future__ import annotations
 
 import base64

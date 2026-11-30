@@ -1,258 +1,316 @@
-"""Moved from the v1 `app/pages/observer_page.py` as it was (no redesign). Every name it takes from the v1 goes through the
-host (`observer_host.py`), whose Protocol is the exact inventory of what still lives there.
+"""Observador (CR-16): what really enters and leaves each component — its taps, the catalog of interfaces it learnt, and
+the detail of one. It talks only to capabilities; the taps run in this app (`worker.taps`)."""
+from __future__ import annotations
 
-Observer: what really enters and leaves each component.
-"""
 import json
-from nicegui import ui
-from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
 
-from .observer_host import host
+from nicegui import run, ui
 
+from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard, local_time
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
+from feid_quality.entrypoints.worker.taps import taps as worker
 
+ROUTE, DETAIL_ROUTE = '/observer', '/observer/interface'
 STATE_COLOR = {'sin línea base': 'grey', 'sin cambios': 'positive'}
 
 
-def state_badge(doc):
-    state = host().interface_state(doc)
-    return ui.badge(state, color=STATE_COLOR.get(state, 'negative'))
+def _invoke(capability: str, payload: dict | None, project_id: str) -> dict:
+    return session.invoke(f'exploration.{capability}', payload, project_id=project_id)
 
 
-def observer_page():
-    with host().frame('Observador de interfaces', '/observer'):
-        if not host().require_project():
+def _contracts(project_id: str) -> dict[str, str]:
+    """{id: name} of the components with a catalog of operations."""
+    found = session.invoke('test_items.items.list', {'kind': 'COMPONENT'}, project_id=project_id)['items']
+    return {c['id']: c['name'] for c in found if c['definition'].get('operations')}
+
+
+def _calls(counted: dict[str, int]) -> str:
+    return ', '.join(f'{code}×{times}' for code, times in sorted(counted.items()))
+
+
+# --------------------------------------------------------------------------- the page
+
+def _module_cards(modules: list[dict], pick) -> None:
+    with ui.row().classes('gap-3 flex-wrap'):
+        for row in modules:
+            with ui.card().classes('w-72' + (' cursor-pointer' if pick else '')) as card:
+                if pick:
+                    card.on('click', lambda _, module=row['module']: pick(module))
+                ui.label(row['module']).classes('font-semibold')
+                meta = ' · '.join(x for x in (row.get('company'), row.get('owner')) if x)
+                if meta:
+                    ui.label(meta).classes('text-xs text-gray-500')
+                ui.label(f'{row["interfaces"]} interfaces · {row["calls"]} llamadas').classes('text-sm')
+                if row['drift']:
+                    ui.badge(f'{row["drift"]} cambio(s) sin aprobar', color='negative')
+                elif row['unbaselined']:
+                    ui.badge(f'{row["unbaselined"]} sin línea base', color='grey')
+                elif row['interfaces']:
+                    ui.badge('sin cambios', color='positive')
+
+
+def _new_tap(project_id: str, suggested_port: int, opened: bool) -> None:
+    with ui.expansion('Nuevo tap (proxy de observación)', icon='compare_arrows', value=opened).classes('w-full border rounded'):
+        ui.label('Un tap escucha en tu equipo (127.0.0.1) y reenvía todo al componente destino sin modificarlo, registrando el JSON. '
+                 'Apunta al tap el componente que llama, en lugar de apuntar directo al destino.').classes('text-sm text-gray-600')
+        with ui.row().classes('w-full gap-3 items-start'):
+            name = ui.input('Componente (nombre)').props('outlined dense').classes('w-52').mark('tap-name')
+            company = ui.input('Empresa / equipo (opcional)').props('outlined dense').classes('w-52')
+            owner = ui.input('Responsable (opcional)').props('outlined dense').classes('w-52')
+        with ui.row().classes('w-full gap-3 items-start no-wrap'):
+            port = ui.number('Puerto local', value=suggested_port, min=1024, max=65535, precision=0).props('outlined dense').classes('w-36')
+            scheme = ui.select(['https', 'http'], value='https', label='Protocolo').props('outlined dense').classes('w-28')
+            target = ui.input('Dirección del componente destino', placeholder='componente.ejemplo.com:8443/base') \
+                .props('outlined dense').classes('grow').mark('tap-target')
+
+            def follow(event):
+                typed = (event.value or '').strip().lower()
+                for candidate in ('https', 'http'):
+                    if typed.startswith(candidate + '://') and scheme.value != candidate:
+                        scheme.set_value(candidate)
+            target.on_value_change(follow)
+        contract = ui.select({'': 'Sin contrato', **_contracts(project_id)}, value='',
+                             label='Contrato OpenAPI del componente (opcional: normaliza las rutas)').props('outlined dense').classes('w-96')
+
+        def create():
+            _invoke('taps.create', {'name': name.value or '', 'company': company.value or '', 'owner': owner.value or '',
+                                    'listen_port': int(port.value or 0), 'target': target.value or '', 'scheme': scheme.value,
+                                    'test_item_id': contract.value or None}, project_id)
+            session.notify_next('Tap creado. Pulsa «Iniciar» para empezar a observar.', type='positive')
+            ui.navigate.reload()
+        ui.button('Crear tap', icon='add', on_click=guard(create)).props('color=primary').mark('tap-create')
+
+
+def _tap_card(project_id: str, tap: dict) -> None:
+    running = worker.running(tap['id'])
+
+    def toggle():
+        if worker.running(tap['id']):
+            worker.stop(tap['id'])
+        else:
+            worker.start(tap, session.in_background('exploration.taps.record', project_id=project_id))
+        ui.navigate.reload()
+
+    def remove():
+        worker.stop(tap['id'])
+        _invoke('taps.delete', {'tap_id': tap['id']}, project_id)
+        session.notify_next('Tap eliminado', type='positive')
+        ui.navigate.reload()
+    with ui.card().classes('w-full').props('flat bordered'), ui.row().classes('items-center gap-3 w-full no-wrap'):
+        ui.icon('podcasts', color='positive' if running else 'grey')
+        with ui.column().classes('gap-0 grow'):
+            ui.label(tap['name'] + (f' · {tap["company"]}' if tap['company'] else '')).classes('font-semibold')
+            ui.label(f'http://127.0.0.1:{tap["listen_port"]}  →  {tap["target"]}').classes('font-mono text-sm text-gray-600')
+        calls = ui.label(f'{worker.calls(tap["id"])} llamadas' if running else 'detenido').classes('text-sm text-gray-500')
+        if running:
+            ui.timer(2.0, lambda: calls.set_text(f'{worker.calls(tap["id"])} llamadas'))
+        ui.button('Detener' if running else 'Iniciar', icon='stop' if running else 'play_arrow', on_click=guard(toggle)) \
+            .props('outline dense color=' + ('negative' if running else 'positive'))
+        ui.button(icon='delete', on_click=lambda: confirm(f'¿Eliminar el tap «{tap["name"]}»? El catálogo aprendido se conserva.', remove)) \
+            .props('flat round dense color=negative').tooltip('Eliminar')
+
+
+def _learn_button(project_id: str) -> None:
+    async def learn():
+        learnt = (await run.io_bound(session.in_background('exploration.interfaces.learn_history', project_id=project_id)))['learnt']
+        if not learnt:
+            ui.notify('No hay ejecuciones nuevas que aprender', type='info')
             return
-        pid = host().get_active_project_id()
+        session.notify_next(f'{learnt} ejecución(es) nuevas aprendidas del historial', type='positive')
+        ui.navigate.reload()
+    ui.button('Aprender del historial', icon='history', on_click=guard(learn)).props('outline') \
+        .tooltip('Usa las peticiones y respuestas de tus ejecuciones registradas; cada una cuenta una sola vez')
+
+
+COLUMNS = [{'name': 'module', 'label': 'Componente', 'field': 'module', 'align': 'left', 'sortable': True},
+           {'name': 'method', 'label': 'Método', 'field': 'method', 'align': 'left'},
+           {'name': 'path', 'label': 'Ruta', 'field': 'path', 'align': 'left'},
+           {'name': 'count', 'label': 'Llamadas', 'field': 'count', 'sortable': True},
+           {'name': 'codes', 'label': 'Códigos', 'field': 'codes', 'align': 'left'},
+           {'name': 'seen', 'label': 'Última vez', 'field': 'seen', 'align': 'left'},
+           {'name': 'state', 'label': 'Estado', 'field': 'state', 'align': 'left'}]
+
+
+def _catalog(interfaces: list[dict]):
+    """Draws the catalog; answers how to show only one component's."""
+    with ui.row().classes('items-center gap-3'):
+        module = ui.select({'': 'Todos los componentes', **{i['module']: i['module'] for i in interfaces}}, value='', label='Componente') \
+            .props('outlined dense').classes('w-60').mark('observer-module')
+        text = ui.input('Buscar ruta').props('outlined dense clearable').classes('w-60').mark('observer-search')
+
+    def rows():
+        return [{'id': i['id'], 'module': i['module'], 'method': i['method'], 'path': i['path_template'], 'count': i['count'],
+                 'codes': _calls(i['statuses']), 'seen': local_time(i['last_seen']), 'state': i['state']}
+                for i in interfaces if (not module.value or i['module'] == module.value)
+                and (text.value or '').lower() in i['path_template'].lower()]
+    table = ui.table(columns=COLUMNS, rows=rows(), row_key='id', pagination=15).classes('w-full').props('flat bordered')
+    table.add_slot('body-cell-state', """<q-td :props="props"><q-badge :color="props.value==='sin cambios'?'positive':(props.value==='sin línea base'?'grey':'negative')">{{ props.value }}</q-badge></q-td>""")
+
+    def refresh(_=None):
+        table.rows = rows()
+        table.update()
+    module.on_value_change(refresh)
+    text.on_value_change(refresh)
+    table.on('rowClick', lambda e: ui.navigate.to(f'{DETAIL_ROUTE}?id={e.args[1]["id"]}'))
+    ui.label('Haz clic en una fila para ver campos, muestras, cambios y comparación con el contrato.').classes('text-sm text-gray-500')
+    return module.set_value
+
+
+def observer_page() -> None:
+    with frame('Observador de interfaces', ROUTE):
+        project_id = require_project()
+        if not project_id:
+            return
         ui.label('Qué entra y qué sale de cada componente, aprendido del tráfico real (solo JSON). Pon un tap entre quien llama y el componente, '
                  'o aprende de las ejecuciones ya registradas. Fija una línea base y el observador avisa de cambios sin anuncio.').classes('text-gray-600')
-
-        summaries = host().module_summaries(pid)
-        interfaces = host().list_interfaces(pid)
-        if summaries:
-            with ui.row().classes('gap-3 flex-wrap'):
-                for row in summaries:
-                    card = ui.card().classes('w-72' + (' cursor-pointer' if interfaces else ''))
-                    if interfaces:
-                        card.on('click', lambda _, m=row['module']: filter_module.set_value(m))
-                    with card:
-                        ui.label(row['module']).classes('font-semibold')
-                        meta = ' · '.join(x for x in (row.get('company'), row.get('owner')) if x)
-                        if meta:
-                            ui.label(meta).classes('text-xs text-gray-500')
-                        ui.label(f'{row["interfaces"]} interfaces · {row["calls"]} llamadas').classes('text-sm')
-                        if row['drift']:
-                            ui.badge(f'{row["drift"]} cambio(s) sin aprobar', color='negative')
-                        elif row['unbaselined']:
-                            ui.badge(f'{row["unbaselined"]} sin línea base', color='grey')
-                        elif row['interfaces']:
-                            ui.badge('sin cambios', color='positive')
-
-        # ------------------------------------------------------------ taps
-        taps = host().list_project_items('taps', pid)
-        with ui.expansion('Nuevo tap (proxy de observación)', icon='compare_arrows', value=not taps).classes('w-full border rounded'):
-            ui.label('Un tap escucha en tu equipo (127.0.0.1) y reenvía todo al componente destino sin modificarlo, registrando el JSON. '
-                     'Apunta al tap el componente que llama, en lugar de apuntar directo al destino.').classes('text-sm text-gray-600')
-            with ui.row().classes('w-full gap-3 items-start'):
-                name = ui.input('Componente (nombre)').props('outlined dense').classes('w-52')
-                company = ui.input('Empresa / equipo (opcional)').props('outlined dense').classes('w-52')
-                owner = ui.input('Responsable (opcional)').props('outlined dense').classes('w-52')
-            with ui.row().classes('w-full gap-3 items-start no-wrap'):
-                port = ui.number('Puerto local', value=9101 + len(host().list_items('taps')), min=1024, max=65535, precision=0).props('outlined dense').classes('w-36')
-                scheme = ui.select(['https', 'http'], value='https', label='Protocolo').props('outlined dense').classes('w-28')
-                target = ui.input('Dirección del componente destino', placeholder='componente.ejemplo.com:8443/base').props('outlined dense').classes('grow')
-
-                def follow(event):
-                    value = (event.value or '').strip().lower()
-                    for candidate in ('https', 'http'):
-                        if value.startswith(candidate + '://') and scheme.value != candidate:
-                            scheme.set_value(candidate)
-                target.on_value_change(follow)
-            contracts = host().list_project_items('modules', pid)
-            contract = ui.select({'': 'Sin contrato', **{m['id']: m['name'] for m in contracts}}, value='', label='Contrato OpenAPI del componente (opcional: normaliza las rutas)').props('outlined dense').classes('w-96')
-
-            def create_tap():
-                tap = {'name': (name.value or '').strip(), 'company': (company.value or '').strip(), 'owner': (owner.value or '').strip(), 'project_id': pid,
-                       'listen_port': int(port.value or 0), 'target': host().normalize_url(target.value, scheme.value), 'module_id': contract.value or None}
-                host().validate_tap(tap)
-                host().save('taps', tap)
-                ui.notify('Tap creado. Pulsa «Iniciar» para empezar a observar.', type='positive')
-                ui.navigate.reload()
-            ui.button('Crear tap', icon='add', on_click=guard(create_tap)).props('color=primary')
-
-        for tap in taps:
-            running = host().tap_running(tap['id'])
-            with ui.card().classes('w-full').props('flat bordered'):
-                with ui.row().classes('items-center gap-3 w-full no-wrap'):
-                    ui.icon('podcasts', color='positive' if running else 'grey')
-                    with ui.column().classes('gap-0 grow'):
-                        ui.label(f'{tap["name"]}' + (f' · {tap["company"]}' if tap.get('company') else '')).classes('font-semibold')
-                        ui.label(f'http://127.0.0.1:{tap["listen_port"]}  →  {tap["target"]}').classes('font-mono text-sm text-gray-600')
-                    calls = ui.label(f'{host().tap_calls(tap["id"])} llamadas' if running else 'detenido').classes('text-sm text-gray-500')
-                    if running:
-                        ui.timer(2.0, lambda c=calls, t=tap: c.set_text(f'{host().tap_calls(t["id"])} llamadas'))
-
-                    def toggle(t=tap):
-                        if host().tap_running(t['id']):
-                            host().stop_tap(t['id'])
-                        else:
-                            host().start_tap(t['id'])
-                        ui.navigate.reload()
-                    ui.button('Detener' if running else 'Iniciar', icon='stop' if running else 'play_arrow', on_click=guard(toggle)) \
-                        .props('outline dense color=' + ('negative' if running else 'positive'))
-
-                    def remove(t=tap):
-                        host().stop_tap(t['id'])
-                        host().delete('taps', t['id'])
-                        ui.navigate.reload()
-                    ui.button(icon='delete', on_click=lambda _, t=tap, r=remove: confirm(f'¿Eliminar el tap «{t["name"]}»? El catálogo aprendido se conserva.', r)).props('flat round dense color=negative')
-
-        # ------------------------------------------------------------ history
-        with ui.row().classes('items-center gap-3'):
-            def learn():
-                count = host().observe_runs(pid)
-                ui.notify(f'{count} ejecución(es) nuevas aprendidas del historial' if count else 'No hay ejecuciones nuevas que aprender', type='positive' if count else 'info')
-                if count:
-                    ui.navigate.reload()
-            ui.button('Aprender del historial', icon='history', on_click=guard(learn)).props('outline').tooltip('Usa las peticiones y respuestas de tus ejecuciones registradas; cada una cuenta una sola vez')
-
-        # ------------------------------------------------------------ catalog
+        modules = _invoke('observed_modules', None, project_id)['modules']
+        interfaces = _invoke('interfaces.list', None, project_id)['interfaces']
+        only = {'show': None}   # known once the catalog below is drawn
+        if modules:
+            _module_cards(modules, (lambda module: only['show'](module)) if interfaces else None)
+        found = _invoke('taps.list', None, project_id)
+        _new_tap(project_id, found['suggested_port'], not found['taps'])
+        for tap in found['taps']:
+            _tap_card(project_id, tap)
+        _learn_button(project_id)
         if not interfaces:
             empty_state('Todavía no se ha observado nada. Crea y arranca un tap, o aprende del historial.')
             return
-        with ui.row().classes('items-center gap-3'):
-            filter_module = ui.select({'': 'Todos los componentes', **{i['module']: i['module'] for i in interfaces}}, value='', label='Componente').props('outlined dense').classes('w-60')
-            text = ui.input('Buscar ruta').props('outlined dense clearable').classes('w-60')
-        columns = [{'name': 'module', 'label': 'Componente', 'field': 'module', 'align': 'left', 'sortable': True},
-                   {'name': 'method', 'label': 'Método', 'field': 'method', 'align': 'left'},
-                   {'name': 'path', 'label': 'Ruta', 'field': 'path', 'align': 'left'},
-                   {'name': 'count', 'label': 'Llamadas', 'field': 'count', 'sortable': True},
-                   {'name': 'codes', 'label': 'Códigos', 'field': 'codes', 'align': 'left'},
-                   {'name': 'seen', 'label': 'Última vez', 'field': 'seen', 'align': 'left'},
-                   {'name': 'state', 'label': 'Estado', 'field': 'state', 'align': 'left'}]
-
-        def rows():
-            return [{'id': i['id'], 'module': i['module'], 'method': i['method'], 'path': i['path_template'], 'count': i['count'],
-                     'codes': ', '.join(f'{k}×{v}' for k, v in sorted(i['statuses'].items())), 'seen': host().fmt_time(i['last_seen']), 'state': host().interface_state(i)}
-                    for i in interfaces if (not filter_module.value or i['module'] == filter_module.value) and (text.value or '').lower() in i['path_template'].lower()]
-        table = ui.table(columns=columns, rows=rows(), row_key='id', pagination=15).classes('w-full').props('flat bordered')
-        table.add_slot('body-cell-state', '''<q-td :props="props"><q-badge :color="props.value==='sin cambios'?'positive':(props.value==='sin línea base'?'grey':'negative')">{{ props.value }}</q-badge></q-td>''')
-
-        def refresh(_=None):
-            table.rows = rows()
-            table.update()
-        filter_module.on_value_change(refresh)
-        text.on_value_change(refresh)
-        table.on('rowClick', lambda e: ui.navigate.to(f'/observer/interface?id={e.args[1]["id"]}'))
-        ui.label('Haz clic en una fila para ver campos, muestras, cambios y comparación con el contrato.').classes('text-sm text-gray-500')
+        only['show'] = _catalog(interfaces)
 
 
-def _field_rows(section):
-    fields = section['fields']
-    required = set(host().required_paths(section))
-    rows = []
-    for path in sorted(fields):
-        info = fields[path]
-        parent = host().parent_path(path)
-        base = fields[parent]['count'] if parent in fields else section['total']
-        rows.append({'path': path, 'types': ' / '.join(sorted(info['types'])), 'presence': f'{info["count"]}/{base}' + (f' ({round(100 * info["count"] / base)}%)' if base else ''),
-                     'required': '✓' if path in required else '', 'examples': ', '.join(json.dumps(e, ensure_ascii=False) for e in info['examples'])})
-    return rows
+# --------------------------------------------------------------------------- one interface
+
+FIELD_COLUMNS = [{'name': k, 'label': label, 'field': k, 'align': 'left'} for k, label in
+                 (('path', 'Campo'), ('types', 'Tipos'), ('presence', 'Presencia'), ('required', 'Obligatorio'), ('examples', 'Ejemplos'))]
 
 
-def interface_detail(id: str = ''):
-    with host().frame('Interfaz observada', '/observer'):
-        if not host().require_project():
+def _as_json(value) -> str:
+    return json.dumps(value, indent=2, ensure_ascii=False)
+
+
+def _fields_tab(doc: dict) -> None:
+    if not doc['sections']:
+        ui.label('Aún no hay JSON observado en esta interfaz.').classes('text-gray-500')
+    for section in doc['sections']:
+        with ui.expansion(f'{section["label"]} · {section["total"]} observación(es)', icon='data_object', value=True).classes('w-full border rounded'):
+            if section['total'] < 2:
+                ui.label('Con una sola observación no se puede saber qué campos son obligatorios.').classes('text-xs text-amber-700')
+            rows = [{'path': f['path'], 'types': ' / '.join(f['types']), 'required': '✓' if f['required'] else '',
+                     'presence': f'{f["count"]}/{f["base"]}' + (f' ({round(100 * f["count"] / f["base"])}%)' if f['base'] else ''),
+                     'examples': ', '.join(json.dumps(e, ensure_ascii=False) for e in f['examples'])} for f in section['fields']]
+            ui.table(columns=FIELD_COLUMNS, rows=rows, row_key='path').classes('w-full').props('flat dense')
+            with ui.expansion('JSON Schema observado').classes('w-full'):
+                ui.code(_as_json(section['schema']), language='json').classes('w-full')
+
+
+def _changes_tab(doc: dict) -> None:
+    if not doc['baseline']:
+        ui.label('Fija una línea base para empezar a detectar cambios: lo observado hasta ahora pasa a ser «lo conocido».').classes('text-gray-600')
+        return
+    ui.label(f'Línea base fijada el {local_time(doc["baseline"]["at"])} con {doc["baseline"]["count"]} llamadas.').classes('text-sm text-gray-600')
+    if not doc['drift']:
+        ui.label('Sin cambios respecto a la línea base.').classes('text-green-800')
+    for event in doc['drift']:
+        with ui.row().classes('items-start gap-2 no-wrap'):
+            ui.icon('warning', color='negative')
+            ui.label(f'[{event["where"]}] {event["kind"]}: {event["detail"]} — {event["count"]} vez/veces, última '
+                     f'{local_time(event["last_seen"])}').classes('text-sm')
+
+
+def _samples_tab(doc: dict) -> None:
+    for sample in reversed(doc['samples']):
+        query = f'?{sample["query"]}' if sample.get('query') else ''
+        with ui.expansion(f'{local_time(sample["at"])} · {sample["path"]}{query} · {sample["status"]}').classes('w-full border rounded'):
+            ui.label('Los valores sensibles aparecen como ***.').classes('text-xs text-gray-500')
+            for label, value in (('Solicitud', sample['request']), ('Respuesta', sample['response'])):
+                if value is not None:
+                    ui.label(label).classes('font-medium')
+                    ui.code(_as_json(value), language='json').classes('w-full')
+
+
+def _contract_tab(doc: dict, project_id: str) -> None:
+    contracts = _contracts(project_id)
+    if not contracts:
+        ui.label('Importa el contrato OpenAPI del componente (menú Componentes) para compararlo con lo observado.').classes('text-gray-600')
+        return
+    pick = ui.select(contracts, label='Contrato OpenAPI', value=next(iter(contracts))).props('outlined dense').classes('w-80')
+
+    def compare():
+        found = _invoke('interfaces.compare', {'interface_id': doc['id'], 'test_item_id': pick.value}, project_id)
+        out.clear()
+        with out:
+            if not found['issues']:
+                ui.label('Lo observado coincide con el contrato.').classes('text-green-800')
+            for issue in found['issues']:
+                with ui.row().classes('items-start gap-2 no-wrap'):
+                    ui.icon('error_outline', color='negative' if found['matched'] else 'grey')
+                    ui.label(issue).classes('text-sm')
+    ui.button('Comparar con lo observado', icon='compare', on_click=guard(compare)).props('color=primary')
+    out = ui.column().classes('w-full gap-1')
+
+
+def _summary(doc: dict) -> str:
+    text = (f'{doc["count"]} llamadas · promedio {doc["avg_ms"]} ms · códigos {_calls(doc["statuses"])}'
+            f' · desde {local_time(doc["first_seen"])} hasta {local_time(doc["last_seen"])}')
+    if doc['non_json']:
+        text += f' · {doc["non_json"]} respuesta(s) no JSON (no analizadas)'
+    if doc['query_params']:
+        text += f' · parámetros de query: {", ".join(doc["query_params"])}'
+    return text
+
+
+def interface_detail(id: str = '') -> None:
+    with frame('Interfaz observada', ROUTE):
+        project_id = require_project()
+        if not project_id:
             return
-        pid = host().get_active_project_id()
-        doc = host().get('interfaces', id) if id else None
-        if doc is None:
-            ui.label('La interfaz no existe.')
+        ref = {'interface_id': id}
+        try:
+            doc = _invoke('interfaces.get', ref, project_id)['interface']
+        except ValueError:
+            ui.link('← Volver al Observador', ROUTE).classes('text-sm')
+            ui.label('La interfaz no existe en el proyecto activo.').classes('text-amber-700')
             return
+        ui.link('← Volver al Observador', ROUTE).classes('text-sm')
         with ui.row().classes('items-center gap-3'):
             ui.badge(doc['method'], color='primary').classes('text-base')
             ui.label(doc['path_template']).classes('font-mono text-lg')
             ui.label(f'· {doc["module"]}').classes('text-gray-600')
-            state_badge(doc)
-        ui.label(f'{doc["count"]} llamadas · promedio {doc["avg_ms"]} ms · códigos {", ".join(f"{k}×{v}" for k, v in sorted(doc["statuses"].items()))}'
-                 f' · desde {host().fmt_time(doc["first_seen"])} hasta {host().fmt_time(doc["last_seen"])}'
-                 + (f' · {doc["non_json"]} respuesta(s) no JSON (no analizadas)' if doc['non_json'] else '')
-                 + (f' · parámetros de query: {", ".join(doc["query_params"])}' if doc['query_params'] else '')).classes('text-sm text-gray-600')
+            ui.badge(doc['state'], color=STATE_COLOR.get(doc['state'], 'negative'))
+        ui.label(_summary(doc)).classes('text-sm text-gray-600')
 
         def baseline():
-            host().set_baseline(doc['id'])
-            ui.notify('Línea base fijada: estos son los formatos aceptados', type='positive')
+            _invoke('interfaces.set_baseline', ref, project_id)
+            session.notify_next('Línea base fijada: estos son los formatos aceptados', type='positive')
             ui.navigate.reload()
 
         def make_case():
-            case, env = host().create_case_from_sample(doc, pid)
-            holes = host().find_unresolved(case.get('body'))
-            ui.notify(f'Caso «{case["name"]}» creado en el ambiente «{env["name"]}»' + (f'. Completa las variables: {", ".join(holes)}' if holes else ''), type='positive', multi_line=True)
+            made = _invoke('interfaces.create_case', ref, project_id)
+            holes = f'. Completa las variables: {", ".join(made["unresolved"])}' if made['unresolved'] else ''
+            ui.notify(f'Caso «{made["title"]}» creado en el ambiente «{made["environment"]}»{holes}', type='positive', multi_line=True)
 
-        def remove():
-            host().delete('interfaces', doc['id'])
-            ui.navigate.to('/observer')
+        def forget():
+            _invoke('interfaces.forget', ref, project_id)
+            session.notify_next('Interfaz olvidada', type='positive')
+            ui.navigate.to(ROUTE)
         with ui.row().classes('gap-2'):
-            ui.button('Aceptar cambios y fijar línea base' if doc.get('baseline') and doc['drift'] else 'Fijar línea base', icon='flag', on_click=guard(baseline)).props('color=primary')
+            ui.button('Aceptar cambios y fijar línea base' if doc['baseline'] and doc['drift'] else 'Fijar línea base', icon='flag',
+                      on_click=guard(baseline)).props('color=primary')
             ui.button('Crear caso de regresión desde la última muestra', icon='playlist_add', on_click=guard(make_case)).props('outline')
-            ui.button('Olvidar esta interfaz', icon='delete', on_click=lambda: confirm('Se borra lo aprendido de esta interfaz (no afecta a tus casos).', remove, 'Olvidar')).props('flat color=negative')
+            ui.button('Olvidar esta interfaz', icon='delete', on_click=lambda: confirm(
+                'Se borra lo aprendido de esta interfaz (no afecta a tus casos).', forget, 'Olvidar')).props('flat color=negative')
 
         with ui.tabs().classes('w-full') as tabs:
-            tab_fields = ui.tab('Campos')
-            tab_changes = ui.tab(f'Cambios ({len(doc["drift"])})')
-            tab_samples = ui.tab('Muestras')
-            tab_contract = ui.tab('Contrato')
-        columns = [{'name': k, 'label': label, 'field': k, 'align': 'left'} for k, label in
-                   (('path', 'Campo'), ('types', 'Tipos'), ('presence', 'Presencia'), ('required', 'Obligatorio'), ('examples', 'Ejemplos'))]
-        with ui.tab_panels(tabs, value=tab_fields).classes('w-full'):
-            with ui.tab_panel(tab_fields):
-                sections = [('Solicitud', doc['request'])] + [(f'Respuesta {s}', sec) for s, sec in sorted(doc['responses'].items())]
-                sections = [(label, sec) for label, sec in sections if sec['total']]
-                if not sections:
-                    ui.label('Aún no hay JSON observado en esta interfaz.').classes('text-gray-500')
-                for label, section in sections:
-                    with ui.expansion(f'{label} · {section["total"]} observación(es)', icon='data_object', value=True).classes('w-full border rounded'):
-                        if section['total'] < 2:
-                            ui.label('Con una sola observación no se puede saber qué campos son obligatorios.').classes('text-xs text-amber-700')
-                        ui.table(columns=columns, rows=_field_rows(section), row_key='path').classes('w-full').props('flat dense')
-                        with ui.expansion('JSON Schema observado').classes('w-full'):
-                            ui.code(json.dumps(host().observed_schema(section), indent=2, ensure_ascii=False), language='json').classes('w-full')
-            with ui.tab_panel(tab_changes):
-                if not doc.get('baseline'):
-                    ui.label('Fija una línea base para empezar a detectar cambios: lo observado hasta ahora pasa a ser «lo conocido».').classes('text-gray-600')
-                else:
-                    ui.label(f'Línea base fijada el {host().fmt_time(doc["baseline"]["at"])} con {doc["baseline"]["count"]} llamadas.').classes('text-sm text-gray-600')
-                    if not doc['drift']:
-                        ui.label('Sin cambios respecto a la línea base.').classes('text-green-800')
-                for event in sorted(doc['drift'], key=lambda e: e['last_seen'], reverse=True):
-                    with ui.row().classes('items-start gap-2 no-wrap'):
-                        ui.icon('warning', color='negative')
-                        ui.label(f'[{event["where"]}] {event["kind"]}: {event["detail"]} — {event["count"]} vez/veces, última {host().fmt_time(event["last_seen"])}').classes('text-sm')
-            with ui.tab_panel(tab_samples):
-                for sample in reversed(doc['samples']):
-                    with ui.expansion(f'{host().fmt_time(sample["at"])} · {sample["path"]}{"?" + sample["query"] if sample.get("query") else ""} · {sample["status"]}').classes('w-full border rounded'):
-                        ui.label('Los valores sensibles aparecen como ***.').classes('text-xs text-gray-500')
-                        if sample['request'] is not None:
-                            ui.label('Solicitud').classes('font-medium')
-                            ui.code(json.dumps(sample['request'], indent=2, ensure_ascii=False), language='json').classes('w-full')
-                        if sample['response'] is not None:
-                            ui.label('Respuesta').classes('font-medium')
-                            ui.code(json.dumps(sample['response'], indent=2, ensure_ascii=False), language='json').classes('w-full')
-            with ui.tab_panel(tab_contract):
-                modules = host().list_project_items('modules', pid)
-                if not modules:
-                    ui.label('Importa el contrato OpenAPI del componente (menú Componentes) para compararlo con lo observado.').classes('text-gray-600')
-                else:
-                    pick = ui.select({m['id']: m['name'] for m in modules}, label='Contrato OpenAPI', value=modules[0]['id']).props('outlined dense').classes('w-80')
-                    out = ui.column().classes('w-full gap-1')
+            names = [ui.tab(t) for t in ('Campos', f'Cambios ({len(doc["drift"])})', 'Muestras', 'Contrato')]
+        with ui.tab_panels(tabs, value=names[0]).classes('w-full'):
+            for tab, draw in zip(names, (lambda: _fields_tab(doc), lambda: _changes_tab(doc), lambda: _samples_tab(doc),
+                                         lambda: _contract_tab(doc, project_id))):
+                with ui.tab_panel(tab):
+                    draw()
 
-                    def compare():
-                        out.clear()
-                        result = host().compare_with_contract(doc, host().get('modules', pick.value))
-                        with out:
-                            if not result['issues']:
-                                ui.label('Lo observado coincide con el contrato.').classes('text-green-800')
-                            for issue in result['issues']:
-                                with ui.row().classes('items-start gap-2 no-wrap'):
-                                    ui.icon('error_outline', color='negative' if result['matched'] else 'grey')
-                                    ui.label(issue).classes('text-sm')
-                    ui.button('Comparar con lo observado', icon='compare', on_click=guard(compare)).props('color=primary')
+
+def register() -> None:
+    protected_page(ROUTE)(observer_page)
+    protected_page(DETAIL_ROUTE)(interface_detail)

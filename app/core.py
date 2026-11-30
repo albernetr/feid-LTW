@@ -12,7 +12,6 @@ import time
 import uuid
 import zipfile
 from pathlib import Path
-from urllib.parse import urlparse
 from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
 from feid_quality.platform.persistence.location import on_network_drive as _platform_on_network_drive
@@ -168,8 +167,8 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'features': "get('features') / save('features') / delete('features') (projects)",
                 'sequences': "get('sequences') / save('sequences') / delete('sequences') (projects)",
                 'datasets': "get('datasets') / save('datasets') / delete('datasets') (execution)",
-                'taps': "get('taps') / save('taps') / delete('taps') (exploration)",
-                'interfaces': "get('interfaces') / save('interfaces') / delete('interfaces') (exploration)",
+                'taps': 'exploration.taps.* (v2)',
+                'interfaces': 'exploration.interfaces.* (v2)',
                 'exploration_trees': "get('exploration_trees') / save('exploration_trees') / delete('exploration_trees') (exploration)",
                 'llm_profiles': "get('llm_profiles') / save('llm_profiles') / delete('llm_profiles') (governance)",
                 'users': "get('users') / save('users') / delete('users') (governance)",
@@ -1709,14 +1708,12 @@ def _delete_config(table, identifier):
 
 
 # --------------------------------------------------------------------------- records moved as they were (CR-12 to CR-27)
-# sequences, datasets, taps, interfaces, exploration trees, model profiles, users and settings: each one
+# sequences, datasets, exploration trees, model profiles, users and settings: each one
 # is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
 
 V2_RECORDS = {
     'sequences': ('projects', 'sequences', 'sequence', 'projects.sequences', False, False),
     'datasets': ('execution', 'datasets', 'dataset', 'execution.datasets', True, True),
-    'taps': ('exploration', 'taps', 'tap', 'exploration.taps', True, True),
-    'interfaces': ('exploration', 'interfaces', 'interface', 'exploration.interfaces', True, False),
     'exploration_trees': ('exploration', 'conversations', 'conversation', 'exploration.conversations', True, True),
     'llm_profiles': ('governance', 'model_profiles', 'model_profile', 'governance.model_profiles', False, True),
     'users': ('governance', 'users', 'user', 'governance.users', False, False),
@@ -2006,7 +2003,6 @@ def save_dataset(name, project_id, columns, rows, id=None):
     return get('datasets', found['id'])
 
 
-find_unresolved = _execution.find_unresolved
 scrub = _execution.scrub
 
 # ASSERTION_TYPES and their validation live in materialization (E6.2b), their evaluation in execution (E6.3a).
@@ -2014,23 +2010,7 @@ scrub = _execution.scrub
 
 
 from feid_quality.modules.materialization.application.authoring import (  # noqa: E402,F401  moved (CR-3)
-    sample_request_for_operation, snapshot_assertions)
-
-
-from feid_quality.modules.execution.domain.urls import normalize_url, split_url  # noqa: E402,F401  moved (CR-7)
-
-
-def ensure_environment_for_url(project_id, url):
-    """Finds (or creates) the project's environment for the URL origin. Returns (environment, path)."""
-    origin, path = split_url(url)
-    for env in list_project_items('environments', project_id):
-        if env.get('base_url', '').rstrip('/') == origin:
-            return env, path
-    env = save('environments', {'name': urlparse(origin).netloc, 'project_id': project_id, 'base_url': origin,
-                                'auth': {'type': 'none'}, 'variables': {}})
-    return env, path
-
-
+    sample_request_for_operation)
 
 
 

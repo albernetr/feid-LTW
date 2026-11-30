@@ -1,37 +1,58 @@
-"""Learning an observed interface from one request and its response (CR-6, for CR-16): the interface of that
-project, module, method and path template grows by one observation, or is born with it."""
+"""What an observed interface goes through (CR-16): it learns from one request and its response, its shape is frozen
+as the baseline, or it is forgotten."""
 from __future__ import annotations
 
 import datetime as dt
 import threading
 
-from feid_quality.shared_kernel import records as shared_records
+from feid_quality.shared_kernel.errors import NotFound
 
 from ..domain import interface_shape
 from ..domain.interfaces import interface_id, normalize_path
-from ..domain.records import ObservedInterface
+from ..domain.observed_interface import ObservedInterface
 
-_IDENTITY = ('id', 'project_id')
 _LOCK = threading.RLock()   # a tap observes in several threads: one interface is learnt one observation at a time
 
 
-def document_of(found: ObservedInterface) -> dict:
-    """The interface as one document: what it learnt, with its id and project."""
-    return {**found.attributes, 'id': found.id, 'project_id': found.project_id}
-
-
-def learn(repo, *, by: str, at: dt.datetime, project_id: str | None, module: str, method: str, path: str,
-          query: str = '', request_text: str = '', status: int = 0, response_text: str = '',
-          duration_ms: float = 0.0, templates=(), origin: str | None = None) -> ObservedInterface:
+def learn(repo, *, by: str, at: dt.datetime, project_id: str, module: str, method: str, path: str, query: str = '',
+          request_text: str = '', status: int = 0, response_text: str = '', duration_ms: float = 0.0, templates=(),
+          origin: str | None = None) -> ObservedInterface:
     key = interface_id(project_id, module, method, normalize_path(path, templates))
     with _LOCK:
         current = repo.get(key)
         doc = interface_shape.learn(
-            document_of(current) if current else None, project_id=project_id, module=module, method=method,
+            current.document() if current else None, project_id=project_id, module=module, method=method,
             path=path, query=query, request_text=request_text, status=status, response_text=response_text,
             duration_ms=duration_ms, now=at.isoformat(), templates=templates, origin=origin)
-        attributes = {k: v for k, v in doc.items() if k not in _IDENTITY}
-        if current is None:
-            return shared_records.create(repo, ObservedInterface, by=by, at=at, id=key, project_id=project_id,
-                                         attributes=attributes)
-        return shared_records.change(repo, key, by=by, at=at, attributes=attributes)
+        return _save(repo, current, doc, by=by, at=at)
+
+
+def _save(repo, current: ObservedInterface | None, doc: dict, *, by: str, at: dt.datetime) -> ObservedInterface:
+    parts = ObservedInterface.parts(doc)
+    if current is None:
+        found = ObservedInterface(**parts, revision=1, created_by=by, created_at=at, updated_by=by, updated_at=at)
+        repo.add(found)
+        return found
+    found = ObservedInterface(**parts, revision=current.revision + 1, created_by=current.created_by,
+                              created_at=current.created_at, updated_by=by, updated_at=at)
+    repo.update(found)
+    return found
+
+
+def get(repo, interface_id_: str, *, project_id: str) -> ObservedInterface:
+    found = repo.get(interface_id_)
+    if found is None or found.project_id != project_id:
+        raise NotFound('La interfaz no existe', interface_id=interface_id_)
+    return found
+
+
+def set_baseline(repo, interface_id_: str, *, project_id: str, by: str, at: dt.datetime) -> ObservedInterface:
+    with _LOCK:
+        current = get(repo, interface_id_, project_id=project_id)
+        return _save(repo, current, interface_shape.with_baseline(current.document(), at.isoformat()), by=by, at=at)
+
+
+def forget(repo, interface_id_: str, *, project_id: str) -> ObservedInterface:
+    found = get(repo, interface_id_, project_id=project_id)
+    repo.delete(found.id)
+    return found

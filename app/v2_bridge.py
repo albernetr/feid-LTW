@@ -99,7 +99,7 @@ def invoke(capability_id: str, payload: dict | None = None, *, project_id: str |
 def background_invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None):
     """A capability to run in a thread: the person is taken now (a thread has no browser session)."""
     actor = current_actor()
-    return lambda: invoke(capability_id, payload, project_id=project_id, actor=actor)
+    return lambda later=None: invoke(capability_id, payload if later is None else later, project_id=project_id, actor=actor)
 
 
 # --------------------------------------------------------------------------- one-time migration

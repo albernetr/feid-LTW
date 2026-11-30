@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from feid_quality.entrypoints.worker.runs import run_to_end
 
+from feid_quality.modules.exploration.api import get_interface, interface_id, normalize_path, template_regex
 from feid_quality.modules.materialization import api as _materialization
 
 from . import core, v2_bridge
@@ -264,8 +265,7 @@ def _match_operation(run):
     path = urlsplit(request.get('url', '')).path
     for module in core.list_project_items('modules', run.get('project_id')):
         for operation in module.get('operations', []):
-            from .observer import _template_regex
-            if operation['method'] == request.get('method') and _template_regex(operation['path']).match(path):
+            if operation['method'] == request.get('method') and template_regex(operation['path']).match(path):
                 return module, operation
     return None
 
@@ -307,14 +307,15 @@ def _corrected_request_example(run, category):
 
 
 def _observed_drift(run):
-    from . import observer
     request = run.get('request') or {}
     env = core.get('environments', run.get('environment_id')) or {}
     if not request or not env:
         return []
-    template = observer.normalize_path(urlsplit(request.get('url', '')).path)
-    doc = core.get('interfaces', observer.interface_id(run.get('project_id'), env.get('name', ''), request.get('method', ''), template))
-    return [{'kind': d['kind'], 'where': d['where'], 'detail': d['detail'], 'times': d['count']} for d in (doc or {}).get('drift', [])[:5]]
+    template = normalize_path(urlsplit(request.get('url', '')).path)
+    with v2_bridge.reading() as connection:
+        found = get_interface(connection, interface_id(run.get('project_id'), env.get('name', ''), request.get('method', ''), template))
+    return [{'kind': d['kind'], 'where': d['where'], 'detail': d['detail'], 'times': d['count']}
+            for d in (found.learnt.get('drift') if found else None) or []][:5]
 
 
 def _body_excerpt(text):
@@ -524,7 +525,7 @@ def check_token(header_value):
     return bool(supplied) and hmac.compare_digest(supplied.encode(), expected.encode())
 
 
-AGENT_MAX_BODY_BYTES = 5 * 1024 * 1024   # mismo límite que el tap del Observador (app/observer.py)
+AGENT_MAX_BODY_BYTES = 5 * 1024 * 1024   # mismo límite que el tap del Observador
 AGENT_RATE_LIMIT_ATTEMPTS = 10            # intentos de token fallidos...
 AGENT_RATE_LIMIT_WINDOW_S = 60            # ...permitidos por IP en esta ventana, antes de bloquear con 429
 
