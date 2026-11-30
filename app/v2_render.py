@@ -7,7 +7,7 @@ from feid_quality.modules.representation.application import rendering
 
 from feid_quality.entrypoints.web.representation.designer.nodes import element_from_node, node_from_element  # noqa: F401
 
-from . import core
+from . import core, v2_bridge
 
 
 def file_path(file_ref: dict) -> str:
@@ -17,7 +17,8 @@ def file_path(file_ref: dict) -> str:
 def snapshot(record=None, target=None, project_id=None, with_records=False) -> dict:
     """The photo of v1 data the document engine renders with (E5.4, option A): the chosen record, its related
     rows (a story's test cases) and, for listing tables, every record of the project."""
-    related = core.story_coverage(record['id'])['rows'] if record and target == 'user_story' else None
+    related = v2_bridge.invoke('test_design.specifications.coverage', {'requirement_id': record['id']},
+                               project_id=record['project_id'])['rows'] if record and target == 'user_story' else None
     table = {'user_story': 'user_stories', 'test_case': 'test_case_specs'}.get(target)
     records = core.list_project_items(table, project_id) if with_records and table and project_id else None
     return {'record': record, 'related': related or None, 'records': records}

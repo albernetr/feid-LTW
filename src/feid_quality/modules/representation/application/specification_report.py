@@ -1,0 +1,195 @@
+"""The reports of a specification (CR-8): one requirement, one test case or the project's traceability matrix, as the
+sections an output document asks for. It receives flat records and rows ({spec, last_run, automated}) — it never
+learns where they came from — and answers data any renderer or screen draws the same way; without a record, an
+example."""
+from __future__ import annotations
+
+from ..domain import document_blocks as rd
+from . import rendering
+
+FORMAT = 'ltw.spec_report/1'
+PRIORITY_ES = rendering._PRIORITY_ES
+RUN_STATUS_ES = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
+_TYPE_ES = {'functional': 'Funcional', 'regression': 'Regresión', 'smoke': 'Smoke', 'exploratory': 'Exploratorio'}
+_SPEC_STATUS_ES = {'draft': 'Borrador', 'ready': 'Listo', 'automated': 'Automatizado'}
+_STORY_STATUS_ES = {'draft': 'Borrador', 'ready': 'Lista', 'done': 'Terminada'}
+
+DEFAULT_BODIES = {
+    'story': [{'field': 'story', 'label': 'Historia de usuario'}, {'field': 'criteria', 'label': 'Criterios de aceptación'},
+              {'field': 'test_cases', 'label': 'Casos de prueba'}, {'field': 'traceability', 'label': 'Trazabilidad'}],
+    'test_case': [{'field': 'preconditions', 'label': 'Precondición'}, {'field': 'steps', 'label': 'Pasos de ejecución'}],
+    'matrix': [{'field': 'matrix', 'label': 'Matriz HU → Casos de prueba → Estado'}]}
+DEFAULT_NAMES = {'story': 'Especificación detallada (por defecto)', 'test_case': 'Caso de prueba',
+                 'matrix': 'Matriz de trazabilidad (por defecto)'}
+
+PLACEHOLDER_STORY = {
+    'title': 'Recuperar contraseña por email', 'as_a': 'usuario registrado',
+    'i_want': 'poder recuperar el acceso a mi cuenta si olvido la contraseña', 'so_that': 'no perder el acceso a mis datos',
+    'priority': 'high', 'status': 'ready',
+    'criteria': [{'text': 'Email válido', 'given': 'un email registrado y válido', 'when': 'el usuario pide recuperar su contraseña', 'then': 'se envía un enlace de recuperación', 'status': 'met'},
+                 {'text': 'Enlace expirado', 'given': 'un enlace de recuperación con más de 30 minutos', 'when': 'el usuario lo abre', 'then': 'se rechaza y se ofrece reenviarlo', 'status': 'pending'}],
+    'definition_of_ready': [{'text': 'Diseño de la pantalla de recuperación aprobado', 'done': True}, {'text': 'Plantilla de email definida', 'done': False}],
+    'definition_of_done': [{'text': 'Pruebas automatizadas pasando', 'done': False}, {'text': 'Documentación de usuario actualizada', 'done': False}],
+    'business_rules': 'Un enlace de recuperación solo puede usarse una vez.', 'assumptions': 'El proveedor de email entrega en menos de 1 minuto.',
+    'risks': 'Picos de solicitudes podrían saturar el envío de emails.', 'out_of_scope': 'No cubre recuperación por SMS.',
+    'story_points': 5, 'depends_on': [],
+}
+PLACEHOLDER_CASES = [
+    {'title': 'Solicitar recuperación con email válido', 'preconditions': 'El usuario tiene una cuenta activa',
+     'steps': [{'action': 'Ingresar el email registrado', 'expected': 'Se muestra un mensaje de confirmación'},
+               {'action': 'Abrir el enlace recibido', 'expected': 'Se permite definir una nueva contraseña'}],
+     'priority': 'high', 'type': 'functional', 'status': 'draft', 'linked_case_id': None},
+    {'title': 'Enlace expirado', 'preconditions': 'Pasaron más de 30 minutos desde el envío',
+     'steps': [{'action': 'Abrir un enlace vencido', 'expected': 'Se informa que el enlace expiró y se ofrece reenviarlo'}],
+     'priority': 'medium', 'type': 'functional', 'status': 'draft', 'linked_case_id': None},
+]
+
+
+def _matrix_rows(ctx):
+    rows = []
+    for row in ctx['rows']:
+        spec, last_run = row['spec'], row.get('last_run')
+        story = row.get('story') or ctx['story']
+        status = RUN_STATUS_ES.get(last_run['status'], last_run['status']) if last_run else _SPEC_STATUS_ES.get(spec.get('status'), spec.get('status', ''))
+        rows.append({'story': story['title'] if story else '', 'case': spec['title'],
+                     'type': _TYPE_ES.get(spec.get('type'), spec.get('type', '')),
+                     'priority': PRIORITY_ES.get(spec.get('priority'), spec.get('priority', '')), 'status': status})
+    return rows
+
+
+def _resolve_field(field, ctx):
+    """Campos de un reporte de Historia (sola, o agregado en la Matriz de todo el proyecto)."""
+    story, stories, rows = ctx['story'], ctx['stories'], ctx['rows']
+    all_criteria = (story.get('criteria') or []) if story else [c for s in stories for c in (s.get('criteria') or [])]
+    if field in ('as_a', 'i_want', 'so_that'):
+        return story.get(field) if story else None
+    if field == 'story':
+        if not story:
+            return None
+        return {'title': story['title'], 'as_a': story.get('as_a', ''), 'i_want': story.get('i_want', ''), 'so_that': story.get('so_that', ''),
+                'priority': PRIORITY_ES.get(story.get('priority'), story.get('priority', '')),
+                'status': _STORY_STATUS_ES.get(story.get('status'), story.get('status', ''))}
+    if field == 'criteria':
+        if story:
+            return story.get('criteria') or []
+        return [{'text': f'{s["title"]}: {c["text"]}', 'status': c.get('status', 'pending')} for s in stories for c in (s.get('criteria') or [])]
+    if field == 'test_cases':
+        return [r['spec'] for r in rows]
+    if field in ('traceability', 'matrix'):
+        return _matrix_rows(ctx)
+    if field == 'coverage':
+        return {'total': len(rows), 'automated': sum(1 for r in rows if r.get('automated')),
+                'passing': sum(1 for r in rows if r.get('last_run') and r['last_run']['status'] == 'passed')}
+    if field == 'summary':
+        automated = sum(1 for r in rows if r.get('automated'))
+        passing = sum(1 for r in rows if r.get('last_run') and r['last_run']['status'] == 'passed')
+        met = sum(1 for c in all_criteria if c.get('status') == 'met')
+        quien = f'«{story["title"]}»' if story else f'{len(stories)} historia(s)'
+        return f'{quien}: {met}/{len(all_criteria)} criterio(s) cumplido(s), {len(rows)} caso(s) de prueba ({automated} automatizado(s), {passing} pasa(n)).'
+    if field == 'risks':   # riesgos CALCULADOS (criterios pendientes + casos automatizados en rojo) — no confundir con 'business_risks' (los que redactó la persona)
+        risks = [f'Criterio pendiente: {c["text"] or (c.get("then") or "")}' for c in all_criteria if c.get('status') != 'met']
+        for r in rows:
+            spec, last_run = r['spec'], r.get('last_run')
+            if r.get('automated') and (not last_run or last_run['status'] != 'passed'):
+                risks.append(f'Caso automatizado «{spec["title"]}» en estado {last_run["status"] if last_run else "nunca ejecutado"}.')
+        return risks
+    if field in ('business_rules', 'assumptions', 'out_of_scope'):
+        return (story.get(field) or None) if story else None
+    if field == 'business_risks':
+        return (story.get('risks') or None) if story else None
+    if field in ('definition_of_ready', 'definition_of_done'):
+        if not story:
+            return None
+        return [{'text': item['text'], 'status': 'met' if item.get('done') else 'pending'} for item in (story.get(field) or [])]
+    if field == 'story_points':
+        return str(story.get('story_points')) if story and story.get('story_points') is not None else None
+    if field == 'dependencies':
+        if not story:
+            return None
+        return story.get('dependency_titles') or None
+    if field == 'assigned_to':
+        return (story.get('assigned_to_name') or None) if story else None
+    if field == 'content':
+        return (story.get('content') or None) if story else None
+    return None   # preconditions/expected/given/when/then: no modelados a nivel de Historia
+
+
+def _resolve_test_case_field(field, record):
+    """Campos de la vista previa de una plantilla de ENTRADA que aplica a Caso de prueba (p. ej. ISTQB)."""
+    if field == 'preconditions':
+        return record.get('preconditions') or None
+    if field == 'priority':
+        return PRIORITY_ES.get(record.get('priority'), record.get('priority', ''))
+    if field == 'type':
+        return _TYPE_ES.get(record.get('type'), record.get('type', ''))
+    if field == 'steps':
+        return [s.get('action', '') for s in (record.get('steps') or [])]
+    if field == 'expected':
+        return [s.get('expected', '') for s in (record.get('steps') or [])]
+    return None
+
+
+def _resolve_test_case_report_field(field, spec):
+    """Campos de un reporte de UN Caso de prueba suelto (visor interactivo) — 'steps'/'test_cases' reusan la
+    misma forma (lista de un test-case-dict) que ya sabe dibujar _render_content_html/_markdown/_docx."""
+    if field == 'preconditions':
+        return spec.get('preconditions') or None
+    if field == 'priority':
+        return PRIORITY_ES.get(spec.get('priority'), spec.get('priority', ''))
+    if field == 'type':
+        return _TYPE_ES.get(spec.get('type'), spec.get('type', ''))
+    if field in ('steps', 'test_cases'):
+        return [spec] if (spec.get('steps') or spec.get('preconditions')) else []
+    return None
+
+
+def _example_rows() -> list[dict]:
+    return [{'spec': case, 'last_run': None} for case in PLACEHOLDER_CASES]
+
+
+def _report(kind: str, title: str, body, resolve, custom_fields, name: str, generated_at: str, sample: bool = False) -> dict:
+    return {'format': FORMAT, 'kind': kind, 'title': title, 'generated_at': generated_at, 'sample': sample,
+            'template_name': name, 'sections': rendering.build_sections(body, resolve, custom_fields)}
+
+
+def of_story(story: dict | None, rows: list[dict], body=None, name: str = '', *, generated_at: str) -> dict:
+    sample = story is None
+    source = PLACEHOLDER_STORY if sample else story
+    found = {'story': source, 'stories': [source], 'rows': _example_rows() if sample else rows}
+    return _report('story', source['title'], body or DEFAULT_BODIES['story'], lambda f: _resolve_field(f, found),
+                   source.get('custom_fields'), name or DEFAULT_NAMES['story'], generated_at, sample)
+
+
+def of_matrix(stories: list[dict], rows: list[dict], body=None, name: str = '', *, generated_at: str) -> dict:
+    """Every requirement of the project: a schema's own field has no single record to be read from, so it stays out."""
+    found = {'story': None, 'stories': stories, 'rows': rows}
+    return _report('matrix', 'Matriz de trazabilidad', body or DEFAULT_BODIES['matrix'],
+                   lambda f: _resolve_field(f, found), None, name or DEFAULT_NAMES['matrix'], generated_at)
+
+
+def of_test_case(spec: dict | None, body=None, name: str = '', *, generated_at: str) -> dict:
+    sample = spec is None
+    source = PLACEHOLDER_CASES[0] if sample else spec
+    return _report('test_case', source['title'], body or DEFAULT_BODIES['test_case'],
+                   lambda f: _resolve_test_case_report_field(f, source), source.get('custom_fields'),
+                   name or DEFAULT_NAMES['test_case'], generated_at, sample)
+
+
+def preview(applies_to: str, body, name: str, *, generated_at: str) -> dict:
+    """A template (of capture or of output) with example data."""
+    if applies_to == 'test_case':
+        record = PLACEHOLDER_CASES[0]
+        return _report('test_case', record['title'], body, lambda f: _resolve_test_case_field(f, record), None, name,
+                       generated_at, True)
+    if applies_to == 'user_story':
+        found = {'story': PLACEHOLDER_STORY, 'stories': [PLACEHOLDER_STORY], 'rows': _example_rows()}
+        return _report('user_story', PLACEHOLDER_STORY['title'], body, lambda f: _resolve_field(f, found), None, name,
+                       generated_at, True)
+    return of_story(None, [], body, name, generated_at=generated_at)
+
+
+def document(data: dict, file_path=lambda ref: None) -> dict:
+    """The report as a document of blocks, for any renderer."""
+    blocks = [rd.text('Vista previa con datos de ejemplo — no corresponde a un registro real.')] if data.get('sample') else []
+    return rd.doc(data['title'], blocks + rendering.sections_to_blocks(data['sections'], file_path=file_path),
+                  meta=f'Plantilla: {data["template_name"]} · generado {data["generated_at"]}')

@@ -44,12 +44,14 @@ def status(config: dict, client: ModelClient, read_secret) -> dict:
     return {'ready': True, 'local': local, 'problem': None, 'summary': summary}
 
 
-def ask(config: dict, client: ModelClient, read_secret, system: str, user: str, *, max_tokens: int) -> str:
+def ask(config: dict, client: ModelClient, read_secret, system: str, user: str, *, max_tokens: int,
+        image_b64: str | None = None, image_media_type: str = 'image/png') -> str:
     state = status(config, client, read_secret)
     if not state['ready']:
         raise ModelUnavailable(state['problem'])
     key = read_secret(KEY_SECRET) if config['auth'] != 'none' else None
-    return client.complete(config, key, system, user, max_tokens=max_tokens)
+    return client.complete(config, key, system, user, max_tokens=max_tokens, image_b64=image_b64,
+                           image_media_type=image_media_type)
 
 
 def redact(text: str, secret_names: list[str], read_secret) -> str:

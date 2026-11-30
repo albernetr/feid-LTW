@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from feid_quality.entrypoints.web.representation.designer import editor
 from feid_quality.entrypoints.web.representation.designer.host import set_host
 
-from .. import core, spec_report, v2_bridge, v2_render
+from .. import core, v2_bridge, v2_render
 from .common import frame, protected_page, require_project
 
 # Kept for the v1 tests that render Designer nodes directly.
@@ -48,7 +48,9 @@ class V1DesignerHost:
         return v2_render.snapshot(record, target, project_id, with_records=True)
 
     def input_preview_html(self, draft_template):
-        return spec_report.render_spec_html(spec_report.build_template_preview(draft_template))
+        return v2_bridge.invoke('representation.specification_reports.preview', {
+            'applies_to': draft_template.get('applies_to', 'report'), 'name': draft_template.get('name') or '',
+            'body': draft_template.get('body') or []})['html']
 
     def serve_html(self, owner_id, name, html):
         filename = f'{owner_id}-{name}'

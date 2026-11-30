@@ -135,6 +135,12 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `test_items.items.list` · `test_items.items.get` | READ | Los objetos de prueba del proyecto: módulos (SYSTEM) y componentes (COMPONENT). CR-5/CR-6 |
 | `test_items.items.create` · `test_items.items.update` | WRITE | |
 | `test_items.items.delete` | DESTRUCTIVE | |
+| `requirements.drafts.generate` · `requirements.drafts.from_source` · `test_design.drafts.generate` · `test_design.drafts.refine` · `test_design.drafts.reply` · `test_design.drafts.coherence` | SUGGEST (IA) | Borradores y respuestas del modelo; nunca guardan. CR-8 |
+| `requirements.drafts.page_text` | READ | El texto de una página, como fuente |
+| `requirements.drafts.save` | WRITE | Guarda lo aceptado: requisito y casos de prueba, en una transacción |
+| `test_design.specifications.coverage` | READ | Casos de prueba, qué los automatiza y su última corrida |
+| `representation.specification_reports.get` · `.export` · `.preview` | READ | El reporte de un requisito, de un caso o la matriz |
+| `representation.specification_reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |
 | `execution.environments.list` · `execution.environments.get` | READ | Los ambientes del proyecto. CR-7 |
 | `execution.environments.create` · `execution.environments.update` | WRITE | URL base, variables y autenticación (solo nombres de secretos) |
 | `execution.environments.form` | READ | Lo configurado de un ambiente para editarlo, o lo que propone uno nuevo |

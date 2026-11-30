@@ -5,7 +5,6 @@ and the AI assistant — and mounts its routes. Since E6.2a what those editors p
 implementation, saved through `materialization`. Everything here disappears with `app/`."""
 import copy
 import json
-import re
 from contextlib import contextmanager
 
 from nicegui import run, ui
@@ -15,23 +14,17 @@ from feid_quality.entrypoints.web.test_design import screen
 from feid_quality.entrypoints.web.test_design.host import Extension, set_host
 
 from feid_quality.entrypoints.web.shared import assistant_memory as shared_assistant_memory
+from feid_quality.entrypoints.web.shared import people, spec_assistant, spec_export
 
-from .. import automation, core, llm, spec_report, v2_bridge
-from .common import (frame, guard, kv_editor, open_evidence_in_new_tab, protected_page, render_spec_download,
-                     require_project, show_run)
+from .. import automation, core, v2_bridge
+from .common import frame, guard, kv_editor, protected_page, require_project, show_run
 from feid_quality.entrypoints.web.materialization.widgets import assertion_rows
 
-# v1 vocabulary, still used by the requirements host for the cases it proposes
-STATUS_LABELS = {'draft': 'Borrador', 'ready': 'Listo', 'automated': 'Automatizado'}
 TYPE_LABELS = {'functional': 'Funcional', 'regression': 'Regresión', 'smoke': 'Smoke', 'exploratory': 'Exploratorio'}
 STEP_TYPE_LABELS = {'manual': 'Manual', 'api': 'API', 'ui': 'UI (navegador)'}
 _STEP_LOCATOR_LABELS = {'label': 'Etiqueta (label)', 'text': 'Texto', 'role': 'Rol ARIA', 'testid': 'data-testid', 'placeholder': 'Placeholder'}
 _STEP_ROLES = ['button', 'link', 'heading', 'textbox', 'checkbox', 'combobox', 'listitem', 'row', 'cell', 'tab', 'dialog', 'img']
 _STEP_FIELD_LABELS = {'url': 'URL o ruta', 'value': 'Valor', 'expected': 'Esperado'}
-
-
-def _stem(text):
-    return re.sub(r'[\\/:*?"<>|]+', '_', text).replace(' ', '_')
 
 
 # --------------------------------------------------------------------------- the how of a step
@@ -161,36 +154,8 @@ def _v1_spec(context):
 
 
 def _render_export(context):
-    if not context.specification:
-        ui.label('Guarda el caso de prueba primero para exportarlo.').classes('text-sm text-gray-400')
-        return
-    templates = core.visible_templates('output', 'report', context.project_id)
-    if not templates:
-        ui.label('No hay plantillas de salida disponibles.').classes('text-sm text-gray-400')
-        return
-    choice = ui.select({t['id']: t['name'] for t in templates}, value=templates[0]['id'], label='Plantilla de salida') \
-        .props('outlined dense').classes('w-full').mark('spec-export-template')
-
-    def data():
-        return spec_report.build_test_case_report_data(_v1_spec(context), core.get_output_template(choice.value))
-
-    async def preview():
-        spec = context.specification
-        filename = f'{spec["id"]}-spec-preview.html'
-        (core.ARTIFACTS / filename).write_text(spec_report.render_spec_html(data()), encoding='utf-8')
-        open_evidence_in_new_tab(spec['id'], filename)
-
-    async def download(kind):
-        content = await render_spec_download(data(), kind)
-        ui.download(content, f'{_stem(context.specification["title"])}.{kind}')
-        ui.notify('Reporte generado', type='positive')
-    ui.button('Vista previa', icon='open_in_new', on_click=guard(preview)).props('flat dense no-caps').classes('w-full') \
-        .mark('spec-export-preview')
-    with ui.row().classes('gap-1 w-full').style('flex-wrap:wrap'):
-        for kind, label, icon in (('html', 'HTML', 'download'), ('pdf', 'PDF', 'picture_as_pdf'),
-                                  ('docx', 'Word', 'description'), ('md', 'Markdown', 'code')):
-            ui.button(label, icon=icon, on_click=guard(lambda kind=kind: download(kind))).props('flat dense no-caps') \
-                .mark(f'spec-export-{kind}')
+    spec_export.panel(context.project_id, 'test_case', context.specification, 'spec-export',
+                      'Guarda el caso de prueba primero para exportarlo.')
 
 
 def _render_automation(context):
@@ -207,7 +172,9 @@ def _render_automation(context):
         if found['outdated']:
             ui.label(f'El caso ya va en la v{found["specification_version"]}: revisa que sus pasos se sigan ejecutando '
                      'así y guarda para ponerla al día.').classes('text-xs text-amber-700').mark('spec-implementation-outdated')
-    last_run, automated = core._last_run_for_test_case_spec(spec)
+    row = v2_bridge.invoke('test_design.specifications.coverage', {'specification_id': spec['id']},
+                           project_id=context.project_id)['rows'][0]
+    last_run, automated = row['last_run'], row['automated']
     if not automated:
         ui.label('Todavía no está automatizado: liga un caso API/UI, o prueba sus pasos API con éxito para que se '
                  'materialice un flujo al guardar.').classes('text-sm text-gray-500')
@@ -235,46 +202,37 @@ def _render_assistant(context):
                 'type': v['test_type'].lower(), 'steps': [{'action': s.get('action', ''), 'expected': s.get('expected', '')}
                                                            for s in v['steps']]}
 
-    def apply_draft(tc, errors):
-        if not tc:
-            raise ValueError('; '.join(errors) or 'El modelo no devolvió un caso de prueba válido')
+    def apply_draft(tc):
         form.apply({'title': tc['title'], 'preconditions': tc.get('preconditions', ''),
                     'priority': (tc.get('priority') or 'medium').upper(), 'test_type': (tc.get('type') or 'functional').upper(),
                     'steps': [{'action': s.get('action', ''), 'expected': s.get('expected', '')} for s in tc.get('steps') or []]})
 
-    def linked_story():
-        requirement_id = form.values()['verifies']['requirement_id']
-        return core.get_story(requirement_id) if requirement_id else None
+    async def ask(capability, payload):
+        return await run.io_bound(v2_bridge.background_invoke(capability, payload, project_id=pid))
 
     async def refine(text):
-        result = await run.io_bound(llm.refine_spec_item, 'test_case', current_item(), text)
-        apply_draft(result['item'], result['errors'])
+        apply_draft((await ask('test_design.drafts.refine', {'kind': 'test_case', 'item': current_item(),
+                                                             'instruction': text}))['draft'])
         return 'Refiné el caso de prueba: revisa los cambios en el formulario y guarda si te sirven.'
 
     async def generate_candidates(text):
-        story = linked_story()
-        envs = core.list_project_items('environments', pid)
-        result = await run.io_bound(llm.generate_test_cases, story, None if story else [{'text': text}], envs[0] if envs else None)
-        if not result['valid']:
-            raise ValueError('; '.join(result['errors']))
+        result = await ask('test_design.drafts.generate', {
+            'requirement_id': form.values()['verifies']['requirement_id'] or None, 'description': text})
         candidates['items'] = result['test_cases']
         candidates_view.refresh()
         return f'Generé {len(result["test_cases"])} candidato(s): elige uno abajo para cargarlo en el formulario.'
 
     async def chat(text, history):
         item = current_item()
-        return await run.io_bound(llm.spec_chat_reply, history, text, {'kind': 'caso de prueba', 'current': {
-            'title': item['title'], 'preconditions': item['preconditions'], 'steps': item['steps']}})
+        return (await ask('test_design.drafts.reply', {'kind': 'test_case', 'history': list(history), 'text': text, 'current': {
+            'title': item['title'], 'preconditions': item['preconditions'], 'steps': item['steps']}}))['text']
 
     async def check_coherence(text):
         verifies = form.values()['verifies']
-        story = linked_story()
-        if not story or not verifies['criterion_ids']:
-            raise ValueError('Para validar coherencia primero elige el requisito que verifica y marca al menos un criterio.')
-        criteria = [c for c in story['criteria'] if c['id'] in verifies['criterion_ids']]
         item = current_item()
-        return await run.io_bound(llm.check_test_case_coherence, criteria,
-                                  {'preconditions': item['preconditions'], 'steps': item['steps']}, text)
+        return (await ask('test_design.drafts.coherence', {
+            'requirement_id': verifies['requirement_id'] or None, 'criterion_ids': list(verifies['criterion_ids']),
+            'preconditions': item['preconditions'], 'steps': item['steps'], 'instruction': text}))['text']
 
     profile = AssistantProfile(
         name='spec',
@@ -284,13 +242,13 @@ def _render_assistant(context):
         tooltip=('Genera candidatos, refina el caso o valida su coherencia con los criterios que verifica. Lo que '
                  'proponga queda en el formulario para revisar antes de guardar.'),
         intents=[
-            AssistantIntent(keywords=llm.SPEC_REFINE_KEYWORDS, handler=refine),
-            AssistantIntent(keywords=llm.SPEC_COHERENCE_KEYWORDS, handler=check_coherence),
-            AssistantIntent(keywords=llm.SPEC_GENERATE_CASES_KEYWORDS, handler=generate_candidates,
+            AssistantIntent(keywords=spec_assistant.REFINE, handler=refine),
+            AssistantIntent(keywords=spec_assistant.COHERENCE, handler=check_coherence),
+            AssistantIntent(keywords=spec_assistant.GENERATE_CASES, handler=generate_candidates,
                             also_match=lambda text: not form.values()['title'].strip()),
         ],
         fallback=chat,
-        catch=(llm.LLMError, ValueError),
+        catch=(ValueError,),
     )
 
     @ui.refreshable
@@ -305,7 +263,7 @@ def _render_assistant(context):
                              f'{core.PRIORITY_LABELS.get(tc["priority"], tc["priority"])}').classes('text-sm grow')
 
                     def use(tc=tc):
-                        apply_draft(tc, [])
+                        apply_draft(tc)
                         candidates['items'] = None
                         candidates_view.refresh()
                     ui.button('Usar este', on_click=guard(use)).props('flat dense size=sm color=primary').mark('spec-use-candidate')
@@ -335,8 +293,7 @@ class V1TestDesignHost:
         return [{'id': f['id'], 'name': f['name']} for f in core.list_project_items('features', project_id)]
 
     def actor_name(self, actor_id):
-        from .requirements_host import V1RequirementsHost
-        return V1RequirementsHost().actor_name(actor_id)
+        return people.actor_name(actor_id)
 
     def load_automation(self, project_id, specification_id):
         if not specification_id:
@@ -387,7 +344,8 @@ class V1TestDesignHost:
         pass   # the specification's implementation is deleted with it (test_design.specifications.delete)
 
     def automated(self, project_id):
-        return {s['id'] for s in core.list_test_case_specs(project_id) if core._last_run_for_test_case_spec(s)[1]}
+        rows = v2_bridge.invoke('test_design.specifications.coverage', project_id=project_id)['rows']
+        return {r['spec']['id'] for r in rows if r['automated']}
 
     def extensions(self, project_id):
         return [Extension('automation', 'Automatización', 'smart_toy', _render_automation),

@@ -11,6 +11,7 @@ from feid_quality.entrypoints.web.execution.environments import screen as enviro
 from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import screen as projects
+from feid_quality.entrypoints.web.requirements import screen as requirements
 from feid_quality.entrypoints.web.shell.home import screen as home
 from feid_quality.entrypoints.web.test_items import components, module_groups
 from feid_quality.platform.files import evidence_folder
@@ -37,4 +38,5 @@ def register() -> None:
     module_groups.register()
     components.register()
     environments.register()
+    requirements.register()
     workbench.register()

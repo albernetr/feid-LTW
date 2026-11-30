@@ -12,6 +12,7 @@ from pathlib import Path
 
 from feid_quality.entrypoints.web.defects import screen
 from feid_quality.entrypoints.web.defects.host import set_host
+from feid_quality.entrypoints.web.shared import people
 
 from .. import agent, automation, core, v2_bridge
 from .common import frame, protected_page, require_project, show_run
@@ -33,8 +34,7 @@ class V1DefectsHost:
         return v2_bridge.current_actor().id
 
     def actor_name(self, actor_id):
-        from .requirements_host import V1RequirementsHost
-        return V1RequirementsHost().actor_name(actor_id)
+        return people.actor_name(actor_id)
 
     @contextmanager
     def frame(self, title, route, **options):

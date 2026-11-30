@@ -14,8 +14,8 @@ def _v1(value):
 
 
 class V1SpecViewerHost:
-    build_story_report_data = _v1(spec_report.build_story_report_data)
-    build_test_case_report_data = _v1(spec_report.build_test_case_report_data)
+    build_story_report_data = staticmethod(lambda story, template: spec_report.report('story', story, template))
+    build_test_case_report_data = staticmethod(lambda spec, template: spec_report.report('test_case', spec, template))
     frame = _v1(common.frame)
     get_active_project_id = _v1(core.get_active_project_id)
     get_output_template = _v1(core.get_output_template)

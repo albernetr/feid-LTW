@@ -4,7 +4,7 @@ from nicegui import app, ui
 from . import core, logs
 from feid_quality.entrypoints.web.design_system.demos import assistant as _assistant_demo, layouts as _layouts_demo  # noqa: F401
 from feid_quality.entrypoints.web import routes as _web_routes
-from .pages import observer_page_host, defects_host, features_host, suites_host, suite_groups_host, schedules_host, runs_host, portable_host, llm_models_host, sequences_host, datasets_host, connectors_host, login_host, users_host, storage_settings_host, requirements_host, test_design_host, spec_viewer_host, reports_host, report_designer  # noqa: F401  (registers routes)
+from .pages import observer_page_host, defects_host, features_host, suites_host, suite_groups_host, schedules_host, runs_host, portable_host, llm_models_host, sequences_host, datasets_host, connectors_host, login_host, users_host, storage_settings_host, test_design_host, spec_viewer_host, reports_host, report_designer  # noqa: F401  (registers routes)
 
 _web_routes.register()
 

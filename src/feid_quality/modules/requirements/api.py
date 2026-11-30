@@ -66,3 +66,19 @@ def number_uncoded(connection: Connection, project_id: str, artifact_type, next_
 
 def migrate_requirement(connection: Connection, requirement: Requirement) -> str:
     return _requirements.migrate(SqlRequirementRepository(connection), requirement)
+
+
+# --------------------------------------------------------------------------- drafts and records (CR-8)
+from .application import drafting as _drafting  # noqa: E402
+from .application import record as _record  # noqa: E402
+
+__all__ += ['story_messages', 'story_problems', 'read_story', 'draft_attributes', 'requirement_record',
+            'requirement_record_data', 'PROCESS_FIELDS', 'BUILTIN_KEYS']
+story_messages = _drafting.story_messages
+story_problems = _drafting.story_problems
+read_story = _drafting.read_story
+draft_attributes = _drafting.attributes_of
+requirement_record = _record.record
+requirement_record_data = _record.data_of
+PROCESS_FIELDS = _record.PROCESS_FIELDS
+BUILTIN_KEYS = _record.BUILTIN_KEYS

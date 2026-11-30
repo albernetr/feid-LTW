@@ -1,17 +1,22 @@
 """The requirements screen (E5.5): the list of a project's requirements and one requirement's page. The form is
 drawn from the requirement's `FieldSchema` (`schema_form`), so what the Designer shapes is what is captured; the
-lifecycle and the version history are visible; everything else (test cases, coverage, assistant, import and
-export) comes from the host as extensions. Talks only to capabilities (R4)."""
+lifecycle and the version history are visible; its test cases, export and assistant are in `panels`, importing and
+the matrix in `importing`. Talks only to capabilities (R4), through the web session."""
 from __future__ import annotations
 
 import copy
 
 from nicegui import ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, schema_form
 
-from .host import ExtensionContext, FormHandle, host
+from feid_quality.entrypoints.web.shared import people
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
+
+from . import importing, panels
+from .context import FormHandle, PageContext
 
 ROUTE = '/stories'
 STATUS_LABELS = {'DRAFT': 'Borrador', 'IN_REVIEW': 'En revisión', 'APPROVED': 'Aprobado', 'ACTIVE': 'Activo',
@@ -26,7 +31,11 @@ ORIGIN_LABELS = {'USER': 'persona', 'AGENT': 'agente', 'MIGRATION': 'migración'
 
 
 def _invoke(capability, payload=None, project_id=None):
-    return host().invoke(capability, payload, project_id=project_id)
+    return session.invoke(capability, payload, project_id=project_id)
+
+
+def _features(project_id):
+    return {f['id']: f['name'] for f in _invoke('projects.features.list', {}, project_id)['records']}
 
 
 def _summary(text):
@@ -44,21 +53,22 @@ def _notify_error(exc):
 # --------------------------------------------------------------------------- list
 
 def requirements_list():
-    with host().frame('Requisitos', ROUTE, doc_style=True):
-        if not host().require_project():
+    with frame('Requisitos', ROUTE, doc_style=True):
+        pid = require_project()
+        if not pid:
             return
-        pid = host().active_project_id()
         with ui.row().classes('items-center gap-2'):
             ui.button('Nuevo requisito', icon='add', on_click=lambda: ui.navigate.to(f'{ROUTE}/edit')) \
                 .props('color=primary').mark('requirements-new')
-            for action in host().list_actions():
-                ui.button(action.label, icon=action.icon, on_click=lambda _, action=action: action.run(pid)) \
-                    .props('outline color=primary').mark(action.mark)
+            ui.button('Importar', icon='upload_file', on_click=lambda: importing.open_import(pid)) \
+                .props('outline color=primary').mark('stories-import')
+            ui.button('Exportar matriz', icon='table_view', on_click=lambda: importing.open_export_matrix(pid)) \
+                .props('outline color=primary').mark('stories-export-matrix')
         found = _invoke('requirements.list', {}, pid)['requirements']
         if not found:
             empty_state('Todavía no hay requisitos en este proyecto. Crea el primero o impórtalos.')
             return
-        features = {f['id']: f['name'] for f in host().features(pid)}
+        features = _features(pid)
         found.sort(key=lambda r: r['updated_at'], reverse=True)
 
         def row(r):
@@ -140,11 +150,11 @@ def _criteria_payload(criteria):
     return payload
 
 
-def requirement_edit(requirement_id: str = ''):
-    with host().frame('Requisito' if requirement_id else 'Nuevo requisito', ROUTE, full_width=True, doc_style=True):
-        if not host().require_project():
+def _edit(requirement_id: str = ''):
+    with frame('Requisito' if requirement_id else 'Nuevo requisito', ROUTE, full_width=True, doc_style=True):
+        pid = require_project()
+        if not pid:
             return
-        pid = host().active_project_id()
         current = None
         if requirement_id:
             try:
@@ -187,7 +197,7 @@ def _page(pid, current):
             .mark('requirement-title').on_value_change(lambda e: (state.__setitem__('title', e.value), changed()))
 
     def slot_feature(attributes):
-        options = {None: '— Sin funcionalidad —', **{f['id']: f['name'] for f in host().features(pid)}}
+        options = {None: '— Sin funcionalidad —', **_features(pid)}
         ui.select(options, value=state['feature_id'] if state['feature_id'] in options else None,
                   label=attributes.get('label') or 'Funcionalidad').props('outlined dense').classes('w-full') \
             .mark('requirement-feature').on_value_change(lambda e: (state.__setitem__('feature_id', e.value), changed()))
@@ -248,20 +258,24 @@ def _page(pid, current):
     def nothing(attributes):
         pass
 
-    context = ExtensionContext(project_id=pid, requirement=current, form=None)
+    context = PageContext(project_id=pid, requirement=current)
 
-    def hosted(key):
-        def render(attributes):
-            host().render_field(key, context, attributes)
-        return render
+    def slot_test_cases(attributes):
+        ui.label(attributes.get('label') or 'Casos de prueba').classes('text-sm text-gray-600')
+        panels.test_cases_panel(context)
+
+    def slot_assigned(attributes):
+        options = {None: '— Sin asignar —', **{p['id']: p['name'] for p in people.people()}}
+        stored = state['attributes'].get('assigned_to')
+        ui.select(options, value=stored if stored in options else None, label=attributes.get('label') or 'Asignado a') \
+            .props('outlined dense').classes('w-full').on_value_change(lambda e: set_attribute('assigned_to', e.value))
 
     slots = {'title': slot_title, 'feature_id': slot_feature, 'priority': slot_priority, 'status': slot_status,
              'depends_on': slot_depends, 'content': slot_content, 'criteria': slot_criteria,
-             'given': lambda a: slot_criteria(a, True), 'when': nothing, 'then': nothing}
-    for key in host().field_keys():   # fields the host draws (test cases, people…), schema field or not
-        slots[key] = hosted(key)
+             'given': lambda a: slot_criteria(a, True), 'when': nothing, 'then': nothing,
+             'linked_test_cases': slot_test_cases, 'assigned_to': slot_assigned}
 
-    # ---------------------------------------------------------------- the form handle extensions work with
+    # ---------------------------------------------------------------- the form handle the panels work with
 
     def values():
         return {'title': state['title'], 'description': state['description'], 'priority': state['priority'],
@@ -287,7 +301,7 @@ def _page(pid, current):
         state['attributes'][key] = value
         changed()
 
-    context.form = FormHandle(values=values, apply=apply, refresh=lambda: form_view.refresh(), set_attribute=set_attribute)
+    context.form = FormHandle(values=values, apply=apply, set_attribute=set_attribute)
 
     # ---------------------------------------------------------------- actions
 
@@ -319,10 +333,6 @@ def _page(pid, current):
         ui.navigate.to(f'{ROUTE}/edit?id={current["id"]}')
 
     def remove():
-        blocker = host().delete_blocker(current['id'])
-        if blocker:
-            raise ValueError(blocker)
-
         def really():
             try:
                 _invoke('requirements.delete', {'requirement_id': current['id']}, pid)
@@ -380,7 +390,16 @@ def _page(pid, current):
             yield from placed_keys(element.get('children'))
 
     placed = set(placed_keys((state['schema'].get('capture_layout') or {}).get('body')))
-    extensions = [x for x in host().extensions(pid) if not x.unless_placed or x.unless_placed not in placed]
+    side = [('tests', 'Casos de prueba', 'science', panels.test_cases_panel)] if 'linked_test_cases' not in placed else []
+    side.append(('export', 'Exportar', 'download', panels.export_panel))
+
+    def panel_card(mark, label, icon, render, classes=''):
+        with ui.card().classes(f'w-full {classes}').mark(f'requirement-extension-{mark}'):
+            with ui.row().classes('items-center gap-2'):
+                ui.icon(icon).classes('text-gray-500')
+                ui.label(label).classes('font-semibold')
+            render(context)
+
     with ui.element('div').classes('grid grid-cols-12 gap-4 w-full items-start'):
         with ui.column().classes('col-span-12 lg:col-span-8 gap-3'):
             if not current and len(schemas) > 1:
@@ -395,12 +414,7 @@ def _page(pid, current):
                 schema_form(state['schema'].get('capture_layout') or {}, state['schema']['fields'], state['attributes'],
                             slots=slots, on_change=changed)
             form_view()
-            for extension in [x for x in extensions if x.placement == 'bottom']:
-                with ui.card().classes('w-full').mark(f'requirement-extension-{extension.id}'):
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon(extension.icon).classes('text-gray-500')
-                        ui.label(extension.label).classes('font-semibold')
-                    extension.render(context)
+            panel_card('assistant', 'Asistente de IA', 'smart_toy', panels.assistant_panel_of)
 
         with ui.column().classes('col-span-12 lg:col-span-4 gap-3'):
             with ui.card().classes('w-full gap-2').mark('requirement-card-record'):
@@ -414,7 +428,7 @@ def _page(pid, current):
                     ui.label(f'El esquema ya va en la versión {latest}: este requisito conserva la versión con la '
                              'que se capturó.').classes('text-xs text-amber-700')
                 if current:
-                    ui.label(f'Creado por {host().actor_name(current["created_by"])} · '
+                    ui.label(f'Creado por {people.actor_name(current["created_by"])} · '
                              f'{str(current["created_at"])[:16].replace("T", " ")}').classes('text-xs text-gray-500')
             if current:
                 with ui.card().classes('w-full gap-1').mark('requirement-card-lifecycle'):
@@ -439,13 +453,18 @@ def _page(pid, current):
                             ui.label(f'v{v["version"]}').classes('text-xs font-mono w-8')
                             with ui.column().classes('gap-0 grow min-w-0'):
                                 ui.label(_summary(v.get('change_summary'))).classes('text-xs')
-                                ui.label(f'{host().actor_name(v["created_by"])} · {ORIGIN_LABELS.get(v["origin"], v["origin"])} · '
+                                ui.label(f'{people.actor_name(v["created_by"])} · {ORIGIN_LABELS.get(v["origin"], v["origin"])} · '
                                          f'{str(v["created_at"])[:16].replace("T", " ")}').classes('text-xs text-gray-400')
                     if len(history) > 12:
                         ui.label(f'… y {len(history) - 12} más').classes('text-xs text-gray-400')
-            for extension in [x for x in extensions if x.placement == 'side']:
-                with ui.card().classes('w-full gap-2').mark(f'requirement-extension-{extension.id}'):
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon(extension.icon).classes('text-gray-500')
-                        ui.label(extension.label).classes('font-semibold')
-                    extension.render(context)
+            for mark, label, icon, render in side:
+                panel_card(mark, label, icon, render, 'gap-2')
+
+
+def requirement_edit(id: str = ''):
+    _edit(id)
+
+
+def register() -> None:
+    protected_page(ROUTE)(requirements_list)
+    protected_page(f'{ROUTE}/edit')(requirement_edit)

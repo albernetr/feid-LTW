@@ -110,3 +110,12 @@ def delete_suites_for_project(connection: Connection, project_id: str) -> list[T
 
 def migrate_suite(connection: Connection, suite: TestSuite) -> str:
     return _suites.migrate(SqlSuiteRepository(connection), suite)
+
+
+# --------------------------------------------------------------------------- drafts and records (CR-8)
+from .application import drafting, record as _record  # noqa: E402,F401  (drafting: what the AI model is asked)
+
+__all__ += ['drafting', 'specification_record', 'specification_record_data', 'specification_how']
+specification_record = _record.record
+specification_record_data = _record.data_of
+specification_how = _record.how_of

@@ -5,7 +5,7 @@ import re
 import tempfile
 from pathlib import Path
 from nicegui import app, ui, run
-from .. import core, evidence_report, reporting, spec_report, v2_bridge
+from .. import core, evidence_report, reporting, v2_bridge
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
 from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved (E5.4)
     CUSTOM_SENTINEL, GROUP_ICON_OPTIONS, ICON_SEP, KNOWN_FIELD_LABELS, new_field_node, new_group_node,
@@ -261,23 +261,6 @@ async def render_evidence(data, kind):
     if kind == 'md':
         return evidence_report.render_evidence_markdown(data).encode('utf-8'), CONTENT_TYPES['md']
     return evidence_report.render_evidence_html(data).encode('utf-8'), CONTENT_TYPES['html']
-
-
-async def render_spec_download(data, kind):
-    """Mismo espíritu que render_evidence (de acá arriba), para los reportes de la Especificación
-    (spec_report.py: Historia de usuario, Caso de prueba, Matriz de trazabilidad) -- movida a público acá
-    (antes vivía privada solo en user_stories.py) para que cualquier página con un botón de exportar un
-    reporte individual la reuse, en vez de duplicarla."""
-    if kind == 'pdf':
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / 'r.pdf'
-            await run.io_bound(spec_report.render_spec_pdf, spec_report.render_spec_html(data), target)
-            return target.read_bytes()
-    if kind == 'docx':
-        return await run.io_bound(spec_report.render_spec_docx, data)
-    if kind == 'md':
-        return spec_report.render_spec_markdown(data).encode('utf-8')
-    return spec_report.render_spec_html(data).encode('utf-8')
 
 
 def open_evidence_in_new_tab(view_id, filename, client=None):

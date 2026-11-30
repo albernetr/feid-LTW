@@ -6,7 +6,8 @@ reporting.py, evidence_report.py) — acá solo se decide CÓMO combinar varios 
 alcance es "varios"/"todos"."""
 from dataclasses import dataclass
 from typing import Callable, Optional
-from . import core, evidence_report, reporting, spec_report
+from . import core, evidence_report, reporting, spec_report, v2_bridge, v2_render
+from feid_quality.modules.representation import api as representation
 from feid_quality.modules.representation.domain import document_blocks as rd
 
 EVIDENCE_RUN_TYPES = ('api', 'ui')
@@ -38,6 +39,10 @@ def _concat_docs(title, items, label_fn, single_doc_fn):
     return rd.doc(title, blocks, meta=f'{len(items)} ítem(s) combinados')
 
 
+def _spec_doc(data):
+    return representation.specification_report.document(data, v2_render.file_path)
+
+
 # --------------------------------------------------------------------------- Historias de usuario
 
 def _story_label(story):
@@ -45,7 +50,7 @@ def _story_label(story):
 
 
 def _story_single_doc(story, template=None):
-    return spec_report._spec_doc(spec_report.build_story_report_data(story, template))
+    return _spec_doc(spec_report.report('story', story, template))
 
 
 def _story_batch_doc(stories, template=None):
@@ -59,7 +64,7 @@ def _test_case_label(spec):
 
 
 def _test_case_single_doc(spec, template=None):
-    return spec_report._spec_doc(spec_report.build_test_case_report_data(spec, template))
+    return _spec_doc(spec_report.report('test_case', spec, template))
 
 
 def _test_case_batch_doc(specs, template=None):
@@ -121,7 +126,8 @@ def _evidence_batch_doc(runs, template=None):
 # --------------------------------------------------------------------------- Matriz de trazabilidad
 
 def _matrix_project_doc(project_id, template=None):
-    return spec_report._spec_doc(spec_report.build_test_matrix_report_data(project_id, template))
+    return _spec_doc(v2_bridge.invoke('representation.specification_reports.get', {
+        'kind': 'matrix', 'document_key': (template or {}).get('id')}, project_id=project_id)['data'])
 
 
 REPORT_TYPES = [

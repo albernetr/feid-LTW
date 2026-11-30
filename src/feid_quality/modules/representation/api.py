@@ -140,3 +140,21 @@ def export_document(title: str, regions: dict, kind: str, meta: str = '') -> byt
 # --------------------------------------------------------------------------- building documents in code (CR-2)
 
 from .domain import charts, document_blocks as blocks  # noqa: E402,F401
+
+
+# --------------------------------------------------------------------------- the reports of a specification (CR-8)
+from .application import specification_report  # noqa: E402,F401
+
+__all__ += ['specification_report', 'export_report']
+
+
+def export_report(doc: dict, kind: str) -> bytes:
+    """A document of blocks as a file: html, md, docx or pdf."""
+    import tempfile
+    from .infrastructure.renderers import render
+    if kind != 'pdf':
+        return render.render(doc, kind)
+    with tempfile.TemporaryDirectory() as folder:
+        target = Path(folder) / 'report.pdf'
+        render.render_pdf_from_html(render.render_html(doc), target)
+        return target.read_bytes()

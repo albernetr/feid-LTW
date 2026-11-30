@@ -175,10 +175,6 @@ def iter_template_fields(body):
                   'field_key': node.get('field'), 'field_type': None, 'width': 'full'}
 
 
-def template_field_keys(body):
-    return {n['field_key'] for n in iter_template_fields(body) if n.get('field_key')}
-
-
 def custom_field_type_catalog(body):
     """field_key -> field_type de cada campo propio (field_type declarado) de UNA Plantilla de ENTRADA (su
     propio `body`) -- la metadata que define qué campos propios existen para esa categoría (HU, TC, etc.) y

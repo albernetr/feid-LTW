@@ -223,10 +223,12 @@ def model_status(connection: Connection) -> dict:
     return _model_access.status(model_connection(connection), _model_client, read_secret)
 
 
-def ask_model(connection: Connection, system: str, user: str, *, max_tokens: int = MAX_OUTPUT_TOKENS) -> str:
-    """One round trip; ModelUnavailable when it may not be used or does not answer."""
+def ask_model(connection: Connection, system: str, user: str, *, max_tokens: int = MAX_OUTPUT_TOKENS,
+              image_b64: str | None = None, image_media_type: str = 'image/png') -> str:
+    """One round trip (with an image, if given and the model sees); ModelUnavailable when it may not be used or does
+    not answer."""
     return _model_access.ask(model_connection(connection), _model_client, read_secret, system, user,
-                             max_tokens=max_tokens)
+                             max_tokens=max_tokens, image_b64=image_b64, image_media_type=image_media_type)
 
 
 def redact_secrets(connection: Connection, text: str) -> str:
