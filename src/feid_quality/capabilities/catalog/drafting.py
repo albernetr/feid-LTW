@@ -104,7 +104,7 @@ class RequirementDraftOutput(BaseModel):
 
 def _generate(ctx: CapabilityContext, data: GenerateInput) -> RequirementDraftOutput:
     feature = projects.get_feature(ctx.connection, data.feature_id) if data.feature_id else None
-    context = {'name': feature.name, 'description': feature.attributes.get('description') or ''} if feature else None
+    context = {'name': feature.name, 'description': feature.description} if feature else None
     answer = _draft(ctx, requirements.story_messages(data.description, context), requirements.story_problems)
     return RequirementDraftOutput(draft=requirements.read_story(answer))
 

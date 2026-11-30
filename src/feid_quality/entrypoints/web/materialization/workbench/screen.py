@@ -159,7 +159,7 @@ class _Workbench:
     @staticmethod
     def features(project_id):
         """{id: name} of the project's features a flow can validate."""
-        return {f['id']: f['name'] for f in session.invoke('projects.features.list', project_id=project_id)['records']}
+        return {f['id']: f['name'] for f in session.invoke('projects.features.list', project_id=project_id)['features']}
 
     @staticmethod
     def datasets(project_id):

@@ -32,6 +32,28 @@ def requirement_record(connection, found: requirements.Requirement) -> dict:
             'assigned_to_name': user_name(connection, record['assigned_to'])}
 
 
+def latest_decisive(found) -> dict:
+    """{target: its last finished run that says something} of (target, run or execution) pairs."""
+    last: dict = {}
+    for target, entry in found:
+        if target and entry.outcome in DECISIVE and entry.execution_status is execution.ExecutionStatus.FINISHED:
+            known = last.get(target)
+            if known is None or entry.started_at > known.started_at:
+                last[target] = entry
+    return last
+
+
+def workflow_runs(connection, project_id: str) -> list:
+    """(flow, run) of every run of a flow of the project."""
+    return [(r.target_id, r) for r in execution.list_runs(connection, project_id)
+            if r.target_type is execution.TargetType.WORKFLOW]
+
+
+def last_run_data(found) -> dict | None:
+    return {'id': found.id, 'status': found.outcome.value.lower(),
+            'started_at': found.started_at.isoformat()} if found else None
+
+
 class Specifications:
     """The specifications of a project with how they are automated, read once."""
 
@@ -46,15 +68,8 @@ class Specifications:
         for w in materialization.list_workflows(connection, project_id):   # newest first: the newest stays
             if w.specification_id:
                 self._workflows.setdefault(w.specification_id, w)
-        self._last: dict[str, object] = {}
-        runs = [(r.target_id, r) for r in execution.list_runs(connection, project_id)
-                if r.target_type is execution.TargetType.WORKFLOW]
         executions = [(e.implementation_id, e) for e in execution.list_executions(connection, project_id)]
-        for target, found in runs + executions:
-            if target and found.outcome in DECISIVE and found.execution_status is execution.ExecutionStatus.FINISHED:
-                known = self._last.get(target)
-                if known is None or found.started_at > known.started_at:
-                    self._last[target] = found
+        self._last = latest_decisive(workflow_runs(connection, project_id) + executions)
 
     def _linked(self, specification_id: str) -> str | None:
         """The standalone test that implements it (the oldest)."""
@@ -79,9 +94,7 @@ class Specifications:
             target = workflow.id if workflow else None
         if target is None:
             return False, None
-        last = self._last.get(target)
-        return True, {'id': last.id, 'status': last.outcome.value.lower(),
-                      'started_at': last.started_at.isoformat()} if last else None
+        return True, last_run_data(self._last.get(target))
 
     def row(self, found: test_design.TestSpecification) -> dict:
         automated, last_run = self.automation(found.id)

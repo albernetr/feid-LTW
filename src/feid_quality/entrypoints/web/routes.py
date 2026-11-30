@@ -11,7 +11,7 @@ from feid_quality.entrypoints.web.design_system.components.editors import set_fi
 from feid_quality.entrypoints.web.execution.environments import screen as environments
 from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
-from feid_quality.entrypoints.web.projects import screen as projects
+from feid_quality.entrypoints.web.projects import features, screen as projects
 from feid_quality.entrypoints.web.representation.designer import editor as designer
 from feid_quality.entrypoints.web.requirements import screen as requirements
 from feid_quality.entrypoints.web.shared import files
@@ -46,4 +46,5 @@ def register() -> None:
     requirements.register()
     specifications.register()
     designer.register()
+    features.register()
     workbench.register()

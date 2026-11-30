@@ -1,4 +1,4 @@
-"""Capabilities of the records moved from the v1 as they were (CR-12, CR-15, CR-16, CR-18, CR-19, CR-25, CR-27):
+"""Capabilities of the records moved from the v1 as they were (CR-15, CR-16, CR-18, CR-19, CR-25, CR-27):
 list, get, create, update and delete for each kind, through its module facade. A record of a project needs
 the project; an installation record (a setting, a user, a model profile, a sequence) does not."""
 from __future__ import annotations
@@ -129,7 +129,6 @@ def _family(facade, noun: str, one: str, artifact: str, scoped: bool, label: str
 
 
 CAPABILITIES = [
-    *_family(projects, 'features', 'feature', ArtifactType.FEATURE.value, True, 'funcionalidad', 'projects.features', ()),
     *_family(projects, 'sequences', 'sequence', ArtifactType.SEQUENCE.value, False, 'consecutivo', 'projects.sequences', ()),
     *_family(execution, 'datasets', 'dataset', ArtifactType.DATASET.value, True, 'conjunto de datos', 'execution.datasets', ()),
     *_family(exploration, 'taps', 'tap', ArtifactType.TAP.value, True, 'tap de observación', 'exploration.taps', ()),

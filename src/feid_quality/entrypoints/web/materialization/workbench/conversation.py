@@ -297,10 +297,11 @@ def build(tab, bench):
                 .props('outlined dense').classes('w-full').mark('chat-hu-text')
             W['hu_text'] = hu_text
             active_project_id = web_session.active_project_id()
-            features = web_session.invoke('projects.features.list', project_id=active_project_id)['records'] \
+            features = web_session.invoke('projects.features.list', project_id=active_project_id)['features'] \
                 if active_project_id else []
-            feature_id = ui.select({f['id']: f['name'] for f in features}, label='O ligar a una Funcionalidad', clearable=True,
-                                    value=d.get('feature_id')).props('outlined dense').classes('w-full').mark('chat-feature-id')
+            options = {f['id']: f['name'] for f in features}
+            feature_id = ui.select(options, label='O ligar a una Funcionalidad', clearable=True,
+                                    value=d.get('feature_id') if d.get('feature_id') in options else None).props('outlined dense').classes('w-full').mark('chat-feature-id')
 
             ui.separator().classes('my-1')
             ui.label('Contexto adicional (opcional)').classes('font-medium text-sm')
@@ -819,12 +820,12 @@ def build(tab, bench):
         feature_id = d.get('feature_id')
         if feature_id:
             try:
-                feature = web_session.invoke('projects.features.get', {'record_id': feature_id},
-                                             project_id=conversation_project())['record']
+                feature = web_session.invoke('projects.features.get', {'feature_id': feature_id},
+                                             project_id=conversation_project())['feature']
             except ValueError:
                 feature = None
-            if feature and (feature['attributes'].get('description') or '').strip():
-                return feature['attributes']['description'].strip(), f'Funcionalidad «{feature["name"]}»'
+            if feature and feature['description']:
+                return feature['description'], f'Funcionalidad «{feature["name"]}»'
         name = (d.get('name') or '').strip()
         return (f'Nombre del caso: {name}' if name else ''), 'inferido de la conversación (sin HU ni Funcionalidad)'
 

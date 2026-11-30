@@ -25,7 +25,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-9 | Especificación | Casos de prueba | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-9»); los paneles perdidos siguen en CR-31 |
 | CR-10 | Especificación | Diseñador de plantillas | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-10») |
 | CR-11 | Pruebas | Casos API / Casos UI | 🟡 | Son el banco enfocado en su tipo; mismo estado que el banco (CR-3) |
-| CR-12 | Pruebas | Funcionalidades | 🟡 | 2026-11-29: una funcionalidad es un registro `Feature` de `projects` (tabla `features`, capacidades `projects.features.*`); pantalla en `entrypoints/web/projects/features.py` (anfitrión: 11 nombres de la v1) |
+| CR-12 | Pruebas | Funcionalidades | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-12») |
 | CR-13 | Pruebas | Flujos | 🟡 | 2026-11-29: el listado pasa a `entrypoints/web/materialization/workflows_list.py` (anfitrión: 26 nombres de la v1: correr flujos y lotes en `core`/`automation`) |
 | CR-14 | Pruebas | Suites | 🟡 | 2026-11-29: el listado pasa a `entrypoints/web/test_design/suites_list.py` (anfitrión: 16 nombres de la v1) |
 | CR-15 | Pruebas | Conversaciones | 🟡 | 2026-11-29: la pantalla de conversaciones pasa a `entrypoints/web/exploration/chat.py` y sus árboles son registros `ConversationExploration` de `exploration`; el motor del chat y la IA siguen en la v1 (anfitrión: 45 nombres: `llm`, `workspace`, `core`) |
@@ -173,6 +173,19 @@ Decisiones:
 Corregido: el esquema de Defecto y los que tenían un campo «lista» antiguo daban error 500 al abrirlos; una tabla o una fila en el encabezado hacía fallar el Word; un contenedor soltado dentro de sí mismo desaparecía; el botón de la vista previa quedaba invertido; los documentos incorporados mostraban «None/12»; la lista y el lienzo de campos no cabían en el panel.
 
 Borrado de la v1: `report_designer`, el Protocolo `designer/host.py`, `v2_render.snapshot`, `V1Resolver` y `layout_to_blocks`, `common.render_template_tree`, y de `core` `save_custom_field_file`, `set_default_template`, `visible_input_templates` y las constantes de plantillas.
+
+## Cierre de CR-12 (2026-11-30)
+
+Decisiones:
+
+- **`Feature` es una entidad propia** de `projects` (nombre, descripción y referencia externa como columnas; nombre único en el proyecto sin distinguir mayúsculas). Deja de ser un registro genérico con `attributes`; migración `0019`, reversible.
+- **La salud** la da `projects.features.health`: el último resultado de cada flujo que la valida. Comparte con los casos de prueba la regla del «último resultado decisivo».
+- **No se elimina si algo la usa**: flujos, requisitos, casos de prueba y conversaciones (antes solo miraba los flujos).
+- El detalle muestra también los requisitos y casos de prueba que la nombran.
+
+Corregido: al importar un portable las historias y los casos perdían su funcionalidad (se importaba después de ellos); un nombre repetido se importa como «… (importada)»; una conversación ligada a una funcionalidad que ya no existe no se podía abrir.
+
+Borrado de la v1: `features_host`, el Protocolo `projects/features_host.py` y, de `core`, `create_feature`, `update_feature`, `delete_feature`, `feature_health` y `_feature_name_taken`.
 
 ## Ajustes después del cierre
 

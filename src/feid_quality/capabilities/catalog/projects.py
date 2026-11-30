@@ -288,7 +288,7 @@ def _contents(connection, project_id: str) -> dict[str, list[ContentItemOut]]:
                          for e in execution.list_environments(connection, project_id)],
         'cases': [item(id=i.id, name=i.title, detail=_case_detail(i))
                   for i in materialization.list_implementations(connection, project_id) if not materialization.is_own(i)],
-        'features': [item(id=f.id, name=f.name, detail=str(f.attributes.get('external_ref') or ''))
+        'features': [item(id=f.id, name=f.name, detail=f.external_ref)
                      for f in projects.list_features(connection, project_id)],
         'workflows': [item(id=w.id, name=w.title, detail=f'{len(w.steps)} paso(s)') for w in workflows],
         'suites': [item(id=s.id, name=s.title) for s in test_design.list_suites(connection, project_id)],

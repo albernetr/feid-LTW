@@ -35,7 +35,7 @@ def _invoke(capability, payload=None, project_id=None):
 
 
 def _features(project_id):
-    return {f['id']: f['name'] for f in _invoke('projects.features.list', {}, project_id)['records']}
+    return {f['id']: f['name'] for f in _invoke('projects.features.list', {}, project_id)['features']}
 
 
 def _summary(text):

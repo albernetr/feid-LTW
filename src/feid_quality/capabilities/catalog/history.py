@@ -346,7 +346,7 @@ def criterion(connection, view: dict) -> CriterionOutput:
     workflow = materialization.get_workflow(connection, view['workflow_id']) if view['workflow_id'] else None
     feature_id = (workflow.attributes.get('feature_id') if workflow else None)
     feature = projects.get_feature(connection, feature_id) if feature_id else None
-    description = str((feature.attributes.get('description') if feature else '') or '').strip()
+    description = feature.description if feature else ''
     if feature and description:
         return CriterionOutput(text=description, source=f'Funcionalidad «{feature.name}»')
     return CriterionOutput(text='', source=NO_CRITERION)

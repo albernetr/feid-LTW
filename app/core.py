@@ -470,51 +470,6 @@ def update_project(project_id, name, description=''):
 
 
 
-# --------------------------------------------------------------------------- módulos (dominio/propiedad: agrupan componentes)
-
-
-
-# --------------------------------------------------------------------------- funcionalidades (capacidad de negocio: agrupan suites/flujos)
-
-def _feature_name_taken(name, project_id, exclude_id=None):
-    return any(f['id'] != exclude_id and f.get('project_id') == project_id and f['name'].strip().lower() == name.lower()
-               for f in list_items('features'))
-
-
-def create_feature(name, project_id, description='', external_ref=''):
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre de la funcionalidad es obligatorio')
-    if _feature_name_taken(name, project_id):
-        raise ValueError(f'Ya existe una funcionalidad llamada «{name}» en este proyecto')
-    item = {'name': name, 'description': (description or '').strip(), 'external_ref': (external_ref or '').strip()}
-    if project_id is not None:
-        item['project_id'] = project_id
-    return save('features', item)
-
-
-def update_feature(feature_id, name, description='', external_ref=''):
-    feature = get('features', feature_id)
-    if feature is None:
-        raise ValueError('Funcionalidad inexistente')
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El nombre de la funcionalidad es obligatorio')
-    if _feature_name_taken(name, feature.get('project_id'), exclude_id=feature_id):
-        raise ValueError(f'Ya existe una funcionalidad llamada «{name}» en este proyecto')
-    feature.update({'name': name, 'description': (description or '').strip(), 'external_ref': (external_ref or '').strip()})
-    return save('features', feature)
-
-
-def delete_feature(feature_id):
-    if get('features', feature_id) is None:
-        raise ValueError('Funcionalidad inexistente')
-    linked = [s for s in list_items('suites') if s.get('feature_id') == feature_id]
-    if linked:
-        raise ValueError(f'No se puede eliminar: tiene {len(linked)} suite(s) ligada(s). Desvincúlalas primero.')
-    delete('features', feature_id)
-
-
 def last_run_for_suite(suite_id):
     """El último run decisivo (no cancelado/omitido) de una suite, o None si nunca se ejecutó."""
     runs = [r for r in list_items('runs') if r.get('type') == 'suite' and r.get('suite_id') == suite_id and r.get('status') in ('passed', 'failed', 'error')]
@@ -525,14 +480,6 @@ def last_run_for_suite_group(group_id):
     """El último run decisivo (no cancelado/omitido) de una suite (grupo), o None si nunca se ejecutó."""
     runs = [r for r in list_items('runs') if r.get('type') == 'suite_group' and r.get('group_id') == group_id and r.get('status') in ('passed', 'failed', 'error')]
     return max(runs, key=lambda r: r.get('started_at', '')) if runs else None
-
-
-def feature_health(feature_id):
-    """Para la trazabilidad de negocio: de las suites ligadas a la funcionalidad, cuántas pasan en su última corrida."""
-    suites = [s for s in list_items('suites') if s.get('feature_id') == feature_id]
-    rows = [{'suite': s, 'last_run': last_run_for_suite(s['id'])} for s in suites]
-    passing = sum(1 for r in rows if r['last_run'] and r['last_run']['status'] == 'passed')
-    return {'rows': rows, 'passing': passing, 'total': len(rows)}
 
 
 # --------------------------------------------------------------------------- especificación: historias de usuario,
@@ -1694,7 +1641,7 @@ def _save_integration(item):
 # name travels in `definition` / `attributes`, so every v1 reader keeps seeing the record it always saw.
 
 ITEM_KINDS = {'module_groups': 'SYSTEM', 'modules': 'COMPONENT'}
-V2_CONFIG_TABLES = ('module_groups', 'modules', 'environments')
+V2_CONFIG_TABLES = ('module_groups', 'modules', 'environments', 'features')
 _RECORD_KEYS = {'id', 'project_id', 'updated_at'}
 _ENVIRONMENT_FIELDS = ('name', 'base_url', 'ui_base_url', 'variables', 'auth')
 
@@ -1742,6 +1689,20 @@ def _environment_record(e):
     return record
 
 
+def feature_parts(item):
+    """A v1 feature as the fields of a Feature."""
+    return {'name': item.get('name') or '', 'description': item.get('description') or '',
+            'external_ref': item.get('external_ref') or ''}
+
+
+def _feature_record(f):
+    """A Feature (domain object or capability output dict) as the v1 record."""
+    if not isinstance(f, dict):
+        f = {k: getattr(f, k) for k in ('id', 'project_id', 'name', 'description', 'external_ref', 'updated_at')}
+    return {'id': f['id'], 'project_id': f['project_id'], 'name': f['name'], 'description': f['description'],
+            'external_ref': f['external_ref'], 'updated_at': _iso(f['updated_at'])}
+
+
 def _config_found(table, identifier):
     """The domain object behind a v1 id, or None (also when the id is of the other kind)."""
     if not identifier:
@@ -1750,6 +1711,9 @@ def _config_found(table, identifier):
         if table == 'environments':
             from feid_quality.modules.execution import api as execution
             return execution.get_environment(connection, identifier)
+        if table == 'features':
+            from feid_quality.modules.projects import api as projects
+            return projects.get_feature(connection, identifier)
         from feid_quality.modules.test_items import api as test_items
         found = test_items.get_item(connection, identifier)
     return found if found is not None and found.kind.value == ITEM_KINDS[table] else None
@@ -1760,6 +1724,9 @@ def _list_config(table, project_id=None):
         if table == 'environments':
             from feid_quality.modules.execution import api as execution
             return [_environment_record(e) for e in execution.list_environments(connection, project_id)]
+        if table == 'features':
+            from feid_quality.modules.projects import api as projects
+            return [_feature_record(f) for f in projects.list_features(connection, project_id)]
         from feid_quality.modules.test_items import api as test_items
         kind = test_items.TestItemKind(ITEM_KINDS[table])
         return [_item_record(i) for i in test_items.list_items(connection, project_id, kind)]
@@ -1769,7 +1736,7 @@ def _get_config(table, identifier):
     found = _config_found(table, identifier)
     if found is None:
         return None
-    return _environment_record(found) if table == 'environments' else _item_record(found)
+    return {'environments': _environment_record, 'features': _feature_record}.get(table, _item_record)(found)
 
 
 def _save_config(table, item, expected_updated_at=_UNSET):
@@ -1791,6 +1758,13 @@ def _save_config(table, item, expected_updated_at=_UNSET):
             saved = _v2().invoke('execution.environments.update', dict(parts, environment_id=current.id),
                                  project_id=project_id)
         return _environment_record(saved['environment'])
+    if table == 'features':
+        parts = feature_parts(item)
+        if current is None:
+            saved = _v2().invoke('projects.features.create', dict(parts, id=item.get('id')), project_id=project_id)
+        else:
+            saved = _v2().invoke('projects.features.update', dict(parts, feature_id=current.id), project_id=project_id)
+        return _feature_record(saved['feature'])
     parts = item_parts(item)
     if current is None:
         saved = _v2().invoke('test_items.items.create', dict(parts, id=item.get('id'), kind=ITEM_KINDS[table]),
@@ -1806,16 +1780,17 @@ def _delete_config(table, identifier):
         return
     if table == 'environments':
         _v2().invoke('execution.environments.delete', {'environment_id': found.id}, project_id=found.project_id)
+    elif table == 'features':
+        _v2().invoke('projects.features.delete', {'feature_id': found.id}, project_id=found.project_id)
     else:
         _v2().invoke('test_items.items.delete', {'test_item_id': found.id}, project_id=found.project_id)
 
 
 # --------------------------------------------------------------------------- records moved as they were (CR-12 to CR-27)
-# features, sequences, datasets, taps, interfaces, exploration trees, model profiles, users and settings: each one
+# sequences, datasets, taps, interfaces, exploration trees, model profiles, users and settings: each one
 # is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
 
 V2_RECORDS = {
-    'features': ('projects', 'features', 'feature', 'projects.features', True, True),
     'sequences': ('projects', 'sequences', 'sequence', 'projects.sequences', False, False),
     'datasets': ('execution', 'datasets', 'dataset', 'execution.datasets', True, True),
     'taps': ('exploration', 'taps', 'tap', 'exploration.taps', True, True),
@@ -2396,6 +2371,17 @@ def _free_project_name(name):
     return candidate
 
 
+def _free_feature_name(obj):
+    """A name no other feature of its project has: an imported one never merges into another by name."""
+    taken = {f['name'].casefold() for f in list_project_items('features', obj['project_id']) if f['id'] != obj['id']}
+    name = (obj.get('name') or '').strip() or 'Funcionalidad'
+    candidate, n = name, 1
+    while candidate.casefold() in taken:
+        n += 1
+        candidate = f'{name} (importada{"" if n == 2 else f" {n - 1}"})'
+    return candidate
+
+
 def _import_project(obj, strategy):
     """True when the project was written."""
     current = get_project(obj['id'])
@@ -2477,6 +2463,8 @@ def _import_moved(table, obj, strategy):
         return False
     if get(table, obj['id']) is not None and strategy == 'merge':
         return False
+    if table == 'features':
+        obj = dict(obj, name=_free_feature_name(obj))
     save(table, obj)
     return True
 
@@ -2540,6 +2528,9 @@ def import_workspace(source, strategy='merge'):
     for table, obj in prepared:
         if table == 'projects' and _import_project(obj, strategy):
             imported['projects'] += 1
+    for table, obj in prepared:   # before what refers to them
+        if table == 'features' and _import_moved(table, obj, strategy):
+            imported['features'] += 1
     for table, obj in prepared:
         if table == 'cases' and _import_case(obj, strategy):
             imported['cases'] += 1
@@ -2551,7 +2542,7 @@ def import_workspace(source, strategy='merge'):
             imported['test_case_specs'] += 1
     for moved in V2_CONFIG_TABLES + tuple(V2_RECORDS):   # they live in the new database (CR-5 to CR-27)
         for table, obj in prepared:
-            if table == moved and _import_moved(table, obj, strategy):
+            if table == moved and table != 'features' and _import_moved(table, obj, strategy):
                 imported[table] += 1
     for moved in ('suites', 'suite_groups', 'schedules'):   # after the cases they run and the specifications they implement
         for table, obj in prepared:

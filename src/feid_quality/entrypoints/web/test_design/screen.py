@@ -214,7 +214,7 @@ def _page(pid, current, story_id):
         criteria_view()
 
     def slot_feature(attributes):
-        options = {None: '— Sin funcionalidad —', **{f['id']: f['name'] for f in _invoke('projects.features.list', {}, pid)['records']}}
+        options = {None: '— Sin funcionalidad —', **{f['id']: f['name'] for f in _invoke('projects.features.list', {}, pid)['features']}}
         ui.select(options, value=state['feature_id'] if state['feature_id'] in options else None,
                   label=attributes.get('label') or 'Funcionalidad').props('outlined dense').classes('w-full') \
             .mark('spec-feature').on_value_change(lambda e: (state.__setitem__('feature_id', e.value), changed()))

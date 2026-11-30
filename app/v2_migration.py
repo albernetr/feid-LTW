@@ -1190,6 +1190,20 @@ def migrate_environments(current: Runtime, *, apply: bool, previous: dict | None
                            insert=_insert_environment)
 
 
+def _insert_feature(connection, table, item, created) -> str:
+    if projects.get_feature(connection, item['id']) is not None:
+        return 'unchanged'
+    at = max(_timestamp(item.get('updated_at')) or created, created)
+    projects.create_feature(connection, project_id=item['project_id'], feature_id=item['id'], by=MIGRATION_ACTOR, at=at,
+                            **core.feature_parts(item))
+    return 'new'
+
+
+def migrate_features(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 features -> projects (CR-12): a Feature with the same id."""
+    return _migrate_config(current, apply=apply, context='features', tables=('features',), insert=_insert_feature)
+
+
 def _insert_record(connection, table, item, created) -> str:
     module, noun, one, prefix, scoped, has_name = core.V2_RECORDS[table]
     facade = core._records_facade(module)
@@ -1205,8 +1219,8 @@ def _insert_record(connection, table, item, created) -> str:
 
 
 def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
-    """The v1 features, sequences, datasets, taps, interfaces, exploration trees, model profiles, users and settings
-    (CR-12 to CR-27): each one a record of its v2 module with the same id; the v1 record in `attributes`."""
+    """The v1 sequences, datasets, taps, interfaces, exploration trees, model profiles, users and settings
+    (CR-15 to CR-27): each one a record of its v2 module with the same id; the v1 record in `attributes`."""
     report = {'context': 'records', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
               'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
     with current.engine.connect() as connection:
@@ -1232,7 +1246,7 @@ def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = No
     return report
 
 
-CONTEXTS = [('projects', migrate_projects), ('records', migrate_records), ('test_items', migrate_test_items),
+CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('records', migrate_records), ('test_items', migrate_test_items),
             ('environments', migrate_environments), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),

@@ -8,15 +8,19 @@ from sqlalchemy import Connection
 
 from feid_quality.shared_kernel.artifacts import ArtifactType
 
+from .application import features as _features
 from .application import projects as _projects
 from .domain.codes import CODED_TYPES, CodeCounter, format_code
+from .domain.feature import Feature
 from .domain.project import Project
+from .infrastructure.persistence.feature_repository import SqlFeatureRepository
 from .infrastructure.persistence.project_repository import SqlProjectRepository
 
 __all__ = [
     'Project', 'CodeCounter', 'CODED_TYPES', 'format_code', 'get_project', 'find_project', 'list_projects',
     'code_counters', 'create_project', 'update_project', 'archive_project', 'restore_project', 'delete_project',
-    'configure_codes', 'next_codes', 'migrate_project',
+    'configure_codes', 'next_codes', 'migrate_project', 'Feature', 'get_feature', 'find_feature', 'list_features',
+    'create_feature', 'update_feature', 'delete_feature', 'delete_features_for_project',
 ]
 
 
@@ -72,36 +76,43 @@ def migrate_project(connection: Connection, project: Project, counters: list[Cod
     return _projects.migrate(SqlProjectRepository(connection), project, counters)
 
 
-# --------------------------------------------------------------------------- records moved from the v1
+# --------------------------------------------------------------------------- features (CR-12)
 
-from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
-from .domain.records import Feature, Sequence  # noqa: E402,F401
-from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
+def get_feature(connection: Connection, feature_id: str) -> Feature | None:
+    return SqlFeatureRepository(connection).get(feature_id)
 
 
-def get_feature(connection: Connection, record_id: str) -> Feature | None:
-    return _record_repos.features(connection).get(record_id)
+def find_feature(connection: Connection, project_id: str, name: str) -> Feature | None:
+    """By name, ignoring capitalization."""
+    return SqlFeatureRepository(connection).find_by_name(project_id, name)
 
 
 def list_features(connection: Connection, project_id: str | None = None) -> list[Feature]:
     """Newest first; without a project, all of them."""
-    return _record_repos.features(connection).list(project_id)
+    return SqlFeatureRepository(connection).list(project_id)
 
 
 def create_feature(connection: Connection, **fields) -> Feature:
-    return _shared_records.create(_record_repos.features(connection), Feature, **fields)
+    return _features.create(SqlFeatureRepository(connection), **fields)
 
 
-def update_feature(connection: Connection, record_id: str, **fields) -> Feature:
-    return _shared_records.change(_record_repos.features(connection), record_id, **fields)
+def update_feature(connection: Connection, feature_id: str, **fields) -> Feature:
+    return _features.update(SqlFeatureRepository(connection), feature_id, **fields)
 
 
-def delete_feature(connection: Connection, record_id: str) -> Feature:
-    return _shared_records.remove(_record_repos.features(connection), record_id)
+def delete_feature(connection: Connection, feature_id: str, *, project_id: str) -> Feature:
+    return _features.delete(SqlFeatureRepository(connection), feature_id, project_id=project_id)
 
 
 def delete_features_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.features(connection).delete_for_project(project_id)
+    return SqlFeatureRepository(connection).delete_for_project(project_id)
+
+
+# --------------------------------------------------------------------------- records moved from the v1
+
+from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
+from .domain.records import Sequence  # noqa: E402,F401
+from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
 
 
 def get_sequence(connection: Connection, record_id: str) -> Sequence | None:

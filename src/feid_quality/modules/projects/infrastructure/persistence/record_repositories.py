@@ -5,12 +5,9 @@ from sqlalchemy import Connection
 
 from feid_quality.platform.persistence.records import SqlRecordRepository
 
-from ...domain.records import Feature, Sequence
-from .tables import FEATURES, SEQUENCES
+from ...domain.records import Sequence
+from .tables import SEQUENCES
 
-
-def features(connection: Connection) -> SqlRecordRepository:
-    return SqlRecordRepository(connection, FEATURES, Feature)
 
 def sequences(connection: Connection) -> SqlRecordRepository:
     return SqlRecordRepository(connection, SEQUENCES, Sequence)
