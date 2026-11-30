@@ -11,9 +11,7 @@ class TestItemsHost(Protocol):
 
     GENERATED_TAG: Any                     # from the v1 `explorer`
 
-    def check_view(self, *args, **kwargs) -> Any: ...     # v1 `automation`
     def discover(self, *args, **kwargs) -> Any: ...     # v1 `explorer`
-    def discover_views(self, *args, **kwargs) -> Any: ...     # v1 `automation`
     def get(self, *args, **kwargs) -> Any: ...     # v1 `core` (the explored environment and component)
     def get_project(self, *args, **kwargs) -> Any: ...     # v1 `core`
     def narrate(self, *args, **kwargs) -> Any: ...     # v1 `explorer`

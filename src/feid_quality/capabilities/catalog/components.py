@@ -374,6 +374,93 @@ def _remove_view(ctx: CapabilityContext, data: ViewOut) -> ComponentOutput:
     return _catalog(ctx, data.test_item_id, partial(test_items.without_view, index=data.index))
 
 
+# --------------------------------------------------------------------------- its views, with a real browser
+
+CRAWL_BATCH = 5   # pages walked per call: one browser start, and progress or a stop between calls
+
+
+def _frontend_environment(ctx: CapabilityContext, component: test_items.TestItem,
+                          environment_id: str) -> execution.Environment:
+    """One of the environments where the component runs, marked as frontend."""
+    known = execution.list_environments(ctx.connection, ctx.project_id)
+    linked = {e.id for e in _environments_of(component, known)}
+    found = next((e for e in known if e.id == environment_id), None)
+    if found is None or found.id not in linked:
+        raise NotFound('El componente no corre en ese ambiente', environment_id=environment_id)
+    if not execution.environment_flags(found.attributes)[1]:
+        raise InvalidValue(f'El ambiente «{found.name}» no está marcado como frontend')
+    if not (found.base_url or '').strip():
+        raise InvalidValue(f'El ambiente «{found.name}» no tiene URL base')
+    return found
+
+
+class ViewCheckInput(ComponentRef):
+    environment_id: str = Field(..., max_length=36)
+    path: str = Field('', max_length=2000)
+
+
+class ViewCheckOutput(BaseModel):
+    url: str
+    ok: bool
+    status: int | None
+    looks_missing: bool = Field(description='La página carga pero dice «no encontrado» (típico de una SPA)')
+    title: str
+    detail: str
+
+
+def _check_view(ctx: CapabilityContext, data: ViewCheckInput) -> ViewCheckOutput:
+    environment = _frontend_environment(ctx, _component(ctx, data.test_item_id), data.environment_id)
+    url = execution.view_url(environment.base_url, data.path)
+    return ViewCheckOutput(url=url, **execution.check_view(url))
+
+
+class FoundView(BaseModel):
+    path: str = Field(..., pattern=r'^/', max_length=2000)
+    title: str = Field('', max_length=255)
+
+
+class CrawlState(BaseModel):
+    queue: list[str] = Field(description='Rutas por visitar')
+    seen: list[str] = Field(description='Rutas ya encoladas o visitadas')
+    found: list[FoundView] = Field(description='Las vistas que cargaron')
+
+
+class DiscoverInput(ComponentRef):
+    environment_id: str = Field(..., max_length=36)
+    start_path: str = Field('', max_length=2000, description='Empieza ahí en vez de la raíz, p. ej. «/admin»')
+    max_pages: int = Field(15, ge=1, le=200)
+    state: CrawlState | None = Field(None, description='Lo que devolvió la llamada anterior; vacío para empezar')
+
+
+class DiscoverOutput(BaseModel):
+    state: CrawlState
+    done: bool
+    visited: int
+    candidates: list[FoundView] = Field(description='Las vistas encontradas hasta ahora que el componente aún no '
+                                                    'cataloga')
+
+
+def _discover(ctx: CapabilityContext, data: DiscoverInput) -> DiscoverOutput:
+    component = _component(ctx, data.test_item_id)
+    environment = _frontend_environment(ctx, component, data.environment_id)
+    if data.state is None:
+        walk = execution.Crawl.starting(environment.base_url, data.start_path)
+    else:
+        if any(not p.startswith('/') for p in data.state.queue):
+            raise InvalidValue('Estado de escaneo inválido: las rutas empiezan por «/»')
+        walk = execution.Crawl(queue=list(data.state.queue), seen=list(data.state.seen),
+                               found=[v.model_dump() for v in data.state.found])
+    try:
+        walk = execution.crawl_views(walk, environment.base_url, data.max_pages, CRAWL_BATCH)
+    except Exception as exc:
+        raise InvalidValue(f'No se pudo escanear «{environment.name}»: {exc}') from exc
+    done = walk.done(data.max_pages)
+    catalogued = {(v.get('path') or '').rstrip('/') for v in component.definition.get('views') or []}
+    candidates = [FoundView(**v) for v in walk.found if v['path'].rstrip('/') not in catalogued]
+    return DiscoverOutput(state=CrawlState(queue=walk.queue, seen=walk.seen, found=walk.found), done=done,
+                          visited=len(walk.found), candidates=candidates)
+
+
 class FetchInput(_Input):
     url: str = Field(..., min_length=1, max_length=2000,
                      description='El .json/.yaml, su página de Swagger UI / Redoc o un enlace de GitHub')
@@ -483,6 +570,13 @@ CAPABILITIES = [
                EffectClass.WRITE, ViewsInput, ComponentOutput, _add_views, **_REF),
     Capability(f'{_C}.views.remove', 'Quita una vista del catálogo de un componente.', EffectClass.WRITE, ViewOut,
                ComponentOutput, _remove_view, **_REF),
+    Capability(f'{_C}.views.check', 'Carga una vista del componente en uno de sus ambientes frontend con un navegador '
+               'real y dice si está (una SPA puede responder 200 y mostrar «no encontrado»).', EffectClass.EXECUTE,
+               ViewCheckInput, ViewCheckOutput, _check_view, **_REF),
+    Capability(f'{_C}.views.discover', 'Busca vistas siguiendo los enlaces ya renderizados de un ambiente frontend del '
+               'componente, por tandas: cada llamada recibe el estado de la anterior y dice cuáles de las encontradas '
+               'no están catalogadas. No guarda nada.', EffectClass.EXECUTE, DiscoverInput, DiscoverOutput, _discover,
+               **_REF),
     Capability(f'{_C}.contract.fetch', 'Descarga un contrato OpenAPI desde su enlace, su página de Swagger UI / '
                'Redoc o GitHub, sin guardar nada; dice sus etiquetas.', EffectClass.READ, FetchInput, FetchOutput,
                _fetch),

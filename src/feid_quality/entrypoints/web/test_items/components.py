@@ -733,16 +733,20 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
 
                                         def make_verify_view(v, box):
                                             async def verify_view():
-                                                target = view_target(v)
+                                                checking = session.in_background('test_items.components.views.check', {
+                                                    'test_item_id': module['id'], 'environment_id': current_view_env()['id'],
+                                                    'path': v.get('path', '')}, project_id=pid)
                                                 box.clear()
                                                 with box:
                                                     ui.spinner('dots', size='sm')
-                                                result = await run.io_bound(host().check_view, target)
-                                                box.clear()
+                                                try:
+                                                    result = await run.io_bound(checking)
+                                                finally:
+                                                    box.clear()
                                                 with box:
                                                     with ui.row().classes('items-center gap-2'):
                                                         ui.icon('check_circle' if result['ok'] else 'cancel', color='positive' if result['ok'] else 'negative').classes('text-sm')
-                                                        ui.label(result['detail'] + f' — {target}').classes('text-xs')
+                                                        ui.label(result['detail'] + f' — {result["url"]}').classes('text-xs')
                                             return verify_view
 
                                         def make_copy_url(v):
@@ -800,30 +804,33 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                     async def detect_views():
                                         target_env = frontend_envs[0]
                                         max_pages = 200 if detect_full.value else 15
-                                        progress = []
+                                        stopped = []
                                         with ui.dialog().props('persistent') as scan_dialog, ui.card().classes('w-80'):
                                             ui.label(f'Escaneando «{target_env["name"]}»…').classes('font-semibold')
                                             bar = ui.linear_progress(value=0, show_value=False)
                                             status = ui.label(f'0 de {max_pages} página(s)').classes('text-gray-600 text-sm')
+                                            with ui.row().classes('justify-end w-full'):
+                                                ui.button('Detener', on_click=lambda: stopped.append(True)).props('flat no-caps') \
+                                                    .mark('component-detect-stop')
                                         scan_dialog.open()
-
-                                        def tick():
-                                            n = progress[-1] if progress else 0
-                                            status.set_text(f'{n} de {max_pages} página(s)')
-                                            bar.set_value(min(n / max_pages, 1))
-                                        timer = ui.timer(0.3, tick)
+                                        payload = {'test_item_id': module['id'], 'environment_id': target_env['id'],
+                                                   'start_path': (detect_path.value or '').strip(), 'max_pages': max_pages}
                                         try:
-                                            result = await run.io_bound(host().discover_views, target_env['base_url'], detect_path.value,
-                                                                          max_pages, 8000, progress.append)
+                                            while True:     # one batch of pages per call: progress and a stop between batches
+                                                found = await run.io_bound(session.in_background(
+                                                    'test_items.components.views.discover', payload, project_id=pid))
+                                                status.set_text(f'{found["visited"]} de {max_pages} página(s)')
+                                                bar.set_value(min(found['visited'] / max_pages, 1))
+                                                if found['done'] or stopped:
+                                                    break
+                                                payload = {**payload, 'state': found['state']}
+                                        except ValueError as exc:
+                                            ui.notify(str(exc), type='negative', multi_line=True)
+                                            return
                                         finally:
-                                            timer.cancel()
                                             scan_dialog.close()
 
-                                        if not result['ok']:
-                                            ui.notify(f'No se pudo escanear «{target_env["name"]}»: {result["detail"]}', type='negative', multi_line=True)
-                                            return
-                                        existing = {(v.get('path') or '').rstrip('/') for v in (_record(_detail(pid, module['id'])).get('views') or [])}
-                                        candidates = [v for v in result['views'] if v['path'].rstrip('/') not in existing]
+                                        candidates = found['candidates']
                                         if not candidates:
                                             ui.notify('No se encontraron vistas nuevas (o ya están todas catalogadas).', type='warning')
                                             return

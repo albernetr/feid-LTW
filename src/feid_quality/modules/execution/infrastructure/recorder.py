@@ -122,8 +122,8 @@ def open_browser(url, timeout=900):
 # automation.execute_ui.
 
 def _chromium_executable():
-    from .automation import _use_system_browsers
-    _use_system_browsers()
+    from .playwright_driver import use_system_browsers
+    use_system_browsers()
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         return p.chromium.executable_path

@@ -1,6 +1,5 @@
 """The v1 hosts Componentes, which lives in `feid_quality.entrypoints.web.test_items` (CR-6): it forwards what the
-screen still asks of a v1 engine (checking and detecting a frontend's views with a browser, the automatic
-exploration of a contract), and registers its routes. Everything here disappears with `app/`."""
+screen still asks of a v1 engine (the automatic exploration of a contract), and registers its routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.test_items import host as _host
 
 from .. import automation, core, explorer
@@ -11,16 +10,8 @@ class V1TestItemsHost:
     GENERATED_TAG = explorer.GENERATED_TAG
 
     @staticmethod
-    def check_view(*args, **kwargs):
-        return automation.check_view(*args, **kwargs)
-
-    @staticmethod
     def discover(*args, **kwargs):
         return explorer.discover(*args, **kwargs)
-
-    @staticmethod
-    def discover_views(*args, **kwargs):
-        return automation.discover_views(*args, **kwargs)
 
     @staticmethod
     def get(*args, **kwargs):

@@ -395,3 +395,21 @@ turn_messages = _conversation_ai.turn_messages
 read_turn = _conversation_ai.read_turn
 assistant_messages = _conversation_ai.assistant_messages
 read_assistant = _conversation_ai.read_assistant
+
+
+# --------------------------------------------------------------------------- the views of a frontend, with a browser (CR-6)
+from .application import views as _views  # noqa: E402
+from .domain.views import Crawl, view_url  # noqa: E402
+from .infrastructure.view_browser import open_pages  # noqa: E402
+
+__all__ += ['check_view', 'crawl_views', 'Crawl', 'view_url']
+
+
+def check_view(url: str) -> dict:
+    """Loads one view with a headless browser: {ok, status, looks_missing, title, detail}."""
+    return _views.check_view(url, open_pages)
+
+
+def crawl_views(walk: Crawl, base_url: str, max_pages: int, batch: int) -> Crawl:
+    """Walks up to `batch` more pages of the site's rendered links, inside its origin."""
+    return _views.crawl(walk, base_url, max_pages, batch, open_pages)
