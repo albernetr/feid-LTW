@@ -131,7 +131,6 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `defects.confirm` · `defects.reject` · `defects.mark_duplicate` | APPROVE | Transiciones del ciclo del defecto (rechazar exige el motivo) |
 | `defects.resolve` · `defects.reopen` | WRITE | Marcar corregido (queda esperando la verificación) y reabrir |
 | `defects.record_verification` | WRITE | Registra la re-ejecución de la prueba que lo detectó: si pasó se cierra, si no sigue abierto (A7/Q-012) |
-| `defects.export` | READ | `ltw.failure/1` (JSON) o su brief en Markdown; la entrega a sistemas externos es E6.4b |
 | `test_items.items.list` · `test_items.items.get` | READ | Los objetos de prueba del proyecto: módulos (SYSTEM) y componentes (COMPONENT). CR-5/CR-6 |
 | `test_items.items.create` · `test_items.items.update` | WRITE | |
 | `test_items.items.delete` | DESTRUCTIVE | |
@@ -144,6 +143,8 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `exploration.taps.list` · `exploration.interfaces.list` · `.get` · `.compare` | READ | Los taps y lo que el Observador aprendió, también contra el contrato |
 | `exploration.taps.create` · `.record` · `exploration.interfaces.set_baseline` · `.learn_history` · `.create_case` | WRITE | Observar, fijar lo conocido y convertirlo en una prueba |
 | `exploration.taps.delete` · `exploration.interfaces.forget` | DESTRUCTIVE | Quita un tap u olvida una interfaz |
+| `defects.verification_plan` · `defects.export` | READ | Qué ejecuta verificar un defecto; el defecto como archivo (json, md, html, pdf, docx) |
+| `defects.verify` · `defects.close` | EXECUTE / APPROVE | Verificar la corrección ejecutando la prueba; cerrar a mano el que no la tiene |
 | `execution.history.list` · `.purge_preview` | READ | El historial por páginas y lo que la retención eliminaría |
 | `execution.history.purge` | DESTRUCTIVE | Eliminar lo viejo del historial con su evidencia |
 | `governance.actors.names` | READ | Cómo se llama quien hizo algo |

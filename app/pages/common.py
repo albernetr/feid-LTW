@@ -11,7 +11,6 @@ from feid_quality.entrypoints.web.design_system.components.preferences import re
 # The frame, the route guard and the session moved to the v2 web (CR-4/CR-30): the v1 screens that still live
 # here use the same ones.
 from feid_quality.entrypoints.web import session  # noqa: E402
-from feid_quality.entrypoints.web.shared import execution_detail  # noqa: E402
 
 session.configure(v2_bridge.invoke, data_folder=lambda: core.ROOT, background=v2_bridge.background_invoke)   # the v2 web uses the runtime and folder the v1 opened
 from feid_quality.entrypoints.web.shell.frame import (  # noqa: E402,F401
@@ -175,15 +174,3 @@ def _run_js(client, code, timeout):
     if client is not None:
         return client.run_javascript(code, timeout=timeout)
     return ui.run_javascript(code, timeout=timeout)
-
-
-def show_run(run_doc):
-    """The detail of a run (shared/execution_detail): an entry of the history by its id, or a run that was never
-    saved (a try in the bench, a conversation turn) as it was executed."""
-    project_id = run_doc.get('project_id') or session.active_project_id()
-    if run_doc.get('id') and core.get('runs', run_doc['id']) is not None:
-        execution_detail.show(project_id, run_doc['id'])
-        return
-    execution_detail.show(project_id, unsaved=core.run_record_parts({**run_doc, 'id': run_doc.get('id') or core.uid()}))
-
-

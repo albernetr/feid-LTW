@@ -21,7 +21,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound, Preconditi
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
-from .requests import _environment as _environment_record, _Ports
+from .requests import environment_record as _environment_record, _Ports
 
 ENVIRONMENT = ArtifactType.ENVIRONMENT.value
 

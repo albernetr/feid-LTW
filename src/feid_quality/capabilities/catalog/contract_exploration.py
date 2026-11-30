@@ -23,7 +23,7 @@ from ..context import CapabilityContext
 from ..descriptor import Capability
 from . import materialization as _implementations
 from .components import _component
-from .requests import _environment, run_once
+from .requests import environment_record, run_once
 
 probe = exploration.contract_probe
 
@@ -65,7 +65,7 @@ class PlanOutput(BaseModel):
 
 def _setup(ctx: CapabilityContext, data: ExplorationInput):
     component = _component(ctx, data.test_item_id)
-    environment = _environment(ctx.connection, data.environment_id)
+    environment = environment_record(ctx.connection, data.environment_id)
     if environment is None or environment['project_id'] != ctx.project_id:
         raise NotFound('Ambiente inexistente', environment_id=data.environment_id)
     if not execution.environment_flags(environment)[0]:

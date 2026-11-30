@@ -35,7 +35,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-19 | Automatización | Conjuntos de datos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-19») |
 | CR-20 | Automatización | Integraciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-20») |
 | CR-21 | Resultados | Historial | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-21») |
-| CR-22 | Resultados | Defectos | 🟡 | Pantalla y datos v2; su anfitrión aún arma el resumen de un fallo, vuelve a ejecutar y abre el detalle de una ejecución con piezas de la v1 |
+| CR-22 | Resultados | Defectos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-22») |
 | CR-23 | Resultados | Importar / Exportar | 🟡 | 2026-11-29: pantalla en `entrypoints/web/governance/portable.py`; importar y exportar escriben y leen la base nueva a través de `core` (anfitrión: 9 nombres) |
 | CR-24 | Reportes | Los 6 reportes | 🟡 | 2026-11-29: pantalla en `entrypoints/web/representation/reports.py` y el visor en `representation/spec_viewer.py`; lo que arma cada reporte (`spec_report`, `evidence_report`, `report_catalog`, `reporting`) sigue en la v1 (anfitriones: 15 y 11 nombres) |
 | CR-25 | Configuraciones | Modelos de IA | 🟡 | 2026-11-29: un perfil de modelo es un registro `ModelProfile` de `governance` (tabla `model_profiles`; se unificará con `Connector` en la etapa de IA); pantalla en `entrypoints/web/governance/models.py`; el cliente de IA (`llm.py`) sigue en la v1 (anfitrión: 17 nombres) |
@@ -278,8 +278,6 @@ Corregido: importar un portable con una integración de Jira la perdía, y al re
 
 Borrado de la v1: `connectors_host`, `app/integrations.py` (263 líneas), `save_integration` y el puente de una integración que no usaba nadie.
 
-Queda para CR-22: si al entregar un defecto se crea el work item y falla el adjunto, la entrega queda como fallida y sin el número del work item creado.
-
 ## Cierre de CR-21 (2026-11-30)
 
 Decisiones:
@@ -291,6 +289,22 @@ Decisiones:
 - **Quién es quién tiene una sola regla** (`governance.actors.names`): el detalle mostraba el id de la programación, del agente o de una cuenta eliminada.
 
 Borrado de la v1: `runs_host` y su Protocolo, `purge_evidence`, `user_display_name`, `fmt_time` y `STATUS_LABEL`; y de la v2, `execution.runs.delete` y `execution.executions.delete`, que nadie más usaba y dejaban los archivos.
+
+## Cierre de CR-22 (2026-11-30)
+
+Decisiones:
+
+- **Verificar es una capacidad** (`defects.verify`): corre la prueba que detectó el defecto y decide. Si la prueba falló como paso de un flujo, se corre el flujo (`defects.verification_plan`), que le da lo que necesita; sola no se podía ejecutar.
+- **Una ejecución que no se pudo llevar a cabo no dice nada de la corrección** (sin conexión, variable sin resolver): el defecto queda como estaba. Antes contaba como «sigue fallando».
+- La verificación debe ser posterior al reporte y del mismo proyecto.
+- **Un defecto sin prueba se cierra a mano** (`defects.close`), diciendo cómo se comprobó: la pantalla lo prometía y no había forma, quedaba corregido para siempre.
+- **Lo que cuenta de una entrega es que el work item exista**: si después falla el adjunto o el comentario, el defecto queda entregado con su número y dice qué no fue. Antes quedaba como fallida y reintentar creaba otro.
+- El documento (HTML, PDF, Word) y el PDF de la entrega salen de `defects.export`; la lista no carga la evidencia de todos los defectos.
+- Leer el estado y cerrar o reactivar allá respetan la autorización actual de la instalación.
+
+Borrado de la v1: `defects_host` y su Protocolo, `app/automation.py` y `show_run`.
+
+Conocido: el motor de UI marca como «falló» también lo que no se pudo ejecutar (un paso inválido, sin conexión), así que en una prueba UI esa verificación cuenta como que sigue fallando.
 
 ## Ajustes después del cierre
 

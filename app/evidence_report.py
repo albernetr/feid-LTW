@@ -2,7 +2,9 @@
 HTML, PDF y Word. Ninguno de los tres intenta igualar el diseño del Resumen ejecutivo
 — esto es evidencia de QUÉ pasó en una corrida puntual, no un tablero de salud del proyecto."""
 import json
-from . import core, automation, v2_render
+from feid_quality.modules.materialization.api import STEP_ACTIONS
+
+from . import core, v2_render
 from feid_quality.modules.representation.application import rendering
 from feid_quality.modules.representation.domain import document_blocks as rd
 
@@ -30,7 +32,7 @@ def _step_from_run(run, name=None):
         step['assertions'] = [{'label': _assertion_label(a.get('rule', {})), 'passed': a.get('passed', False), 'actual': a.get('actual')}
                                for a in run.get('assertions', [])]
     elif run.get('type') == 'ui':
-        step['ui_steps'] = [{'label': automation.STEP_ACTIONS.get(s['action'], {}).get('label', s['action']), 'passed': s.get('passed', False)}
+        step['ui_steps'] = [{'label': STEP_ACTIONS.get(s['action'], {}).get('label', s['action']), 'passed': s.get('passed', False)}
                              for s in run.get('steps', [])]
         step['screenshot'] = run.get('screenshot')
     return step

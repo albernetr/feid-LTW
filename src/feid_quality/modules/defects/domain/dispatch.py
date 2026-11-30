@@ -9,9 +9,7 @@ import enum
 import html
 import json
 
-from .defect import Defect
-
-LABEL = 'LTW'
+from .defect import SEVERITY_LABELS, Defect
 
 
 class DispatchStatus(str, enum.Enum):
@@ -51,22 +49,29 @@ class DefectDispatch:
         return self.external_category in (ExternalCategory.RESOLVED.value, ExternalCategory.DONE.value)
 
 
-_SEVERITY_LABELS = {'CRITICAL': 'Crítica', 'HIGH': 'Alta', 'MEDIUM': 'Media', 'LOW': 'Baja'}
+def shown_attributes(defect: Defect, labels: dict[str, str]) -> list[tuple[str, str]]:
+    """[(label, text)] of what its schema's fields say, in the schema's order, without the empty ones."""
+    attributes = defect.attributes or {}
+    ordered = [k for k in labels if k in attributes] + [k for k in attributes if k not in labels]
+    return [(labels.get(k) or k.replace('_', ' ').capitalize(), _text(attributes[k])) for k in ordered
+            if attributes[k] not in (None, '', [], {})]
+
+
+def _text(value) -> str:
+    if isinstance(value, bool):
+        return 'Sí' if value else 'No'
+    if isinstance(value, dict):   # an item of a check list, or an object
+        return _text(value['text']) if 'text' in value else ', '.join(f'{k}: {_text(v)}' for k, v in value.items())
+    return '\n'.join(_text(v) for v in value) if isinstance(value, (list, tuple)) else str(value)
 
 
 def content(defect: Defect, field_labels: dict[str, str] | None = None) -> dict:
     """What is sent: {title, text, html}. The evidence attachments go apart, only if the policy allows them."""
-    labels = field_labels or {}
     brief = defect.failure_brief or {}
     sections: list[tuple[str, str]] = []
     if defect.description:
         sections.append(('Descripción', defect.description))
-    attributes = defect.attributes or {}
-    ordered = [k for k in labels if k in attributes] + [k for k in attributes if k not in labels]   # the schema's order
-    for key in ordered:
-        value = attributes[key]
-        if value not in (None, '', [], {}):
-            sections.append((labels.get(key) or key.replace('_', ' ').capitalize(), str(value)))
+    sections += shown_attributes(defect, field_labels or {})
     if brief:
         request, response = brief.get('request') or {}, brief.get('response') or {}
         if request:
@@ -81,7 +86,7 @@ def content(defect: Defect, field_labels: dict[str, str] | None = None) -> dict:
             sections.append(('Error', str(brief['error'])))
         if (brief.get('repro') or {}).get('curl'):
             sections.append(('Cómo reproducirlo', brief['repro']['curl']))
-    header = f'Defecto {defect.code or ""} reportado desde LTW · severidad {_SEVERITY_LABELS.get(defect.severity.value, "")}'
+    header = f'Defecto {defect.code or ""} reportado desde LTW · severidad {SEVERITY_LABELS[defect.severity]}'
     text = '\n\n'.join([header] + [f'{title}:\n{body}' for title, body in sections])
     markup = ''.join([f'<p><b>{html.escape(header)}</b></p>'] +
                      [f'<h3>{html.escape(title)}</h3><pre>{html.escape(body)}</pre>' for title, body in sections])

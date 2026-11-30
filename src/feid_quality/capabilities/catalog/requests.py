@@ -63,7 +63,7 @@ class SendOutput(BaseModel):
     execution: ExecutionModel
 
 
-def _environment(connection, environment_id: str | None) -> dict | None:
+def environment_record(connection, environment_id: str | None) -> dict | None:
     found = execution.get_environment(connection, environment_id) if environment_id else None
     if found is None:
         return None
@@ -189,9 +189,19 @@ def run_once(ctx: CapabilityContext, kind: str, spec: dict, environment: dict, s
     return item, ExecutionModel(**payload)
 
 
+def run_saved(ctx: CapabilityContext, saved: materialization.TestImplementation, environment: dict,
+              trigger: execution.RunTrigger) -> execution.TestExecution:
+    """One execution of a saved test, on its own, that enters the history and counts."""
+    case = materialization.case_of(materialization.implementation_data(saved))
+    _, model = run_once(ctx, 'ui' if case.get('type') == 'ui' else 'api', case, environment, case, saved=saved,
+                        project_id=saved.project_id, executed_by=ctx.actor.id)
+    found = execution_from_model(ctx, model)
+    return execution.record_execution(ctx.connection, found, execution.standalone_run(found, trigger))
+
+
 def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
     request = data.request.model_dump()
-    chosen = _environment(ctx.connection, request['environment_id'])
+    chosen = environment_record(ctx.connection, request['environment_id'])
     environment, path = execution.resolve_target(request['url'], request['scheme'], chosen)
     technical = execution.technical_of(request, path)
     key = execution.request_key(technical['method'], environment, technical['path'])   # always the draft's
@@ -201,7 +211,7 @@ def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
         saved = materialization.get_implementation(ctx.connection, data.implementation_id)
         if saved is None or saved.project_id != ctx.project_id or materialization.is_own(saved) or not saved.steps:
             raise NotFound('La prueba guardada ya no existe en el proyecto', implementation_id=data.implementation_id)
-        environment = _environment(ctx.connection, saved.environment_id) or environment
+        environment = environment_record(ctx.connection, saved.environment_id) or environment
         snapshot = materialization.case_of(materialization.implementation_data(saved))
         technical = saved.steps[0].technical
     project_id = snapshot.get('project_id') or (saved.project_id if saved else None)
@@ -234,7 +244,7 @@ def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> Placeholde
     request = data.request.model_dump()
     try:
         environment, path = execution.resolve_target(request['url'], request['scheme'],
-                                                     _environment(ctx.connection, request['environment_id']))
+                                                     environment_record(ctx.connection, request['environment_id']))
         technical = execution.technical_of(request, path)
     except InvalidValue as exc:   # an incomplete draft: nothing to say yet
         return PlaceholdersOutput(problem=str(exc))
@@ -271,7 +281,7 @@ def _run_ui(ctx: CapabilityContext, data: RunUiInput) -> RunUiOutput:
     """A browser test once: a draft is a try; a saved test, unchanged, counts. Its browser and evidence are those
     of its environment's session mode."""
     test = data.test
-    environment = _environment(ctx.connection, test.environment_id)
+    environment = environment_record(ctx.connection, test.environment_id)
     if environment is None:
         raise NotFound('Elige el ambiente donde se ejecuta la prueba', environment_id=test.environment_id)
     problems = materialization.ui_steps_problems(test.steps)
@@ -315,7 +325,7 @@ class CurlOutput(BaseModel):
 
 def _target(ctx: CapabilityContext, request: RequestIn) -> tuple[dict, dict]:
     data = request.model_dump()
-    environment, path = execution.resolve_target(data['url'], data['scheme'], _environment(ctx.connection, data['environment_id']))
+    environment, path = execution.resolve_target(data['url'], data['scheme'], environment_record(ctx.connection, data['environment_id']))
     return environment, execution.technical_of(data, path)
 
 
@@ -676,7 +686,7 @@ def _parts(ctx: CapabilityContext, data: PartsInput) -> PartsOutput:
         raise InvalidValue('Falta la petición')
     request = data.request.model_dump()
     environment, path = execution.resolve_target(request['url'], request['scheme'],
-                                                 _environment(ctx.connection, request['environment_id']))
+                                                 environment_record(ctx.connection, request['environment_id']))
     technical = execution.technical_of(request, path)
     chat = technical.pop('chat', None)
     attributes = {}

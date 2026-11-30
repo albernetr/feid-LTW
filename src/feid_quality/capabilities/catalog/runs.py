@@ -21,7 +21,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 from ..context import CapabilityContext
 from ..descriptor import Capability
 from .execution import RunModel, execution_from_model, run_model
-from .requests import _environment, run_once
+from .requests import environment_record, run_once
 
 RUN = ArtifactType.TEST_RUN.value
 STATE = 'orchestration'   # where a run in course keeps its state
@@ -88,7 +88,7 @@ def _ports(ctx: CapabilityContext, trigger: execution.RunTrigger) -> execution.O
         return materialization.case_of(materialization.implementation_data(found))
 
     def environment(environment_id: str) -> dict | None:
-        found = _environment(conn, environment_id)
+        found = environment_record(conn, environment_id)
         return found if found is not None and found.get('project_id') == ctx.project_id else None
 
     def workflow(workflow_id: str) -> execution.WorkflowPlan | None:

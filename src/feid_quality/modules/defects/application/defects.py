@@ -73,10 +73,10 @@ def update(repository, defect_id: str, *, project_id: str, by: str, at: dt.datet
     return _save(repository, current, current.changed(by=by, at=at, **fields))
 
 
-def move(repository, defect_id: str, move: str, *, project_id: str, by: str, at: dt.datetime,
-         note: str = '') -> tuple[Defect, Defect]:
+def move(repository, defect_id: str, move: str, *, project_id: str, by: str, at: dt.datetime, note: str = '',
+         verifiable: bool = True) -> tuple[Defect, Defect]:
     current = get(repository, defect_id, project_id)
-    return _save(repository, current, current.moved(move, by=by, at=at, note=note))
+    return _save(repository, current, current.moved(move, by=by, at=at, note=note, verifiable=verifiable))
 
 
 def mark_duplicate(repository, defect_id: str, original_id: str, *, project_id: str, by: str, at: dt.datetime,
@@ -86,11 +86,17 @@ def mark_duplicate(repository, defect_id: str, original_id: str, *, project_id: 
     return _save(repository, current, current.duplicate_of(original, by=by, at=at, note=note))
 
 
+def detecting_test(defect: Defect) -> str:
+    """The test that detected it: what verifying runs again."""
+    if not defect.detection.implementation_id:
+        raise InvalidValue('Este defecto no sabe qué prueba lo detectó: no se puede verificar re-ejecutándola')
+    return defect.detection.implementation_id
+
+
 def record_verification(repository, defect_id: str, *, project_id: str, execution_id: str, passed: bool, by: str,
                         at: dt.datetime, note: str = '') -> tuple[Defect, Defect]:
     current = get(repository, defect_id, project_id)
-    if not current.detection.implementation_id:
-        raise InvalidValue('Este defecto no sabe qué prueba lo detectó: no se puede verificar re-ejecutándola')
+    detecting_test(current)
     verification = Verification(execution_id=execution_id, passed=passed, at=at, by=by, note=note or '')
     after = current.verified(verification)
     if not passed and current_dispatch(repository, current.id) is not None:

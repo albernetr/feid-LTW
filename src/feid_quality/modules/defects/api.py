@@ -5,14 +5,16 @@ from sqlalchemy import Connection
 
 from .application import defects as _defects
 from .domain.defect import (
-    BRIEF_FORMAT, FINISHED, MOVES, OPEN, Defect, DefectStatus, Detection, DetectionKind, Severity, Verification)
-from .domain.dispatch import DefectDispatch, DispatchStatus, ExternalCategory, content as dispatch_content
+    BRIEF_FORMAT, DETECTION_LABELS, FINISHED, MOVES, OPEN, PRIORITY_LABELS, SEVERITY_LABELS, STATUS_LABELS, Defect,
+    DefectStatus, Detection, DetectionKind, Severity, Verification)
+from .domain.dispatch import DefectDispatch, DispatchStatus, ExternalCategory, content as dispatch_content, shown_attributes
 from .infrastructure.persistence.defect_repository import SqlDefectRepository
 
 __all__ = [
+    'DETECTION_LABELS', 'PRIORITY_LABELS', 'SEVERITY_LABELS', 'STATUS_LABELS', 'shown_attributes',
     'BRIEF_FORMAT', 'FINISHED', 'MOVES', 'OPEN', 'Defect', 'DefectStatus', 'Detection', 'DetectionKind', 'Severity',
     'Verification', 'report', 'get', 'find', 'open_for_test', 'update', 'move', 'mark_duplicate',
-    'record_verification', 'delete_for_project', 'DefectDispatch', 'DispatchStatus', 'ExternalCategory',
+    'detecting_test', 'record_verification', 'delete_for_project', 'DefectDispatch', 'DispatchStatus', 'ExternalCategory',
     'dispatch_content', 'dispatches', 'current_dispatch', 'record_dispatch', 'record_sync',
 ]
 
@@ -43,6 +45,10 @@ def move(connection: Connection, defect_id: str, move: str, **fields) -> tuple[D
 
 def mark_duplicate(connection: Connection, defect_id: str, original_id: str, **fields) -> tuple[Defect, Defect]:
     return _defects.mark_duplicate(SqlDefectRepository(connection), defect_id, original_id, **fields)
+
+
+def detecting_test(defect: Defect) -> str:
+    return _defects.detecting_test(defect)
 
 
 def record_verification(connection: Connection, defect_id: str, **fields) -> tuple[Defect, Defect]:

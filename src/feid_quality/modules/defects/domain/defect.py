@@ -22,6 +22,9 @@ TITLE_MAX = 250
 BRIEF_FORMAT = 'ltw.failure/1'
 
 
+PRIORITY_LABELS = {'CRITICAL': 'Crítica', 'HIGH': 'Alta', 'MEDIUM': 'Media', 'LOW': 'Baja'}
+
+
 class DefectStatus(str, enum.Enum):
     DETECTED = 'DETECTED'
     CONFIRMED = 'CONFIRMED'
@@ -39,12 +42,14 @@ STATUS_LABELS = {DefectStatus.DETECTED: 'Detectado', DefectStatus.CONFIRMED: 'Co
 OPEN = (DefectStatus.DETECTED, DefectStatus.CONFIRMED, DefectStatus.DISPATCHED, DefectStatus.RESOLVED)
 FINISHED = (DefectStatus.CLOSED, DefectStatus.REJECTED, DefectStatus.DUPLICATE)
 
-# The moves a person makes; DISPATCHED is reached only by a dispatch (E6.4b) and CLOSED only by a passing verification.
+# The moves a person makes. DISPATCHED is reached only by a dispatch (E6.4b); CLOSED, by a passing verification, or by a
+# person when there is no test to verify it with.
 MOVES = {
     'confirm': ((DefectStatus.DETECTED,), DefectStatus.CONFIRMED),
     'reject': ((DefectStatus.DETECTED, DefectStatus.CONFIRMED), DefectStatus.REJECTED),
     'resolve': ((DefectStatus.DETECTED, DefectStatus.CONFIRMED, DefectStatus.DISPATCHED), DefectStatus.RESOLVED),
     'reopen': (FINISHED + (DefectStatus.RESOLVED,), DefectStatus.CONFIRMED),
+    'close': ((DefectStatus.RESOLVED,), DefectStatus.CLOSED),
 }
 
 
@@ -55,10 +60,17 @@ class Severity(str, enum.Enum):
     LOW = 'LOW'
 
 
+SEVERITY_LABELS = {Severity.CRITICAL: 'Crítica', Severity.HIGH: 'Alta', Severity.MEDIUM: 'Media', Severity.LOW: 'Baja'}
+
+
 class DetectionKind(str, enum.Enum):
     EXECUTION = 'EXECUTION'        # a run of a saved test (counts)
     EXPLORATION = 'EXPLORATION'    # a try in the workbench (did not count)
     MANUAL = 'MANUAL'              # reported by hand, without a run
+
+
+DETECTION_LABELS = {DetectionKind.EXECUTION: 'En una ejecución (contó)',
+                    DetectionKind.EXPLORATION: 'Explorando en el banco (no contó)', DetectionKind.MANUAL: 'A mano'}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -179,8 +191,8 @@ class Defect:
             fields['title'] = clean_title(fields['title'])
         return self._next(by=by, at=at, **fields)
 
-    def moved(self, move: str, *, by: str, at: dt.datetime, note: str = '') -> 'Defect':
-        """A person's move along the lifecycle (confirm, reject, resolve, reopen)."""
+    def moved(self, move: str, *, by: str, at: dt.datetime, note: str = '', verifiable: bool = True) -> 'Defect':
+        """A person's move along the lifecycle. `verifiable`: the test that detected it is still there to run again."""
         if move not in MOVES:
             raise InvalidValue(f'Transición desconocida: {move}')
         sources, target = MOVES[move]
@@ -188,6 +200,10 @@ class Defect:
             raise PreconditionFailed(f'Un defecto {STATUS_LABELS[self.status].lower()} no se puede {_VERBS[move]}')
         if move == 'reject' and not (note or '').strip():
             raise InvalidValue('Di por qué se rechaza el defecto')
+        if move == 'close' and verifiable:
+            raise PreconditionFailed('Este defecto se cierra verificándolo: ejecutando otra vez la prueba que lo detectó')
+        if move == 'close' and not (note or '').strip():
+            raise InvalidValue('Di cómo se comprobó que está corregido')
         return self._next(by=by, at=at, status=target, status_note=(note or '').strip(),
                           duplicate_of_id=None if move == 'reopen' else self.duplicate_of_id)
 
@@ -226,4 +242,4 @@ class Defect:
                           verifications=self.verifications + (verification,))
 
 
-_VERBS = {'confirm': 'confirmar', 'reject': 'rechazar', 'resolve': 'marcar como corregido', 'reopen': 'reabrir'}
+_VERBS = {'confirm': 'confirmar', 'reject': 'rechazar', 'resolve': 'marcar como corregido', 'reopen': 'reabrir', 'close': 'cerrar a mano'}

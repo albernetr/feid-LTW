@@ -17,7 +17,7 @@ from . import materialization as _materialization
 from . import test_design as _test_design
 from . import workflows as _workflows
 from .execution import ExecutionModel
-from .requests import _environment, run_once
+from .requests import environment_record, run_once
 from .specification_records import Specifications
 from .test_design import SpecificationOut
 
@@ -50,7 +50,7 @@ class TryOutput(BaseModel):
 
 def _try(ctx: CapabilityContext, data: TryInput) -> TryOutput:
     """One try of a step (nothing enters the run history)."""
-    environment = _environment(ctx.connection, data.environment_id)
+    environment = environment_record(ctx.connection, data.environment_id)
     if environment is None or environment['project_id'] != ctx.project_id:
         raise NotFound('Elige un ambiente del proyecto para ejecutar', environment_id=data.environment_id)
     if data.kind not in (StepKind.HTTP, StepKind.UI):
@@ -191,7 +191,7 @@ def _flow(ctx: CapabilityContext, specification: test_design.TestSpecification) 
                      if w.attributes.get(made.SOURCE) == specification.code), None)
     environment_ids = [existing.environment_id if existing else None,
                        *(t.get('last_run_environment_id') for _, _, t in proven)]
-    environment_id = next((i for i in environment_ids if i and (_environment(ctx.connection, i) or {}).get('project_id')
+    environment_id = next((i for i in environment_ids if i and (environment_record(ctx.connection, i) or {}).get('project_id')
                            == ctx.project_id), None)
     if environment_id is None:
         return None, 'sus pasos probados no forman un flujo: el ambiente donde pasaron ya no existe'
