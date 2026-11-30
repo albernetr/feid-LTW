@@ -9,7 +9,7 @@ import uuid
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..domain.implementation import clean_object
-from ..domain.workflow import TestWorkflow, clean_draws, clean_policy, clean_steps, clean_title
+from ..domain.workflow import TITLE_MAX, TestWorkflow, clean_draws, clean_policy, clean_steps, clean_title
 
 
 def _ids() -> str:
@@ -78,6 +78,31 @@ def get(repository, workflow_id: str) -> TestWorkflow:
     if found is None:
         raise NotFound('Flujo inexistente', workflow_id=workflow_id)
     return found
+
+
+def copied(source: TestWorkflow, title: str) -> dict:
+    """What a copy of a flow starts with (the values `create` takes): a flow of its own, with steps of its own, that
+    implements no test specification. A name that does not fit keeps its end, which is what tells copies apart."""
+    attributes = {k: v for k, v in source.attributes.items() if k not in ('materialized_from', 'created_by')}
+    return {'title': title, 'environment_id': source.environment_id, 'on_failure': source.on_failure.value,
+            'retries': source.retries, 'retry_delay_s': source.retry_delay_s, 'variables': dict(source.variables),
+            'seq_start': source.seq_start, 'draws': [{'alias': d.alias, 'dataset': d.dataset} for d in source.draws],
+            'steps': [{'alias': s.alias, 'implementation_id': s.implementation_id, 'environment_id': s.environment_id,
+                       'enrich': list(s.enrich)} for s in sorted(source.steps, key=lambda s: s.position)],
+            'attributes': attributes}
+
+
+def copy_title(title: str, suffix: str) -> str:
+    return title[:TITLE_MAX - len(suffix)].rstrip() + suffix
+
+
+def frozen(values: dict, rows: dict[str, dict]) -> dict:
+    """The same flow with its draws already taken: each row becomes fixed variables (`{{draw:alias.column}}`)."""
+    variables = dict(values['variables'])
+    for alias, row in rows.items():
+        for column, value in row.items():
+            variables[f'draw:{alias}.{column}'] = value
+    return {**values, 'variables': variables, 'draws': []}
 
 
 def update(repository, workflow_id: str, *, by: str, at: dt.datetime, **values) -> tuple[TestWorkflow, TestWorkflow]:

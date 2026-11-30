@@ -15,10 +15,12 @@ from feid_quality.modules.traceability import api as traceability
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.artifacts import ArtifactType
 from feid_quality.shared_kernel.effects import EffectClass
-from feid_quality.shared_kernel.errors import InvalidValue, NotFound
+from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
+from .runs import drawn_row
+from .specification_records import last_run_data, latest_decisive, workflow_runs
 
 WORKFLOW = ArtifactType.TEST_WORKFLOW.value
 SPECIFICATION = ArtifactType.TEST_SPECIFICATION.value
@@ -278,13 +280,117 @@ class DeleteOutput(BaseModel):
     title: str
 
 
+def _used_by(ctx: CapabilityContext) -> dict[str, str]:
+    """{flow: what keeps it from being deleted} of the project's flows."""
+    uses: dict[str, dict[str, int]] = {}
+    for schedule in execution.list_schedules(ctx.connection, ctx.project_id):
+        uses.setdefault(schedule.workflow_id, {}).setdefault('programación(es)', 0)
+        uses[schedule.workflow_id]['programación(es)'] += 1
+    for suite in test_design.list_suites(ctx.connection, ctx.project_id):
+        for member_id in {m.member_id for m in suite.members if m.member_type.value == 'WORKFLOW'}:
+            uses.setdefault(member_id, {}).setdefault('suite(s)', 0)
+            uses[member_id]['suite(s)'] += 1
+    return {i: ', '.join(f'{count} {label}' for label, count in found.items()) for i, found in uses.items()}
+
+
 def _delete(ctx: CapabilityContext, data: WorkflowRef) -> DeleteOutput:
     found = _workflow(ctx, data.workflow_id)
+    used = _used_by(ctx).get(found.id)
+    if used:
+        raise PreconditionFailed(f'No se puede eliminar «{found.title}»: lo usan {used}')
     materialization.delete_workflow(ctx.connection, found.id)
     traceability.remove_links_of(ctx.connection, WORKFLOW, found.id)
     ctx.touch(WORKFLOW, found.id, found.version)
     ctx.emit('test_workflow.deleted', WORKFLOW, found.id, {'title': found.title})
     return DeleteOutput(id=found.id, title=found.title)
+
+
+# --------------------------------------------------------------------------- the list a person works from
+
+class OverviewRow(BaseModel):
+    id: str
+    title: str
+    aliases: list[str] = Field(description='Sus pasos, en orden')
+    route: list[str] = Field(description='Los ambientes por los que pasa, en orden')
+    enriched: int = Field(description='Pasos que toman datos de pasos anteriores')
+    on_failure: str
+    retries: int
+    draws: int
+    feature: str | None
+    last_run: dict | None = Field(description='{id, status, started_at} de su última ejecución con resultado')
+    used_by: str = Field(description='Lo que impide eliminarlo; vacío: nada')
+    created_by: str
+
+
+class OverviewOutput(BaseModel):
+    workflows: list[OverviewRow] = Field(description='Los más recientes primero')
+
+
+def _overview(ctx: CapabilityContext, data: ListInput) -> OverviewOutput:
+    environments = {e.id: e.name for e in execution.list_environments(ctx.connection, ctx.project_id)}
+    features = {f.id: f.name for f in projects.list_features(ctx.connection, ctx.project_id)}
+    last, used = latest_decisive(workflow_runs(ctx.connection, ctx.project_id)), _used_by(ctx)
+    rows = []
+    for w in materialization.list_workflows(ctx.connection, ctx.project_id):
+        if data.specification_id and w.specification_id != data.specification_id:
+            continue
+        steps = sorted(w.steps, key=lambda s: s.position)
+        route: list[str] = []
+        for step in steps:
+            name = environments.get(step.environment_id or w.environment_id, 'ambiente eliminado')
+            if not route or route[-1] != name:
+                route.append(name)
+        rows.append(OverviewRow(
+            id=w.id, title=w.title, aliases=[s.alias for s in steps], route=route,
+            enriched=sum(bool(s.enrich) for s in steps), on_failure=w.on_failure.value, retries=w.retries,
+            draws=len(w.draws), feature=features.get(w.attributes.get('feature_id')),
+            last_run=last_run_data(last.get(w.id)), used_by=used.get(w.id, ''),
+            created_by=w.attributes.get('created_by') or w.created_by))
+    return OverviewOutput(workflows=rows)
+
+
+# --------------------------------------------------------------------------- copies
+
+MAX_VARIANTS = 500
+
+
+def _new(ctx: CapabilityContext, values: dict) -> WorkflowOut:
+    """A copy follows the same rules as any flow (what it refers to may be gone since the original was saved)."""
+    return _create(ctx, CreateInput(**values)).workflow
+
+
+class CloneInput(WorkflowRef):
+    title: str | None = Field(None, max_length=250, description='Vacío: el del original con «(copia)»')
+
+
+def _clone(ctx: CapabilityContext, data: CloneInput) -> WorkflowOutput:
+    source = _workflow(ctx, data.workflow_id)
+    title = data.title or materialization.workflow_copy_title(source.title, ' (copia)')
+    return WorkflowOutput(workflow=_new(ctx, materialization.copied_workflow(source, title)))
+
+
+class VariantsInput(WorkflowRef):
+    count: int = Field(..., ge=1, le=MAX_VARIANTS)
+
+
+class VariantsOutput(BaseModel):
+    workflows: list[WorkflowOut]
+
+
+def _variants(ctx: CapabilityContext, data: VariantsInput) -> VariantsOutput:
+    """Copies of a flow, each with its draws already taken: the same data every time it runs. A `{{random:…}}` inside
+    a test still draws on each send — it belongs to the test, not to the flow."""
+    source = _workflow(ctx, data.workflow_id)
+    made = []
+    for number in range(1, data.count + 1):
+        rows = {}
+        for draw in source.draws:
+            rows[draw.alias] = drawn_row(ctx, draw.dataset, ctx.project_id)
+            if rows[draw.alias] is None:
+                raise PreconditionFailed(f'El conjunto de datos «{draw.dataset}» del sorteo «{draw.alias}» no tiene filas')
+        values = materialization.copied_workflow(source, materialization.workflow_copy_title(source.title, f' #{number}'))
+        made.append(_new(ctx, materialization.frozen_workflow(values, rows)))
+    return VariantsOutput(workflows=made)
 
 
 _REF = dict(requires_project=True)
@@ -299,6 +405,13 @@ CAPABILITIES = [
     Capability('materialization.workflows.update', 'Cambia un flujo: nombre, pasos, política, variables, sorteos o el '
                'caso de prueba que implementa.', EffectClass.WRITE, UpdateInput, WorkflowOutput, _update,
                events=_EVENTS, **_REF),
-    Capability('materialization.workflows.delete', 'Elimina un flujo.', EffectClass.WRITE, WorkflowRef, DeleteOutput,
-               _delete, events=_EVENTS, **_REF),
+    Capability('materialization.workflows.delete', 'Elimina un flujo que ninguna programación ni suite usa.',
+               EffectClass.WRITE, WorkflowRef, DeleteOutput, _delete, events=_EVENTS, **_REF),
+    Capability('materialization.workflows.overview', 'Los flujos del proyecto con lo que recorren, la funcionalidad que '
+               'validan, su último resultado y lo que los usa.', EffectClass.READ, ListInput, OverviewOutput, _overview,
+               **_REF),
+    Capability('materialization.workflows.clone', 'Crea una copia de un flujo; no implementa el caso de prueba del '
+               'original.', EffectClass.WRITE, CloneInput, WorkflowOutput, _clone, events=_EVENTS, **_REF),
+    Capability('materialization.workflows.variants', 'Crea N copias de un flujo con sus sorteos ya resueltos a valores '
+               'fijos.', EffectClass.WRITE, VariantsInput, VariantsOutput, _variants, events=_EVENTS, **_REF),
 ]

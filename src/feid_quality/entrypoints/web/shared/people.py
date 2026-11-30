@@ -17,6 +17,12 @@ def people() -> list[dict]:
     return [{'id': i, 'name': name} for i, name in _people().items()]
 
 
+def namer():
+    """A function that names whoever did something, for a list: the people are read once."""
+    known = _people()
+    return lambda actor_id: SYSTEM_ACTORS.get(actor_id) or known.get(actor_id, actor_id or '—')
+
+
 def actor_name(actor_id: str | None) -> str:
     if not actor_id:
         return '—'

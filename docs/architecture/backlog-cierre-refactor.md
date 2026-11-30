@@ -26,7 +26,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-10 | Especificación | Diseñador de plantillas | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-10») |
 | CR-11 | Pruebas | Casos API / Casos UI | 🟡 | Son el banco enfocado en su tipo; mismo estado que el banco (CR-3) |
 | CR-12 | Pruebas | Funcionalidades | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-12») |
-| CR-13 | Pruebas | Flujos | 🟡 | 2026-11-29: el listado pasa a `entrypoints/web/materialization/workflows_list.py` (anfitrión: 26 nombres de la v1: correr flujos y lotes en `core`/`automation`) |
+| CR-13 | Pruebas | Flujos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-13») |
 | CR-14 | Pruebas | Suites | 🟡 | 2026-11-29: el listado pasa a `entrypoints/web/test_design/suites_list.py` (anfitrión: 16 nombres de la v1) |
 | CR-15 | Pruebas | Conversaciones | 🟡 | 2026-11-29: la pantalla de conversaciones pasa a `entrypoints/web/exploration/chat.py` y sus árboles son registros `ConversationExploration` de `exploration`; el motor del chat y la IA siguen en la v1 (anfitrión: 45 nombres: `llm`, `workspace`, `core`) |
 | CR-16 | Automatización | Observador | 🟡 | 2026-11-29: taps e interfaces observadas son registros de `exploration` (tablas `taps`, `observed_interfaces`); pantalla en `entrypoints/web/exploration/observer.py`; el proxy y el aprendizaje (`observer.py`) siguen en la v1 (anfitrión: 26 nombres) |
@@ -186,6 +186,17 @@ Decisiones:
 Corregido: al importar un portable las historias y los casos perdían su funcionalidad (se importaba después de ellos); un nombre repetido se importa como «… (importada)»; una conversación ligada a una funcionalidad que ya no existe no se podía abrir.
 
 Borrado de la v1: `features_host`, el Protocolo `projects/features_host.py` y, de `core`, `create_feature`, `update_feature`, `delete_feature`, `feature_health` y `_feature_name_taken`.
+
+## Cierre de CR-13 (2026-11-30)
+
+Decisiones:
+
+- **El listado se pide de una vez**: `materialization.workflows.overview` trae de cada flujo los ambientes que recorre, la funcionalidad que valida, su último resultado y lo que impide eliminarlo.
+- **Copias**: `.clone` crea un flujo propio que no implementa el caso de prueba del original; `.variants` crea N copias con sus sorteos ya resueltos, en una sola transacción, y conserva cómo se conversa si es una conversación.
+- **Eliminar** se niega en la capacidad (también desde el Banco) si una programación o una suite lo usa; antes solo miraba las programaciones, y solo en esta pantalla.
+- La lista se redibuja al terminar una corrida, una copia o un borrado, sin perder lo marcado.
+
+Borrado de la v1: `suites_host`, el Protocolo `workflows_list_host.py` y, de `core`, `materialize_suite_variants`, `last_run_for_suite`, `save_suite` y `dataset_sample`.
 
 ## Ajustes después del cierre
 

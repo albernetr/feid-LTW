@@ -103,6 +103,11 @@ def update_workflow(connection: Connection, workflow_id: str, **fields):
     return _workflows.update(SqlWorkflowRepository(connection), workflow_id, **fields)
 
 
+copied_workflow = _workflows.copied
+workflow_copy_title = _workflows.copy_title
+frozen_workflow = _workflows.frozen
+
+
 def delete_workflow(connection: Connection, workflow_id: str) -> TestWorkflow:
     return _workflows.delete(SqlWorkflowRepository(connection), workflow_id)
 

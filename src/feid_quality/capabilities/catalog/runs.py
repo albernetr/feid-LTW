@@ -54,6 +54,12 @@ def suite_plan(found: test_design.TestSuite) -> execution.SuitePlan:
                       for m in sorted(found.members, key=lambda m: m.position)))
 
 
+def drawn_row(ctx: CapabilityContext, dataset: str, project_id: str | None) -> dict | None:
+    """One row of a dataset, at random; None when it is empty or does not exist."""
+    rows = _Ports(ctx).dataset_rows((dataset or '').strip(), project_id)
+    return random.choice(rows) if rows else None
+
+
 class _Halt:
     """The orchestrator's cancel signal for one call: asked once, when the call starts."""
 
@@ -99,8 +105,7 @@ def _ports(ctx: CapabilityContext, trigger: execution.RunTrigger) -> execution.O
         return item
 
     def draw(dataset: str, project_id: str | None) -> dict | None:
-        rows = _Ports(ctx).dataset_rows((dataset or '').strip(), project_id)
-        return random.choice(rows) if rows else None
+        return drawn_row(ctx, dataset, project_id)
 
     def recorded_context(steps: list[dict]) -> dict:
         executions = execution.list_executions(conn, ctx.project_id)

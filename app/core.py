@@ -4,7 +4,6 @@ import copy
 import datetime as dt
 import json
 import os
-import random
 import re
 import shutil
 import sqlite3
@@ -468,12 +467,6 @@ def update_project(project_id, name, description=''):
     return _project_dict(_v2().invoke('projects.update', {'name': name or '', 'description': description or ''},
                                       project_id=project_id))
 
-
-
-def last_run_for_suite(suite_id):
-    """El último run decisivo (no cancelado/omitido) de una suite, o None si nunca se ejecutó."""
-    runs = [r for r in list_items('runs') if r.get('type') == 'suite' and r.get('suite_id') == suite_id and r.get('status') in ('passed', 'failed', 'error')]
-    return max(runs, key=lambda r: r.get('started_at', '')) if runs else None
 
 
 def last_run_for_suite_group(group_id):
@@ -1510,71 +1503,6 @@ def suite_steps(suite):
     return steps
 
 
-def save_suite(name, environment_id, case_ids, project_id=None, **options):
-    """Creates/updates a flow (v1 table `suites`). Every rule of a well-formed flow is checked once, by
-    materialization.workflows.create/update (CR-3); this only gives the v1 callers their record shape.
-
-    options: id, on_failure, retries, retry_delay_s, variables, feature_id, seq_start, draws, steps (list of
-             {case_id, alias, environment_id, enrich}; replaces case_ids), created_by, expected_updated_at, chat
-             (kept from the saved flow when an edit does not pass it)."""
-    steps = options.get('steps')
-    if steps is not None:
-        case_ids = [step.get('case_id') for step in steps]
-    seq_start = options.get('seq_start')
-    item = {'name': (name or '').strip(), 'environment_id': environment_id, 'case_ids': list(case_ids or []),
-            'on_failure': options.get('on_failure', 'continue'), 'retries': options.get('retries', 0),
-            'retry_delay_s': options.get('retry_delay_s', 0), 'variables': options.get('variables') or {},
-            'seq_start': None if seq_start in (None, '') else seq_start, 'feature_id': options.get('feature_id') or None,
-            'draws': [{'alias': (d.get('alias') or '').strip(), 'dataset': (d.get('dataset') or '').strip()}
-                      for d in options.get('draws') or []],
-            'created_by': options.get('created_by')}
-    if steps is not None:
-        item['steps'] = [{'case_id': step['case_id'], 'alias': (step.get('alias') or '').strip(),
-                          'environment_id': step.get('environment_id') or None,
-                          'enrich': copy.deepcopy(step.get('enrich') or [])} for step in steps]
-    if options.get('id'):
-        item['id'] = options['id']
-        if 'chat' in options:
-            item['chat'] = options['chat']
-        else:
-            existing = get('suites', options['id'])
-            if existing and existing.get('chat'):
-                item['chat'] = existing['chat']
-    elif options.get('chat'):
-        item['chat'] = options['chat']
-    if project_id is not None:
-        item['project_id'] = project_id
-    if 'expected_updated_at' in options:
-        return save('suites', item, expected_updated_at=options['expected_updated_at'])
-    return save('suites', item)
-
-
-def materialize_suite_variants(suite, count):
-    """Crea `count` copias de la suite con sus Sorteos ya resueltos a valores fijos (en vez de volver a sortear en
-    cada corrida) — un lote de conversaciones ya armadas, cada una revisable y re-ejecutable como cualquier otra
-    suite. No toca un {{random:conjunto.columna}} suelto dentro de un caso: eso sigue sorteando en cada envío,
-    venga o no de una suite materializada así (es un valor independiente por diseño, no ligado a esta suite)."""
-    if count < 1:
-        raise ValueError('La cantidad debe ser al menos 1')
-    base_name = (suite.get('name') or 'Flujo').strip()
-    steps = suite_steps(suite)
-    created = []
-    for index in range(1, count + 1):
-        frozen = dict(suite.get('variables') or {})
-        for draw in suite.get('draws') or []:
-            row = dataset_sample(draw['dataset'], suite.get('project_id'))
-            if row is None:
-                raise ValueError(f'El conjunto de datos «{draw["dataset"]}» del sorteo «{draw["alias"]}» no tiene filas')
-            for column, value in row.items():
-                frozen[f'draw:{draw["alias"]}.{column}'] = value
-        created.append(save_suite(f'{base_name} #{index}', suite['environment_id'], [], suite.get('project_id'),
-                                   on_failure=suite.get('on_failure', 'continue'), retries=suite.get('retries', 0),
-                                   retry_delay_s=suite.get('retry_delay_s', 0), variables=frozen,
-                                   seq_start=suite.get('seq_start'), feature_id=suite.get('feature_id'),
-                                   steps=copy.deepcopy(steps), draws=[]))
-    return created
-
-
 # --------------------------------------------------------------------------- suite groups ("Suites": grupos de Flujos/Casos)
 
 # --------------------------------------------------------------------------- integrations (Jira / Azure DevOps)
@@ -2082,16 +2010,6 @@ def save_dataset(name, project_id, columns, rows, id=None):
     found = _v2().invoke('execution.datasets.save', {'name': name or '', 'columns': list(columns or []), 'rows': rows or [],
                                                       'dataset_id': id}, project_id=project_id)
     return get('datasets', found['id'])
-
-
-def dataset_sample(name, project_id):
-    """Una fila al azar del conjunto de datos con ese nombre en el proyecto, o None si no existe. Cuando el mismo
-    nombre se reutiliza en varios proyectos, cada proyecto tiene el suyo (igual que un ambiente o un caso)."""
-    name = (name or '').strip()
-    candidates = [d for d in list_project_items('datasets', project_id) if d['name'].strip().lower() == name.lower()]
-    if not candidates or not candidates[0].get('rows'):
-        return None
-    return random.choice(candidates[0]['rows'])
 
 
 find_unresolved = _execution.find_unresolved

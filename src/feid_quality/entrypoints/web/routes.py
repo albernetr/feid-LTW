@@ -10,6 +10,7 @@ from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components.editors import set_file_saver
 from feid_quality.entrypoints.web.execution.environments import screen as environments
 from feid_quality.entrypoints.web.execution.summary import screen as summary
+from feid_quality.entrypoints.web.materialization import workflows
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import features, screen as projects
 from feid_quality.entrypoints.web.representation.designer import editor as designer
@@ -47,4 +48,5 @@ def register() -> None:
     specifications.register()
     designer.register()
     features.register()
+    workflows.register()
     workbench.register()
