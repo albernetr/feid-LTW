@@ -177,7 +177,7 @@ LTW **no incluye ningún modelo ni llama a uno por su cuenta**. Si quieres ayuda
 
 > **Importante.** Las suscripciones de chat (Claude Max, ChatGPT Plus o Pro) **no incluyen clave de API** y sus condiciones no permiten reutilizarlas desde otra aplicación. Necesitas una clave de API (de pago por uso) o un modelo local.
 
-**Cómo se conecta.** Elige el proveedor (rellena protocolo, URL y autenticación), escribe el modelo, pega la clave si hace falta y pulsa **Probar conexión**. La clave se guarda en el **Administrador de credenciales de Windows**, nunca en la base de datos; también puedes darla con la variable `LTW_LLM_API_KEY`. Si algo está mal, el aviso te dice qué (credenciales rechazadas, modelo inexistente, servidor apagado, tiempo agotado).
+**Cómo se conecta.** Elige el proveedor (rellena protocolo, URL y autenticación), escribe el modelo, pega la clave si hace falta y pulsa **Probar conexión**. La clave se guarda en el **Administrador de credenciales de Windows**, nunca en la base de datos; también puedes indicar el nombre de un secreto o de una variable de entorno. Si cambias la URL, probar la conexión pide escribir la clave de nuevo: la guardada solo va a donde se guardó. Si algo está mal, el aviso te dice qué (credenciales rechazadas, modelo inexistente, servidor apagado, tiempo agotado).
 
 **Privacidad.** Un destino que **no es local** queda bloqueado hasta que actives **Permitir enviar datos fuera de esta máquina**. Antes de enviar, **Ver exactamente lo que se enviará** muestra el texto, ya sin los valores de tus secretos. La insignia indica si el modelo es **local** o está en la **nube**.
 

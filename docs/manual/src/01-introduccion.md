@@ -136,7 +136,7 @@ Mover o copiar la carpeta del paquete mueve también todo tu trabajo. Los **secr
 | `LTW_PORT` | Puerto de la interfaz | `8080` |
 | `TEST_WORKSPACE_HOME` | Carpeta de datos alternativa (por ejemplo, una carpeta compartida) | `<paquete>\data` |
 | `LTW_AGENT_TOKEN` | Token fijo para la API local de agentes | se genera uno y se guarda |
-| `LTW_LLM_API_KEY` | Clave del asistente con modelo de lenguaje (alternativa al almacén de credenciales) | ninguna |
+| La que indiques en cada modelo de IA | Su clave (alternativa al almacén de credenciales): escribe el nombre de la variable en el modelo | ninguna |
 | `LTW_STORAGE_SECRET` | Secreto de sesión del navegador (quién inició sesión, posiciones de paneles) | valor local |
 | `LTW_BACKEND` | `azure_sql` para usar Azure SQL en vez de SQLite (ver [15.4](#15-trabajo-en-equipo-y-base-de-datos-compartida)) | `sqlite` |
 | `LTW_AZURE_SQL_SERVER` / `_DATABASE` / `_USER` / `_PASSWORD` / `_PORT` | Conexión a Azure SQL (solo si `LTW_BACKEND=azure_sql`) | — / 1433 |

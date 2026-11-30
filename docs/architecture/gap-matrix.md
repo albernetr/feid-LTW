@@ -90,7 +90,7 @@ Tipo DDD: **AR** = raíz de agregado · **E** = entidad interna del agregado · 
 | Concepto objetivo | Tipo | Equivalente v1 | Veredicto | Motivo |
 |---|---|---|---|---|
 | `Actor` | AR | `users` (solo humanos) + `created_by`/`executed_by`/`source` como texto | REDESIGN | Un agente debe ser un `Actor` igual que una persona. |
-| `ModelProfile` | C | `llm_profiles` | KEEP | Bien separado; no es un agente. |
+| `ModelProfile` | — | `llm_profiles` | REPLACE | Un modelo de IA es un `Connector` de tipo `MODEL` (CR-25). |
 | `Agent`, `AgentRun`, `AgentAction` | AR/E | hilos de `assistant_memory`, `chat_session` dentro de `cases` | NEW | Hoy la memoria conversacional vive pegada a un caso. |
 | `ChangeProposal`, `Approval` | AR | — | NEW | |
 | `Connector` + `ConnectivityPolicy` | AR + C | `storage_config`, `llm_profiles` (`allow_cloud`), `integrations` | REDESIGN | La v1 ya tiene las piezas, pero dispersas y con un único interruptor para toda la nube. Ver technology-stack.md §4. |

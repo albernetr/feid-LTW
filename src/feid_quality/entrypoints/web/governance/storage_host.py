@@ -21,7 +21,6 @@ class StorageHost(Protocol):
     set_azure_sql: Any     # v1 `storage_config.set_azure_sql`
     set_evidence_folder: Any     # v1 `core.set_evidence_folder`
     sync: Any     # v1 `storage_sync.sync`
-    team_config_card: Any     # v1 `common.team_config_card`
     test_connection: Any     # v1 `azure_sql_backend.test_connection`
 
 

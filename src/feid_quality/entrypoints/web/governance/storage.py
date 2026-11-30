@@ -11,7 +11,7 @@ import os
 from nicegui import run, ui
 from feid_quality.entrypoints.web.design_system.components import confirm, guard
 
-from feid_quality.entrypoints.web.shared import assistant_memory
+from feid_quality.entrypoints.web.shared import assistant_memory, team_config
 
 from .storage_host import host
 
@@ -219,4 +219,4 @@ def storage_settings():
                     'de prueba, Chat) — no se puede deshacer.', ACTIVATE_PHRASE, clear_all_threads, 'Borrar todo')) \
                     .props('outline color=negative').mark('assistant-memory-clear-all')
 
-        host().team_config_card()
+        team_config.card()

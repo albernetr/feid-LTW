@@ -1103,12 +1103,10 @@ def _get_config(table, identifier):
 
 
 # --------------------------------------------------------------------------- records moved as they were (CR-12 to CR-27)
-# exploration trees, model profiles, users and settings: each one
-# is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
+# exploration trees, users and settings: each one is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
 
 V2_RECORDS = {
     'exploration_trees': ('exploration', 'conversations', 'conversation', 'exploration.conversations', True, True),
-    'llm_profiles': ('governance', 'model_profiles', 'model_profile', 'governance.model_profiles', False, True),
     'users': ('governance', 'users', 'user', 'governance.users', False, False),
     'settings': ('governance', 'settings', 'setting', 'governance.settings', False, False),
 }

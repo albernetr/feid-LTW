@@ -182,6 +182,9 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `execution.live_browser.status` · `.open` · `.close` | READ · EXECUTE | El navegador en vivo de un ambiente |
 | `execution.chrome_bridge.status` · `.open` · `.close` | READ · EXECUTE | El puente MCP hacia el Chrome de la persona |
 | `governance.secrets.list` · `governance.secrets.store` · `governance.secrets.forget` | READ · WRITE · DESTRUCTIVE | Solo nombres: el valor va al almacén de credenciales |
+| `governance.models.list` · `.get` · `.options` · `.status` | READ | Los modelos de IA de la instalación, cuál está en uso y por qué no contesta, si es el caso |
+| `governance.models.save` · `.activate` · `.test` · `.delete` | WRITE · WRITE · EXECUTE · DESTRUCTIVE | Registrar, elegir, probar y borrar un modelo; autorizar la nube es de una persona |
+| `governance.team_config.export` · `.import` | APPROVE | La configuración del equipo en un archivo cifrado; no pone nada en uso |
 | `execution.status_report.get` · `execution.status_report.export` | READ | El reporte de estatus del proyecto (semáforo, tendencia, qué falla y desde cuándo) y el mismo reporte como archivo. CR-2 |
 | `defects.get` · `defects.list` · `defects.history` | READ | |
 | `defects.dispatch_preview` · `defects.dispatches` | READ | Lo que saldría hacia el gestor del proyecto (y si la evidencia puede salir); las entregas de un defecto. E6.4b |

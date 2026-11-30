@@ -103,33 +103,8 @@ def delete_connection(connection: Connection, connection_id: str) -> None:
 # --------------------------------------------------------------------------- records moved from the v1
 
 from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
-from .domain.records import ModelProfile, UserAccount, Setting  # noqa: E402,F401
+from .domain.records import UserAccount, Setting  # noqa: E402,F401
 from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
-
-
-def get_model_profile(connection: Connection, record_id: str) -> ModelProfile | None:
-    return _record_repos.model_profiles(connection).get(record_id)
-
-
-def list_model_profiles(connection: Connection, project_id: str | None = None) -> list[ModelProfile]:
-    """Newest first; without a project, all of them."""
-    return _record_repos.model_profiles(connection).list(project_id)
-
-
-def create_model_profile(connection: Connection, **fields) -> ModelProfile:
-    return _shared_records.create(_record_repos.model_profiles(connection), ModelProfile, **fields)
-
-
-def update_model_profile(connection: Connection, record_id: str, **fields) -> ModelProfile:
-    return _shared_records.change(_record_repos.model_profiles(connection), record_id, **fields)
-
-
-def delete_model_profile(connection: Connection, record_id: str) -> ModelProfile:
-    return _shared_records.remove(_record_repos.model_profiles(connection), record_id)
-
-
-def delete_model_profiles_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.model_profiles(connection).delete_for_project(project_id)
 
 
 def get_user(connection: Connection, record_id: str) -> UserAccount | None:
@@ -222,50 +197,104 @@ def _account_name(user: UserAccount) -> str:
     return f'{a.get("first_name", "")} {a.get("last_name", "")}'.strip() or a.get('email', '') or user.id
 
 
-# --------------------------------------------------------------------------- the AI model connection (CR-1, CR-25)
-from .application import model_access as _model_access  # noqa: E402
-from .application.model_access import ModelUnavailable  # noqa: E402
+# --------------------------------------------------------------------------- the AI models (CR-25)
+from .application import models as _models  # noqa: E402
+from .application.models import ModelUnavailable  # noqa: E402
+from .domain.model import Model  # noqa: E402
+from .domain.model import own_secret as own_model_secret  # noqa: E402
 from .infrastructure.model_client import HttpModelClient  # noqa: E402
-from feid_quality.platform.llm.transport import MAX_OUTPUT_TOKENS  # noqa: E402
+from feid_quality.platform.llm.transport import (  # noqa: E402
+    AUTH_STYLES as MODEL_AUTH_STYLES, MAX_OUTPUT_TOKENS, PRESETS as MODEL_PRESETS, PROTOCOLS as MODEL_PROTOCOLS)
 
 _model_client = HttpModelClient()
+_ACTIVE_MODEL = 'active_model'      # the setting that says which one is in use
 
-__all__ += ['ModelUnavailable', 'MAX_OUTPUT_TOKENS', 'model_connection', 'model_status', 'ask_model',
-            'redact_secrets']
+__all__ += ['Model', 'ModelUnavailable', 'MAX_OUTPUT_TOKENS', 'MODEL_AUTH_STYLES', 'MODEL_PRESETS', 'MODEL_PROTOCOLS', 'models',
+            'get_model', 'find_model', 'save_model', 'delete_model', 'use_model', 'active_model_id', 'model_status', 'ask_model',
+            'ping_model', 'own_model_secret', 'redact_secrets', 'put_setting']
 
 
-def model_connection(connection: Connection) -> dict:
-    setting = get_setting(connection, _model_access.SETTING)
-    return _model_access.connection(setting.attributes.get('value') if setting else None)
+def models(connection: Connection) -> list[Model]:
+    return _models.listed(SqlConnectorRepository(connection))
+
+
+def get_model(connection: Connection, model_id: str) -> Model:
+    return _models.get(SqlConnectorRepository(connection), model_id)
+
+
+def find_model(connection: Connection, model_id: str | None) -> Model | None:
+    return _models.find(SqlConnectorRepository(connection), model_id)
+
+
+def save_model(connection: Connection, **fields) -> Model:
+    return _models.save(SqlConnectorRepository(connection), _model_client, **fields)
+
+
+def delete_model(connection: Connection, model_id: str, *, by: str, at: dt.datetime) -> Model:
+    """With its own key (one it shares with something else stays); if it was the one in use, none is."""
+    gone = _models.delete(SqlConnectorRepository(connection), model_id)
+    if gone.connector.secret_ref == own_model_secret(gone.id):
+        forget_secret(connection, gone.connector.secret_ref, by=by, at=at)
+    if active_model_id(connection) == gone.id:
+        delete_setting(connection, _ACTIVE_MODEL)
+    return gone
+
+
+def use_model(connection: Connection, model_id: str, *, by: str, at: dt.datetime) -> None:
+    put_setting(connection, _ACTIVE_MODEL, get_model(connection, model_id).id, by=by, at=at)
+
+
+def active_model_id(connection: Connection) -> str | None:
+    setting = get_setting(connection, _ACTIVE_MODEL)
+    return setting.attributes.get('value') if setting else None
+
+
+def _active_model(connection: Connection) -> Model | None:
+    return find_model(connection, active_model_id(connection))
 
 
 def model_status(connection: Connection) -> dict:
-    return _model_access.status(model_connection(connection), _model_client, read_secret)
+    return _models.status(_active_model(connection), read_secret)
 
 
 def ask_model(connection: Connection, system: str, user: str, *, max_tokens: int = MAX_OUTPUT_TOKENS,
               image_b64: str | None = None, image_media_type: str = 'image/png') -> str:
     """One round trip (with an image, if given and the model sees); ModelUnavailable when it may not be used or does
     not answer."""
-    return _model_access.ask(model_connection(connection), _model_client, read_secret, system, user,
-                             max_tokens=max_tokens, image_b64=image_b64, image_media_type=image_media_type)
+    return _models.ask(_active_model(connection), _model_client, read_secret, system, user, max_tokens=max_tokens,
+                       image_b64=image_b64, image_media_type=image_media_type)
+
+
+def ping_model(connection: Connection, *, model_id: str | None, key: str | None, by: str, at: dt.datetime,
+               **fields) -> tuple[Model, str]:
+    """(the model described, what it answered), saved or not."""
+    saved = find_model(connection, model_id)
+    tried = _models.built(_model_client, model_id=model_id or 'nuevo', by=by, at=at, **fields)
+    return tried, _models.ping(tried, saved, _model_client, read_secret, key)
 
 
 def redact_secrets(connection: Connection, text: str) -> str:
-    return _model_access.redact(text, secret_names(connection), read_secret)
+    keys = [m.connector.secret_ref for m in models(connection)]
+    return _models.redact(text, secret_names(connection) + keys, read_secret)
 
 
-# --------------------------------------------------------------------------- the registered models (CR-3)
-__all__ += ['MODEL_SETTING', 'MODEL_KEY_SECRET', 'ACTIVE_MODEL_SETTING', 'MODEL_FIELDS', 'model_profile_secret']
-MODEL_SETTING = _model_access.SETTING
-MODEL_KEY_SECRET = _model_access.KEY_SECRET
-ACTIVE_MODEL_SETTING = 'llm_active_profile'
-MODEL_FIELDS = tuple(_model_access.DEFAULTS)
+def put_setting(connection: Connection, setting_id: str, value, *, by: str, at: dt.datetime) -> None:
+    if get_setting(connection, setting_id) is None:
+        create_setting(connection, id=setting_id, attributes={'value': value}, by=by, at=at)
+    else:
+        update_setting(connection, setting_id, attributes={'value': value}, by=by, at=at)
 
 
-def model_profile_secret(profile_id: str) -> str:
-    """The secret that keeps a registered model's own key."""
-    return f'LTW_LLM_PROFILE_{profile_id}'
+# --------------------------------------------------------------------------- where the installation keeps its data
+from feid_quality.platform.persistence.storage_config import StorageConfig as _StorageConfig  # noqa: E402
+
+__all__ += ['storage_config']
+
+
+def storage_config(read, write=lambda name, value: None) -> _StorageConfig:
+    """Its storage backend and the Azure SQL connection (a file of its data folder); `read` and `write`, of secrets."""
+    return _StorageConfig(_folder, read_secret=read, write_secret=write, backend_env='LTW_BACKEND',
+                          export_format='ltw-storage-config/1')
 
 
 # --------------------------------------------------------------------------- the AI assistant's memory (CR-3)

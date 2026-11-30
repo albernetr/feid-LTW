@@ -18,7 +18,6 @@ _CONFIG = StorageConfig(lambda: core.ROOT, read_secret=lambda name: core.secret_
                         write_secret=lambda name, value: _store_secret(name, value),
                         backend_env='LTW_BACKEND', export_format=EXPORT_FORMAT)
 
-load = _CONFIG.load
 save = _CONFIG.save
 active_backend = _CONFIG.active_backend
 azure_sql_connection_config = _CONFIG.azure_sql_connection

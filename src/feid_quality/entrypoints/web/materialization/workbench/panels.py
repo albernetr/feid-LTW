@@ -380,29 +380,29 @@ def _render_ai(context: WorkbenchContext) -> None:
 
     @ui.refreshable
     def view():
-        model = session.invoke('governance.model.status')
+        model = session.invoke('governance.models.status')
         failing_now = failing(context.run())
         with ui.row().classes('items-center gap-2 mt-2'):
             ui.icon('psychology', color='primary' if model['ready'] else 'grey')
             ui.label('Asistente con modelo de lenguaje').classes('font-medium')
             ui.badge(model['summary'], color='positive' if model['ready'] and model['local']
                      else ('warning' if model['ready'] else 'grey')).props('outline')
+        registered = session.invoke('governance.models.list')['models']
+        if registered:
+            def pick(event):
+                try:
+                    session.invoke('governance.models.activate', {'model_id': event.value})
+                except ValueError as exc:
+                    ui.notify(str(exc), type='negative', multi_line=True)
+                view.refresh()
+            ui.select({m['id']: m['name'] for m in registered}, value=next((m['id'] for m in registered if m['active']), None),
+                      label='Modelo activo').props('outlined dense').classes('w-full').on_value_change(pick)
         if not model['ready']:
-            ui.label(model['problem'] + ' Registra un modelo en «Modelos de IA»: sin conexión el asistente no hace nada.') \
+            ui.label(model['problem'] + ' Sin un modelo que conteste, el asistente no hace nada.') \
                 .classes('text-xs text-amber-700')
             ui.button('Ir a Modelos de IA', icon='smart_toy', on_click=lambda: ui.navigate.to('/models', new_tab=True)) \
                 .props('outline dense size=sm no-caps')
             return
-        registered = session.invoke('governance.model.profiles')
-        if registered['profiles']:
-            def pick(event):
-                try:
-                    session.invoke('governance.model.activate', {'profile_id': event.value})
-                except ValueError as exc:
-                    ui.notify(str(exc), type='negative', multi_line=True)
-                view.refresh()
-            ui.select({p['id']: p['name'] for p in registered['profiles']}, value=registered['active_id'],
-                      label='Modelo activo').props('outlined dense').classes('w-full').on_value_change(pick)
         with ui.expansion('Explicar el último fallo', icon='bug_report', value=failing_now).classes('w-full border rounded'):
             if not failing_now:
                 ui.label('Cuando una petición con pruebas falle, aquí podrás pedirle una explicación al modelo.') \
@@ -421,7 +421,8 @@ def _render_ai(context: WorkbenchContext) -> None:
                     ui.markdown(state['answer']).classes('w-full text-sm')
                     ui.label('Sugerencia del modelo: contrástala con la evidencia antes de actuar.') \
                         .classes('text-xs text-gray-500')
-        with ui.expansion('Generar casos con el modelo', icon='playlist_add_check').classes('w-full border rounded'):
+        with ui.expansion('Generar casos con el modelo', icon='playlist_add_check', value=state['generated'] is not None) \
+                .classes('w-full border rounded'):
             description = ui.textarea('Qué quieres probar').props('outlined dense autogrow').classes('w-full')
             components = session.invoke('test_items.items.list', {'kind': 'COMPONENT'},
                                         project_id=context.project_id)['items'] if context.project_id else []

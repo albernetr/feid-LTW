@@ -7,11 +7,6 @@ from feid_quality.shared_kernel.records import Record
 
 
 @dataclasses.dataclass(frozen=True)
-class ModelProfile(Record):
-    """Un modelo de IA conectable (solo el NOMBRE de su secreto) (CR-25)."""
-
-
-@dataclasses.dataclass(frozen=True)
 class UserAccount(Record):
     """Una persona que entra a la aplicación (CR-27)."""
 

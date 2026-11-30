@@ -1,5 +1,5 @@
-"""Governance capabilities: the audit trail, the AI model connection and its assistant's memory, and the secrets (the
-issue trackers are in `connectors`)."""
+"""Governance capabilities: the audit trail, the AI assistant's memory, and the secrets (the issue trackers are
+in `connectors`; the AI models, in `models`)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -9,7 +9,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from feid_quality.modules.governance import api as governance
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
-from feid_quality.shared_kernel.errors import NotFound
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
@@ -61,83 +60,8 @@ CAPABILITIES = [
 ]
 
 
-# --------------------------------------------------------------------------- the AI model connection (CR-1, CR-25)
-
-class ModelStatusOutput(BaseModel):
-    ready: bool
-    local: bool | None
-    problem: str | None
-    summary: str
-
-
-class _NoModelInput(BaseModel):
+class _NoInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
-
-
-def _model_status(ctx: CapabilityContext, data: _NoModelInput) -> ModelStatusOutput:
-    return ModelStatusOutput(**governance.model_status(ctx.connection))
-
-
-class ProfileOut(BaseModel):
-    id: str
-    name: str
-
-
-class ProfilesOutput(BaseModel):
-    profiles: list[ProfileOut] = Field(description='Los modelos registrados, por nombre')
-    active_id: str | None = Field(description='El que está en uso, si se eligió uno')
-
-
-def _setting_value(ctx: CapabilityContext, setting_id: str):
-    found = governance.get_setting(ctx.connection, setting_id)
-    return found.attributes.get('value') if found else None
-
-
-def _put_setting(ctx: CapabilityContext, setting_id: str, value) -> None:
-    if governance.get_setting(ctx.connection, setting_id) is None:
-        governance.create_setting(ctx.connection, id=setting_id, attributes={'value': value}, by=ctx.actor.id,
-                                  at=utc_now())
-    else:
-        governance.update_setting(ctx.connection, setting_id, attributes={'value': value}, by=ctx.actor.id,
-                                  at=utc_now())
-
-
-def _model_profiles(ctx: CapabilityContext, data: _NoModelInput) -> ProfilesOutput:
-    found = sorted(governance.list_model_profiles(ctx.connection), key=lambda p: (p.name or '').lower())
-    return ProfilesOutput(profiles=[ProfileOut(id=p.id, name=p.name) for p in found],
-                          active_id=_setting_value(ctx, governance.ACTIVE_MODEL_SETTING))
-
-
-class ProfileRef(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    profile_id: str = Field(..., max_length=36)
-
-
-def _activate_model(ctx: CapabilityContext, data: ProfileRef) -> ModelStatusOutput:
-    """The registered model becomes the one in use: its connection, and its own key in the single live slot
-    (never two models' keys live at once)."""
-    profile = governance.get_model_profile(ctx.connection, data.profile_id)
-    if profile is None:
-        raise NotFound('Ese modelo ya no existe; actualiza la lista.', profile_id=data.profile_id)
-    key = governance.read_secret(governance.model_profile_secret(profile.id))
-    if key:
-        governance.store_secret(ctx.connection, governance.MODEL_KEY_SECRET, key, by=ctx.actor.id, at=utc_now())
-    else:
-        governance.forget_secret(ctx.connection, governance.MODEL_KEY_SECRET, by=ctx.actor.id, at=utc_now())
-    _put_setting(ctx, governance.MODEL_SETTING, {field: profile.attributes.get(field) for field in governance.MODEL_FIELDS
-                                                  if field in profile.attributes})
-    _put_setting(ctx, governance.ACTIVE_MODEL_SETTING, profile.id)
-    return ModelStatusOutput(**governance.model_status(ctx.connection))
-
-
-CAPABILITIES += [
-    Capability('governance.model.profiles', 'Los modelos de IA registrados y cuál está en uso.', EffectClass.READ,
-               _NoModelInput, ProfilesOutput, _model_profiles),
-    Capability('governance.model.activate', 'Pone en uso un modelo de IA registrado (su conexión y su clave).',
-               EffectClass.WRITE, ProfileRef, ModelStatusOutput, _activate_model),
-    Capability('governance.model.status', 'Si el modelo de IA conectado se puede usar ahora y, si no, por qué.',
-               EffectClass.READ, _NoModelInput, ModelStatusOutput, _model_status),
-]
 
 
 # --------------------------------------------------------------------------- who is who
@@ -147,13 +71,13 @@ class ActorsOutput(BaseModel):
     system: dict[str, str] = Field(description='{id: nombre} de lo que actúa sin ser una cuenta')
 
 
-def _actors(ctx: CapabilityContext, data: _NoModelInput) -> ActorsOutput:
+def _actors(ctx: CapabilityContext, data: _NoInput) -> ActorsOutput:
     return ActorsOutput(accounts=governance.actor_names(ctx.connection).accounts, system=governance.SYSTEM_ACTORS)
 
 
 CAPABILITIES += [
     Capability('governance.actors.names', 'Cómo se llama quien hizo algo: las cuentas de la instalación y lo que actúa '
-               'sin ser una (la programación automática, un agente).', EffectClass.READ, _NoModelInput, ActorsOutput,
+               'sin ser una (la programación automática, un agente).', EffectClass.READ, _NoInput, ActorsOutput,
                _actors),
 ]
 
@@ -165,11 +89,11 @@ class SecretsOutput(BaseModel):
     names: list[str]
 
 
-def _list_secrets(ctx: CapabilityContext, data: _NoModelInput) -> SecretsOutput:
+def _list_secrets(ctx: CapabilityContext, data: _NoInput) -> SecretsOutput:
     return SecretsOutput(names=governance.secret_names(ctx.connection))
 
 
-class SecretRef(_NoModelInput):
+class SecretRef(_NoInput):
     name: str = Field(..., max_length=64)
 
 
@@ -193,7 +117,7 @@ def _forget_secret(ctx: CapabilityContext, data: SecretRef) -> SecretOutput:
 
 CAPABILITIES += [
     Capability('governance.secrets.list', 'Los nombres de los secretos guardados (nunca sus valores).',
-               EffectClass.READ, _NoModelInput, SecretsOutput, _list_secrets),
+               EffectClass.READ, _NoInput, SecretsOutput, _list_secrets),
     Capability('governance.secrets.store', 'Guarda un secreto en el almacén de credenciales del sistema.',
                EffectClass.WRITE, SecretInput, SecretOutput, _store_secret),
     Capability('governance.secrets.forget', 'Elimina un secreto del almacén de credenciales. Irreversible.',
@@ -254,11 +178,11 @@ class ThreadsOutput(BaseModel):
     backend: str = Field(description='json | sqlite: dónde se guardan')
 
 
-def _threads(ctx: CapabilityContext, data: _NoModelInput) -> ThreadsOutput:
+def _threads(ctx: CapabilityContext, data: _NoInput) -> ThreadsOutput:
     return ThreadsOutput(threads=governance.assistant_memory.threads(), backend=governance.assistant_memory.backend())
 
 
-def _clear_threads(ctx: CapabilityContext, data: _NoModelInput) -> DoneOutput:
+def _clear_threads(ctx: CapabilityContext, data: _NoInput) -> DoneOutput:
     governance.assistant_memory.clear_all()
     return DoneOutput()
 
@@ -270,7 +194,7 @@ class BackendInput(BaseModel):
 
 def _memory_backend(ctx: CapabilityContext, data: BackendInput) -> ThreadsOutput:
     governance.assistant_memory.set_backend(data.backend)
-    return _threads(ctx, _NoModelInput())
+    return _threads(ctx, _NoInput())
 
 
 CAPABILITIES += [
@@ -283,9 +207,9 @@ CAPABILITIES += [
     Capability('governance.assistant_memory.delete', 'Borra un hilo del asistente. Irreversible.',
                EffectClass.DESTRUCTIVE, ThreadRef, DoneOutput, _delete_thread),
     Capability('governance.assistant_memory.list', 'Los hilos guardados del asistente y dónde se guardan.',
-               EffectClass.READ, _NoModelInput, ThreadsOutput, _threads),
+               EffectClass.READ, _NoInput, ThreadsOutput, _threads),
     Capability('governance.assistant_memory.clear', 'Borra todos los hilos del asistente. Irreversible.',
-               EffectClass.DESTRUCTIVE, _NoModelInput, DoneOutput, _clear_threads),
+               EffectClass.DESTRUCTIVE, _NoInput, DoneOutput, _clear_threads),
     Capability('governance.assistant_memory.backend', 'Elige dónde se guarda la memoria del asistente (archivos JSON '
                'o una base SQLite propia).', EffectClass.WRITE, BackendInput, ThreadsOutput, _memory_backend),
 ]

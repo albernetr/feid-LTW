@@ -1245,16 +1245,16 @@ def _insert_record(connection, table, item, created) -> str:
 
 
 def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
-    """The v1 exploration trees, model profiles, users and settings
+    """The v1 exploration trees, users and settings
     (CR-15 to CR-27): each one a record of its v2 module with the same id; the v1 record in `attributes`."""
     report = {'context': 'records', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
               'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': [], 'sequences_apart': True,
-              'datasets_apart': True}
+              'datasets_apart': True, 'models_apart': True}
     with current.engine.connect() as connection:
         transaction = connection.begin()
         try:
             for table in core.V2_RECORDS:
-                rows = [r for r in _v1_rows(table) if r.get('id') != SEQUENCE_SETTING]   # {{seq}}: migrate_sequences
+                rows = [r for r in _v1_rows(table) if r.get('id') not in APART]   # {{seq}}: migrate_sequences; the model: migrate_models
                 report['total'] += len(rows)
                 for item, created in _created_in_order(rows):
                     try:
@@ -1290,7 +1290,54 @@ def migrate_datasets(current: Runtime, *, apply: bool, previous: dict | None = N
                            insert=_insert_dataset)
 
 
+OLD_MODEL, OLD_ACTIVE_MODEL = 'llm_config', 'llm_active_profile'   # the v1 connection to the AI model, and whose it was
+
+
+def migrate_models(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 model profiles -> governance (CR-25): each one a connector of kind MODEL with the same id, let out to the cloud
+    as it was, and the one in use. An installation whose records were already migrated with them has them since the
+    database's own migration 0023."""
+    report = {'context': 'models', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0, 'updated': 0,
+              'unchanged': 0, 'rejected': [], 'notes': []}
+    if not (previous or {}).get('records', {}).get('models_apart'):
+        return report
+    rows = _v1_rows('llm_profiles')
+    settings = {r['id']: r.get('value') for r in _v1_rows('settings') if r.get('id') in (OLD_MODEL, OLD_ACTIVE_MODEL)}
+    active = settings.get(OLD_ACTIVE_MODEL)
+    connection_of = settings.get(OLD_MODEL) or {}
+    if active not in {r.get('id') for r in rows}:
+        active = None
+        if connection_of.get('base_url') and connection_of.get('model'):      # a connection that was never registered
+            active = str(uuid.uuid4())
+            rows.append({**connection_of, 'id': active, 'name': connection_of['model'], 'secret_ref': 'LTW_LLM_API_KEY'})
+    report['total'] = len(rows)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for item in rows:
+                try:
+                    with connection.begin_nested():
+                        governance.save_model(
+                            connection, model_id=item['id'], name=item.get('name') or '', provider=item.get('preset') or 'custom',
+                            endpoint=item.get('base_url') or '', protocol=item.get('protocol') or 'openai',
+                            model=item.get('model') or '', auth=item.get('auth') or 'none', timeout=item.get('timeout') or 120,
+                            allow_cloud=bool(item.get('allow_cloud')), secret_ref=item.get('secret_ref'), by=MIGRATION_ACTOR,
+                            at=_timestamp(item.get('updated_at')) or utc_now())
+                except Exception as exc:
+                    report['rejected'].append({'id': item.get('id'), 'reason': str(exc)})
+                    continue
+                report['new'] += 1
+            if active and governance.find_model(connection, active):
+                governance.use_model(connection, active, by=MIGRATION_ACTOR, at=utc_now())
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 SEQUENCE_SETTING = 'variable_sequence'   # the v1 {{seq}}
+APART = (SEQUENCE_SETTING, OLD_MODEL, OLD_ACTIVE_MODEL)
 
 
 def migrate_sequences(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
@@ -1331,7 +1378,7 @@ def migrate_sequences(current: Runtime, *, apply: bool, previous: dict | None = 
     return report
 
 
-CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('records', migrate_records), ('datasets', migrate_datasets), ('observer', migrate_observer), ('test_items', migrate_test_items),
+CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('records', migrate_records), ('datasets', migrate_datasets), ('models', migrate_models), ('observer', migrate_observer), ('test_items', migrate_test_items),
             ('environments', migrate_environments), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),

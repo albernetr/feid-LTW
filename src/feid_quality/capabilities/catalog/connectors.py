@@ -66,22 +66,18 @@ def tracker_client(connector: governance.Connector):
         raise PreconditionFailed(str(exc)) from exc
 
 
-class ConnectorsInput(_Input):
-    kind: governance.ConnectorKind | None = governance.ConnectorKind.ISSUE_TRACKER
-
-
 class ConnectorsOutput(BaseModel):
     connectors: list[ConnectorOut]
 
 
-def _connectors(ctx: CapabilityContext, data: ConnectorsInput) -> ConnectorsOutput:
+def _connectors(ctx: CapabilityContext, data: _Input) -> ConnectorsOutput:
     names = {p.id: p.name for p in projects.list_projects(ctx.connection)}
     uses: dict[str, list[UseOut]] = {}
     for connector, policy in governance.connections(ctx.connection):
         uses.setdefault(connector.id, []).append(UseOut(project=names.get(policy.project_id, ''), target=policy.target))
     return ConnectorsOutput(connectors=[
         _connector_out(ctx, c, p).model_copy(update={'used_by': sorted(uses.get(c.id, []), key=lambda u: u.project)})
-        for c, p in governance.connectors(ctx.connection, data.kind)])
+        for c, p in governance.connectors(ctx.connection, governance.ConnectorKind.ISSUE_TRACKER)])
 
 
 class _Secret(_Input):
@@ -130,7 +126,15 @@ class ConnectorUpdateInput(ConnectorRef, _Secret):
     allowed: bool | None = None
 
 
+def _require_tracker(ctx: CapabilityContext, connector_id: str) -> governance.Connector:
+    found = governance.get_connector(ctx.connection, connector_id)
+    if found.kind is not governance.ConnectorKind.ISSUE_TRACKER:
+        raise NotFound('Ese conector no es un gestor de defectos', connector_id=connector_id)
+    return found
+
+
 def _update(ctx: CapabilityContext, data: ConnectorUpdateInput) -> ConnectorOutput:
+    _require_tracker(ctx, data.connector_id)
     fields = data.model_dump(exclude_unset=True, exclude={'connector_id', 'secret_value', 'allow_evidence', 'allowed'})
     connector, policy = governance.update_connector(ctx.connection, data.connector_id, by=ctx.actor.id, at=utc_now(),
                                                     allowed=data.allowed, allow_evidence=data.allow_evidence, **fields)
@@ -143,6 +147,7 @@ class ConnectorDeleteOutput(BaseModel):
 
 
 def _delete(ctx: CapabilityContext, data: ConnectorRef) -> ConnectorDeleteOutput:
+    _require_tracker(ctx, data.connector_id)
     removed = governance.delete_connector(ctx.connection, data.connector_id)
     ctx.touch(CONNECTOR, removed.id)
     return ConnectorDeleteOutput(id=removed.id, name=removed.name)
@@ -154,7 +159,7 @@ class TestOutput(BaseModel):
 
 
 def _test(ctx: CapabilityContext, data: ConnectorRef) -> TestOutput:
-    connector = governance.get_connector(ctx.connection, data.connector_id)
+    connector = _require_tracker(ctx, data.connector_id)
     ctx.touch(CONNECTOR, connector.id)
     access = governance.connector_access(ctx.connection, connector, None)
     if not access.allowed:
@@ -233,6 +238,7 @@ class ConnectionOutput(BaseModel):
 
 
 def _save_connection(ctx: CapabilityContext, data: ConnectionInput) -> ConnectionOutput:
+    _require_tracker(ctx, data.connector_id)
     connector, policy = governance.save_connection(ctx.connection, project_id=ctx.project_id, by=ctx.actor.id,
                                                    at=utc_now(), **data.model_dump())
     ctx.touch(CONNECTOR, connector.id)
@@ -323,7 +329,7 @@ _REF = dict(requires_project=True)
 CAPABILITIES = [
     Capability('governance.connectors.list', 'Lista los conectores de la instalación (gestores de defectos), con si '
                'la instalación los autoriza, si su secreto existe y qué proyectos los usan.', EffectClass.READ,
-               ConnectorsInput, ConnectorsOutput, _connectors),
+               _Input, ConnectorsOutput, _connectors),
     Capability('governance.connectors.create', 'Crea un gestor de defectos (Azure DevOps o Jira) y lo autoriza para '
                'la instalación; guarda el nombre del secreto, nunca su valor.', EffectClass.WRITE, ConnectorInput,
                ConnectorOutput, _create),

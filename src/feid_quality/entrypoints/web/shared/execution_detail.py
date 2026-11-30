@@ -186,7 +186,7 @@ def _verdict(record: dict, project_id: str, state: dict) -> None:
 
     @ui.refreshable
     def verdict_view():
-        model = session.invoke('governance.model.status')
+        model = session.invoke('governance.models.status')
         ui.label(f'Criterio del veredicto: {criterion["source"]}').classes('text-xs text-gray-500')
         if state['verdict']:
             passed = state['verdict']['passed']

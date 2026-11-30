@@ -38,7 +38,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-22 | Resultados | Defectos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-22») |
 | CR-23 | Resultados | Importar / Exportar | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-23») |
 | CR-24 | Reportes | Los 6 reportes | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-24») |
-| CR-25 | Configuraciones | Modelos de IA | 🟡 | 2026-11-29: un perfil de modelo es un registro `ModelProfile` de `governance` (tabla `model_profiles`; se unificará con `Connector` en la etapa de IA); pantalla en `entrypoints/web/governance/models.py`; el cliente de IA (`llm.py`) sigue en la v1 (anfitrión: 17 nombres) |
+| CR-25 | Configuraciones | Modelos de IA | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-25») |
 | CR-26 | Configuraciones | Base de datos (Azure SQL) | 🟡 | 2026-11-29: pantalla en `entrypoints/web/governance/storage.py`; el backend Azure SQL y la sincronización (`azure_sql_backend`, `storage_sync`) siguen en la v1 (anfitrión: 16 nombres) |
 | CR-27 | Fuera del menú | Inicio de sesión y usuarios | 🟡 | 2026-11-29: usuarios y ajustes son registros `UserAccount` y `Setting` de `governance` (las contraseñas y el token de agentes no salen en las capacidades); pantallas en `shell/login.py` y `governance/users.py` (anfitriones: 6 y 4 nombres) |
 | CR-28 | Fuera del menú | API y protocolo de agentes (`ltw.spec/1`) | ❌ | Todo v1 (828 líneas) |
@@ -342,6 +342,21 @@ Decisiones:
 Corregido: varios casos o suites ignoraban la plantilla elegida; las fechas salían en UTC con microsegundos; el reporte de un caso ejecutable no tenía botón desde CR-11; importar la configuración del equipo fallaba por una importación que faltaba en `common` (visto en el código; se ejercita en CR-25/CR-26).
 
 Borrado de la v1: `reports_host`, `spec_viewer_host` y sus Protocolos, `report_catalog`, `spec_report`, `evidence_report`, `v2_render`, las plantillas y listados de `core` y lo que quedaba del detalle en `common`; y de la v2, `layout_grid` y `shared/spec_export`.
+
+## Cierre de CR-25 (2026-11-30)
+
+Decisiones:
+
+- **Un modelo de IA es un conector** (`Connector` de tipo `MODEL`), como los gestores de defectos: URL, protocolo, modelo y el **nombre** del secreto de su clave. El permiso de sacar datos a la nube es la política de la instalación (`ConnectivityPolicy`). Se borra `ModelProfile` y su tabla (migración 0023, reversible).
+- **El que está en uso es una referencia** (`active_model`), no una copia de su conexión y su clave: editarlo surte efecto al momento. Ya no hay «conexión directa» ni el secreto suelto `LTW_LLM_API_KEY`; una conexión que no estaba registrada pasa a ser un modelo y conserva ese secreto.
+- **Cada modelo dice qué secreto o variable de entorno usa**; vacío, uno propio. La clave guardada solo viaja a la dirección guardada: si cambia a dónde va, probar pide escribirla.
+- **Dejar salir datos a la nube lo decide una persona**: un agente puede registrar un modelo, no autorizarlo.
+- **La configuración del equipo** (`governance.team_config.*`) es una capacidad, con la misma tarjeta en Modelos de IA y en Base de datos. Frase de 8 caracteres o más; los modelos de la nube llegan sin autorizar; no pisa un secreto que ya exista con otro valor (la clave pasa al secreto propio del modelo). El formato es `ltw.team-config/2`: un archivo exportado antes no se puede importar.
+- El asistente del Banco deja elegir modelo aunque el que está en uso no pueda contestar.
+
+Corregido: editar el modelo en uso no tenía efecto hasta volver a elegirlo; importar la configuración del equipo fallaba siempre; lo que generaba el asistente del Banco quedaba escondido en su panel plegado.
+
+Borrado de la v1: `llm`, `team_config`, `llm_models_host`, la tarjeta de `common`, `storage_config.load` y los perfiles de `core`; y de la v2, `model_access`, `models_host` y `model_profiles`.
 
 ## Ajustes después del cierre
 

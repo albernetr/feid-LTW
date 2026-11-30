@@ -26,7 +26,6 @@ class V1StorageHost:
     set_azure_sql = _v1(storage_config.set_azure_sql)
     set_evidence_folder = _v1(core.set_evidence_folder)
     sync = _v1(storage_sync.sync)
-    team_config_card = _v1(common.team_config_card)
     test_connection = _v1(azure_sql_backend.test_connection)
 
 

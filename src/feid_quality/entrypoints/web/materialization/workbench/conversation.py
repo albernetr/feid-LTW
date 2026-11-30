@@ -103,7 +103,7 @@ def build(tab, bench):
 
     def model_status():
         """Whether the connected AI model may be used now, and why not."""
-        return web_session.invoke('governance.model.status')
+        return web_session.invoke('governance.models.status')
 
     def judging(criterion, mode='final'):
         """The model's verdict on the conversation so far, as a call to run in a thread: {pass, reasoning}."""
