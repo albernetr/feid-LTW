@@ -1,5 +1,5 @@
-"""Schedule use cases and the dispatcher (E6.3c-2). Which workflow exists is checked by the capability
-(materialization owns it); running it goes through a port."""
+"""Schedule use cases (E6.3c-2, CR-17). Which workflow exists is checked by the capability (materialization owns it);
+running it is the scheduler's business (`entrypoints/worker/scheduler`)."""
 from __future__ import annotations
 
 import dataclasses
@@ -89,43 +89,35 @@ def migrate(repository, schedule: Schedule) -> str:
     return 'updated'
 
 
-@dataclasses.dataclass(frozen=True)
-class DispatchPorts:
-    advance: Callable[..., None]                 # (schedule, **changes): keeps the new state of the schedule
-    project_disabled: Callable[[str], bool]
-    run: Callable[[str], dict | None]            # runs the workflow; None when it no longer exists
-    now: Callable[[], dt.datetime]
-    log: Callable[..., None] = lambda event, **fields: None
+OUTCOME_MAX = 255
 
 
-def dispatch_due(schedules: list[Schedule], ports: DispatchPorts, *, now_utc: dt.datetime | None = None,
-                 grace_seconds: int = 120) -> list[dict]:
-    """Called from ONE scheduler process. The schedule moves on BEFORE it runs, so a failing run is never replayed
-    forever; a run missed beyond `grace_seconds` follows the schedule's policy."""
-    current = now_utc or ports.now()
-    completed = []
-    for schedule in schedules:
-        if not schedule.enabled or not schedule.next_run_at or schedule.next_run_at > current:
-            continue
-        missed = (current - schedule.next_run_at).total_seconds() > grace_seconds
-        should_run = not (missed and schedule.missed_policy is MissedPolicy.SKIP)
-        disabled = ports.project_disabled(schedule.project_id)
-        changes = {'last_trigger_at': ports.now(),
-                   'last_outcome': ('omitida (proyecto deshabilitado)' if disabled else
-                                    'ejecutada' if should_run else 'omitida (perdida)')}
-        if schedule.frequency is Frequency.ONCE:
-            changes['enabled'] = False
-        else:
-            changes['next_run_at'] = schedule.due_after(current)
-        if missed:
-            changes['last_missed_at'] = ports.now()
-        ports.advance(schedule, **changes)
-        ports.log('schedule.triggered', schedule=schedule.id, missed=missed, ran=should_run and not disabled)
-        if should_run and not disabled:
-            try:
-                result = ports.run(schedule.workflow_id)
-                if result is not None:
-                    completed.append(result)
-            except Exception as exc:
-                ports.log('schedule.error', schedule=schedule.id, error=str(exc))
-    return completed
+def set_enabled(repository, schedule_id: str, enabled: bool, *, by: str, at: dt.datetime) -> Schedule:
+    """Back on, it runs from now: what it missed while paused is not made up for."""
+    current = get(repository, schedule_id)
+    changes = {'next_run_at': current.due_after(at)} if enabled else {}
+    updated = dataclasses.replace(current, enabled=enabled, updated_by=by, updated_at=at, **changes)
+    repository.update(updated)
+    return updated
+
+
+def take_due(repository, *, at: dt.datetime, grace_seconds: int,
+             project_disabled: Callable[[str], bool]) -> tuple[Schedule, bool, bool] | None:
+    """The schedule that waited longest, moved on: (it, whether it runs now, whether it was missed). None when none is
+    due. One at a time: if the scheduler dies, what it had not taken yet is still due."""
+    due = sorted((s for s in repository.list() if s.is_due(at)), key=lambda s: (s.next_run_at, s.id))
+    if not due:
+        return None
+    updated, runs, missed = due[0].taken(at, grace_seconds=grace_seconds, project_disabled=project_disabled(due[0].project_id))
+    repository.update(updated)
+    return updated, runs, missed
+
+
+def report(repository, schedule_id: str, outcome: str) -> Schedule | None:
+    """What came of the last run; None when the schedule is gone."""
+    current = repository.get(schedule_id)
+    if current is None:
+        return None
+    updated = dataclasses.replace(current, last_outcome=outcome[:OUTCOME_MAX])
+    repository.update(updated)
+    return updated

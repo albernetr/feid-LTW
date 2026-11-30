@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from feid_quality.shared_kernel.errors import InvalidValue
 
-__all__ = ['Frequency', 'MissedPolicy', 'Schedule', 'FREQUENCY_LABELS', 'MISSED_POLICY_LABELS', 'next_due', 'zone']
+__all__ = ['Frequency', 'MissedPolicy', 'Schedule', 'FREQUENCY_LABELS', 'MISSED_POLICY_LABELS', 'WEEKDAYS', 'next_due', 'zone']
 
 
 class Frequency(str, enum.Enum):
@@ -27,6 +27,7 @@ class MissedPolicy(str, enum.Enum):
 
 FREQUENCY_LABELS = {'daily': 'Diario', 'weekdays': 'Lunes a viernes', 'weekly': 'Semanal', 'once': 'Una sola vez',
                     'interval': 'Cada N minutos'}
+WEEKDAYS = ('Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo')
 MISSED_POLICY_LABELS = {'run_once': 'Ejecutar una vez al reiniciar', 'skip': 'Omitir ejecuciones perdidas'}
 
 
@@ -104,3 +105,26 @@ class Schedule:
     def due_after(self, moment: dt.datetime | None = None) -> dt.datetime:
         return next_due(self.frequency.value, self.timezone, time=self.time, weekday=self.weekday, run_at=self.run_at,
                         interval_minutes=self.interval_minutes, from_time=moment)
+
+    def describe(self) -> str:
+        """The rule, for a person."""
+        if self.frequency is Frequency.INTERVAL:
+            return f'Cada {self.interval_minutes} min'
+        if self.frequency is Frequency.ONCE:
+            return f'Una vez: {self.run_at} ({self.timezone})'
+        day = f' ({WEEKDAYS[self.weekday].lower()})' if self.frequency is Frequency.WEEKLY else ''
+        return f'{FREQUENCY_LABELS[self.frequency.value]}{day} {self.time} ({self.timezone})'
+
+    def is_due(self, moment: dt.datetime) -> bool:
+        return self.enabled and self.next_run_at is not None and self.next_run_at <= moment
+
+    def taken(self, moment: dt.datetime, *, grace_seconds: int, project_disabled: bool) -> tuple['Schedule', bool, bool]:
+        """(how it stays, whether it runs now, whether it was missed). It moves on BEFORE it runs, so a failing run is
+        never replayed forever; one missed beyond the grace follows the policy."""
+        missed = (moment - self.next_run_at).total_seconds() > grace_seconds
+        runs = not project_disabled and not (missed and self.missed_policy is MissedPolicy.SKIP)
+        outcome = 'omitida (proyecto deshabilitado)' if project_disabled else 'ejecutada' if runs else 'omitida (perdida)'
+        changes = {'enabled': False} if self.frequency is Frequency.ONCE else {'next_run_at': self.due_after(moment)}
+        if missed:
+            changes['last_missed_at'] = moment
+        return dataclasses.replace(self, last_trigger_at=moment, last_outcome=outcome, **changes), runs, missed

@@ -1,14 +1,8 @@
-"""Local suite runner, Playwright UI cases and persistent schedule dispatch."""
-import datetime as dt
-import os
-import time
+"""Playwright UI cases, as the v1 screens still run them."""
 from feid_quality.modules.execution import api as _execution
 from feid_quality.modules.materialization import api as _materialization
-from feid_quality.shared_kernel.errors import DomainError
 
-from feid_quality.entrypoints.worker.runs import run_to_end
-
-from . import core, logs, v2_bridge
+from . import core, logs
 
 # The step vocabulary lives in materialization and the engine in execution (E6.3b); these names stay for the v1.
 STEP_ACTIONS = _materialization.STEP_ACTIONS
@@ -42,100 +36,3 @@ def execute_ui(case, environment, variables=None, meta=None, persist=True):
     logs.event('run.finished', run_id=run['id'], case=run['case_name'], status=run['status'], type='ui',
                persisted=persist)
     return core.save('runs', run) if persist else run   # persist=False: a workbench try (exploration)
-
-
-# --------------------------------------------------------------------------- schedules (execution, E6.3c-2)
-
-FREQUENCIES = _execution.FREQUENCY_LABELS
-MISSED_POLICIES = _execution.MISSED_POLICY_LABELS
-
-
-def _as_value_error(call):
-    try:
-        return call()
-    except DomainError as exc:
-        raise ValueError(str(exc)) from exc
-
-
-def next_due(schedule, from_time=None):
-    """Next UTC instant for the schedule (ISO text); wall time evaluated in its IANA timezone."""
-    return _as_value_error(lambda: _execution.next_due(
-        schedule.get('frequency'), schedule.get('timezone') or 'UTC', time=schedule.get('time'),
-        weekday=int(schedule.get('weekday') or 0), run_at=schedule.get('run_at'),
-        interval_minutes=schedule.get('interval_minutes'), from_time=from_time).isoformat())
-
-
-def create_schedule(suite_id, frequency, at='00:00', timezone='UTC', weekday=0, *, run_at=None,
-                    interval_minutes=None, missed_policy='run_once'):
-    suite = core.get('suites', suite_id)
-    if suite is None:
-        raise ValueError('Suite inexistente')
-    if missed_policy not in MISSED_POLICIES:
-        raise ValueError('Política de ejecuciones perdidas inválida')
-    item = {'suite_id': suite_id, 'project_id': suite.get('project_id'), 'frequency': frequency, 'time': at,
-            'timezone': timezone, 'weekday': weekday, 'enabled': True, 'missed_policy': missed_policy}
-    if run_at:
-        item['run_at'] = run_at
-    if interval_minutes:
-        item['interval_minutes'] = int(interval_minutes)
-    item['next_run_at'] = next_due(item)
-    return core.save('schedules', item)
-
-
-def describe_schedule(item):
-    frequency = item.get('frequency')
-    if frequency == 'interval':
-        return f'Cada {item.get("interval_minutes")} min'
-    if frequency == 'once':
-        return f'Una vez: {item.get("run_at")} ({item.get("timezone")})'
-    return f'{FREQUENCIES.get(frequency, frequency)} {item.get("time")} ({item.get("timezone")})'
-
-
-def _advance(schedule, **changes):
-    core._v2().invoke('execution.schedules.update', {'schedule_id': schedule.id, **changes},
-                      project_id=schedule.project_id)
-
-
-def _run_scheduled(workflow_id):
-    """A due schedule runs its flow as the scheduler (execution.runs.start + advance, CR-3)."""
-    suite = core.get('suites', workflow_id)
-    if suite is None:
-        return None
-    finished = run_to_end(lambda capability_id, payload, project_id: v2_bridge.invoke(
-        capability_id, payload, project_id=project_id, actor=v2_bridge.SCHEDULER_ACTOR),
-        'WORKFLOW', suite['id'], project_id=suite['project_id'], trigger='SCHEDULED')
-    return {'id': finished['id'], 'status': (finished.get('outcome') or '').lower()}
-
-
-def dispatch_due(now_utc=None, grace_seconds=120):
-    """Call from ONE local scheduler process. Missed runs follow the schedule's policy (execution.dispatch_due)."""
-    with core._v2().reading() as connection:
-        schedules = _execution.list_schedules(connection)
-    ports = _execution.DispatchPorts(
-        advance=_advance, project_disabled=lambda pid: bool((core.get_project(pid) or {}).get('disabled')),
-        run=_run_scheduled, now=lambda: dt.datetime.now(dt.timezone.utc), log=logs.event)
-    return _execution.dispatch_due(schedules, ports, now_utc=now_utc, grace_seconds=grace_seconds)
-
-
-SchedulerLockError = _execution.SchedulerLockError
-
-
-class SchedulerLock(_execution.SchedulerLock):
-    """Single scheduler per workspace (the v1 data folder)."""
-
-    def __init__(self):
-        super().__init__(core.ROOT)
-
-
-def serve_scheduler(interval=30, should_stop=None):
-    core.initialize()
-    lock = SchedulerLock().acquire()
-    logs.event('scheduler.started', pid=os.getpid())
-    try:
-        while not (should_stop and should_stop()):
-            lock.heartbeat()
-            dispatch_due(grace_seconds=max(120, interval * 2))
-            time.sleep(interval)
-    finally:
-        lock.release()
-        logs.event('scheduler.stopped')

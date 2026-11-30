@@ -30,7 +30,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-14 | Pruebas | Suites | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-14») |
 | CR-15 | Pruebas | Conversaciones | 🟡 | 2026-11-29: la pantalla de conversaciones pasa a `entrypoints/web/exploration/chat.py` y sus árboles son registros `ConversationExploration` de `exploration`; el motor del chat y la IA siguen en la v1 (anfitrión: 45 nombres: `llm`, `workspace`, `core`) |
 | CR-16 | Automatización | Observador | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-16») |
-| CR-17 | Automatización | Programaciones | 🟡 | 2026-11-29: pantalla en `entrypoints/web/execution/schedules_list.py` (anfitrión: 17 nombres de la v1) |
+| CR-17 | Automatización | Programaciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-17») |
 | CR-18 | Automatización | Variables y secuencias | 🟡 | 2026-11-29: un consecutivo es un registro `Sequence` de `projects`; pantalla en `entrypoints/web/projects/sequences.py` (anfitrión: 7 nombres) |
 | CR-19 | Automatización | Conjuntos de datos | 🟡 | 2026-11-29: un conjunto de datos es un registro `Dataset` de `execution`; pantalla en `entrypoints/web/execution/datasets.py` (anfitrión: 9 nombres) |
 | CR-20 | Automatización | Integraciones | 🟡 | Pantalla y datos v2; su anfitrión aporta los secretos y «Enviar evidencia a un ticket» sigue en la v1 (263 líneas) |
@@ -220,6 +220,21 @@ Decisiones:
 Corregido: en Windows un tap podía abrirse sobre un puerto que ya usaba otro programa; las peticiones por partes (`chunked`) se rechazaban y ahora se reenvían.
 
 Borrado de la v1: `observer.py`, `observer_page_host`, el Protocolo `exploration/observer_host.py` y, de `core`, `ensure_environment_for_url` y los alias que solo usaba el Observador.
+
+## Cierre de CR-17 (2026-11-30)
+
+Decisiones:
+
+- **El programador es un proceso de la v2** (`entrypoints/worker/scheduler`, CLI en `entrypoints/cli/scheduler`): toma una programación vencida a la vez (`execution.scheduler.take`), corre su flujo y deja dicho qué pasó (`execution.scheduler.report`). Actúa como automatización y solo puede hacer eso y correr.
+- **Qué le pasa a una programación al tomarla** (moverla antes de correr, perdida según su política, proyecto archivado, una sola vez) es una regla del dominio: `Schedule.taken`. Con una a la vez, si el programador muere las que no alcanzó a tomar siguen vencidas.
+- **El resultado queda en la programación**: «ejecutada: Pasó», «ejecutada: Falló» o «no se pudo ejecutar: motivo». La v1 decía «ejecutada» aunque hubiera fallado o no hubiera podido correr.
+- Pausar y activar es `execution.schedules.set_enabled`: al activarla corre desde ahora. La zona horaria propuesta es la del navegador y las semanales dicen el día.
+
+Corregido: el candado dejaba de latir durante una ejecución larga y otro programador podía tomarlo; un fallo puntual de la base tumbaba al programador; `scripts/seed_demo.py` usaba funciones de la v1 ya borradas; importar un portable de un proyecto con integraciones fallaba siempre (y reemplazarlo duplicaba el conector).
+
+Borrado de la v1: `schedules_host`, `schedules_list` y su Protocolo, las programaciones y el programador de `automation.py`, `DispatchPorts` / `dispatch_due` y la escritura de portables en las tablas v1.
+
+Queda para CR-23: un portable no lleva los esquemas propios del proyecto, así que importarlo como proyecto nuevo falla si sus historias o casos los usan.
 
 ## Ajustes después del cierre
 

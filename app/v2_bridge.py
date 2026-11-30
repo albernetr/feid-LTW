@@ -26,7 +26,8 @@ LEDGER_FILE = 'feid_quality_migrations.json'
 LOCAL_ACTOR = Actor('v1-local', ActorKind.HUMAN, 'Usuario local (v1)')
 # What runs a flow on its own: the scheduler and an agent through the CLI or the local API. They may only run.
 _RUNS = frozenset({'execution.runs.start', 'execution.runs.advance', 'execution.runs.cancel'})
-SCHEDULER_ACTOR = Actor('scheduler', ActorKind.AUTOMATION, 'Programación automática', AutonomyLevel.ACT_REVERSIBLE, _RUNS)
+SCHEDULER_ACTOR = Actor('scheduler', ActorKind.AUTOMATION, 'Programación automática', AutonomyLevel.ACT_REVERSIBLE,
+                        _RUNS | {'execution.scheduler.take', 'execution.scheduler.report'})
 AGENT_ACTOR = Actor('agent', ActorKind.AGENT, 'Agente (CLI / API)', AutonomyLevel.ACT_REVERSIBLE, _RUNS)
 
 _lock = threading.RLock()
@@ -94,6 +95,10 @@ def invoke(capability_id: str, payload: dict | None = None, *, project_id: str |
                                          idempotency_key=idempotency_key)
     except CapabilityError as exc:
         raise ValueError(exc.message) from exc
+
+
+def scheduler_invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None) -> dict:
+    return invoke(capability_id, payload, project_id=project_id, actor=SCHEDULER_ACTOR)
 
 
 def background_invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None):

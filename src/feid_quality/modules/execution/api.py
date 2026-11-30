@@ -79,9 +79,8 @@ from .application import schedules as _schedules  # noqa: E402
 from .application.orchestrator import (  # noqa: E402
     RUNNING, OrchestratorPorts, SuiteMemberPlan, SuitePlan, WorkflowPlan, WorkflowStepPlan, advance, recorded_answer,
     run_each, run_fields, run_many, run_suite, run_workflow, start_suite, start_workflow)
-from .application.schedules import DispatchPorts, dispatch_due  # noqa: E402
 from .domain.schedule import (  # noqa: E402
-    FREQUENCY_LABELS, MISSED_POLICY_LABELS, Frequency, MissedPolicy, Schedule, next_due)
+    FREQUENCY_LABELS, MISSED_POLICY_LABELS, WEEKDAYS, Frequency, MissedPolicy, Schedule, next_due)
 from .infrastructure.persistence.schedule_repository import SqlScheduleRepository  # noqa: E402
 from .infrastructure.scheduler_lock import SchedulerLock, SchedulerLockError, scheduler_active  # noqa: E402
 
@@ -89,7 +88,7 @@ __all__ += [
     'WorkflowPlan', 'WorkflowStepPlan', 'SuitePlan', 'SuiteMemberPlan', 'OrchestratorPorts', 'run_workflow',
     'run_suite', 'run_many', 'run_each', 'start_workflow', 'start_suite', 'advance', 'run_fields', 'recorded_answer',
     'RUNNING', 'Schedule', 'Frequency', 'MissedPolicy', 'FREQUENCY_LABELS',
-    'MISSED_POLICY_LABELS', 'next_due', 'DispatchPorts', 'dispatch_due', 'SchedulerLock', 'SchedulerLockError',
+    'MISSED_POLICY_LABELS', 'WEEKDAYS', 'next_due', 'set_schedule_enabled', 'take_due_schedule', 'report_schedule', 'SchedulerLock', 'SchedulerLockError',
     'scheduler_active', 'get_schedule', 'list_schedules', 'create_schedule', 'update_schedule', 'delete_schedule',
     'delete_schedules_for_project', 'migrate_schedule',
 ]
@@ -110,6 +109,18 @@ def create_schedule(connection: Connection, **fields) -> Schedule:
 
 def update_schedule(connection: Connection, schedule_id: str, **fields) -> Schedule:
     return _schedules.update(SqlScheduleRepository(connection), schedule_id, **fields)
+
+
+def set_schedule_enabled(connection: Connection, schedule_id: str, enabled: bool, **fields) -> Schedule:
+    return _schedules.set_enabled(SqlScheduleRepository(connection), schedule_id, enabled, **fields)
+
+
+def take_due_schedule(connection: Connection, **fields) -> tuple[Schedule, bool, bool] | None:
+    return _schedules.take_due(SqlScheduleRepository(connection), **fields)
+
+
+def report_schedule(connection: Connection, schedule_id: str, outcome: str) -> Schedule | None:
+    return _schedules.report(SqlScheduleRepository(connection), schedule_id, outcome)
 
 
 def delete_schedule(connection: Connection, schedule_id: str) -> Schedule:

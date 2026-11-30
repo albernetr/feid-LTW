@@ -144,6 +144,9 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `exploration.taps.list` · `exploration.interfaces.list` · `.get` · `.compare` | READ | Los taps y lo que el Observador aprendió, también contra el contrato |
 | `exploration.taps.create` · `.record` · `exploration.interfaces.set_baseline` · `.learn_history` · `.create_case` | WRITE | Observar, fijar lo conocido y convertirlo en una prueba |
 | `exploration.taps.delete` · `exploration.interfaces.forget` | DESTRUCTIVE | Quita un tap u olvida una interfaz |
+| `execution.schedules.list` · `.overview` · `execution.scheduler.status` | READ | Las programaciones del proyecto y si hay un programador vivo |
+| `execution.schedules.create` · `.update` · `.set_enabled` · `.delete` | WRITE | Programar un flujo, pausarlo o activarlo |
+| `execution.scheduler.take` · `.report` | WRITE | Del programador: tomar la vencida que más esperaba y dejar dicho qué pasó |
 | `test_design.suites.overview` | READ | Las suites con lo que juntan y su último resultado |
 | `representation.health_reports.get` · `.export` | READ | Cómo le ha ido a una suite o a un caso ejecutable |
 | `representation.health_reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |

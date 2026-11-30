@@ -2,11 +2,11 @@
 
 ```
 run.py ───────────► app/main.py (NiceGUI, 127.0.0.1)  ──► app/pages/*  (una página por pantalla)
-   └ --scheduler ─► app/automation.serve_scheduler
+   └ --scheduler ─► src/feid_quality/entrypoints/cli/scheduler.py → worker/scheduler.py
                           │
 app/pages/* ──► app/core.py        almacenamiento, OpenAPI, variables/secretos, aserciones,
                                     ejecución HTTP, portabilidad, evidencias
-            ──► app/automation.py  ejecutor UI (Playwright), suites, programaciones, lock
+            ──► app/automation.py  ejecutor UI (Playwright)
             ──► app/recorder.py    Codegen → pasos (AST, sin ejecutar)
             ──► app/logs.py        logs JSON-lines y paquete de diagnóstico
 sample_app/server.py               aplicación local para pruebas E2E

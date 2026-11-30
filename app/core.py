@@ -1548,8 +1548,11 @@ def _save_integration(item):
         raise ValueError('Plataforma inválida (jira o azdo)')
     settings = {'site_url': config.get('site_url'), 'email': config.get('email')} if provider == 'jira' \
         else {'organization': config.get('organization')}
-    created = _v2().invoke('governance.connectors.create', {'provider': provider, 'name': item.get('name') or provider,
-                                                           'secret_ref': config.get('secret') or '', 'settings': settings})
+    name = item.get('name') or provider
+    listed = _v2().invoke('governance.connectors.list', {})['connectors']   # the installation may already have it
+    known = next((c for c in listed if c['provider'] == provider and c['name'] == name), None)
+    created = {'connector': known} if known else _v2().invoke('governance.connectors.create', {
+        'provider': provider, 'name': name, 'secret_ref': config.get('secret') or '', 'settings': settings})
     target = config.get('project') or ''
     if item.get('project_id') and target:
         _v2().invoke('governance.defect_destination.set', {'connector_id': created['connector']['id'], 'target': target},
@@ -2366,7 +2369,8 @@ def _import_case(obj, strategy):
 
 
 def import_workspace(source, strategy='merge'):
-    """Validates everything first, then writes in a single transaction (all or nothing)."""
+    """Validates everything first, then writes each record through its capability; a failure leaves what it had
+    written, which importing again completes."""
     if strategy not in ('merge', 'replace', 'new'):
         raise ValueError('Estrategia inválida')
     package = read_package(source)
@@ -2415,8 +2419,6 @@ def import_workspace(source, strategy='merge'):
             for step in obj.get('steps') or []:   # step ids are global keys in the new database too
                 step.pop('id', None)
         prepared.append((table, obj))
-    # Projects live in the new database: they are written first, through their capabilities; the v1 records
-    # follow in one transaction. A failure in the second step leaves the projects, which an import retries.
     for table, obj in prepared:
         if table == 'projects' and _import_project(obj, strategy):
             imported['projects'] += 1
@@ -2432,7 +2434,7 @@ def import_workspace(source, strategy='merge'):
     for table, obj in prepared:
         if table == 'test_case_specs' and _import_spec(obj, strategy):
             imported['test_case_specs'] += 1
-    for moved in V2_CONFIG_TABLES + tuple(V2_RECORDS):   # they live in the new database (CR-5 to CR-27)
+    for moved in V2_CONFIG_TABLES + tuple(V2_RECORDS) + ('integrations',):
         for table, obj in prepared:
             if table == moved and table != 'features' and _import_moved(table, obj, strategy):
                 imported[table] += 1
@@ -2440,16 +2442,6 @@ def import_workspace(source, strategy='merge'):
         for table, obj in prepared:
             if table == moved and _import_moved(table, obj, strategy):
                 imported[table] += 1
-    with transaction() as con:
-        for table, obj in prepared:
-            if table in ('projects', 'cases', 'user_stories', 'test_case_specs', 'suites', 'suite_groups', 'schedules') \
-                    or table in V2_CONFIG_TABLES or table in V2_RECORDS:
-                continue
-            exists = con.execute(f'SELECT 1 FROM {table} WHERE id=?', (obj['id'],)).fetchone()
-            if exists and strategy == 'merge':
-                continue
-            save_in(con, table, obj)
-            imported[table] += 1
     from . import logs
     logs.event('workspace.imported', strategy=strategy, counts=imported)
     return imported

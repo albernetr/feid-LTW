@@ -51,14 +51,10 @@ if __name__ in {'__main__', '__mp_main__'}:
     from app import core
     core.migrate_legacy_data()  # one-time copy of a pre-1.0 workspace into <package>/data
     if '--scheduler' in sys.argv:
-        from app.automation import serve_scheduler, SchedulerLockError
-        try:
-            serve_scheduler()
-        except SchedulerLockError as exc:
-            print(exc, file=sys.stderr)
-            sys.exit(1)
-        except KeyboardInterrupt:
-            pass
+        from app import v2_bridge
+        from feid_quality.bootstrap.scheduler import any_due, scheduler_lock
+        from feid_quality.entrypoints.cli import scheduler
+        sys.exit(scheduler.main(v2_bridge.scheduler_invoke, scheduler_lock(core.ROOT), any_due(v2_bridge.runtime())))
     else:
         from app.main import start
         start()
