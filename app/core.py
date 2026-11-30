@@ -717,7 +717,6 @@ def _clean_story_points(value):
 
 
 TEST_CASE_TYPES = ('functional', 'regression', 'smoke', 'exploratory')
-TEST_CASE_STATUSES = ('draft', 'ready', 'automated')
 
 
 def _clean_criteria_ids(criteria_ids, story):
@@ -811,44 +810,27 @@ def _spec_schema_key(project_id, input_template_id):
 
 
 def _spec_steps(steps):
-    """v1 steps -> (the capability's steps, the how of each one, in the same order)."""
+    """v1 steps -> (the capability's steps, with their id from the start, and how each one is carried out)."""
     content, how = [], []
-    for entry in _clean_test_steps(steps):
-        if not (entry['action'] or entry['expected'] or entry['data'] or entry['mapping']):
+    for entry in steps or []:
+        if not isinstance(entry, dict):
+            continue
+        item = {'id': entry.get('id') or uid(), 'action': (entry.get('action') or '').strip(),
+                'expected': (entry.get('expected') or '').strip(), 'data': entry.get('data') or {},
+                'mapping': entry.get('mapping') or {}}
+        if not (item['action'] or item['expected'] or item['data'] or item['mapping']):
             continue   # only a technical part: there is no step to verify yet
-        item = {'action': entry['action'], 'expected': entry['expected'], 'data': entry['data'], 'mapping': entry['mapping']}
-        if entry.get('id'):
-            item['id'] = entry['id']
         content.append(item)
-        how.append({'type': entry['type'], 'technical': entry['technical']})
+        how.append({'test_step_id': item['id'], 'kind': _KIND_FROM_V1.get(entry.get('type') or 'manual', 'MANUAL'),
+                    'technical': entry.get('technical') or {}})
     return content, how
 
 
-def save_spec_implementation(spec_id, project_id, how_by_step, linked_case_id):
-    """How each step of a specification is carried out, through materialization: {test step id: {type, technical}}.
-    Answers the v1 'how'."""
-    steps = [{'test_step_id': step_id, 'kind': _KIND_FROM_V1.get(h.get('type') or 'manual', 'MANUAL'),
-              'technical': h.get('technical') or {}} for step_id, h in (how_by_step or {}).items()]
-    saved = _v2().invoke('materialization.implementations.save_for_specification',
-                         {'specification_id': spec_id, 'steps': steps}, project_id=project_id)
-    return _spec_how(saved['implementation'], _link_case(spec_id, project_id, linked_case_id or None))
-
-
-def _link_case(spec_id, project_id, linked_case_id):
-    """The v1 has one linked case per specification: the standalone implementation that implements it. Another
-    one stops implementing it (it stays, on its own). Answers the linked case's id."""
-    materialization = _materialization()
-    with _v2().reading() as connection:
-        current = _linked_case_of(materialization.implementations_of(connection, spec_id))
-    if current == linked_case_id:
-        return current
-    if current:
-        _v2().invoke('materialization.implementations.update', {'implementation_id': current, 'specification_id': None},
-                     project_id=project_id)
-    if linked_case_id:
-        _v2().invoke('materialization.implementations.update',
-                     {'implementation_id': linked_case_id, 'specification_id': spec_id}, project_id=project_id)
-    return linked_case_id
+def _save_spec(payload, how, linked_case_id, project_id, *, spec_id=None, actor=None):
+    """The specification and how it is carried out, at once (test_design.specifications.save); the v1 record."""
+    return _v2().invoke('test_design.specifications.save', {
+        'specification_id': spec_id, 'specification': payload, 'flow': False,
+        'automation': {'steps': how, 'linked_implementation_id': linked_case_id or None}}, project_id=project_id, actor=actor)
 
 
 # --------------------------------------------------------------------------- standalone executable cases (E6.2b)
@@ -1425,12 +1407,6 @@ def _delete_schedule(schedule_id):
         _v2().invoke('execution.schedules.delete', {'schedule_id': found.id}, project_id=found.project_id)
 
 
-def get_spec_implementation(spec_id, project_id):
-    """The capability's view of a specification's implementation: {implementation, specification_version, outdated}."""
-    return _v2().invoke('materialization.implementations.for_specification', {'specification_id': spec_id},
-                        project_id=project_id)
-
-
 def _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids, schema_key,
                   project_id):
     story = get_story(story_id)
@@ -1467,10 +1443,7 @@ def create_test_case_spec(title, project_id, story_id=None, feature_id=None, pre
                    source=(source if source in STORY_SOURCES else 'manual').upper())
     if spec_id:
         payload['id'] = spec_id
-    saved = _v2().invoke('test_design.specifications.create', payload, project_id=project_id, actor=actor)
-    saved_how = save_spec_implementation(saved['id'], project_id,
-                                         {step['id']: h for step, h in zip(saved['steps'], how)}, linked_case_id)
-    return _spec_dict(saved, saved_how)
+    return _save_spec(payload, how, linked_case_id, project_id, actor=actor)['record']
 
 
 def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, preconditions='', steps=None,
@@ -1494,95 +1467,17 @@ def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, precon
     if stored_legacy:
         payload['attributes']['legacy'] = stored_legacy
     content, how = _spec_steps(steps)
-    payload.update(specification_id=spec_id, steps=content)
-    saved = _v2().invoke('test_design.specifications.update', payload, project_id=pid)
+    payload['steps'] = content
+    saved = _save_spec(payload, how, linked_case_id, pid, spec_id=spec_id)
     if status in ('draft', 'ready') and status != spec['status']:
-        if status == 'ready' and saved['lifecycle_status'] != 'APPROVED':
-            saved = _v2().invoke('test_design.specifications.approve', {'specification_id': spec_id}, project_id=pid)
-        elif status == 'draft' and saved['lifecycle_status'] != 'DRAFT':
-            saved = _v2().invoke('test_design.specifications.transition', {'specification_id': spec_id, 'to': 'DRAFT'},
-                                 project_id=pid)
-    saved_how = save_spec_implementation(spec_id, pid, {step['id']: h for step, h in zip(saved['steps'], how)},
-                                         linked_case_id)
-    return _spec_dict(saved, saved_how)
-
-
-def delete_test_case_spec(spec_id):
-    """Its implementation goes with it (the capability removes both)."""
-    spec = get_test_case_spec(spec_id)
-    if spec is None:
-        raise ValueError('Caso de prueba inexistente')
-    _v2().invoke('test_design.specifications.delete', {'specification_id': spec_id}, project_id=spec['project_id'])
-
-
-from feid_quality.modules.test_design.application.step_cleaning import HTTP_METHODS, STEP_TECHNICAL_API_KEYS, STEP_TYPES  # noqa: E402,F401  moved (CR-9)
-
-
-from feid_quality.modules.test_design.application.step_cleaning import (  # noqa: E402,F401  moved (CR-9)
-    _clean_step_kv, _clean_step_technical, _clean_test_steps, _materialized_step_name, _step_is_proven, _step_short_label, _truncate_label)
-
-
-def _upsert_by_field(table, project_id, field, value, fields):
-    """Como `import_spec` en app/agent.py (ltw.spec/1), pero busca por un campo estable propio (`field`) en
-    vez de por `name` — así el `name` visible puede volverse más descriptivo con el tiempo (p. ej. si cambia
-    el texto del step) sin que se pierda la identidad del registro ya materializado y se duplique."""
-    existing = next((item for item in list_project_items(table, project_id) if item.get(field) == value), None)
-    merged = {**(existing or {}), **fields}
-    if existing:
-        merged['id'] = existing['id']
-    return merged
-
-
-def materialize_spec_steps_as_flow(tc):
-    """Upsertea (nunca duplica) un Caso API por cada step `type == 'api'` de este Caso de prueba que ya se
-    haya ejecutado con éxito (ver _step_is_proven), y los agrupa en un Flujo — este SIEMPRE mapea contra un
-    contenedor (un Flujo), nunca contra un Caso suelto, incluso con un único step técnico. El nombre visible
-    de cada Caso/Flujo es descriptivo (HU/Criterio/TC/Paso/resumen, ver _materialized_step_name) pero la
-    identidad para no duplicar es un campo estable aparte (`materialized_from`), para que ese nombre pueda
-    cambiar (p. ej. si se edita el texto del step) sin perder el registro ya materializado. Devuelve el
-    Flujo guardado, o None si no aplica (sin `code`, o ningún step probado). Pensado para llamarse justo
-    después de guardar el Caso de prueba (ver pages/test_case_specs.py: save()), nunca desde
-    create/update_test_case_spec — toca otras tablas, es un efecto aparte, explícito."""
-    code = tc.get('code')
-    if not code:
-        return None
-    project_id = tc['project_id']
-    story = get_story(tc.get('story_id'))
-    case_ids, first_environment_id = [], None
-    for index, step in enumerate((tc.get('steps') or []), start=1):
-        technical = step.get('technical') or {}
-        if step.get('type') != 'api' or not _step_is_proven(technical):
-            continue
-        origin = f'{code}#{index}'
-        existing = next((c for c in list_project_items('cases', project_id) if c.get('materialized_from') == origin), None)
-        existing_tags = set(existing.get('tags') or []) if existing else set()
-        doc = _upsert_by_field('cases', project_id, 'materialized_from', origin, {
-            'name': _materialized_step_name(tc, story, index, step), 'type': 'api', 'project_id': project_id,
-            'materialized_from': origin,
-            'method': technical.get('method', 'GET'), 'path': technical.get('path', ''),
-            'headers': technical.get('headers', {}), 'query': technical.get('query', {}),
-            'variables': technical.get('variables', {}), 'body': technical.get('body'),
-            'extract': technical.get('extract', []), 'assertions': technical.get('assertions', []),
-            'tags': sorted(existing_tags | {'especificación'})})
-        saved_case = save('cases', doc)
-        case_ids.append(saved_case['id'])
-        if first_environment_id is None:
-            first_environment_id = technical.get('last_run_environment_id')
-    if not case_ids:
-        return None
-    flow_steps = [{'case_id': cid, 'alias': f'paso-{n}', 'environment_id': None, 'enrich': []}
-                 for n, cid in enumerate(case_ids, start=1)]
-    flow_parts = [story['code']] if story and story.get('code') else []
-    flow_parts.append(code)
-    title_label = _truncate_label(tc.get('title'))
-    if title_label:
-        flow_parts.append(title_label)
-    flow_name = ' · '.join(flow_parts)
-    existing_suite = next((s for s in list_project_items('suites', project_id) if s.get('materialized_from') == code), None)
-    suite = save_suite(flow_name, first_environment_id, [], project_id, id=(existing_suite or {}).get('id'), steps=flow_steps,
-                       on_failure='continue', retries=0, retry_delay_s=0, variables={}, feature_id=None, draws=[])
-    suite['materialized_from'] = code
-    return save('suites', suite)
+        lifecycle = saved['specification']['lifecycle_status']
+        if status == 'ready' and lifecycle != 'APPROVED':
+            _v2().invoke('test_design.specifications.approve', {'specification_id': spec_id}, project_id=pid)
+        elif status == 'draft' and lifecycle != 'DRAFT':
+            _v2().invoke('test_design.specifications.transition', {'specification_id': spec_id, 'to': 'DRAFT'},
+                         project_id=pid)
+        return get_test_case_spec(spec_id)
+    return saved['record']
 
 
 # --------------------------------------------------------------------------- plantillas (biblioteca global +

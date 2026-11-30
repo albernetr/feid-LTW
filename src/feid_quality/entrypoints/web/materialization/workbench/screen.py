@@ -32,7 +32,7 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
-from feid_quality.entrypoints.web.materialization.widgets import assertion_rows
+from feid_quality.entrypoints.web.shared.widgets import assertion_rows
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
 from . import collections_view, composite_editor, conversation, drafts, panels, ui_editor

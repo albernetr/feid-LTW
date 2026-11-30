@@ -17,14 +17,16 @@ def _ids() -> str:
 
 
 def _steps(entries, current: TestWorkflow | None):
-    """A step keeps its id while it is edited: by its own id, or else by its position."""
+    """A step keeps its id while it is edited: by its own id, or else by its position if no other step has that id."""
     known = {s.id for s in current.steps} if current else set()
     by_position = {s.position: s.id for s in current.steps} if current else {}
-    prepared = []
+    claimed = {e.get('id') for e in entries or [] if isinstance(e, dict)} & known
+    prepared, used = [], set()
     for index, entry in enumerate(entries or []):
         entry = dict(entry or {})
-        if entry.get('id') not in known:
-            entry['id'] = by_position.get(index)
+        if entry.get('id') not in known or entry['id'] in used:
+            entry['id'] = by_position.get(index) if by_position.get(index) not in claimed | used else None
+        used.add(entry['id'])
         prepared.append(entry)
     return clean_steps(prepared, _ids)
 

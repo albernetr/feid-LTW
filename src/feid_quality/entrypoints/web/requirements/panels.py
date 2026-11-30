@@ -152,7 +152,7 @@ def assistant_panel_of(context):
                 session.invoke('requirements.drafts.save', {'requirement_id': requirement['id'], 'test_cases': chosen,
                                                             'source': 'ai'}, project_id=pid)
                 draft_cases['items'] = None
-                ui.notify(f'{len(chosen)} caso(s) de prueba creado(s)', type='positive')
+                session.notify_next(f'{len(chosen)} caso(s) de prueba creado(s)', type='positive')
                 ui.navigate.to(f'/stories/edit?id={requirement["id"]}')
             with ui.row().classes('gap-2'):
                 ui.button('Crear seleccionados', icon='add', on_click=guard(create_selected)).props('dense color=primary').mark('story-create-draft-cases')

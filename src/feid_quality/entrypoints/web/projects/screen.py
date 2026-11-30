@@ -199,7 +199,7 @@ def _identifiers(project: dict) -> None:
                 if capability.startswith('requirements.'):
                     payload['artifact_type'] = artifact_type
                 session.invoke(capability, payload, project_id=project['id'])
-                ui.notify('Prefijo guardado', type='positive')
+                session.notify_next('Prefijo guardado', type='positive')
                 ui.navigate.to(f'{EDIT_ROUTE}?id={project["id"]}')
             ui.button('Guardar', icon='save', on_click=guard(save_prefix)).props('flat dense').mark(f'{marker}-save')
 
@@ -266,12 +266,12 @@ def project_edit(id: str = '') -> None:
                 values = {'name': name.value or '', 'description': description.value or ''}
                 if current:
                     session.invoke('projects.update', values, project_id=current['id'])
-                    ui.notify('Proyecto actualizado', type='positive')
+                    session.notify_next('Proyecto actualizado', type='positive')
                     ui.navigate.to(f'{EDIT_ROUTE}?id={current["id"]}')
                     return
                 created = session.invoke('projects.create', values)
                 session.set_active_project(created['id'])
-                ui.notify('Proyecto creado y seleccionado', type='positive')
+                session.notify_next('Proyecto creado y seleccionado', type='positive')
                 ui.navigate.to(f'{EDIT_ROUTE}?id={created["id"]}')
 
             def select():

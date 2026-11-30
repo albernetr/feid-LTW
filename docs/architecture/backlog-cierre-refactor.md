@@ -22,7 +22,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-6 | Proyecto | Componentes (contratos OpenAPI) | ✅ | Cerrado el 2026-11-30: pasa `tools/architecture/check_v2_entries.py`; `explorer` y su anfitrión borrados |
 | CR-7 | Proyecto | Ambientes | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-7») |
 | CR-8 | Especificación | Historias de usuario | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-8»); los paneles perdidos siguen en CR-31 |
-| CR-9 | Especificación | Casos de prueba | 🟡 | Pantalla y datos v2. Siguen en la v1 la IA, la automatización y exportar (406 líneas). Además se perdieron los paneles (ver CR-31) |
+| CR-9 | Especificación | Casos de prueba | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-9»); los paneles perdidos siguen en CR-31 |
 | CR-10 | Especificación | Diseñador de plantillas | 🟡 | Pantalla v2; su anfitrión (`app/pages/report_designer.py`, 69 líneas) aún lee historias, casos de prueba y la carpeta de evidencias de `core` y renderiza con `spec_report` |
 | CR-11 | Pruebas | Casos API / Casos UI | 🟡 | Son el banco enfocado en su tipo; mismo estado que el banco (CR-3) |
 | CR-12 | Pruebas | Funcionalidades | 🟡 | 2026-11-29: una funcionalidad es un registro `Feature` de `projects` (tabla `features`, capacidades `projects.features.*`); pantalla en `entrypoints/web/projects/features.py` (anfitrión: 11 nombres de la v1) |
@@ -144,6 +144,20 @@ Decisiones:
 - **Importar** conserva todo lo que el modelo extrae y el esquema declara (la v1 descartaba reglas, supuestos, riesgos y definiciones).
 
 Borrado de la v1: `requirements_host`, el Protocolo `requirements/host.py`, la mitad de especificación de `llm`, casi todo `spec_report` (queda el dibujo del visor, CR-24), `story_coverage`, `_last_run_for_test_case_spec`, `last_run_for_case`, `fetch_url_text` y las funciones muertas de historias en `core`.
+
+## Cierre de CR-9 (2026-11-30)
+
+Decisiones:
+
+- **Guardar es una sola transacción**: `test_design.specifications.save` guarda el caso, cómo se ejecuta cada paso, la prueba que lo implementa y el flujo de sus pasos probados. Los adaptadores de `core` (agentes, portables) guardan por la misma capacidad, sin flujo.
+- **La prueba de un paso** la da `test_design.steps.try` y es una regla de `materialization` (`domain/step_proof.py`): deja de contar cuando cambia la petición. Un intento no entra al historial.
+- **El flujo generado** sigue al caso (nombre, orden), pero conserva lo que la persona configuró en él y los pasos que agregó a mano. Cada prueba se reconoce por su paso, no por su posición.
+- **Avisos**: `session.notify_next` los muestra en la página a la que se llega; antes se perdían al navegar.
+- Los editores compartidos (`widgets`) pasan a `web/shared`.
+
+Corregido: `materialization.workflows.update` fallaba al insertar un paso en medio (el paso nuevo tomaba el id de otro).
+
+Borrado de la v1: `test_design_host`, el Protocolo `test_design/host.py`, `step_cleaning`, y de `core` `materialize_spec_steps_as_flow`, `save_spec_implementation`, `_link_case`, `get_spec_implementation`, `_upsert_by_field`, `delete_test_case_spec` y `TEST_CASE_STATUSES`.
 
 ## Ajustes después del cierre
 

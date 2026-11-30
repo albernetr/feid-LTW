@@ -179,6 +179,8 @@ def frame(title, current, wide=False, doc_style=False, full_width=False):
     with app_shell(title, app_name='Local Test Workspace', wide=wide, doc_style=doc_style, full_width=full_width,
                    header_right=_header_right, drawer_content=lambda: _drawer_content(current),
                    extra_head_html=[ARIA_SCRIPT, HTML2CANVAS_SCRIPT], doc_css=DOC_CSS, doc_class='ltw-doc'):
+        for notice in session.take_notices():
+            ui.notify(**notice)
         yield
 
 

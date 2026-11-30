@@ -94,6 +94,21 @@ def sign_out() -> None:
     app.storage.user.clear()
 
 
+# --------------------------------------------------------------------------- what the next page tells them
+
+NOTICES = 'notices'
+
+
+def notify_next(message: str, **options) -> None:
+    """A notice shown by the page they land on (one shown before leaving a page goes with it). `options`: as
+    `ui.notify` takes them."""
+    app.storage.user[NOTICES] = [*app.storage.user.get(NOTICES, []), {'message': message, **options}]
+
+
+def take_notices() -> list[dict]:
+    return app.storage.user.pop(NOTICES, [])
+
+
 # --------------------------------------------------------------------------- the project they work on
 
 def active_project_id() -> str | None:

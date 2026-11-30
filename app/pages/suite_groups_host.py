@@ -4,7 +4,6 @@ from feid_quality.entrypoints.web.test_design import suites_list_host as _host
 
 from .. import core, reporting
 from . import common  # noqa: F401
-from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 
 
 def _v1(value):

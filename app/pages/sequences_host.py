@@ -4,7 +4,6 @@ from feid_quality.entrypoints.web.projects import sequences_host as _host
 
 from .. import core
 from . import common  # noqa: F401
-from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 from feid_quality.entrypoints.web.shared import variable_hints
 
 

@@ -4,7 +4,6 @@ from feid_quality.entrypoints.web.representation import spec_viewer_host as _hos
 
 from .. import core, spec_report
 from . import common  # noqa: F401
-from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 
 
 def _v1(value):

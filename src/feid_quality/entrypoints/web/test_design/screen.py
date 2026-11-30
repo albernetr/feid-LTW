@@ -1,8 +1,8 @@
 """The test case screen (E6.1): the list of a project's test specifications and one specification's page. The form
 is drawn from the specification's `FieldSchema` (`schema_form`); steps are edited with their identity; what the
 specification verifies (a requirement and some of its criteria) is a trace link; the lifecycle and the version
-history are visible. The how of each step and everything automation-related comes from the host (option A).
-Talks only to capabilities (R4)."""
+history are visible; how each step is carried out is in `step_editor`, its automation, export and assistant in `panels`. Talks
+only to capabilities (R4), through the web session."""
 from __future__ import annotations
 
 import copy
@@ -10,10 +10,15 @@ import uuid
 
 from nicegui import ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, schema_form
 
-from .host import FormHandle, SpecContext, host
+from feid_quality.entrypoints.web.shared import people
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
+
+from . import panels, step_editor
+from .context import FormHandle, SpecContext
 
 ROUTE = '/test-specs'
 STATUS_LABELS = {'DRAFT': 'Borrador', 'IN_REVIEW': 'En revisión', 'APPROVED': 'Aprobado', 'ACTIVE': 'Activo',
@@ -27,7 +32,7 @@ ORIGIN_LABELS = {'USER': 'persona', 'AGENT': 'agente', 'MIGRATION': 'migración'
 
 
 def _invoke(capability, payload=None, project_id=None):
-    return host().invoke(capability, payload, project_id=project_id)
+    return session.invoke(capability, payload, project_id=project_id)
 
 
 def _summary(text):
@@ -44,10 +49,10 @@ def _notify_error(exc):
 # --------------------------------------------------------------------------- list
 
 def specifications_list():
-    with host().frame('Casos de prueba', ROUTE, doc_style=True):
-        if not host().require_project():
+    with frame('Casos de prueba', ROUTE, doc_style=True):
+        pid = require_project()
+        if not pid:
             return
-        pid = host().active_project_id()
         ui.label('El plan (precondición, pasos y resultado esperado) antes de automatizar, se automatice o no.') \
             .classes('text-sm text-gray-500')
         ui.button('Nuevo caso de prueba', icon='add', on_click=lambda: ui.navigate.to(f'{ROUTE}/edit')) \
@@ -58,7 +63,7 @@ def specifications_list():
             return
         requirements = {r['id']: f'{r.get("code") or ""} {r["title"]}'.strip()
                         for r in _invoke('requirements.list', {}, pid)['requirements']}
-        automated = host().automated(pid)
+        automated = {r['spec']['id'] for r in _invoke('test_design.specifications.coverage', {}, pid)['rows'] if r['automated']}
         found.sort(key=lambda s: s['updated_at'], reverse=True)
 
         def row(s):
@@ -117,12 +122,12 @@ def specifications_list():
 
 # --------------------------------------------------------------------------- one specification
 
-def specification_edit(specification_id: str = '', story_id: str = ''):
-    with host().frame('Caso de prueba' if specification_id else 'Nuevo caso de prueba', ROUTE, full_width=True,
-                      doc_style=True):
-        if not host().require_project():
+def specification_edit(id: str = '', story_id: str = ''):
+    specification_id = id
+    with frame('Caso de prueba' if specification_id else 'Nuevo caso de prueba', ROUTE, full_width=True, doc_style=True):
+        pid = require_project()
+        if not pid:
             return
-        pid = host().active_project_id()
         current = None
         if specification_id:
             try:
@@ -156,8 +161,12 @@ def _page(pid, current, story_id):
              'criterion_ids': list((current or {}).get('criterion_ids') or []),
              'attributes': copy.deepcopy((current or {}).get('attributes') or {}),
              'steps': [dict(s) for s in (current or {}).get('steps') or []], 'schema': schema, 'dirty': False}
-    context = SpecContext(project_id=pid, specification=current,
-                          automation=host().load_automation(pid, (current or {}).get('id')))
+    context = SpecContext(project_id=pid, specification=current)
+    if current:
+        row = _invoke('test_design.specifications.coverage', {'specification_id': current['id']}, pid)['rows'][0]
+        context.coverage, context.linked_id = row, row['spec']['linked_case_id']
+        own = _invoke('materialization.implementations.for_specification', {'specification_id': current['id']}, pid)['implementation']
+        context.how = {s['test_step_id']: {'kind': s['kind'], 'technical': s['technical']} for s in (own or {}).get('steps') or []}
 
     def changed():
         state['dirty'] = True
@@ -205,7 +214,7 @@ def _page(pid, current, story_id):
         criteria_view()
 
     def slot_feature(attributes):
-        options = {None: '— Sin funcionalidad —', **{f['id']: f['name'] for f in host().features(pid)}}
+        options = {None: '— Sin funcionalidad —', **{f['id']: f['name'] for f in _invoke('projects.features.list', {}, pid)['records']}}
         ui.select(options, value=state['feature_id'] if state['feature_id'] in options else None,
                   label=attributes.get('label') or 'Funcionalidad').props('outlined dense').classes('w-full') \
             .mark('spec-feature').on_value_change(lambda e: (state.__setitem__('feature_id', e.value), changed()))
@@ -226,8 +235,9 @@ def _page(pid, current, story_id):
             .on_value_change(lambda e: (state.__setitem__('preconditions', e.value), changed()))
 
     def step_dialog(step):
-        """A step's business data and mapping (the what), and how it is carried out (the host)."""
+        """A step's business data and mapping (the what), and how it is carried out; nothing changes until accepted."""
         data, mapping = dict(step.get('data') or {}), dict(step.get('mapping') or {})
+        how = copy.deepcopy(context.how.get(step['id']) or {'kind': 'MANUAL', 'technical': {}})
         with ui.dialog() as dialog, ui.card().classes('w-[720px] max-w-full gap-2'):
             ui.label('Configurar paso').classes('text-lg font-semibold')
             ui.label('Datos de entrada (negocio)').classes('text-sm font-semibold mt-2')
@@ -235,10 +245,11 @@ def _page(pid, current, story_id):
             ui.label('Mapeo (campo de negocio → ubicación técnica)').classes('text-sm font-semibold mt-2')
             dict_editor(mapping, 'Campo de negocio', 'Ubicación técnica')
             ui.separator().classes('my-1')
-            host().render_step_how(context, step)
+            step_editor.step_how(context, how)
 
             def accept():
                 step['data'], step['mapping'] = data, mapping
+                context.how[step['id']] = how
                 changed()
                 dialog.close()
                 step_rows.refresh()
@@ -251,6 +262,7 @@ def _page(pid, current, story_id):
     def step_rows():
         if not state['steps']:
             ui.label('Ningún paso todavía.').classes('text-sm text-gray-400')
+        labels = step_editor.badges(context, state['steps'])
         for index, step in enumerate(state['steps']):
             with ui.row().classes('items-start gap-2 w-full no-wrap').mark('spec-step'):
                 ui.label(str(index + 1)).classes('w-6 text-gray-500 pt-3')
@@ -260,7 +272,7 @@ def _page(pid, current, story_id):
                     .classes('grow').mark('spec-step-expected') \
                     .on_value_change(lambda e, s=step: (s.__setitem__('expected', e.value), changed()))
                 with ui.column().classes('gap-0 items-center pt-1'):
-                    label = host().step_badge(context, step['id'])
+                    label = labels.get(step['id'])
                     if label:
                         badge(label, 'accent')
                     with ui.row().classes('gap-0 no-wrap'):
@@ -281,22 +293,23 @@ def _page(pid, current, story_id):
     def slot_steps(attributes):
         ui.label(attributes.get('label') or 'Pasos y resultado esperado').classes('text-sm text-gray-600')
         step_rows()
-        # a new step carries its id from the start: the host can attach its how before the first save
+        # a new step carries its id from the start: how it is carried out can be said before the first save
         ui.button('Agregar paso', icon='add', on_click=lambda: (state['steps'].append(
             {'id': str(uuid.uuid4()), 'action': '', 'expected': '', 'data': {}, 'mapping': {}}), changed(),
             step_rows.refresh())).props('outline dense color=primary').mark('spec-add-step')
 
-    def hosted(key):
-        def render(attributes):
-            host().render_field(key, context, attributes)
-        return render
+    def slot_linked(attributes):
+        tests = _invoke('materialization.implementations.list', {'standalone': True}, pid)['implementations']
+        options = {t['id']: t['title'] for t in tests}
+        ui.select(options, value=context.linked_id if context.linked_id in options else None, clearable=True,
+                  label=attributes.get('label') or 'Caso API/UI automatizado (opcional)') \
+            .props('outlined dense').classes('w-full').mark('spec-linked-case') \
+            .on_value_change(lambda e: (setattr(context, 'linked_id', e.value), changed()))
 
     slots = {'title': slot_title, 'story_id': slot_requirement, 'feature_id': slot_feature, 'priority': slot_priority,
-             'type': slot_type, 'preconditions': slot_preconditions, 'steps': slot_steps}
-    for key in host().field_keys():
-        slots[key] = hosted(key)
+             'type': slot_type, 'preconditions': slot_preconditions, 'steps': slot_steps, 'linked_case_id': slot_linked}
 
-    # ---------------------------------------------------------------- the form handle extensions work with
+    # ---------------------------------------------------------------- the form handle the panels work with
 
     def values():
         return {'title': state['title'], 'preconditions': state['preconditions'], 'priority': state['priority'],
@@ -319,7 +332,7 @@ def _page(pid, current, story_id):
         changed()
         form_view.refresh()
 
-    context.form = FormHandle(values=values, apply=apply, refresh=lambda: form_view.refresh())
+    context.form = FormHandle(values=values, apply=apply)
 
     # ---------------------------------------------------------------- actions
 
@@ -332,29 +345,33 @@ def _page(pid, current, story_id):
                    'attributes': declared_values(state['schema']['fields'], state['attributes']),
                    'steps': [{k: s.get(k) for k in ('id', 'action', 'expected', 'data', 'mapping')} for s in state['steps']],
                    'verifies': {'requirement_id': state['requirement_id'], 'criterion_ids': state['criterion_ids']}}
-        if current:
-            saved = _invoke('test_design.specifications.update', {'specification_id': current['id'], **payload}, pid)
-            note = host().after_save(context, saved)
-            ui.notify(f'Caso de prueba guardado (versión {saved["version"]}){note}', type='positive')
-        else:
-            saved = _invoke('test_design.specifications.create', {**payload, 'schema_ref': state['schema']['key']}, pid)
-            note = host().after_save(context, saved)
-            ui.notify(f'Caso de prueba creado{" " + saved["code"] if saved.get("code") else ""}{note}', type='positive')
+        if not current:
+            payload['schema_ref'] = state['schema']['key']
+        step_ids = [s['id'] for s in state['steps']]
+        out = _invoke('test_design.specifications.save', {
+            'specification_id': (current or {}).get('id'), 'specification': payload,
+            'automation': {'linked_implementation_id': context.linked_id,
+                           'steps': [{'test_step_id': i, **context.how[i]} for i in step_ids if i in context.how]}}, pid)
+        saved = out['specification']
+        note = f' · flujo «{out["flow"]["title"]}» al día' if out['flow'] else ''
+        session.notify_next((f'Caso de prueba guardado (versión {saved["version"]})' if current else
+                   f'Caso de prueba creado{" " + saved["code"] if saved.get("code") else ""}') + note, type='positive')
+        if out['warning']:
+            session.notify_next(f'Guardado, pero {out["warning"]}.', type='warning', multi_line=True)
         ui.navigate.to(f'{ROUTE}/edit?id={saved["id"]}')
 
     def lifecycle(capability, payload, done):
         if state['dirty']:
             raise ValueError('Tienes cambios sin guardar: guárdalos antes de cambiar el estado.')
         _invoke(capability, {'specification_id': current['id'], **payload}, pid)
-        ui.notify(done, type='positive')
+        session.notify_next(done, type='positive')
         ui.navigate.to(f'{ROUTE}/edit?id={current["id"]}')
 
     def remove():
         def really():
             try:
                 _invoke('test_design.specifications.delete', {'specification_id': current['id']}, pid)
-                host().after_delete(pid, current['id'])
-                ui.notify('Caso de prueba eliminado', type='positive')
+                session.notify_next('Caso de prueba eliminado', type='positive')
                 ui.navigate.to(ROUTE)
             except Exception as exc:
                 _notify_error(exc)
@@ -401,7 +418,13 @@ def _page(pid, current, story_id):
                         ui.menu_item('Archivar', on_click=archive).mark('spec-archive')
                     ui.menu_item('Eliminar', on_click=remove).mark('spec-delete')
 
-    extensions = host().extensions(pid)
+    def panel_card(mark, label, icon, render, classes=''):
+        with ui.card().classes(f'w-full {classes}').mark(f'spec-extension-{mark}'):
+            with ui.row().classes('items-center gap-2'):
+                ui.icon(icon).classes('text-gray-500')
+                ui.label(label).classes('font-semibold')
+            render(context)
+
     with ui.element('div').classes('grid grid-cols-12 gap-4 w-full items-start'):
         with ui.column().classes('col-span-12 lg:col-span-8 gap-3'):
             if not current and len(schemas) > 1:
@@ -421,12 +444,7 @@ def _page(pid, current, story_id):
                                                      for k in ('title', 'story_id', 'preconditions', 'steps')]}]}
                 schema_form(layout, state['schema']['fields'], state['attributes'], slots=slots, on_change=changed)
             form_view()
-            for extension in [x for x in extensions if x.placement == 'bottom']:
-                with ui.card().classes('w-full').mark(f'spec-extension-{extension.id}'):
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon(extension.icon).classes('text-gray-500')
-                        ui.label(extension.label).classes('font-semibold')
-                    extension.render(context)
+            panel_card('assistant', 'Asistente de IA', 'auto_awesome', panels.assistant_panel_of)
 
         with ui.column().classes('col-span-12 lg:col-span-4 gap-3'):
             with ui.card().classes('w-full gap-2').mark('spec-card-record'):
@@ -440,7 +458,7 @@ def _page(pid, current, story_id):
                     ui.link(f'Verifica: {requirement.get("code") or ""} {requirement["title"]}'.strip(),
                             f'/stories/edit?id={requirement["id"]}').classes('text-sm').mark('spec-verifies-link')
                 if current:
-                    ui.label(f'Creado por {host().actor_name(current["created_by"])} · '
+                    ui.label(f'Creado por {people.actor_name(current["created_by"])} · '
                              f'{str(current["created_at"])[:16].replace("T", " ")}').classes('text-xs text-gray-500')
             if current:
                 with ui.card().classes('w-full gap-1').mark('spec-card-lifecycle'):
@@ -463,13 +481,14 @@ def _page(pid, current, story_id):
                             ui.label(f'v{v["version"]}').classes('text-xs font-mono w-8')
                             with ui.column().classes('gap-0 grow min-w-0'):
                                 ui.label(_summary(v.get('change_summary'))).classes('text-xs')
-                                ui.label(f'{host().actor_name(v["created_by"])} · {ORIGIN_LABELS.get(v["origin"], v["origin"])} · '
+                                ui.label(f'{people.actor_name(v["created_by"])} · {ORIGIN_LABELS.get(v["origin"], v["origin"])} · '
                                          f'{str(v["created_at"])[:16].replace("T", " ")}').classes('text-xs text-gray-400')
                     if len(history) > 12:
                         ui.label(f'… y {len(history) - 12} más').classes('text-xs text-gray-400')
-            for extension in [x for x in extensions if x.placement == 'side']:
-                with ui.card().classes('w-full gap-2').mark(f'spec-extension-{extension.id}'):
-                    with ui.row().classes('items-center gap-2'):
-                        ui.icon(extension.icon).classes('text-gray-500')
-                        ui.label(extension.label).classes('font-semibold')
-                    extension.render(context)
+            panel_card('automation', 'Automatización', 'smart_toy', panels.automation_panel, 'gap-2')
+            panel_card('export', 'Exportar', 'download', panels.export_panel, 'gap-2')
+
+
+def register() -> None:
+    protected_page(ROUTE)(specifications_list)
+    protected_page(f'{ROUTE}/edit')(specification_edit)

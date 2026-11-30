@@ -4,7 +4,6 @@ from feid_quality.entrypoints.web.materialization import workflows_list_host as 
 
 from .. import core
 from . import common  # noqa: F401
-from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 
 
 def _v1(value):

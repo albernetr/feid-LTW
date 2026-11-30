@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from nicegui import app, ui, run
 from .. import core, evidence_report, reporting, v2_bridge
-from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components import badge, confirm, empty_state, guard
 from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved (E5.4)
     CUSTOM_SENTINEL, GROUP_ICON_OPTIONS, ICON_SEP, KNOWN_FIELD_LABELS, new_field_node, new_group_node,
     slugify_node_label)
@@ -122,11 +122,6 @@ def fmt_time(iso):
     except ValueError:
         return iso
 
-
-
-# --------------------------------------------------------------------------- key/value editor
-
-kv_editor = dict_editor
 
 
 # --------------------------------------------------------------------------- Rediseño de Plantillas: motor

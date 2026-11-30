@@ -11,7 +11,7 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, guard
-from feid_quality.entrypoints.web.materialization.widgets import status_chip
+from feid_quality.entrypoints.web.shared.widgets import status_chip
 from feid_quality.entrypoints.web.shared import execution_detail, screen_capture
 from feid_quality.entrypoints.web.shared.defect_report import report_dialog
 

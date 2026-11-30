@@ -13,6 +13,7 @@ from feid_quality.entrypoints.web.materialization.workbench import screen as wor
 from feid_quality.entrypoints.web.projects import screen as projects
 from feid_quality.entrypoints.web.requirements import screen as requirements
 from feid_quality.entrypoints.web.shell.home import screen as home
+from feid_quality.entrypoints.web.test_design import screen as specifications
 from feid_quality.entrypoints.web.test_items import components, module_groups
 from feid_quality.platform.files import evidence_folder
 
@@ -39,4 +40,5 @@ def register() -> None:
     components.register()
     environments.register()
     requirements.register()
+    specifications.register()
     workbench.register()

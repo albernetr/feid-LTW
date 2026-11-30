@@ -140,7 +140,7 @@ def export_spec_bundle(project_name):
                         'criteria': [{'text': c['text'], 'status': c.get('status', 'pending')} for c in story.get('criteria', [])],
                         'test_cases': [{'title': tc['title'], 'code': tc.get('code', ''), 'preconditions': tc.get('preconditions', ''),
                                         # Solo action/expected: un step puede traer type/data/mapping/technical
-                                        # (ver core._clean_test_steps) para el editor interno — ese detalle
+                                        # para el editor interno — ese detalle
                                         # técnico no es parte de este protocolo (ltw.spec_bundle/1), que sigue
                                         # siendo solo texto libre por ahora.
                                         'steps': [{'action': s.get('action', ''), 'expected': s.get('expected', '')} for s in (tc.get('steps') or [])],

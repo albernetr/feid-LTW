@@ -4,7 +4,6 @@ from feid_quality.entrypoints.web.execution import schedules_list_host as _host
 
 from .. import automation, core, v2_bridge
 from . import common  # noqa: F401
-from feid_quality.entrypoints.web.materialization import widgets  # noqa: F401
 
 
 def _v1(value):

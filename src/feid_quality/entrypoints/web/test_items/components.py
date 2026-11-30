@@ -406,7 +406,7 @@ def modules_list():
 
             def attempt():
                 _invoke('test_items.items.delete', {'test_item_id': row['id']}, pid)    # refused while a test uses it
-                ui.notify('Componente eliminado', type='positive')
+                session.notify_next('Componente eliminado', type='positive')
                 ui.navigate.reload()
             confirm(f'¿Eliminar el componente «{row["name"]}»?', attempt)
         table.on('deleteModule', on_delete)
@@ -436,7 +436,7 @@ def _register_component_form(pid):
                 'name': name.value or '', 'exposes_backend': backend.value, 'exposes_frontend': frontend.value,
                 'environment_ids': list(envs_select.value or []), 'module_ids': list(group_select.value or []),
                 'new_origin': (new_origin.value or '').strip()}, pid)['item']
-            ui.notify(f'Componente «{component["name"]}» registrado', type='positive')
+            session.notify_next(f'Componente «{component["name"]}» registrado', type='positive')
             ui.navigate.to(f'{EDIT_ROUTE}?id={component["id"]}')
         ui.button('Registrar componente', icon='add', on_click=guard(register)).props('color=primary').mark('component-create')
 
@@ -515,13 +515,13 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 _invoke('test_items.components.identify', {'test_item_id': module['id'], 'name': edit_name.value or '',
                                                                            'exposes_backend': edit_backend.value,
                                                                            'exposes_frontend': edit_frontend.value}, pid)
-                                ui.notify('Componente actualizado', type='positive')
+                                session.notify_next('Componente actualizado', type='positive')
                                 ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
                             ui.button('Guardar cambios', icon='save', on_click=guard(save_identity)).props('dense no-caps color=primary mt-2').mark('component-save')
 
                             def remove(m=module):
                                 _invoke('test_items.items.delete', {'test_item_id': m['id']}, pid)    # refused while a test uses it
-                                ui.notify('Componente eliminado', type='positive')
+                                session.notify_next('Componente eliminado', type='positive')
                                 ui.navigate.to(LIST_ROUTE)
                             ui.button('Eliminar componente', icon='delete', on_click=lambda: confirm(f'¿Eliminar el componente «{module["name"]}»?', remove)) \
                                 .props('flat dense color=negative mt-2').mark('module-delete')
@@ -550,7 +550,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                                 if moved['unlinked_modules']:
                                                     extra.append(f'{moved["unlinked_modules"]} módulo(s) desligado(s)')
                                                 msg = 'Componente movido.' + ((' ' + ', '.join(extra) + '.') if extra else '')
-                                                ui.notify(msg, type='positive', multi_line=True)
+                                                session.notify_next(msg, type='positive', multi_line=True)
                                                 ui.navigate.to(LIST_ROUTE)
                                             ui.button('Mover', icon='drive_file_move', on_click=guard(confirm_move)).props('color=primary')
                                     move_dialog.open()
@@ -572,7 +572,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                     _invoke('test_items.components.classify', {'test_item_id': module['id'],
                                                                                'module_ids': list(group_select.value or []),
                                                                                'status': status_select.value}, pid)
-                                    ui.notify('Clasificación actualizada', type='positive')
+                                    session.notify_next('Clasificación actualizada', type='positive')
                                     ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
                                 ui.button('Guardar clasificación', icon='save', on_click=guard(save_classification)).props('dense no-caps color=primary').mark('component-classify-save')
                             if not groups_here:
@@ -648,7 +648,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                 def make_env(m=module):
                                     new_env = _invoke('test_items.components.environment_from_contract',
                                                       {'test_item_id': m['id']}, pid)['environment']
-                                    ui.notify(f'Ambiente «{new_env["name"]}» {"creado" if new_env["created"] else "ya existía"} con {new_env["base_url"]}', type='positive')
+                                    session.notify_next(f'Ambiente «{new_env["name"]}» {"creado" if new_env["created"] else "ya existía"} con {new_env["base_url"]}', type='positive')
                                     ui.navigate.reload()
                                 ui.button('Crear ambiente con esta URL', icon='add', on_click=guard(make_env)).props('dense no-caps color=primary')
                             else:
@@ -678,7 +678,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                             def save_envs():
                                 _invoke('test_items.components.link_environments', {'test_item_id': module['id'],
                                                                                     'environment_ids': list(link_select.value or [])}, pid)
-                                ui.notify('Ambientes actualizados', type='positive')
+                                session.notify_next('Ambientes actualizados', type='positive')
                                 ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
                             ui.button('Guardar ambientes', icon='save', on_click=guard(save_envs)).props('dense no-caps color=primary mt-1').mark('component-save-envs')
 
@@ -915,7 +915,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
 
                                 def finish_attach(attached):
                                     count = len(attached['item']['definition'].get('operations') or [])
-                                    ui.notify(f'Contrato importado: {count} operaciones.{_env_note(attached["environment"])}', type='positive', multi_line=True)
+                                    session.notify_next(f'Contrato importado: {count} operaciones.{_env_note(attached["environment"])}', type='positive', multi_line=True)
                                     ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
 
                                 def attaching(raw, source_url, tags):
@@ -1038,7 +1038,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                             def save_results():
                                                 saved = _invoke('exploration.contract.save', {'test_item_id': module['id'], 'environment_id': E['result']['environment_id'],
                                                                                               'tests': E['result']['tests']}, pid)
-                                                ui.notify(f'{saved["saved"]} caso(s) guardados/actualizados en «Casos API» (etiqueta «{saved["tag"]}»)', type='positive')
+                                                session.notify_next(f'{saved["saved"]} caso(s) guardados/actualizados en «Casos API» (etiqueta «{saved["tag"]}»)', type='positive')
                                                 ui.navigate.reload()
                                             ui.button('Explorar automáticamente', icon='travel_explore', on_click=guard(explore)).props('dense no-caps color=primary').mark('module-explore')
 

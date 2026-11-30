@@ -148,3 +148,10 @@ from .application import spec_generation as _spec_generation  # noqa: E402
 __all__ += ['spec_generation_messages', 'spec_repair_prompt']
 spec_generation_messages = _spec_generation.messages
 spec_repair_prompt = _spec_generation.repair_prompt
+
+
+# --------------------------------------------------------------------------- from a specification (CR-9)
+from .application import from_specification  # noqa: E402,F401
+from .domain.step_proof import REQUEST_KEYS, is_proven, proof  # noqa: E402
+
+__all__ += ['from_specification', 'REQUEST_KEYS', 'is_proven', 'proof']

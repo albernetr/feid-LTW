@@ -104,7 +104,7 @@ def open_import(pid):
                     saved = session.invoke('requirements.drafts.save', {'requirement': story, 'test_cases': cases, 'source': 'import'},
                                            project_id=pid)
                     dialog.close()
-                    ui.notify(f'Importado: 1 requisito y {len(cases)} caso(s) de prueba', type='positive')
+                    session.notify_next(f'Importado: 1 requisito y {len(cases)} caso(s) de prueba', type='positive')
                     ui.navigate.to(f'{EDIT_ROUTE}?id={saved["requirement_id"]}')
                 ui.button('Confirmar importación', icon='check', on_click=guard(confirm_import)).props('color=primary').mark('story-import-confirm')
         preview_view()

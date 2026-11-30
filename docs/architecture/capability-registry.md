@@ -138,6 +138,8 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `requirements.drafts.generate` · `requirements.drafts.from_source` · `test_design.drafts.generate` · `test_design.drafts.refine` · `test_design.drafts.reply` · `test_design.drafts.coherence` | SUGGEST (IA) | Borradores y respuestas del modelo; nunca guardan. CR-8 |
 | `requirements.drafts.page_text` | READ | El texto de una página, como fuente |
 | `requirements.drafts.save` | WRITE | Guarda lo aceptado: requisito y casos de prueba, en una transacción |
+| `test_design.specifications.save` | WRITE | El caso con su automatización y el flujo de sus pasos probados: todo o nada. CR-9 |
+| `test_design.steps.try` · `test_design.steps.proven` | EXECUTE · READ | Probar un paso sin dejarlo en el historial; qué pasos siguen probados |
 | `test_design.specifications.coverage` | READ | Casos de prueba, qué los automatiza y su última corrida |
 | `representation.specification_reports.get` · `.export` · `.preview` | READ | El reporte de un requisito, de un caso o la matriz |
 | `representation.specification_reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |

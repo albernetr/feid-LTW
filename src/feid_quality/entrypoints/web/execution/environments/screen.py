@@ -17,7 +17,7 @@ AUTH_LABELS = {'none': 'Sin autenticación', 'bearer': 'Bearer', 'api_key': 'API
 def _delete_environment(pid, env_id, env_name, on_done):
     def remove():
         session.invoke('execution.environments.delete', {'environment_id': env_id}, project_id=pid)
-        ui.notify('Ambiente eliminado', type='positive')
+        session.notify_next('Ambiente eliminado', type='positive')
         on_done()
     confirm(f'¿Eliminar el ambiente «{env_name}»?', remove)
 
@@ -91,7 +91,7 @@ def environments_list():
 
                 def store():
                     session.invoke('governance.secrets.store', {'name': (secret_name.value or '').strip(), 'value': secret_value.value or ''})
-                    ui.notify('Secreto guardado', type='positive')
+                    session.notify_next('Secreto guardado', type='positive')
                     ui.navigate.reload()
                 ui.button('Guardar secreto', icon='lock', on_click=guard(store)).props('outline')
             names = _secret_names()
@@ -244,7 +244,7 @@ def environment_edit(id: str = ''):
                     **({'live_port': int(live_port.value)} if live_port.value else {}),
                     **({'bridge_port': int(mcp_port.value)} if mcp_port.value else {}),
                     'bridge_profile': mcp_profile.value or ''}}, project_id=pid)
-                ui.notify('Ambiente guardado', type='positive')
+                session.notify_next('Ambiente guardado', type='positive')
                 ui.navigate.to(LIST_ROUTE)
 
             async def in_background(capability, payload):
@@ -284,12 +284,12 @@ def environment_edit(id: str = ''):
                     ui.notify('Se abrirá una ventana de navegador aparte en tu escritorio: iniciá sesión ahí (incluida la verificación en dos pasos si la pide) y cerrala al terminar.', type='info', multi_line=True)
                     await in_background('execution.environments.session.capture',
                                         {'environment_id': id, 'url': sign_in_address()})
-                    ui.notify('Sesión guardada', type='positive')
+                    session.notify_next('Sesión guardada', type='positive')
                     ui.navigate.reload()
 
                 def clear():
                     session.invoke('execution.environments.session.clear', {'environment_id': id}, project_id=pid)
-                    ui.notify('Sesión borrada', type='positive')
+                    session.notify_next('Sesión borrada', type='positive')
                     ui.navigate.reload()
                 with ui.row().classes('gap-2'):
                     ui.button('Capturar sesión ahora', icon='fingerprint', on_click=guard(capture)).props('outline dense no-caps').mark('env-session-capture')

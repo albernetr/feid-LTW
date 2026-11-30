@@ -21,7 +21,7 @@ def _items(project_id: str, kind: str) -> list[dict]:
 def _delete(project_id: str, module: dict, on_done) -> None:
     def remove():
         session.invoke('test_items.items.delete', {'test_item_id': module['id']}, project_id=project_id)
-        ui.notify('Módulo eliminado', type='positive')
+        session.notify_next('Módulo eliminado', type='positive')
         on_done()
     confirm(f'¿Eliminar el módulo «{module["name"]}»?', remove)
 
@@ -113,12 +113,12 @@ def module_group_detail(id: str = '') -> None:
                 if current:
                     session.invoke('test_items.items.update', {'test_item_id': current['id'], **values},
                                    project_id=project_id)
-                    ui.notify('Módulo actualizado', type='positive')
+                    session.notify_next('Módulo actualizado', type='positive')
                     ui.navigate.to(f'{EDIT_ROUTE}?id={current["id"]}')
                     return
                 created = session.invoke('test_items.items.create', {'kind': 'SYSTEM', **values},
                                          project_id=project_id)['item']
-                ui.notify('Módulo creado', type='positive')
+                session.notify_next('Módulo creado', type='positive')
                 ui.navigate.to(f'{EDIT_ROUTE}?id={created["id"]}')
             ui.button('Guardar cambios' if current else 'Crear módulo', icon='save', on_click=guard(save)) \
                 .props('color=primary mt-2').mark('module-group-save')

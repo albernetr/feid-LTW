@@ -318,25 +318,25 @@ def _page(pid, current):
                    'criteria': _criteria_payload(state['criteria']), 'depends_on': state['depends_on']}
         if current:
             saved = _invoke('requirements.update', {'requirement_id': current['id'], **payload}, pid)
-            ui.notify(f'Guardado (versión {saved["version"]})', type='positive')
+            session.notify_next(f'Guardado (versión {saved["version"]})', type='positive')
             ui.navigate.to(f'{ROUTE}/edit?id={current["id"]}')
         else:
             saved = _invoke('requirements.create', {**payload, 'schema_ref': state['schema']['key']}, pid)
-            ui.notify(f'Requisito creado{" " + saved["code"] if saved.get("code") else ""}', type='positive')
+            session.notify_next(f'Requisito creado{" " + saved["code"] if saved.get("code") else ""}', type='positive')
             ui.navigate.to(f'{ROUTE}/edit?id={saved["id"]}')
 
     def lifecycle(capability, payload, done):
         if state['dirty']:
             raise ValueError('Tienes cambios sin guardar: guárdalos antes de cambiar el estado.')
         _invoke(capability, {'requirement_id': current['id'], **payload}, pid)
-        ui.notify(done, type='positive')
+        session.notify_next(done, type='positive')
         ui.navigate.to(f'{ROUTE}/edit?id={current["id"]}')
 
     def remove():
         def really():
             try:
                 _invoke('requirements.delete', {'requirement_id': current['id']}, pid)
-                ui.notify('Requisito eliminado', type='positive')
+                session.notify_next('Requisito eliminado', type='positive')
                 ui.navigate.to(ROUTE)
             except Exception as exc:
                 _notify_error(exc)
