@@ -140,9 +140,9 @@ El menú **Historial** reúne los resultados de **casos y suites ejecutados** (m
 
 ## 13.1 Buscar y filtrar
 
-- **Estado** (Pasó, Falló, Error, Cancelada, Omitido), **Tipo** (API, UI, Flujo, Suite) y **Buscar por nombre**.
+- **Estado** (Pasó, Falló, Error, Cancelada, Omitido), **Tipo** (API, UI, Flujo, Suite, Captura) y **Buscar por nombre**.
 - La tabla muestra **Inicio**, **Tipo**, **Nombre**, **Estado** y **Detalle** (código y tiempo, o número de casos). Ordena por fecha y pagina de 15 en 15.
-- Se muestran las ejecuciones del proyecto activo (y las que no tienen proyecto).
+- Se muestran las ejecuciones del proyecto activo; sin proyecto activo, las de todos.
 
 ## 13.2 Ver el detalle
 
@@ -172,7 +172,7 @@ En el detalle de un Caso API o Caso UI suelto (no en un Flujo ni una Suite, que 
 
 ## 13.4 Retención y limpieza
 
-En **Retención de evidencias** indica **Conservar (días)** (30 por defecto) y pulsa **Purgar ahora** (pide confirmación). Se eliminan las ejecuciones **más antiguas** que ese número de días **y sus archivos** (capturas, trazas), y se conservan como máximo las 1000 más recientes. Las ejecuciones guardan el cuerpo enviado y la respuesta (hasta 50 000 caracteres): trátalas como información restringida y úsalas con datos de preproducción.
+En **Retención de evidencias** indica **Conservar (días)** (30 por defecto) y **Conservar como máximo** (1000) y pulsa **Purgar ahora**: antes de confirmar dice cuánto se elimina. Se eliminan, del proyecto activo (o de todos, si no hay uno), las corridas **más antiguas** que esos días y las que pasen del máximo, **con sus archivos** (capturas, trazas, videos). Las que un defecto abierto necesita se conservan. Las ejecuciones guardan el cuerpo enviado y la respuesta (hasta 50 000 caracteres): trátalas como información restringida y úsalas con datos de preproducción.
 
 ## 13.5 Resumen ejecutivo y reporte de estatus
 

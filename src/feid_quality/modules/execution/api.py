@@ -2,6 +2,8 @@
 Reads take a connection; writes are called by capabilities inside their unit of work."""
 from __future__ import annotations
 
+import datetime as dt
+
 from sqlalchemy import Connection
 
 from .application import records as _records
@@ -31,7 +33,7 @@ __all__ = [
     'TestRun', 'TestExecution', 'StepExecution', 'Evaluation', 'Evidence', 'RunTrigger', 'TargetType',
     'ExecutionStatus', 'Outcome', 'EvaluationKind', 'EvidenceKind', 'standalone_run', 'with_run',
     'get_run', 'list_runs', 'get_execution', 'list_executions', 'record_run', 'record_execution',
-    'delete_run', 'delete_execution', 'delete_for_project',
+    'delete_for_project',
     'run_ui', 'UiPorts', 'UiDriver', 'UiOutcome', 'PlaywrightDriver', 'build_locator', 'use_system_browsers',
     'resolve_url', 'allowed_hosts', 'ui_base',
 ]
@@ -62,16 +64,32 @@ def record_execution(connection: Connection, execution: TestExecution, run: Test
     return _records.record_execution(SqlExecutionRepository(connection), execution, run)
 
 
-def delete_run(connection: Connection, run_id: str) -> TestRun:
-    return _records.delete_run(SqlExecutionRepository(connection), run_id)
-
-
-def delete_execution(connection: Connection, execution_id: str) -> TestExecution:
-    return _records.delete_execution(SqlExecutionRepository(connection), execution_id)
-
-
 def delete_for_project(connection: Connection, project_id: str) -> int:
     return SqlExecutionRepository(connection).delete_for_project(project_id)
+
+
+# --------------------------------------------------------------------------- the history, as a list (CR-21)
+from .application import history as _history  # noqa: E402
+from .application.history import Entry as HistoryEntry, Purge, Retention  # noqa: E402
+from .infrastructure.persistence.history_repository import SqlHistoryRepository  # noqa: E402
+
+__all__ += ['HistoryEntry', 'Purge', 'Retention', 'find_history', 'plan_purge', 'purge_history']
+
+
+def find_history(connection: Connection, project_id: str | None, **filters) -> tuple[list[HistoryEntry], int, int]:
+    """(that page, how many match, how many there are)."""
+    return _history.find(SqlHistoryRepository(connection), project_id, **filters)
+
+
+def plan_purge(connection: Connection, retention: Retention, project_id: str | None, *, now: dt.datetime,
+               protected_executions: set[str]) -> list[Purge]:
+    """What the retention would remove, project by project."""
+    return _history.plan_purge(SqlHistoryRepository(connection), retention, project_id, now=now,
+                               protected_executions=protected_executions)
+
+
+def purge_history(connection: Connection, planned: list[Purge]) -> None:
+    _history.purge(SqlHistoryRepository(connection), planned)
 
 
 # --------------------------------------------------------------------------- orchestration and schedules (E6.3c-2)

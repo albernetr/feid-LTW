@@ -144,6 +144,9 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `exploration.taps.list` · `exploration.interfaces.list` · `.get` · `.compare` | READ | Los taps y lo que el Observador aprendió, también contra el contrato |
 | `exploration.taps.create` · `.record` · `exploration.interfaces.set_baseline` · `.learn_history` · `.create_case` | WRITE | Observar, fijar lo conocido y convertirlo en una prueba |
 | `exploration.taps.delete` · `exploration.interfaces.forget` | DESTRUCTIVE | Quita un tap u olvida una interfaz |
+| `execution.history.list` · `.purge_preview` | READ | El historial por páginas y lo que la retención eliminaría |
+| `execution.history.purge` | DESTRUCTIVE | Eliminar lo viejo del historial con su evidencia |
+| `governance.actors.names` | READ | Cómo se llama quien hizo algo |
 | `governance.connectors.list` · `.create` · `.update` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | Los gestores de la instalación |
 | `governance.connections.list` · `.save` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | A qué gestores se conecta un proyecto y cuál recibe sus defectos |
 | `governance.tickets.get` · `.update` | EXECUTE | Leer, asignar y cambiar de estado un ticket o work item |

@@ -52,26 +52,6 @@ def record_execution(repository, execution: TestExecution,
     return execution
 
 
-def delete_execution(repository, execution_id: str) -> TestExecution:
-    """Removes it from the history; its own run (a standalone execution) goes with it."""
-    found = repository.get_execution(execution_id)
-    if found is None:
-        raise NotFound('Ejecución inexistente', execution_id=execution_id)
-    repository.delete_execution(found.id)
-    run = repository.get_run(found.run_id)
-    if run is not None and run.id == found.id and run.target_type in (TargetType.IMPLEMENTATION, TargetType.CAPTURE):
-        repository.delete_run(run.id)
-    return found
-
-
-def delete_run(repository, run_id: str) -> TestRun:
-    found = repository.get_run(run_id)
-    if found is None:
-        raise NotFound('Corrida inexistente', run_id=run_id)
-    repository.delete_run(found.id)
-    return found
-
-
 def standalone_run(execution: TestExecution, trigger: RunTrigger, **fields) -> TestRun:
     """The run of an execution that stands on its own: same id, same project, same moment."""
     target = TargetType.CAPTURE if execution.implementation_id is None and not execution.steps \

@@ -81,11 +81,7 @@ class RecordOut(BaseModel):
 
 
 def user_name(connection, user_id: str | None) -> str:
-    user = governance.get_user(connection, user_id) if user_id else None
-    if user is None:
-        return user_id or ''
-    a = user.attributes
-    return f'{a.get("first_name", "")} {a.get("last_name", "")}'.strip() or a.get('email', '') or user_id
+    return governance.actor_names(connection).of(user_id)
 
 
 def record_view(connection, project_id: str, record_id: str) -> dict:

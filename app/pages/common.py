@@ -1,5 +1,4 @@
 """Shared layout and widgets for every page."""
-import datetime as dt
 import json
 from nicegui import app, ui
 from .. import core, v2_bridge
@@ -8,8 +7,6 @@ from feid_quality.entrypoints.web.design_system.components.documents import (  #
     DOC_FONT_LABELS, DOC_FONT_STACKS, DOC_SIZE_LABELS, DOC_SIZE_PX, DOC_SPACING_LABELS, DOC_SPACING_PX,
     DOC_TYPOGRAPHY_DEFAULT, doc_typography, live_doc_html, typography_button)
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered  # moved (E5.4)
-
-STATUS_LABEL = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
 
 # The frame, the route guard and the session moved to the v2 web (CR-4/CR-30): the v1 screens that still live
 # here use the same ones.
@@ -97,16 +94,6 @@ def team_config_card():
                     ui.notify('Importado: ' + (', '.join(parts) if parts else 'nada nuevo') + '. Nada se activó solo.',
                              type='positive', multi_line=True)
                 ui.button('Importar', icon='upload', on_click=guard(do_import)).props('outline').mark('team-config-import-submit')
-
-
-def fmt_time(iso):
-    if not iso:
-        return '—'
-    try:
-        return dt.datetime.fromisoformat(iso).astimezone().strftime('%Y-%m-%d %H:%M:%S')
-    except ValueError:
-        return iso
-
 
 
 def tabbed_split_view(panels, mode='tabs', max_open=3, compact=False):

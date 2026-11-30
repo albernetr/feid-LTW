@@ -316,8 +316,6 @@ def save(table, item, expected_updated_at=_UNSET):
 def delete(table, identifier):
     if table == 'cases':
         return _delete_case(identifier)
-    if table == 'runs':
-        return _delete_run(identifier)
     if table == 'suites':
         return _delete_workflow(identifier)
     if table == 'suite_groups':
@@ -1060,17 +1058,6 @@ def _save_run(item):
            'duration_ms': parts['duration_ms'], 'correlation_id': item['id']}
     _v2().invoke('execution.executions.record', {'execution': parts, 'run': run}, project_id=project_id)
     return item
-
-
-def _delete_run(run_id):
-    execution_api = _execution_api()
-    with _v2().reading() as connection:
-        found = execution_api.get_execution(connection, run_id)
-        run = None if found is not None else execution_api.get_run(connection, run_id)
-    if found is not None:
-        _v2().invoke('execution.executions.delete', {'execution_id': found.id}, project_id=found.project_id)
-    elif run is not None:
-        _v2().invoke('execution.runs.delete', {'run_id': run.id}, project_id=run.project_id)
 
 
 # --------------------------------------------------------------------------- flows and suites (E6.3c-1)
@@ -1868,10 +1855,6 @@ def secret_get(name):
 
 EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 AUTH_METHODS = ('password', 'windows')
-# Corridas sin sesión de navegador (programadas, o disparadas por el CLI/API de agente) no tienen un `users.id`
-# real para `executed_by` — estos dos valores de texto cubren esos casos; user_display_name() los resuelve igual
-# que resolvería un id real.
-AUTH_SENTINELS = {'scheduler': 'Programación automática', 'agent': 'Agente (CLI / API)'}
 from feid_quality.modules.governance.application.passwords import PBKDF2_ITERATIONS  # noqa: E402,F401  moved (CR-27)
 
 
@@ -1927,19 +1910,6 @@ def delete_user(user_id):
     if len(list_items('users')) <= 1:
         raise ValueError('No se puede eliminar el último usuario: nadie podría volver a entrar')
     delete('users', user_id)
-
-
-def user_display_name(value):
-    """Resuelve un created_by/executed_by: un id de `users`, uno de los AUTH_SENTINELS (corrida sin sesión de
-    navegador), o vacío."""
-    if not value:
-        return '—'
-    if value in AUTH_SENTINELS:
-        return AUTH_SENTINELS[value]
-    user = get('users', value)
-    if user:
-        return f'{user.get("first_name", "")} {user.get("last_name", "")}'.strip()
-    return '(usuario eliminado)'
 
 
 # --------------------------------------------------------------------------- variables
@@ -2049,27 +2019,6 @@ def set_evidence_folder(path):
     set_setting(EVIDENCE_FOLDER_SETTING, str(folder))
     return str(folder)
 
-
-
-def purge_evidence(max_age_days=30, max_runs=1000):
-    """Retention: removes old runs and their files. Returns counts."""
-    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=max_age_days)
-    runs = sorted(list_items('runs'), key=lambda r: r.get('started_at', ''))
-    keep_from = max(0, len(runs) - max_runs)
-    removed_runs = removed_files = 0
-    for index, run in enumerate(runs):
-        try:
-            old = dt.datetime.fromisoformat(run.get('started_at', now())) < cutoff
-        except ValueError:
-            old = False
-        if old or index < keep_from:
-            for name in (run.get('screenshot'), run.get('trace')):
-                if name:
-                    path = ARTIFACTS / Path(name).name
-                    if path.is_file():
-                        path.unlink(); removed_files += 1
-            delete('runs', run['id']); removed_runs += 1
-    return {'runs': removed_runs, 'files': removed_files}
 
 
 # --------------------------------------------------------------------------- portability

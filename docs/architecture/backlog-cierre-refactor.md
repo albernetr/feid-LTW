@@ -34,7 +34,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-18 | Automatización | Variables y secuencias | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-18») |
 | CR-19 | Automatización | Conjuntos de datos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-19») |
 | CR-20 | Automatización | Integraciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-20») |
-| CR-21 | Resultados | Historial | 🟡 | 2026-11-29: pantalla en `entrypoints/web/execution/history.py` (anfitrión: 9 nombres) |
+| CR-21 | Resultados | Historial | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-21») |
 | CR-22 | Resultados | Defectos | 🟡 | Pantalla y datos v2; su anfitrión aún arma el resumen de un fallo, vuelve a ejecutar y abre el detalle de una ejecución con piezas de la v1 |
 | CR-23 | Resultados | Importar / Exportar | 🟡 | 2026-11-29: pantalla en `entrypoints/web/governance/portable.py`; importar y exportar escriben y leen la base nueva a través de `core` (anfitrión: 9 nombres) |
 | CR-24 | Reportes | Los 6 reportes | 🟡 | 2026-11-29: pantalla en `entrypoints/web/representation/reports.py` y el visor en `representation/spec_viewer.py`; lo que arma cada reporte (`spec_report`, `evidence_report`, `report_catalog`, `reporting`) sigue en la v1 (anfitriones: 15 y 11 nombres) |
@@ -279,6 +279,18 @@ Corregido: importar un portable con una integración de Jira la perdía, y al re
 Borrado de la v1: `connectors_host`, `app/integrations.py` (263 líneas), `save_integration` y el puente de una integración que no usaba nadie.
 
 Queda para CR-22: si al entregar un defecto se crea el work item y falla el adjunto, la entrega queda como fallida y sin el número del work item creado.
+
+## Cierre de CR-21 (2026-11-30)
+
+Decisiones:
+
+- **El historial se lee por páginas y sin el detalle** (`execution.history.list`): la v1 cargaba todas las ejecuciones de todos los proyectos, con sus pasos y su evidencia, para mostrar 15 filas.
+- **La retención purga corridas enteras del proyecto activo** (`execution.history.purge`), o de todos si no hay uno; antes borraba siempre de todos los proyectos aunque la pantalla mostrara uno, y dejaba flujos a medias. Antes de confirmar dice cuánto se elimina (`.purge_preview`).
+- **Lo que un defecto abierto necesita se conserva**, y también una corrida que puede seguir en curso.
+- Los archivos se borran después de confirmar la transacción (evento `execution.evidence_discarded`), con los videos, las capturas de cada paso y la evidencia abierta en pestaña, que la v1 dejaba en la carpeta.
+- **Quién es quién tiene una sola regla** (`governance.actors.names`): el detalle mostraba el id de la programación, del agente o de una cuenta eliminada.
+
+Borrado de la v1: `runs_host` y su Protocolo, `purge_evidence`, `user_display_name`, `fmt_time` y `STATUS_LABEL`; y de la v2, `execution.runs.delete` y `execution.executions.delete`, que nadie más usaba y dejaban los archivos.
 
 ## Ajustes después del cierre
 

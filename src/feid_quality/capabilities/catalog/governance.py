@@ -140,6 +140,24 @@ CAPABILITIES += [
 ]
 
 
+# --------------------------------------------------------------------------- who is who
+
+class ActorsOutput(BaseModel):
+    accounts: dict[str, str] = Field(description='{id: nombre} de las cuentas de la instalación')
+    system: dict[str, str] = Field(description='{id: nombre} de lo que actúa sin ser una cuenta')
+
+
+def _actors(ctx: CapabilityContext, data: _NoModelInput) -> ActorsOutput:
+    return ActorsOutput(accounts=governance.actor_names(ctx.connection).accounts, system=governance.SYSTEM_ACTORS)
+
+
+CAPABILITIES += [
+    Capability('governance.actors.names', 'Cómo se llama quien hizo algo: las cuentas de la instalación y lo que actúa '
+               'sin ser una (la programación automática, un agente).', EffectClass.READ, _NoModelInput, ActorsOutput,
+               _actors),
+]
+
+
 # --------------------------------------------------------------------------- secrets (CR-7)
 # Only their names are listed: a value goes to the operating system's credential store and no capability returns it.
 

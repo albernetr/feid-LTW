@@ -208,6 +208,20 @@ def read_secret(name: str) -> str | None:
     return _secrets.read(_vault, name)
 
 
+# --------------------------------------------------------------------------- who is who
+from .domain.actor import SYSTEM_ACTORS, ActorNames  # noqa: E402,F401
+
+
+def actor_names(connection: Connection) -> ActorNames:
+    """The names of the accounts and of what acts without one."""
+    return ActorNames({u.id: _account_name(u) for u in list_users(connection)})
+
+
+def _account_name(user: UserAccount) -> str:
+    a = user.attributes
+    return f'{a.get("first_name", "")} {a.get("last_name", "")}'.strip() or a.get('email', '') or user.id
+
+
 # --------------------------------------------------------------------------- the AI model connection (CR-1, CR-25)
 from .application import model_access as _model_access  # noqa: E402
 from .application.model_access import ModelUnavailable  # noqa: E402

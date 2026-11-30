@@ -206,40 +206,11 @@ class RunRef(_Model):
     run_id: str = Field(..., max_length=36)
 
 
-class ExecutionRef(_Model):
-    execution_id: str = Field(..., max_length=36)
-
-
-class DeletedOutput(BaseModel):
-    id: str
-
-
 def _own_run(ctx: CapabilityContext, run_id: str) -> execution.TestRun:
     found = execution.get_run(ctx.connection, run_id)
     if found is None or found.project_id != ctx.project_id:
         raise NotFound('Corrida inexistente', run_id=run_id)
     return found
-
-
-def _own_execution(ctx: CapabilityContext, execution_id: str) -> execution.TestExecution:
-    found = execution.get_execution(ctx.connection, execution_id)
-    if found is None or found.project_id != ctx.project_id:
-        raise NotFound('Ejecución inexistente', execution_id=execution_id)
-    return found
-
-
-def _delete_run(ctx: CapabilityContext, data: RunRef) -> DeletedOutput:
-    found = _own_run(ctx, data.run_id)
-    execution.delete_run(ctx.connection, found.id)
-    ctx.touch(RUN, found.id)
-    return DeletedOutput(id=found.id)
-
-
-def _delete_execution(ctx: CapabilityContext, data: ExecutionRef) -> DeletedOutput:
-    found = _own_execution(ctx, data.execution_id)
-    execution.delete_execution(ctx.connection, found.id)
-    ctx.touch(EXECUTION, found.id)
-    return DeletedOutput(id=found.id)
 
 
 # --------------------------------------------------------------------------- reads
@@ -287,8 +258,4 @@ CAPABILITIES = [
                GetRunOutput, _get_run, **_REF),
     Capability('execution.executions.list', 'Lista las ejecuciones del proyecto, las más recientes primero (de una '
                'implementación o de una corrida).', EffectClass.READ, ListInput, ListOutput, _list, **_REF),
-    Capability('execution.runs.delete', 'Quita una corrida del historial, con sus ejecuciones. Irreversible.',
-               EffectClass.DESTRUCTIVE, RunRef, DeletedOutput, _delete_run, **_REF),
-    Capability('execution.executions.delete', 'Quita una ejecución del historial (y su corrida, si era suelta). '
-               'Irreversible.', EffectClass.DESTRUCTIVE, ExecutionRef, DeletedOutput, _delete_execution, **_REF),
 ]
