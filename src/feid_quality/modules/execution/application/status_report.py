@@ -90,17 +90,26 @@ def _trend(decisive: list[dict], now: dt.datetime, days: int) -> list[dict]:
     return rows
 
 
-def _grouped_rows(targets: list[dict], runs: list[dict], in_period, in_previous, extra) -> list[dict]:
+def results(decisive: list[dict], now: dt.datetime, days: int) -> dict:
+    """How one thing has done: its last result, and its rate in the period against the one before. `decisive`: its
+    entries with a decisive result, oldest first."""
+    start, previous_start = now - dt.timedelta(days=days), now - dt.timedelta(days=2 * days)
+    period = [r for r in decisive if start <= r['t'] <= now]
+    previous = [r for r in decisive if previous_start <= r['t'] < start]
+    rate = _rate(sum(r['status'] == 'passed' for r in period), len(period))
+    before = _rate(sum(r['status'] == 'passed' for r in previous), len(previous))
+    last = decisive[-1] if decisive else None
+    return {'status': last['status'] if last else 'never', 'last_run': _iso(last['t']) if last else None,
+            'runs': len(period), 'success_rate': _pct(rate), 'success_rate_previous': _pct(before),
+            'delta': None if rate is None or before is None else round((rate - before) * 100, 1)}
+
+
+def _grouped_rows(targets: list[dict], runs: list[dict], now: dt.datetime, days: int, extra) -> list[dict]:
     rows = []
     for target in targets:
         mine = [r for r in runs if r['target_id'] == target['id'] and r['status'] in DECISIVE]
-        period, prev = [r for r in mine if in_period(r)], [r for r in mine if in_previous(r)]
-        last = mine[-1] if mine else None
-        rate_s = _rate(sum(r['status'] == 'passed' for r in period), len(period))
-        rate_p = _rate(sum(r['status'] == 'passed' for r in prev), len(prev))
-        row = {'name': target['name'], 'status': last['status'] if last else 'never',
-               'last_run': _iso(last['t']) if last else None, 'runs': len(period), 'success_rate': _pct(rate_s),
-               'delta': None if rate_s is None or rate_p is None else round((rate_s - rate_p) * 100, 1),
+        last, found = (mine[-1] if mine else None), results(mine, now, days)
+        row = {'name': target['name'], **{k: found[k] for k in ('status', 'last_run', 'runs', 'success_rate', 'delta')},
                'spark': [r['status'] for r in mine[-12:]], 'run_id': last['id'] if last else None}
         row.update(extra(target, last))
         rows.append(row)
@@ -168,8 +177,8 @@ def build(*, project: dict, cases: list[dict], executions: list[TestExecution], 
         if last and last['finished']:
             duration = round((last['finished'] - last['t']).total_seconds() * 1000)
         return {'suite_id': target['id'], 'steps': target['steps'], 'last_duration_ms': duration}
-    flow_rows = _grouped_rows(workflows, flow_runs, in_period, in_previous, flow_extra)
-    suite_rows = _grouped_rows(suites, suite_runs, in_period, in_previous,
+    flow_rows = _grouped_rows(workflows, flow_runs, now, days, flow_extra)
+    suite_rows = _grouped_rows(suites, suite_runs, now, days,
                                lambda target, last: {'group_id': target['id'], 'members': target['members']})
 
     unstable = []

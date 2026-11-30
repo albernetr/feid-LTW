@@ -469,12 +469,6 @@ def update_project(project_id, name, description=''):
 
 
 
-def last_run_for_suite_group(group_id):
-    """El último run decisivo (no cancelado/omitido) de una suite (grupo), o None si nunca se ejecutó."""
-    runs = [r for r in list_items('runs') if r.get('type') == 'suite_group' and r.get('group_id') == group_id and r.get('status') in ('passed', 'failed', 'error')]
-    return max(runs, key=lambda r: r.get('started_at', '')) if runs else None
-
-
 # --------------------------------------------------------------------------- especificación: historias de usuario,
 # casos de prueba (documento de planificación, antes de automatizar) y plantillas (biblioteca global + propias por
 # proyecto). Nunca viven dentro de `cases` (eso es lo ejecutable) — `test_case_specs` solo se enlaza, opcionalmente,

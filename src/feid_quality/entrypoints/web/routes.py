@@ -17,7 +17,7 @@ from feid_quality.entrypoints.web.representation.designer import editor as desig
 from feid_quality.entrypoints.web.requirements import screen as requirements
 from feid_quality.entrypoints.web.shared import files
 from feid_quality.entrypoints.web.shell.home import screen as home
-from feid_quality.entrypoints.web.test_design import screen as specifications
+from feid_quality.entrypoints.web.test_design import screen as specifications, suites
 from feid_quality.entrypoints.web.test_items import components, module_groups
 from feid_quality.platform.files import evidence_folder
 
@@ -49,4 +49,5 @@ def register() -> None:
     designer.register()
     features.register()
     workflows.register()
+    suites.register()
     workbench.register()

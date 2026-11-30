@@ -43,10 +43,9 @@ def latest_decisive(found) -> dict:
     return last
 
 
-def workflow_runs(connection, project_id: str) -> list:
-    """(flow, run) of every run of a flow of the project."""
-    return [(r.target_id, r) for r in execution.list_runs(connection, project_id)
-            if r.target_type is execution.TargetType.WORKFLOW]
+def runs_of(connection, project_id: str, target_type: execution.TargetType) -> list:
+    """(target, run) of every run of a flow (or of a suite) of the project."""
+    return [(r.target_id, r) for r in execution.list_runs(connection, project_id) if r.target_type is target_type]
 
 
 def last_run_data(found) -> dict | None:
@@ -69,7 +68,7 @@ class Specifications:
             if w.specification_id:
                 self._workflows.setdefault(w.specification_id, w)
         executions = [(e.implementation_id, e) for e in execution.list_executions(connection, project_id)]
-        self._last = latest_decisive(workflow_runs(connection, project_id) + executions)
+        self._last = latest_decisive(runs_of(connection, project_id, execution.TargetType.WORKFLOW) + executions)
 
     def _linked(self, specification_id: str) -> str | None:
         """The standalone test that implements it (the oldest)."""

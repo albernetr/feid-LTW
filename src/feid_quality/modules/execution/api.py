@@ -126,7 +126,7 @@ def migrate_schedule(connection: Connection, schedule: Schedule) -> str:
 
 # --------------------------------------------------------------------------- the executive status report (CR-2)
 
-from .application import status_report  # noqa: E402,F401  (build, summary_text, RANGES, RAG_COLOR…)
+from .application import health_report, status_report  # noqa: E402,F401  (build, summary_text, RANGES, RAG_COLOR…)
 
 
 # --------------------------------------------------------------------------- environments (CR-7)

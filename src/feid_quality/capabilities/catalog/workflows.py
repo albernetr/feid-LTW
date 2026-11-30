@@ -20,7 +20,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound, Preconditi
 from ..context import CapabilityContext
 from ..descriptor import Capability
 from .runs import drawn_row
-from .specification_records import last_run_data, latest_decisive, workflow_runs
+from .specification_records import last_run_data, latest_decisive, runs_of
 
 WORKFLOW = ArtifactType.TEST_WORKFLOW.value
 SPECIFICATION = ArtifactType.TEST_SPECIFICATION.value
@@ -329,7 +329,8 @@ class OverviewOutput(BaseModel):
 def _overview(ctx: CapabilityContext, data: ListInput) -> OverviewOutput:
     environments = {e.id: e.name for e in execution.list_environments(ctx.connection, ctx.project_id)}
     features = {f.id: f.name for f in projects.list_features(ctx.connection, ctx.project_id)}
-    last, used = latest_decisive(workflow_runs(ctx.connection, ctx.project_id)), _used_by(ctx)
+    last = latest_decisive(runs_of(ctx.connection, ctx.project_id, execution.TargetType.WORKFLOW))
+    used = _used_by(ctx)
     rows = []
     for w in materialization.list_workflows(ctx.connection, ctx.project_id):
         if data.specification_id and w.specification_id != data.specification_id:

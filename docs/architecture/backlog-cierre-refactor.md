@@ -27,7 +27,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-11 | Pruebas | Casos API / Casos UI | 🟡 | Son el banco enfocado en su tipo; mismo estado que el banco (CR-3) |
 | CR-12 | Pruebas | Funcionalidades | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-12») |
 | CR-13 | Pruebas | Flujos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-13») |
-| CR-14 | Pruebas | Suites | 🟡 | 2026-11-29: el listado pasa a `entrypoints/web/test_design/suites_list.py` (anfitrión: 16 nombres de la v1) |
+| CR-14 | Pruebas | Suites | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-14») |
 | CR-15 | Pruebas | Conversaciones | 🟡 | 2026-11-29: la pantalla de conversaciones pasa a `entrypoints/web/exploration/chat.py` y sus árboles son registros `ConversationExploration` de `exploration`; el motor del chat y la IA siguen en la v1 (anfitrión: 45 nombres: `llm`, `workspace`, `core`) |
 | CR-16 | Automatización | Observador | 🟡 | 2026-11-29: taps e interfaces observadas son registros de `exploration` (tablas `taps`, `observed_interfaces`); pantalla en `entrypoints/web/exploration/observer.py`; el proxy y el aprendizaje (`observer.py`) siguen en la v1 (anfitrión: 26 nombres) |
 | CR-17 | Automatización | Programaciones | 🟡 | 2026-11-29: pantalla en `entrypoints/web/execution/schedules_list.py` (anfitrión: 17 nombres de la v1) |
@@ -197,6 +197,16 @@ Decisiones:
 - La lista se redibuja al terminar una corrida, una copia o un borrado, sin perder lo marcado.
 
 Borrado de la v1: `suites_host`, el Protocolo `workflows_list_host.py` y, de `core`, `materialize_suite_variants`, `last_run_for_suite`, `save_suite` y `dataset_sample`.
+
+## Cierre de CR-14 (2026-11-30)
+
+Decisiones:
+
+- **Cómo le ha ido a una suite o a un caso** es un solo reporte: las cifras en `execution` (`health_report`, con las mismas reglas del reporte de estatus), las secciones en `representation` y las capacidades `representation.health_reports.get`, `.export` y `.view`. El reporte de un caso se movió a la vez porque comparte el cálculo; Reportes (CR-24) ya usa las dos.
+- **El listado** lo da `test_design.suites.overview`.
+- **Flujos y Suites comparten la página** (`shared/run_page.py`): marcar, correr una, las marcadas o todas, y eliminar.
+
+Borrado de la v1: `reporting.py` completo, `suite_groups_host`, el Protocolo `suites_list_host.py`, los reportes de salud y `render_evidence` de `common`, los `render_evidence_*` de `evidence_report` y `last_run_for_suite_group` de `core`.
 
 ## Ajustes después del cierre
 

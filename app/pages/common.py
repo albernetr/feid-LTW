@@ -1,18 +1,14 @@
 """Shared layout and widgets for every page."""
 import datetime as dt
 import json
-import re
-import tempfile
-from pathlib import Path
-from nicegui import app, ui, run
-from .. import core, evidence_report, reporting, v2_bridge
-from feid_quality.entrypoints.web.design_system.components import badge, confirm, empty_state, guard
+from nicegui import app, ui
+from .. import core, v2_bridge
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.documents import (  # moved (E5.4)
     DOC_FONT_LABELS, DOC_FONT_STACKS, DOC_SIZE_LABELS, DOC_SIZE_PX, DOC_SPACING_LABELS, DOC_SPACING_PX,
     DOC_TYPOGRAPHY_DEFAULT, doc_typography, live_doc_html, typography_button)
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered  # moved (E5.4)
 
-STATUS_TONE = {'passed': 'positive', 'failed': 'negative', 'error': 'warning', 'cancelled': 'neutral', 'skipped': 'neutral'}
 STATUS_LABEL = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
 
 # The frame, the route guard and the session moved to the v2 web (CR-4/CR-30): the v1 screens that still live
@@ -103,10 +99,6 @@ def team_config_card():
                 ui.button('Importar', icon='upload', on_click=guard(do_import)).props('outline').mark('team-config-import-submit')
 
 
-def status_badge(status):
-    return badge(STATUS_LABEL.get(status, status), STATUS_TONE.get(status, 'neutral'))
-
-
 def fmt_time(iso):
     if not iso:
         return '—'
@@ -168,22 +160,6 @@ CONTENT_TYPES = {'html': 'text/html', 'pdf': 'application/pdf', 'md': 'text/mark
                  'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
 
 
-async def render_evidence(data, kind):
-    """Devuelve (bytes, content_type) en el formato pedido — mismo contenido en los tres, reusado tanto para
-    descargar como para enviar a un ticket (y, desde otras páginas como Chat, para un reporte de varias corridas
-    sueltas armado a mano con evidence_report.build_multi_report_data)."""
-    if kind == 'pdf':
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / 'r.pdf'
-            await run.io_bound(evidence_report.render_evidence_pdf, evidence_report.render_evidence_html(data), target)
-            return target.read_bytes(), CONTENT_TYPES['pdf']
-    if kind == 'docx':
-        return await run.io_bound(evidence_report.render_evidence_docx, data), CONTENT_TYPES['docx']
-    if kind == 'md':
-        return evidence_report.render_evidence_markdown(data).encode('utf-8'), CONTENT_TYPES['md']
-    return evidence_report.render_evidence_html(data).encode('utf-8'), CONTENT_TYPES['html']
-
-
 def open_evidence_in_new_tab(view_id, filename, client=None):
     """`ui.navigate.to(..., new_tab=True)` igual pasa por `Client.open`, que en el navegador real manda un mensaje
     al cliente para que abra la pestaña — pero bajo pruebas (NiceGUI testing) `new_tab` se ignora y el harness
@@ -193,45 +169,6 @@ def open_evidence_in_new_tab(view_id, filename, client=None):
     (opcional, ver _run_js) evita la resolución de context.client cuando quien llama viene de «Hablale al
     Asistente», con un refresh previo en el mismo turno de por medio."""
     _run_js(client, f'window.open({json.dumps(f"/evidence/{view_id}/{filename}")}, "_blank")', 5.0)
-
-
-_HEALTH_REPORT_RENDERERS = {'suite_group': (reporting.render_suite_group_html, reporting.render_suite_group_markdown, reporting.render_suite_group_docx),
-                            'case': (reporting.render_case_html, reporting.render_case_markdown, reporting.render_case_docx)}
-
-
-async def render_health_report(kind, data, fmt):
-    """Mismo espíritu que render_evidence, para el reporte histórico de una Suite o de un Caso (Pruebas) —
-    `kind` es 'suite_group' o 'case', `data` ya viene armado por reporting.build_suite_group_report_data/
-    build_case_report_data (quien llama decide cuál, acá solo se renderiza)."""
-    html_fn, md_fn, docx_fn = _HEALTH_REPORT_RENDERERS[kind]
-    if fmt == 'pdf':
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / 'r.pdf'
-            await run.io_bound(reporting.render_pdf, html_fn(data), target)
-            return target.read_bytes(), CONTENT_TYPES['pdf']
-    if fmt == 'docx':
-        return await run.io_bound(docx_fn, data), CONTENT_TYPES['docx']
-    if fmt == 'md':
-        return md_fn(data).encode('utf-8'), CONTENT_TYPES['md']
-    return html_fn(data).encode('utf-8'), CONTENT_TYPES['html']
-
-
-def _health_report_stem(data):
-    return re.sub(r'[\\/:*?"<>|]+', '_', data.get('title') or 'reporte').replace(' ', '_')
-
-
-async def download_health_report(kind, data, fmt):
-    content, _ = await render_health_report(kind, data, fmt)
-    ui.download(content, f'{_health_report_stem(data)}.{fmt}')
-    ui.notify('Reporte generado', type='positive')
-
-
-def view_health_report_in_tab(kind, data, client=None):
-    html = _HEALTH_REPORT_RENDERERS[kind][0](data)
-    view_id = core.uid()
-    filename = f'{view_id}-health-report.html'
-    (core.ARTIFACTS / filename).write_text(html, encoding='utf-8')
-    open_evidence_in_new_tab(view_id, filename, client=client)
 
 
 # --------------------------------------------------------------------------- capturas y video (Fase D): Chat y

@@ -144,9 +144,9 @@ from .domain import charts, document_blocks as blocks  # noqa: E402,F401
 
 
 # --------------------------------------------------------------------------- the reports of a specification (CR-8)
-from .application import specification_report  # noqa: E402,F401
+from .application import health_report, specification_report  # noqa: E402,F401
 
-__all__ += ['specification_report', 'export_report']
+__all__ += ['specification_report', 'health_report', 'export_report']
 
 
 def export_report(doc: dict, kind: str) -> bytes:

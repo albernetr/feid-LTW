@@ -7,8 +7,8 @@ import asyncio
 from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
-from feid_quality.entrypoints.web.shared import execution_detail, people, run_follow
+from feid_quality.entrypoints.web.design_system.components import empty_state
+from feid_quality.entrypoints.web.shared.run_page import RunPage
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 ROUTE, EDIT_ROUTE = '/suites', '/suites/edit'
@@ -56,32 +56,21 @@ def _answer(dialog: ui.dialog, answer: asyncio.Future) -> asyncio.Future:
     return answer
 
 
-class _Flows:
-    """The page. Dialogs open in `self.stage`, outside the list, so the list can be drawn again while they are open."""
+class _Flows(RunPage):
+    target_type = 'WORKFLOW'
+    labels = {'none': 'Marca al menos un flujo', 'all': 'Ejecutando los {} flujo(s)',
+              'selected': 'Ejecutando {} flujo(s) seleccionados', 'remove': '¿Eliminar {} flujo(s) seleccionados?',
+              'one_removed': 'Flujo eliminado', 'removed': '{} flujos eliminados',
+              'all_button': 'Ejecutar todos los Flujos', 'selected_button': 'Ejecutar seleccionados',
+              'remove_button': 'Eliminar seleccionados'}
 
-    def __init__(self, project_id: str) -> None:
-        self.project_id = project_id
-        self.selected: dict[str, bool] = {}
-        self.flows: list[dict] = []
-        self.stage = ui.element('div')
-        self.view = ui.refreshable(self._draw)
+    def load(self) -> list[dict]:
+        return _invoke('overview', None, self.project_id)['workflows']
 
-    # ------------------------------------------------------------------ running
+    def remove(self, item: dict) -> None:
+        _invoke('delete', {'workflow_id': item['id']}, self.project_id)
 
-    async def _follow(self, flow: dict, title: str, **options) -> None:
-        with self.stage:
-            finished = await run_follow.run_and_follow('WORKFLOW', flow['id'], title, project_id=self.project_id, **options)
-            self.view.refresh()
-            execution_detail.show(self.project_id, finished['id'])
-
-    async def _batch(self, targets: list[tuple[str, str, str]], title: str) -> None:
-        with self.stage:
-            summary = await run_follow.run_batch(targets, title, project_id=self.project_id)
-            self.view.refresh()
-            run_follow.show_batch(summary, self.project_id)
-
-    async def run_one(self, flow: dict) -> None:
-        await self._follow(flow, flow['title'])
+    # ------------------------------------------------------------------ running and copies
 
     async def run_some_steps(self, flow: dict) -> None:
         with self.stage:
@@ -90,7 +79,7 @@ class _Flows:
             return
         if not aliases:
             raise ValueError('Elegí al menos un paso')
-        await self._follow(flow, f'{flow["title"]} ({len(aliases)} paso(s) seleccionados)', only_aliases=sorted(aliases))
+        await self.follow(flow, f'{flow["title"]} ({len(aliases)} paso(s) seleccionados)', only_aliases=sorted(aliases))
 
     async def run_many_times(self, flow: dict) -> None:
         with self.stage:
@@ -98,23 +87,7 @@ class _Flows:
                                      'Cada corrida vuelve a sortear sus Sorteos y sus {{random:…}} de forma independiente. '
                                      'Queda registrada en el Historial, no se guarda nada nuevo.', 'Ejecutar')
         if count:
-            await self._batch([('WORKFLOW', flow['id'], f'Corrida {n}') for n in range(1, count + 1)],
-                              f'Ejecutando «{flow["title"]}» × {count}')
-
-    def _picked(self) -> list[dict]:
-        picked = [f for f in self.flows if self.selected.get(f['id'])]
-        if not picked:
-            raise ValueError('Marca al menos un flujo')
-        return picked
-
-    async def run_all(self) -> None:
-        await self._batch([('WORKFLOW', f['id'], f['title']) for f in self.flows], f'Ejecutando los {len(self.flows)} flujo(s)')
-
-    async def run_selected(self) -> None:
-        picked = self._picked()
-        await self._batch([('WORKFLOW', f['id'], f['title']) for f in picked], f'Ejecutando {len(picked)} flujo(s) seleccionados')
-
-    # ------------------------------------------------------------------ copies and deletes
+            await self.batch([(flow['id'], f'Corrida {n}') for n in range(1, count + 1)], f'Ejecutando «{flow["title"]}» × {count}')
 
     async def variants(self, flow: dict) -> None:
         with self.stage:
@@ -133,70 +106,31 @@ class _Flows:
         ui.notify(f'Creado «{made["title"]}»', type='positive')
         self.view.refresh()
 
-    def delete(self, flows: list[dict], question: str) -> None:
-        blocked = [f'«{f["title"]}» ({f["used_by"]})' for f in flows if f['used_by']]
-        if blocked:
-            raise ValueError('No se puede eliminar, lo usan: ' + ', '.join(blocked))
-
-        def remove():
-            for flow in flows:
-                _invoke('delete', {'workflow_id': flow['id']}, self.project_id)
-                self.selected.pop(flow['id'], None)
-            ui.notify('Eliminado' if len(flows) == 1 else f'{len(flows)} flujos eliminados', type='positive')
-            self.view.refresh()
-        with self.stage:
-            confirm(question, remove)
-
-    def delete_selected(self) -> None:
-        picked = self._picked()
-        self.delete(picked, f'¿Eliminar {len(picked)} flujo(s) seleccionados?')
-
     # ------------------------------------------------------------------ drawing
 
-    def _draw(self) -> None:
-        self.flows = _invoke('overview', None, self.project_id)['workflows']
-        with ui.row().classes('items-center gap-2'):
-            ui.button('Nuevo flujo', icon='add', on_click=lambda: ui.navigate.to(EDIT_ROUTE)).props('color=primary')
-            if self.flows:
-                for label, icon, color, action in (
-                        ('Ejecutar todos los Flujos', 'playlist_play', 'positive', self.run_all),
-                        ('Ejecutar seleccionados', 'play_arrow', 'positive', self.run_selected),
-                        ('Eliminar seleccionados', 'delete', 'negative', self.delete_selected)):
-                    ui.button(label, icon=icon, on_click=guard(action)).props(f'outline color={color} no-caps')
-        if not self.flows:
-            empty_state('No hay flujos. Agrupa casos en el orden en que deben ejecutarse; cada paso puede apuntar a otro '
-                        'ambiente/componente.')
-        name_of = people.namer() if self.flows else None
-        for flow in self.flows:
-            self._card(flow, name_of(flow['created_by']))
+    def new_button(self) -> None:
+        ui.button('Nuevo flujo', icon='add', on_click=lambda: ui.navigate.to(EDIT_ROUTE)).props('color=primary')
 
-    def _card(self, flow: dict, creator: str) -> None:
-        with ui.card().classes('w-full'), ui.row().classes('items-center gap-3 w-full no-wrap'):
-            ui.checkbox(value=self.selected.get(flow['id'], False),
-                        on_change=lambda e: self.selected.__setitem__(flow['id'], e.value)) \
-                .props('dense').tooltip('Marcar para «Ejecutar seleccionados»')
-            with ui.column().classes('gap-0 grow'):
-                with ui.row().classes('items-center gap-2'):
-                    ui.label(flow['title']).classes('font-semibold')
-                    if flow['last_run']:
-                        execution_detail.status_badge(flow['last_run']['status'])
-                    if flow['feature']:
-                        ui.badge(flow['feature'], color='pink')
-                policy = 'se detiene al primer fallo' if flow['on_failure'] == 'STOP' else 'continúa tras fallos'
-                parts = [f'{len(flow["aliases"])} casos', ' → '.join(flow['route']), policy, f'{flow["retries"]} reintento(s)']
-                if flow['enriched']:
-                    parts.append(f'{flow["enriched"]} paso(s) enriquecido(s)')
-                ui.label(' · '.join(p for p in parts if p) + f' · creado por {creator}').classes('text-sm text-gray-500')
-            for icon, color, tip, action in (
-                    ('play_arrow', 'positive', 'Ejecutar', self.run_one),
-                    ('checklist', 'positive', 'Ejecutar solo algunos pasos (retest parcial)', self.run_some_steps),
-                    ('repeat', 'positive', 'Ejecutar N veces (datos aleatorios distintos en cada una)', self.run_many_times),
-                    ('dynamic_feed', 'primary', 'Generar N copias con sus Sorteos ya resueltos', self.variants)):
-                ui.button(icon=icon, on_click=guard(lambda action=action: action(flow))).props(f'flat round color={color}').tooltip(tip)
-            ui.button(icon='edit', on_click=lambda: ui.navigate.to(f'{EDIT_ROUTE}?id={flow["id"]}')).props('flat round').tooltip('Editar')
-            ui.button(icon='content_copy', on_click=guard(lambda: self.clone(flow))).props('flat round').tooltip('Duplicar')
-            ui.button(icon='delete', on_click=guard(lambda: self.delete([flow], f'¿Eliminar el flujo «{flow["title"]}»?'))) \
-                .props('flat round color=negative').tooltip('Eliminar')
+    def empty(self) -> None:
+        empty_state('No hay flujos. Agrupa casos en el orden en que deben ejecutarse; cada paso puede apuntar a otro '
+                    'ambiente/componente.')
+
+    def describe(self, flow: dict, creator: str) -> None:
+        self.title_row(flow, flow['feature'])
+        policy = 'se detiene al primer fallo' if flow['on_failure'] == 'STOP' else 'continúa tras fallos'
+        parts = [f'{len(flow["aliases"])} casos', ' → '.join(flow['route']), policy, f'{flow["retries"]} reintento(s)']
+        if flow['enriched']:
+            parts.append(f'{flow["enriched"]} paso(s) enriquecido(s)')
+        ui.label(' · '.join(p for p in parts if p) + f' · creado por {creator}').classes('text-sm text-gray-500')
+
+    def actions(self, flow: dict) -> None:
+        self.action('play_arrow', 'Ejecutar', lambda: self.run_one(flow), 'positive')
+        self.action('checklist', 'Ejecutar solo algunos pasos (retest parcial)', lambda: self.run_some_steps(flow), 'positive')
+        self.action('repeat', 'Ejecutar N veces (datos aleatorios distintos en cada una)', lambda: self.run_many_times(flow), 'positive')
+        self.action('dynamic_feed', 'Generar N copias con sus Sorteos ya resueltos', lambda: self.variants(flow), 'primary')
+        self.action('edit', 'Editar', lambda: ui.navigate.to(f'{EDIT_ROUTE}?id={flow["id"]}'))
+        self.action('content_copy', 'Duplicar', lambda: self.clone(flow))
+        self.action('delete', 'Eliminar', lambda: self.delete([flow], f'¿Eliminar el flujo «{flow["title"]}»?'), 'negative')
 
 
 def workflows_list() -> None:

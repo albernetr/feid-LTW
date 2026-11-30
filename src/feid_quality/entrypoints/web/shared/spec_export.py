@@ -1,4 +1,5 @@
-"""Exporting the report of a requirement, a test case or the matrix from any screen (CR-8)."""
+"""Exporting a report from any screen: of a requirement, a test case or the matrix (CR-8), or of how a suite or an
+executable test has done (CR-14)."""
 from __future__ import annotations
 
 import base64
@@ -12,6 +13,7 @@ from feid_quality.entrypoints.web.design_system.components import guard
 FORMATS = (('html', 'HTML', 'download'), ('pdf', 'PDF', 'picture_as_pdf'), ('docx', 'Word', 'description'),
            ('md', 'Markdown', 'code'))
 REPORTS = 'representation.specification_reports'
+HEALTH = 'representation.health_reports'
 
 
 def documents(project_id: str) -> dict[str, str]:
@@ -25,9 +27,14 @@ def preferred(options: dict[str, str], word: str) -> str | None:
     return next((k for k, name in options.items() if word in name.lower()), next(iter(options), None))
 
 
-async def download(project_id: str, payload: dict) -> None:
-    out = await run.io_bound(session.in_background(f'{REPORTS}.export', payload, project_id=project_id))
+async def download(project_id: str, payload: dict, reports: str = REPORTS) -> None:
+    out = await run.io_bound(session.in_background(f'{reports}.export', payload, project_id=project_id))
     ui.download(base64.b64decode(out['content_base64']), out['filename'])
+
+
+async def open_in_tab(project_id: str, payload: dict, reports: str = REPORTS) -> None:
+    left = await run.io_bound(session.in_background(f'{reports}.view', payload, project_id=project_id))
+    ui.run_javascript(f'window.open({json.dumps("/evidence/" + left["record_id"] + "/" + left["file"])}, "_blank")')
 
 
 def panel(project_id: str, kind: str, record: dict | None, mark: str, unsaved: str, word: str = '') -> None:
@@ -46,8 +53,7 @@ def panel(project_id: str, kind: str, record: dict | None, mark: str, unsaved: s
         return {'kind': kind, 'record_id': record['id'], 'document_key': choice.value, **more}
 
     async def preview():
-        left = await run.io_bound(session.in_background(f'{REPORTS}.view', payload(), project_id=project_id))
-        ui.run_javascript(f'window.open({json.dumps("/evidence/" + left["record_id"] + "/" + left["file"])}, "_blank")')
+        await open_in_tab(project_id, payload())
 
     async def export(fmt):
         await download(project_id, payload(format=fmt))

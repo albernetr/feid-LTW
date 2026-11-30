@@ -7,6 +7,7 @@ import datetime as dt
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.execution import api as execution
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.requirements import api as requirements
@@ -18,7 +19,7 @@ from feid_quality.shared_kernel.errors import NotFound, PreconditionFailed
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
-from .specification_records import last_run_data, latest_decisive, workflow_runs
+from .specification_records import last_run_data, latest_decisive, runs_of
 
 FEATURE = ArtifactType.FEATURE.value
 
@@ -153,7 +154,7 @@ class HealthOutput(BaseModel):
 def _health(ctx: CapabilityContext, data: HealthInput) -> HealthOutput:
     """A feature is as healthy as the last decisive run of each flow that validates it."""
     features = [_own(ctx, data.feature_id)] if data.feature_id else projects.list_features(ctx.connection, ctx.project_id)
-    last = latest_decisive(workflow_runs(ctx.connection, ctx.project_id))
+    last = latest_decisive(runs_of(ctx.connection, ctx.project_id, execution.TargetType.WORKFLOW))
     flows: dict[str, list[FlowHealth]] = {}
     for workflow in materialization.list_workflows(ctx.connection, ctx.project_id):
         feature_id = (workflow.attributes or {}).get('feature_id')

@@ -1,8 +1,5 @@
-"""Un unico motor de render para toda la reporteria (HTML/Markdown/PDF/DOCX), sobre el arbol de bloques
-genericos de report_doc.py -- antes `reporting.py`, `spec_report.py` y `evidence_report.py` reimplementaban
-cada uno su propio HTML/CSS/Markdown/DOCX por separado; esto es el unico lugar de verdad de ahi en mas.
-`render_pdf_from_html` es el mismo Chromium/Playwright que ya usaba `reporting.render_pdf` (sin cambios de
-comportamiento, solo movido aca); `reporting.render_pdf` queda como alias para no romper a quien ya lo llama."""
+"""The one render engine of every report and document (HTML, Markdown, PDF and Word), over the block tree of
+`domain.document_blocks`."""
 import html
 import io
 import json
@@ -399,8 +396,7 @@ def render_layout_docx(header_blocks, body_doc, footer_blocks):
 # --------------------------------------------------------------------------- PDF (Chromium/Playwright) y despacho
 
 def render_pdf_from_html(html_text, destination):
-    """Chromium (ya lo requiere la UI de Casos UI) imprime el HTML del reporte -- igual que antes vivía en
-    reporting.render_pdf; movido acá para que sea el único lugar, con un alias en reporting.py."""
+    """Chromium (which the UI tests need anyway) prints the HTML of the document."""
     from playwright.sync_api import sync_playwright
     destination = Path(destination)
     source = destination.with_suffix('.tmp.html')

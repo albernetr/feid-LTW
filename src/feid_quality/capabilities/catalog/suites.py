@@ -18,6 +18,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
+from .specification_records import last_run_data, latest_decisive, runs_of
 
 SUITE = ArtifactType.TEST_SUITE.value
 
@@ -190,11 +191,41 @@ def _delete(ctx: CapabilityContext, data: SuiteRef) -> DeleteOutput:
     return DeleteOutput(id=found.id, title=found.title)
 
 
+class OverviewRow(BaseModel):
+    id: str
+    title: str
+    flows: int
+    cases: int
+    environment: str | None = Field(description='Donde corren sus casos sueltos')
+    on_failure: str
+    last_run: dict | None = Field(description='{id, status, started_at} de su última ejecución con resultado')
+    created_by: str
+
+
+class OverviewOutput(BaseModel):
+    suites: list[OverviewRow] = Field(description='Las más recientes primero')
+
+
+def _overview(ctx: CapabilityContext, data: ListInput) -> OverviewOutput:
+    environments = {e.id: e.name for e in execution.list_environments(ctx.connection, ctx.project_id)}
+    last = latest_decisive(runs_of(ctx.connection, ctx.project_id, execution.TargetType.SUITE))
+    rows = []
+    for s in test_design.list_suites(ctx.connection, ctx.project_id):
+        flows = sum(m.member_type.value == 'WORKFLOW' for m in s.members)
+        rows.append(OverviewRow(id=s.id, title=s.title, flows=flows, cases=len(s.members) - flows,
+                                environment=environments.get(s.environment_id), on_failure=s.on_failure.value,
+                                last_run=last_run_data(last.get(s.id)),
+                                created_by=s.attributes.get('created_by') or s.created_by))
+    return OverviewOutput(suites=rows)
+
+
 _REF = dict(requires_project=True)
 _EVENTS = ('test_suite.saved', 'test_suite.deleted')
 CAPABILITIES = [
     Capability('test_design.suites.list', 'Lista las suites del proyecto.', EffectClass.READ, ListInput, ListOutput,
                _list, **_REF),
+    Capability('test_design.suites.overview', 'Las suites del proyecto con lo que juntan y su último resultado.',
+               EffectClass.READ, ListInput, OverviewOutput, _overview, **_REF),
     Capability('test_design.suites.get', 'Devuelve una suite con sus miembros.', EffectClass.READ, SuiteRef,
                SuiteOutput, _get, **_REF),
     Capability('test_design.suites.create', 'Crea una suite: flujos y casos que corren juntos, en orden.',

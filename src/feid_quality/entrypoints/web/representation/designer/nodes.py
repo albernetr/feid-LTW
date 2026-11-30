@@ -69,9 +69,7 @@ KNOWN_REPORT_FIELDS = ('story', 'as_a', 'i_want', 'so_that', 'content', 'criteri
                        'business_rules', 'assumptions', 'business_risks', 'out_of_scope', 'dependencies', 'test_cases',
                        'traceability', 'matrix', 'summary', 'coverage', 'risks', 'story_points', 'assigned_to',
                        'preconditions', 'steps', 'expected', 'priority', 'type',
-                       # Suite (reporting.build_suite_group_report_data), Caso ejecutable API/UI (reporting.
-                       # build_case_report_data) y Evidencia de una corrida (evidence_report.build_report_data) —
-                       # mismo pool compartido 'report' que HU/TC/Matriz, no uno nuevo por tipo (ver report_tree.py).
+                       # how a suite or an executable test has done, and the evidence of a run
                        'suite_status', 'suite_kpis', 'suite_trend', 'suite_members',
                        'case_status', 'case_target', 'case_kpis', 'case_trend', 'case_recent_runs',
                        'evidence_status', 'evidence_summary', 'evidence_verdict', 'evidence_steps')

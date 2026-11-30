@@ -1,11 +1,10 @@
 """Evidencia descargable de una corrida (api/ui/suite/suite_group), paso a paso: misma estructura normalizada para
-HTML, PDF (reusa reporting.render_pdf) y Word. Ninguno de los tres intenta igualar el diseño del Resumen ejecutivo
+HTML, PDF y Word. Ninguno de los tres intenta igualar el diseño del Resumen ejecutivo
 — esto es evidencia de QUÉ pasó en una corrida puntual, no un tablero de salud del proyecto."""
 import json
-from . import core, automation, reporting, v2_render
+from . import core, automation, v2_render
 from feid_quality.modules.representation.application import rendering
 from feid_quality.modules.representation.domain import document_blocks as rd
-from feid_quality.modules.representation.infrastructure.renderers import render as report_render
 
 FORMAT = 'ltw.evidence/1'
 STATUS_ES = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
@@ -165,19 +164,3 @@ def _to_doc(data):
     meta = f'Corrida {data.get("run_id") or ""} · generada {data["generated_at"]}' + (f' · inicio {data["started_at"]}' if data.get('started_at') else '')
     return rd.doc(data['title'], rendering.sections_to_blocks(data['sections'], file_path=v2_render.file_path), meta=meta)
 
-
-def render_evidence_html(data):
-    return report_render.render_html(_to_doc(data))
-
-
-def render_evidence_pdf(html_text, destination):
-    return reporting.render_pdf(html_text, destination)
-
-
-def render_evidence_markdown(data):
-    return report_render.render_markdown(_to_doc(data))
-
-
-def render_evidence_docx(data):
-    """Mismo contenido que el HTML/PDF, en formato simple (sin buscar igualar el diseño del PDF)."""
-    return report_render.render_docx(_to_doc(data))

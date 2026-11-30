@@ -2,11 +2,11 @@
 persistida — sumar un reporte nuevo (custom, o uno que hoy se pasa por alto) es agregar una entrada a
 REPORT_TYPES con sus funciones, sin tocar la página ni el modelo de datos. Cada entrada reusa el builder de
 datos y el constructor de `doc` (report_doc.py) que ya existe para ese reporte individual (spec_report.py,
-reporting.py, evidence_report.py) — acá solo se decide CÓMO combinar varios en un solo documento cuando el
+evidence_report.py) — acá solo se decide CÓMO combinar varios en un solo documento cuando el
 alcance es "varios"/"todos"."""
 from dataclasses import dataclass
 from typing import Callable, Optional
-from . import core, evidence_report, reporting, spec_report, v2_bridge, v2_render
+from . import core, evidence_report, spec_report, v2_bridge, v2_render
 from feid_quality.modules.representation import api as representation
 from feid_quality.modules.representation.domain import document_blocks as rd
 
@@ -37,6 +37,13 @@ def _concat_docs(title, items, label_fn, single_doc_fn):
         blocks.append(rd.heading(label_fn(item), level=1))
         blocks += single_doc_fn(item)['blocks']
     return rd.doc(title, blocks, meta=f'{len(items)} ítem(s) combinados')
+
+
+def _health_doc(kind, item, template):
+    """How a suite or a test has done (CR-14)."""
+    data = v2_bridge.invoke('representation.health_reports.get', {
+        'kind': kind, 'target_id': item['id'], 'document_key': (template or {}).get('id')}, project_id=item['project_id'])['data']
+    return representation.health_report.document(data, v2_render.file_path)
 
 
 def _spec_doc(data):
@@ -78,7 +85,7 @@ def _case_label(case):
 
 
 def _case_single_doc(case, template=None):
-    return reporting._case_doc(reporting.build_case_report_data(case['id'], template=template))
+    return _health_doc('case', case, template)
 
 
 def _case_batch_doc(cases, template=None):
@@ -92,7 +99,7 @@ def _suite_group_label(group):
 
 
 def _suite_group_single_doc(group, template=None):
-    return reporting._suite_group_doc(reporting.build_suite_group_report_data(group['id'], template=template))
+    return _health_doc('suite', group, template)
 
 
 def _suite_group_batch_doc(groups, template=None):
