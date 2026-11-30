@@ -40,7 +40,14 @@ class StepIn(_Input):
 
 class DrawIn(_Input):
     alias: str = Field(..., max_length=64)
-    dataset: str = Field(..., max_length=255)
+    dataset_id: str | None = Field(None, max_length=36)
+    dataset: str = Field('', max_length=255, description='El nombre del conjunto, si no se da su id')
+
+
+class DrawOut(BaseModel):
+    alias: str
+    dataset_id: str
+    dataset: str = Field(description='El nombre del conjunto')
 
 
 class StepOut(BaseModel):
@@ -66,7 +73,7 @@ class WorkflowOut(BaseModel):
     retry_delay_s: float
     variables: dict
     seq_start: int | None
-    draws: list[DrawIn]
+    draws: list[DrawOut]
     steps: list[StepOut]
     attributes: dict
     created_by: str
@@ -75,14 +82,21 @@ class WorkflowOut(BaseModel):
     updated_at: dt.datetime
 
 
-def _out(w: materialization.TestWorkflow) -> WorkflowOut:
+def _out(ctx: CapabilityContext, w: materialization.TestWorkflow, names: dict | None = None) -> WorkflowOut:
+    if names is None:
+        names = _dataset_names(ctx) if w.draws else {}
     return WorkflowOut(
         id=w.id, project_id=w.project_id, title=w.title, version=w.version, environment_id=w.environment_id,
         specification_id=w.specification_id, specification_version=w.specification_version, standalone=w.standalone,
         on_failure=w.on_failure.value, retries=w.retries, retry_delay_s=w.retry_delay_s, variables=w.variables,
-        seq_start=w.seq_start, draws=[DrawIn(alias=d.alias, dataset=d.dataset) for d in w.draws],
+        seq_start=w.seq_start, 
+        draws=[DrawOut(alias=d.alias, dataset_id=d.dataset_id, dataset=names.get(d.dataset_id, '')) for d in w.draws],
         steps=[StepOut(**s.snapshot()) for s in w.steps], attributes=w.attributes, created_by=w.created_by,
         created_at=w.created_at, updated_by=w.updated_by, updated_at=w.updated_at)
+
+
+def _dataset_names(ctx: CapabilityContext) -> dict[str, str]:
+    return {d.id: d.name for d in execution.list_datasets(ctx.connection, ctx.project_id)}
 
 
 def _workflow(ctx: CapabilityContext, workflow_id: str) -> materialization.TestWorkflow:
@@ -119,12 +133,15 @@ def _check_environment(ctx: CapabilityContext, environment_id: str | None, where
 
 
 def _check_draws(ctx: CapabilityContext, draws: list) -> None:
-    """Each draw takes its rows from a dataset of the project (by name, ignoring capitalization)."""
-    names = {d.name.strip().lower() for d in execution.list_datasets(ctx.connection, ctx.project_id)}
+    """Each draw takes its rows from a dataset of the project: its id, or its name (ignoring capitalization)."""
+    known = _dataset_names(ctx) if draws else {}
     for index, draw in enumerate(draws, 1):
-        if (draw.dataset or '').strip().lower() not in names:
-            raise InvalidValue(f'Sorteo {index} («{draw.alias}»): el conjunto de datos «{draw.dataset}» no existe '
-                               'en este proyecto')
+        if not draw.dataset_id and draw.dataset.strip():
+            found = execution.find_dataset(ctx.connection, ctx.project_id, draw.dataset)
+            draw.dataset_id = found.id if found else draw.dataset
+        if draw.dataset_id and draw.dataset_id not in known:
+            raise InvalidValue(f'Sorteo {index} («{draw.alias}»): el conjunto de datos «{draw.dataset or draw.dataset_id}» '
+                               'no existe en este proyecto')
 
 
 def _check_feature(ctx: CapabilityContext, attributes: dict | None) -> None:
@@ -233,7 +250,7 @@ def _create(ctx: CapabilityContext, data: CreateInput) -> WorkflowOutput:
                                                at=utc_now(), id=workflow_id,
                                                version=_first_version(ctx, workflow_id), **values)
     _versioned(ctx, None, workflow, 'Flujo creado')
-    return WorkflowOutput(workflow=_out(workflow))
+    return WorkflowOutput(workflow=_out(ctx, workflow))
 
 
 def _update(ctx: CapabilityContext, data: UpdateInput) -> WorkflowOutput:
@@ -247,7 +264,7 @@ def _update(ctx: CapabilityContext, data: UpdateInput) -> WorkflowOutput:
         values['specification'] = _specification(ctx, current.specification_id)   # rewritten: implements the current one
     before, after = materialization.update_workflow(ctx.connection, current.id, by=ctx.actor.id, at=utc_now(), **values)
     _versioned(ctx, before, after, 'Flujo actualizado')
-    return WorkflowOutput(workflow=_out(after))
+    return WorkflowOutput(workflow=_out(ctx, after))
 
 
 class WorkflowRef(_Input):
@@ -257,7 +274,7 @@ class WorkflowRef(_Input):
 def _get(ctx: CapabilityContext, data: WorkflowRef) -> WorkflowOutput:
     found = _workflow(ctx, data.workflow_id)
     ctx.touch(WORKFLOW, found.id, found.version)
-    return WorkflowOutput(workflow=_out(found))
+    return WorkflowOutput(workflow=_out(ctx, found))
 
 
 class ListInput(_Input):
@@ -272,7 +289,8 @@ def _list(ctx: CapabilityContext, data: ListInput) -> ListOutput:
     found = materialization.list_workflows(ctx.connection, ctx.project_id)
     if data.specification_id:
         found = [w for w in found if w.specification_id == data.specification_id]
-    return ListOutput(workflows=[_out(w) for w in found])
+    names = _dataset_names(ctx)
+    return ListOutput(workflows=[_out(ctx, w, names) for w in found])
 
 
 class DeleteOutput(BaseModel):
@@ -386,9 +404,10 @@ def _variants(ctx: CapabilityContext, data: VariantsInput) -> VariantsOutput:
     for number in range(1, data.count + 1):
         rows = {}
         for draw in source.draws:
-            rows[draw.alias] = drawn_row(ctx, draw.dataset, ctx.project_id)
-            if rows[draw.alias] is None:
-                raise PreconditionFailed(f'El conjunto de datos «{draw.dataset}» del sorteo «{draw.alias}» no tiene filas')
+            drawn = drawn_row(ctx, draw.dataset_id)
+            if drawn is None:
+                raise PreconditionFailed(f'El conjunto de datos del sorteo «{draw.alias}» ya no existe')
+            rows[draw.alias] = drawn['values']
         values = materialization.copied_workflow(source, materialization.workflow_copy_title(source.title, f' #{number}'))
         made.append(_new(ctx, materialization.frozen_workflow(values, rows)))
     return VariantsOutput(workflows=made)

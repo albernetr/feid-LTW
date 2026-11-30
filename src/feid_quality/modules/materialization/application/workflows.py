@@ -86,7 +86,7 @@ def copied(source: TestWorkflow, title: str) -> dict:
     attributes = {k: v for k, v in source.attributes.items() if k not in ('materialized_from', 'created_by')}
     return {'title': title, 'environment_id': source.environment_id, 'on_failure': source.on_failure.value,
             'retries': source.retries, 'retry_delay_s': source.retry_delay_s, 'variables': dict(source.variables),
-            'seq_start': source.seq_start, 'draws': [{'alias': d.alias, 'dataset': d.dataset} for d in source.draws],
+            'seq_start': source.seq_start, 'draws': [{'alias': d.alias, 'dataset_id': d.dataset_id} for d in source.draws],
             'steps': [{'alias': s.alias, 'implementation_id': s.implementation_id, 'environment_id': s.environment_id,
                        'enrich': list(s.enrich)} for s in sorted(source.steps, key=lambda s: s.position)],
             'attributes': attributes}

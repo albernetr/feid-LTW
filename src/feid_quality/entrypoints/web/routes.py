@@ -8,7 +8,7 @@ from nicegui import app
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components.editors import set_file_saver
-from feid_quality.entrypoints.web.execution import schedules
+from feid_quality.entrypoints.web.execution import datasets, schedules
 from feid_quality.entrypoints.web.execution.environments import screen as environments
 from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.exploration import observer
@@ -55,4 +55,5 @@ def register() -> None:
     observer.register()
     schedules.register()
     sequences.register()
+    datasets.register()
     workbench.register()

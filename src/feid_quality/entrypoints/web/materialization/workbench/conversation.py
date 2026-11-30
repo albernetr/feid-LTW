@@ -199,7 +199,8 @@ def build(tab, bench):
                 name = (name_input.value or '').strip()
                 if not name:
                     raise ValueError('Ponele un nombre al Conjunto de datos')
-                web_session.invoke('execution.datasets.save', {'name': name, 'columns': columns, 'rows': rows},
+                web_session.invoke('execution.datasets.create', {'name': name, 'columns': columns,
+                                                                 'rows': [{'values': r} for r in rows]},
                                    project_id=resolve_project())
                 ui.notify(f'Conjunto de datos «{name}» guardado — reusable en cualquier caso/suite del proyecto', type='positive')
                 dlg.close()

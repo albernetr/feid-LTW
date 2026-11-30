@@ -193,7 +193,7 @@ def _draw_flow_options(wb, draft, project_id):
     dict_editor(draft.setdefault('variables', {}), 'Variable', 'Valor')
     ui.number('Consecutivo propio del flujo (opcional)', precision=0).props('outlined dense clearable').classes('w-72') \
         .bind_value(draft, 'seq_start').tooltip('{{seq}} arranca en este número y sube de a uno por paso en cada corrida')
-    datasets = wb.datasets(project_id) if project_id else []
+    datasets = wb.datasets(project_id) if project_id else {}
     ui.label('Sorteos (una fila al azar por corrida, compartida por todos los pasos: {{draw:alias.columna}})') \
         .classes('text-sm font-medium mt-2')
 
@@ -206,13 +206,14 @@ def _draw_flow_options(wb, draft, project_id):
             with ui.row().classes('w-full items-center gap-2 no-wrap'):
                 ui.input('Nombre del sorteo', value=draw.get('alias', '')).props('outlined dense').classes('w-44') \
                     .on_value_change(lambda e, d=draw: d.__setitem__('alias', (e.value or '').strip()))
-                ui.select([d['name'] for d in datasets], value=draw.get('dataset'), label='Conjunto de datos') \
+                ui.select(datasets, value=draw['dataset_id'] if draw.get('dataset_id') in datasets else None,
+                          label='Conjunto de datos') \
                     .props('outlined dense').classes('grow') \
-                    .on_value_change(lambda e, d=draw: d.__setitem__('dataset', e.value))
+                    .on_value_change(lambda e, d=draw: d.__setitem__('dataset_id', e.value))
                 ui.button(icon='delete', on_click=lambda _, d=draw: (draft['draws'].remove(d), draws_view.refresh())) \
                     .props('flat round dense color=negative')
         ui.button('Agregar sorteo', icon='add', on_click=lambda: (
-            draft['draws'].append({'alias': f'dato{len(draft["draws"]) + 1}', 'dataset': datasets[0]['name']}),
+            draft['draws'].append({'alias': f'dato{len(draft["draws"]) + 1}', 'dataset_id': next(iter(datasets))}),
             draws_view.refresh())).props('flat dense no-caps color=primary')
     draws_view()
 

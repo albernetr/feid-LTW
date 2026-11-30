@@ -32,7 +32,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-16 | Automatización | Observador | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-16») |
 | CR-17 | Automatización | Programaciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-17») |
 | CR-18 | Automatización | Variables y secuencias | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-18») |
-| CR-19 | Automatización | Conjuntos de datos | 🟡 | 2026-11-29: un conjunto de datos es un registro `Dataset` de `execution`; pantalla en `entrypoints/web/execution/datasets.py` (anfitrión: 9 nombres) |
+| CR-19 | Automatización | Conjuntos de datos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-19») |
 | CR-20 | Automatización | Integraciones | 🟡 | Pantalla y datos v2; su anfitrión aporta los secretos y «Enviar evidencia a un ticket» sigue en la v1 (263 líneas) |
 | CR-21 | Resultados | Historial | 🟡 | 2026-11-29: pantalla en `entrypoints/web/execution/history.py` (anfitrión: 9 nombres) |
 | CR-22 | Resultados | Defectos | 🟡 | Pantalla y datos v2; su anfitrión aún arma el resumen de un fallo, vuelve a ejecutar y abre el detalle de una ejecución con piezas de la v1 |
@@ -250,6 +250,19 @@ Corregido: varios envíos lentos a la vez fallaban con «Error inesperado» (la 
 Borrado de la v1: `sequences_host` y su Protocolo, las funciones de consecutivos de `core.py`, `sequences` de `V2_RECORDS` y el registro genérico de `projects`.
 
 Queda para CR-23: los consecutivos no viajan en un portable (en la v1 tampoco).
+
+## Cierre de CR-19 (2026-11-30)
+
+Decisiones:
+
+- **Un conjunto de datos es una entidad** (`execution.domain.dataset`, tablas `datasets` y `dataset_rows`, migración 0022) y cada fila tiene identidad: la corrida de un flujo deja dicho qué fila usó cada sorteo, y su detalle lo muestra.
+- **Un sorteo refiere a su conjunto por id**, como pide el modelo de datos: renombrar el conjunto no lo rompe y un conjunto del que sortea un flujo no se elimina. La v1 lo nombraba y seguía la corrida sin datos. `{{random:…}}` sigue siendo por nombre, porque se escribe en el texto; la pantalla dice quién lo nombra.
+- **Los nombres con espacios o puntos funcionan** en `{{random:conjunto.columna}}` y `{{draw:alias.columna}}`: la pantalla los ofrecía y nunca resolvían.
+- El editor va por páginas, agrega y quita cualquier fila y tiene su propia dirección (`/datasets/edit`).
+
+Corregido: un `.csv` separado por punto y coma (o tabuladores) quedaba en una sola columna; dos columnas con el mismo nombre se pisaban en silencio; en un `.json` un nulo quedaba como «None» y mezclar objetos y valores daba «Error inesperado»; se podía reemplazar el conjunto de otro proyecto por su id; un archivo demasiado grande no decía nada; el editor cargaba todas las filas a la vez.
+
+Borrado de la v1: `datasets_host` y su Protocolo, `save_dataset`, `datasets` de `V2_RECORDS` y el registro genérico de `execution`.
 
 ## Ajustes después del cierre
 

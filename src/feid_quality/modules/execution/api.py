@@ -178,36 +178,54 @@ def delete_environments_for_project(connection: Connection, project_id: str) -> 
     return _environments.SqlEnvironmentRepository(connection).delete_for_project(project_id)
 
 
-# --------------------------------------------------------------------------- records moved from the v1
+# --------------------------------------------------------------------------- datasets (CR-19)
+from .application import datasets as _datasets  # noqa: E402
+from .application.datasets import MAX_DATASET_BYTES, parse_dataset_file  # noqa: E402
+from .domain.dataset import Dataset, DatasetRow, name_key as dataset_name_key  # noqa: E402
+from .infrastructure.persistence.dataset_repository import SqlDatasetRepository as _SqlDatasets  # noqa: E402
 
-from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
-from .domain.records import Dataset  # noqa: E402,F401
-from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
+__all__ += ['Dataset', 'DatasetRow', 'MAX_DATASET_BYTES', 'parse_dataset_file', 'dataset_name_key', 'require_dataset',
+            'find_dataset', 'list_datasets', 'dataset_rows', 'create_dataset', 'update_dataset', 'delete_dataset',
+            'delete_datasets_for_project', 'random_dataset_row']
 
 
-def get_dataset(connection: Connection, record_id: str) -> Dataset | None:
-    return _record_repos.datasets(connection).get(record_id)
+def require_dataset(connection: Connection, dataset_id: str, *, project_id: str) -> Dataset:
+    return _datasets.require(_SqlDatasets(connection), project_id, dataset_id)
+
+
+def find_dataset(connection: Connection, project_id: str, name: str) -> Dataset | None:
+    """By name, ignoring capitalization."""
+    return _SqlDatasets(connection).find_by_name(project_id, name)
 
 
 def list_datasets(connection: Connection, project_id: str | None = None) -> list[Dataset]:
-    """Newest first; without a project, all of them."""
-    return _record_repos.datasets(connection).list(project_id)
+    """Newest first, without their rows; without a project, all of them."""
+    return _SqlDatasets(connection).list(project_id)
+
+
+def dataset_rows(connection: Connection, dataset_id: str) -> list[DatasetRow]:
+    return _SqlDatasets(connection).rows(dataset_id)
 
 
 def create_dataset(connection: Connection, **fields) -> Dataset:
-    return _shared_records.create(_record_repos.datasets(connection), Dataset, **fields)
+    return _datasets.create(_SqlDatasets(connection), **fields)
 
 
-def update_dataset(connection: Connection, record_id: str, **fields) -> Dataset:
-    return _shared_records.change(_record_repos.datasets(connection), record_id, **fields)
+def update_dataset(connection: Connection, dataset_id: str, **fields) -> Dataset:
+    return _datasets.update(_SqlDatasets(connection), dataset_id, **fields)
 
 
-def delete_dataset(connection: Connection, record_id: str) -> Dataset:
-    return _shared_records.remove(_record_repos.datasets(connection), record_id)
+def delete_dataset(connection: Connection, dataset_id: str, *, project_id: str) -> Dataset:
+    return _datasets.delete(_SqlDatasets(connection), dataset_id, project_id=project_id)
 
 
 def delete_datasets_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.datasets(connection).delete_for_project(project_id)
+    return _SqlDatasets(connection).delete_for_project(project_id)
+
+
+def random_dataset_row(connection: Connection, dataset: Dataset | None) -> DatasetRow | None:
+    """One of its rows; None without a dataset."""
+    return _datasets.random_row(_SqlDatasets(connection), dataset)
 
 
 # --------------------------------------------------------------------------- an entry of the history, to read (CR-1)
@@ -276,7 +294,7 @@ from .application.token_refresh import Refreshed, TokenPorts  # noqa: E402
 from .infrastructure import token_sources as _token_sources  # noqa: E402
 
 __all__ += ['DynamicPorts', 'TRANSIENT_ID', 'resolve_target', 'technical_of', 'request_key', 'result_of', 'placeholders',
-            'BUILTIN_VARIABLES', 'builtin_values', 'resolve_dynamic', 'dynamic_values', 'execution_payload', 'evidence_size', 'Refreshed', 'TokenPorts',
+            'BUILTIN_VARIABLES', 'builtin_values', 'resolve_dynamic', 'random_names', 'dynamic_values', 'execution_payload', 'evidence_size', 'Refreshed', 'TokenPorts',
             'token_needs_refresh', 'refresh_token', 'token_request', 'token_command']
 resolve_target = _requests.resolve_target
 technical_of = _requests.technical_of
@@ -287,6 +305,7 @@ BUILTIN_VARIABLES = _requests.BUILTIN_VARIABLES
 builtin_values = _requests.builtin_values
 dynamic_values = _http_engine.dynamic_values
 resolve_dynamic = _requests.resolve_dynamic
+random_names = _requests.random_names
 token_needs_refresh = _token_refresh.needs_refresh
 refresh_token = _token_refresh.refresh
 token_request = _token_sources.request
@@ -436,12 +455,6 @@ saved_turn_checks = _conversation.saved_turn_checks
 thread_from = _conversation.thread_from
 conversation_answer = _conversation.read_answer
 option_labels = _conversation.option_labels
-
-
-# --------------------------------------------------------------------------- a dataset from a file (CR-3)
-from .application.datasets import MAX_DATASET_BYTES, parse_dataset_file  # noqa: E402
-
-__all__ += ['MAX_DATASET_BYTES', 'parse_dataset_file']
 
 
 # --------------------------------------------------------------------------- what the AI model is asked (CR-3)

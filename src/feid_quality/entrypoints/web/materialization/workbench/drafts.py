@@ -167,7 +167,7 @@ def workflow_of(draft: dict) -> dict:
             'retry_delay_s': float(draft.get('retry_delay_s') or 0),
             'variables': {k: v for k, v in (draft.get('variables') or {}).items() if k.strip()},
             'seq_start': None if seq_start in (None, '') else int(seq_start),
-            'draws': [{'alias': (d.get('alias') or '').strip(), 'dataset': (d.get('dataset') or '').strip()}
+            'draws': [{'alias': (d.get('alias') or '').strip(), 'dataset_id': d.get('dataset_id')}
                       for d in draft.get('draws') or []],
             'steps': [{'implementation_id': s['implementation_id'], 'alias': (s.get('alias') or '').strip(),
                        'environment_id': s.get('environment_id') or None, 'enrich': copy.deepcopy(s.get('enrich') or [])}

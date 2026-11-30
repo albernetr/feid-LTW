@@ -294,6 +294,9 @@ def show(project_id: str, record_id: str | None = None, *, unsaved: dict | None 
             ui.label(f'Ejecutado por: {record["executed_by_name"]}').classes('text-xs text-gray-500')
         if record['error']:
             ui.label(record['error']).classes('text-red-700 whitespace-pre-wrap')
+        if record['draws']:
+            used = ' · '.join(f'{d["alias"]} = fila {d["row"]} de «{d["dataset"]}»' for d in record['draws'])
+            ui.label('Sorteos: ' + used).classes('text-xs text-gray-500 break-words')
         if kind in ('suite', 'suite_group'):
             _children(record, project_id)
         elif kind == 'ui':

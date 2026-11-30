@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 __all__ = ['VAR_RE', 'SENSITIVE_HEADERS', 'substitute', 'find_unresolved', 'is_dynamic', 'scrub', 'redact_headers']
 
-VAR_RE = re.compile(r'\{\{\s*([\w.:-]+)\s*\}\}')
+VAR_RE = re.compile(r'\{\{\s*((?:random|draw):[^{}]*?|[\w.:-]+)\s*\}\}')   # a dataset or a column may have spaces
 SENSITIVE_HEADERS = ('authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization')
 
 SecretResolver = Callable[[str], 'str | None']

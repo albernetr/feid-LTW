@@ -1,8 +1,8 @@
 """Execution tables (data-model.md: test_runs, test_executions, step_executions, evaluations, evidence)."""
-from sqlalchemy import Boolean, Column, Float, ForeignKey, Index, Table, Unicode, UnicodeText
+from sqlalchemy import Boolean, Column, Float, ForeignKey, Index, Table, Unicode, UnicodeText, UniqueConstraint
 
 from feid_quality.platform.persistence.schema import (
-    METADATA, UUID, Json, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
+    METADATA, UUID, Json, Name, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 
 from ...domain.execution import EvaluationKind, EvidenceKind, ExecutionStatus, Outcome, RunTrigger, TargetType
 
@@ -186,8 +186,28 @@ ENVIRONMENTS = Table(
     Index(None, 'project_id'),
 )
 
+DATASETS = Table(
+    'datasets', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('name', Name, nullable=False),
+    Column('name_key', Name, nullable=False),
+    Column('columns', Json, nullable=False),
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    UniqueConstraint('project_id', 'name_key'),
+    *json_checks('columns', nullable=False),
+)
 
-# Records moved from the v1 as they were (shared_kernel/records.py)
-from feid_quality.platform.persistence.records import record_table  # noqa: E402
-
-DATASETS = record_table('datasets')
+DATASET_ROWS = Table(
+    'dataset_rows', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('dataset_id', UUID, ForeignKey('datasets.id', ondelete='CASCADE'), nullable=False),
+    Column('position', Number, nullable=False),
+    Column('data', Json, nullable=False),
+    *json_checks('data', nullable=False),
+    Index(None, 'dataset_id', 'position'),
+)

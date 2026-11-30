@@ -85,11 +85,11 @@ class _Ports:
             return projects.take_sequence(connection, project_id or self._ctx.project_id, name,
                                           by=self._ctx.actor.id, at=utc_now())
 
-    def dataset_rows(self, name: str, project_id: str | None) -> list[dict]:
+    def random_row(self, name: str, project_id: str | None) -> dict | None:
         project_id = project_id or self._ctx.project_id
-        found = [d for d in execution.list_datasets(self._ctx.connection, project_id)
-                 if d.name.strip().lower() == name.lower()] if project_id else []
-        return list(found[0].attributes.get('rows') or []) if found else []
+        found = execution.find_dataset(self._ctx.connection, project_id, name) if project_id else None
+        row = execution.random_dataset_row(self._ctx.connection, found)
+        return row.values if row else None
 
     # the token
     def read_secret(self, name: str) -> str | None:

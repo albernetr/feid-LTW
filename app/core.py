@@ -166,7 +166,7 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'environments': "get('environments') / save('environments') / delete('environments') (execution)",
                 'features': "get('features') / save('features') / delete('features') (projects)",
                 'sequences': 'projects.sequences.* (v2)',
-                'datasets': "get('datasets') / save('datasets') / delete('datasets') (execution)",
+                'datasets': 'execution.datasets.* (v2)',
                 'taps': 'exploration.taps.* (v2)',
                 'interfaces': 'exploration.interfaces.* (v2)',
                 'exploration_trees': "get('exploration_trees') / save('exploration_trees') / delete('exploration_trees') (exploration)",
@@ -196,6 +196,8 @@ def list_items(table):
         return _list_integrations()
     if table in V2_CONFIG_TABLES:
         return _list_config(table)
+    if table == 'datasets':
+        return _list_datasets()
     if table in V2_RECORDS:
         return _list_records(table)
     _not_moved(table)
@@ -227,6 +229,8 @@ def list_project_items(table, project_id):
         return _list_integrations(project_id)
     if table in V2_CONFIG_TABLES:
         return _list_config(table, project_id)
+    if table == 'datasets':
+        return _list_datasets(project_id)
     if table in V2_RECORDS:
         return _list_records(table, project_id) if V2_RECORDS[table][4] or project_id is None else \
             [i for i in _list_records(table) if i.get('project_id') == project_id]
@@ -254,6 +258,8 @@ def get(table, identifier):
         return _get_integration(identifier)
     if table in V2_CONFIG_TABLES:
         return _get_config(table, identifier)
+    if table == 'datasets':
+        return next((d for d in _list_datasets() if d['id'] == identifier), None)
     if table in V2_RECORDS:
         return _get_record(table, identifier)
     _not_moved(table)
@@ -283,6 +289,8 @@ def save(table, item, expected_updated_at=_UNSET):
         return _save_integration(item)
     if table in V2_CONFIG_TABLES:
         return _save_config(table, item, expected_updated_at)
+    if table == 'datasets':
+        return _save_dataset(item)
     if table in V2_RECORDS:
         return _save_record(table, item, expected_updated_at)
     _not_moved(table)
@@ -320,6 +328,8 @@ def delete(table, identifier):
         return _delete_integration(identifier)
     if table in V2_CONFIG_TABLES:
         return _delete_config(table, identifier)
+    if table == 'datasets':
+        return _delete_dataset(identifier)
     if table in V2_RECORDS:
         return _delete_record(table, identifier)
     _not_moved(table)
@@ -1113,13 +1123,22 @@ def workflow_parts(item, specification_id=None):
             'attributes': attributes}
 
 
+def _draws(w):
+    """With the dataset's name, which is how a v1 flow and a portable refer to it."""
+    if not w.draws:
+        return []
+    with _v2().reading() as connection:
+        names = {d.id: d.name for d in _execution.list_datasets(connection, w.project_id)}
+    return [{'alias': d.alias, 'dataset': names.get(d.dataset_id, '')} for d in w.draws]
+
+
 def _workflow_dict(w):
     """A TestWorkflow (or its capability output) in the shape the v1 has always used."""
     data = w if isinstance(w, dict) else {
         'id': w.id, 'project_id': w.project_id, 'title': w.title, 'environment_id': w.environment_id,
         'on_failure': w.on_failure.value, 'retries': w.retries, 'retry_delay_s': w.retry_delay_s,
         'variables': w.variables, 'seq_start': w.seq_start,
-        'draws': [{'alias': d.alias, 'dataset': d.dataset} for d in w.draws],
+        'draws': _draws(w),
         'steps': [s.snapshot() for s in w.steps], 'attributes': w.attributes, 'updated_at': w.updated_at}
     attributes = dict(data['attributes'])
     implicit = attributes.pop(V1_IMPLICIT_STEPS, False)
@@ -1711,11 +1730,10 @@ def _delete_config(table, identifier):
 
 
 # --------------------------------------------------------------------------- records moved as they were (CR-12 to CR-27)
-# datasets, exploration trees, model profiles, users and settings: each one
+# exploration trees, model profiles, users and settings: each one
 # is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
 
 V2_RECORDS = {
-    'datasets': ('execution', 'datasets', 'dataset', 'execution.datasets', True, True),
     'exploration_trees': ('exploration', 'conversations', 'conversation', 'exploration.conversations', True, True),
     'llm_profiles': ('governance', 'model_profiles', 'model_profile', 'governance.model_profiles', False, True),
     'users': ('governance', 'users', 'user', 'governance.users', False, False),
@@ -1793,6 +1811,30 @@ def _save_record(table, item, expected_updated_at=_UNSET):
         saved = _v2().invoke(f'{prefix}.update', dict(parts, record_id=current.id), project_id=project_id)
     found = _record_found(table, saved['record']['id'])   # the facade's copy: a capability masks secrets
     return _record_dict(table, found)
+
+
+def _list_datasets(project_id=None):
+    """With their rows, as a portable carries them."""
+    with _v2().reading() as connection:
+        return [{'id': d.id, 'project_id': d.project_id, 'name': d.name, 'columns': list(d.columns),
+                 'rows': [r.values for r in _execution.dataset_rows(connection, d.id)], 'updated_at': _iso(d.updated_at)}
+                for d in _execution.list_datasets(connection, project_id)]
+
+
+def _save_dataset(item):
+    payload = {'name': item.get('name') or '', 'columns': list(item.get('columns') or []),
+               'rows': [{'values': r} for r in item.get('rows') or []]}
+    if item.get('id') and get('datasets', item['id']) is not None:
+        _v2().invoke('execution.datasets.update', dict(payload, dataset_id=item['id']), project_id=item.get('project_id'))
+        return get('datasets', item['id'])
+    saved = _v2().invoke('execution.datasets.create', dict(payload, id=item.get('id')), project_id=item.get('project_id'))
+    return get('datasets', saved['dataset']['id'])
+
+
+def _delete_dataset(identifier):
+    found = get('datasets', identifier)
+    if found is not None:
+        _v2().invoke('execution.datasets.delete', {'dataset_id': identifier}, project_id=found['project_id'])
 
 
 def _delete_record(table, identifier):
@@ -1937,22 +1979,6 @@ def dynamic_variables():
     return _execution.builtin_values(dt.datetime.now(dt.timezone.utc), uid)
 
 
-# --------------------------------------------------------------------------- datasets ({{random:nombre.columna}})
-
-from feid_quality.modules.execution.application.datasets import MAX_DATASET_BYTES, MAX_DATASET_ROWS  # noqa: E402,F401  moved (CR-19)
-
-
-from feid_quality.modules.execution.application.datasets import (  # noqa: E402,F401  moved (CR-19)
-    parse_dataset_file)
-
-
-def save_dataset(name, project_id, columns, rows, id=None):
-    """Its rules live in execution.datasets.save (CR-3); this keeps the v1 record shape for its callers."""
-    found = _v2().invoke('execution.datasets.save', {'name': name or '', 'columns': list(columns or []), 'rows': rows or [],
-                                                      'dataset_id': id}, project_id=project_id)
-    return get('datasets', found['id'])
-
-
 scrub = _execution.scrub
 
 # ASSERTION_TYPES and their validation live in materialization (E6.2b), their evaluation in execution (E6.3a).
@@ -1986,9 +2012,10 @@ class _DynamicPorts:
     def take_sequence(self, name, project_id):
         return _v2().invoke('projects.sequences.take', {'name': name}, project_id=project_id)['value']
 
-    def dataset_rows(self, name, project_id):
-        found = [d for d in list_project_items('datasets', project_id) if d['name'].strip().lower() == name.lower()]
-        return list(found[0].get('rows') or []) if found else []
+    def random_row(self, name, project_id):
+        with _v2().reading() as connection:
+            row = _execution.random_dataset_row(connection, _execution.find_dataset(connection, project_id, name) if project_id else None)
+        return row.values if row else None
 
 
 def _resolve_dynamic(name, project_id):
@@ -2378,7 +2405,7 @@ def import_workspace(source, strategy='merge'):
     for table, obj in prepared:
         if table == 'test_case_specs' and _import_spec(obj, strategy):
             imported['test_case_specs'] += 1
-    for moved in V2_CONFIG_TABLES + tuple(V2_RECORDS) + ('integrations',):
+    for moved in V2_CONFIG_TABLES + ('datasets',) + tuple(V2_RECORDS) + ('integrations',):
         for table, obj in prepared:
             if table == moved and table != 'features' and _import_moved(table, obj, strategy):
                 imported[table] += 1

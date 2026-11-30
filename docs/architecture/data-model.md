@@ -160,15 +160,15 @@ Mismas convenciones del §1. Estas tablas no entran en el primer corte, pero que
 
 ### Materialización
 
-**test_workflows** *(base común +)* — `environment_id` (por defecto) · `on_failure` D `STOP` · `retries` D 0 · `retry_delay_s` D 0 · `variables` JSON D `[]` · `draws` JSON D `[]` (`DatasetDraw`: `{alias, dataset_id, mode}`, modo RANDOM o SEQUENTIAL; en la v1 se referenciaba por **nombre**, aquí por id).
+**test_workflows** *(base común +)* — `environment_id` (por defecto) · `on_failure` D `STOP` · `retries` D 0 · `retry_delay_s` D 0 · `variables` JSON D `[]` · `draws` JSON D `[]` (`DatasetDraw`: `{alias, dataset_id}`, una fila al azar por corrida; en la v1 se referenciaba por **nombre**, aquí por id).
 
 **workflow_steps** — `id` R · `workflow_id` R · `position` R · `alias` R (único en el flujo) · `implementation_id` R → `test_implementations` · `environment_id` (si cambia de ambiente en este paso) · `enrichment` JSON D `[]` (`EnrichmentRule`: `{action, target, path, source: {type, value}}`; acciones SET, REMOVE, MERGE; destinos BODY, HEADERS, QUERY, PATH; orígenes LITERAL, STEP, VAR, TEMPLATE).
 
 ### Ejecución
 
-**datasets** — `id` R · `project_id` R · `name` R (único con el proyecto) · `description` · `columns` JSON R (`[{name, type}]`) · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
+**datasets** — `id` R · `project_id` R · `name` R · `name_key` R (único con el proyecto) · `columns` JSON R (sus nombres, en orden; todo valor es texto) · `revision` D · `created_*`/`updated_*` R.
 
-**dataset_rows** — `id` R · `dataset_id` R · `position` R · `values` JSON R. Fila con identidad propia: la ejecución registra qué fila usó.
+**dataset_rows** — `id` R · `dataset_id` R · `position` R · `data` JSON R (`{columna: valor}`). Fila con identidad propia: la corrida de un flujo registra qué fila usó cada sorteo.
 
 **schedules** — `id` R · `project_id` R · `target_type` R (SUITE, WORKFLOW, PLAN) · `target_id` R · `environment_id` · `frequency` R (ONCE, INTERVAL, DAILY, WEEKLY) · `run_at` · `time_of_day` · `weekday` · `interval_minutes` · `timezone` R · `missed_policy` D `SKIP` (SKIP, RUN_ONCE) · `enabled` D `true` · `next_run_at` · `last_triggered_at` · `last_run_id` → `test_runs` · `created_*`/`updated_*` R.
 

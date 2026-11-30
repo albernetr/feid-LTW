@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import copy
 import json
-import random
 from typing import Callable, Protocol
 from urllib.parse import parse_qsl, urlsplit
 
@@ -99,8 +98,8 @@ class DynamicPorts(Protocol):
     def take_sequence(self, name: str, project_id: str | None) -> str:
         """The next value of {{seq:name}} of the project; without a name, of the installation's {{seq}}."""
 
-    def dataset_rows(self, name: str, project_id: str | None) -> list[dict]:
-        """The rows of the project's dataset with that name (ignoring capitalization), or []."""
+    def random_row(self, name: str, project_id: str | None) -> dict | None:
+        """A row, at random, of the project's dataset with that name (ignoring capitalization); None without one."""
 
 
 BUILTIN_VARIABLES = {'now_date': 'fecha de hoy', 'now_time': 'hora actual', 'now_iso': 'fecha y hora, ISO 8601',
@@ -114,7 +113,22 @@ def builtin_values(now, new_id: Callable[[], str]) -> dict:
             'now_epoch': str(int(now.timestamp())), 'uuid': new_id()}
 
 
-def resolve_dynamic(name: str, project_id: str | None, ports: DynamicPorts, choose=random.choice):
+def _random_parts(name: str):
+    """(dataset, column) that `random:set.column` may mean, as a name may hold dots: the whole of it, with no column,
+    first; then the longest dataset."""
+    name = name[len('random:'):].strip()
+    yield name, None
+    for index in range(len(name) - 1, 0, -1):
+        if name[index] == '.':
+            yield name[:index].strip(), name[index + 1:].strip()
+
+
+def random_names(value) -> set[tuple[str, str | None]]:
+    """The (dataset, column) the {{random:…}} written anywhere inside `value` may mean."""
+    return {part for name in find_unresolved(value) if name.startswith('random:') for part in _random_parts(name)}
+
+
+def resolve_dynamic(name: str, project_id: str | None, ports: DynamicPorts):
     """{{seq}}, {{seq:name}} and {{random:set.column}}."""
     if name == 'seq':
         return ports.take_sequence('', project_id)
@@ -123,15 +137,11 @@ def resolve_dynamic(name: str, project_id: str | None, ports: DynamicPorts, choo
         if not sequence:   # inside the engine: a ValueError makes the send an error, never a crash
             raise ValueError('El consecutivo con nombre necesita un nombre: {{seq:nombre}}')
         return ports.take_sequence(sequence, project_id)
-    dataset, _, column = name[len('random:'):].strip().partition('.')
-    rows = ports.dataset_rows(dataset.strip(), project_id)
-    if not rows:
-        return None
-    row = choose(rows)
-    column = column.strip()
-    if column:
-        return row.get(column)
-    return next(iter(row.values())) if len(row) == 1 else None
+    for dataset, column in _random_parts(name):
+        row = ports.random_row(dataset, project_id)
+        if row is not None and (column in row if column else len(row) == 1):
+            return row[column] if column else next(iter(row.values()))
+    return None
 
 
 def placeholders(technical: dict, environment: dict, has_rows: Callable[[str], bool]) -> dict[str, list[str]]:

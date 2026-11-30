@@ -163,10 +163,8 @@ class _Workbench:
 
     @staticmethod
     def datasets(project_id):
-        """[{name, columns, rows}] of the project's datasets a flow can draw rows from."""
-        return [{'name': d['name'], 'columns': (d.get('attributes') or {}).get('columns') or [],
-                 'rows': len((d.get('attributes') or {}).get('rows') or [])}
-                for d in session.invoke('execution.datasets.list', project_id=project_id)['records']]
+        """{id: name} of the project's datasets a flow can draw rows from."""
+        return {d['id']: d['name'] for d in session.invoke('execution.datasets.list', project_id=project_id)['datasets']}
 
     # ------------------------------------------------------------------ tabs
 

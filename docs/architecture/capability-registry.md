@@ -144,6 +144,8 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `exploration.taps.list` · `exploration.interfaces.list` · `.get` · `.compare` | READ | Los taps y lo que el Observador aprendió, también contra el contrato |
 | `exploration.taps.create` · `.record` · `exploration.interfaces.set_baseline` · `.learn_history` · `.create_case` | WRITE | Observar, fijar lo conocido y convertirlo en una prueba |
 | `exploration.taps.delete` · `exploration.interfaces.forget` | DESTRUCTIVE | Quita un tap u olvida una interfaz |
+| `execution.datasets.list` · `.usage` · `.get` · `.sample` · `.read_file` | READ | Los conjuntos de datos, quién los usa y leer uno de un archivo |
+| `execution.datasets.create` · `.update` · `.delete` | WRITE / DESTRUCTIVE | Administrar los conjuntos de datos |
 | `execution.variables.builtin` · `projects.sequences.global` · `.list` | READ | Las variables que se calculan solas y los consecutivos |
 | `projects.sequences.create` · `.update` · `.delete` · `.set_global` · `.take` | WRITE / DESTRUCTIVE | Administrar los consecutivos y tomar el próximo valor |
 | `execution.schedules.list` · `.overview` · `execution.scheduler.status` | READ | Las programaciones del proyecto y si hay un programador vivo |

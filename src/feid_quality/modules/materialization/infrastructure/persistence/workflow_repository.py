@@ -66,7 +66,7 @@ def _row(w: TestWorkflow) -> dict:
             'environment_id': w.environment_id, 'specification_id': w.specification_id,
             'specification_version': w.specification_version, 'on_failure': w.on_failure.value,
             'retries': w.retries, 'retry_delay_s': w.retry_delay_s, 'variables': w.variables, 'seq_start': w.seq_start,
-            'draws': [{'alias': d.alias, 'dataset': d.dataset} for d in w.draws], 'attributes': w.attributes,
+            'draws': [{'alias': d.alias, 'dataset_id': d.dataset_id} for d in w.draws], 'attributes': w.attributes,
             'created_by': w.created_by, 'created_at': w.created_at, 'updated_by': w.updated_by,
             'updated_at': w.updated_at}
 
@@ -77,6 +77,6 @@ def _workflow(row, steps) -> TestWorkflow:
         environment_id=row['environment_id'], specification_id=row['specification_id'],
         specification_version=row['specification_version'], on_failure=FailurePolicy(row['on_failure']),
         retries=row['retries'], retry_delay_s=row['retry_delay_s'], variables=row['variables'] or {},
-        seq_start=row['seq_start'], draws=tuple(DatasetDraw(d['alias'], d['dataset']) for d in row['draws'] or ()),
+        seq_start=row['seq_start'], draws=tuple(DatasetDraw(d['alias'], d['dataset_id']) for d in row['draws'] or ()),
         attributes=row['attributes'] or {}, steps=steps, created_by=row['created_by'], created_at=row['created_at'],
         updated_by=row['updated_by'], updated_at=row['updated_at'])

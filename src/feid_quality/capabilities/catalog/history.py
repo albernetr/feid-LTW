@@ -75,6 +75,7 @@ class RecordOut(BaseModel):
     steps: list[dict] = Field(description='Pasos UI: {index, action, passed, screenshot?, label}')
     evidence: dict = Field(description='{screenshot?, trace?, video?}: nombres de archivo en la carpeta de evidencias')
     children: list[dict] = Field(description='Lo que corrió un flujo o una suite, con `recorded` si su detalle existe')
+    draws: list[dict] = Field([], description='Los sorteos de un flujo: {alias, dataset, row} (qué fila usó)')
     snapshot: dict
     saved: bool = Field(description='Si es una entrada del historial (no un intento sin guardar)')
 

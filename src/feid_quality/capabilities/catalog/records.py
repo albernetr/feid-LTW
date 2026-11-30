@@ -1,4 +1,4 @@
-"""Capabilities of the records moved from the v1 as they were (CR-15, CR-19, CR-25, CR-27):
+"""Capabilities of the records moved from the v1 as they were (CR-15, CR-25, CR-27):
 list, get, create, update and delete for each kind, through its module facade. A record of a project needs
 the project; an installation record (a setting, a user, a model profile) does not."""
 from __future__ import annotations
@@ -7,7 +7,6 @@ import datetime as dt
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from feid_quality.modules.execution import api as execution
 from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.governance import api as governance
 from feid_quality.platform.persistence.schema import utc_now
@@ -128,7 +127,6 @@ def _family(facade, noun: str, one: str, artifact: str, scoped: bool, label: str
 
 
 CAPABILITIES = [
-    *_family(execution, 'datasets', 'dataset', ArtifactType.DATASET.value, True, 'conjunto de datos', 'execution.datasets', ()),
     *_family(exploration, 'conversations', 'conversation', ArtifactType.CONVERSATION_EXPLORATION.value, True, 'exploración de conversación', 'exploration.conversations', ()),
     *_family(governance, 'model_profiles', 'model_profile', ArtifactType.MODEL_PROFILE.value, False, 'perfil de modelo', 'governance.model_profiles', ()),
     *_family(governance, 'users', 'user', ArtifactType.USER_ACCOUNT.value, False, 'usuario', 'governance.users', ('password', 'password_hash', 'salt')),

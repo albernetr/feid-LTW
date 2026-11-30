@@ -39,7 +39,7 @@ class WorkflowPlan:
     retries: int = 0
     retry_delay_s: float = 0.0
     variables: dict = dataclasses.field(default_factory=dict)
-    draws: tuple[tuple[str, str], ...] = ()   # (alias, dataset name)
+    draws: tuple[tuple[str, str], ...] = ()   # (alias, dataset id)
     seq_start: int | None = None
 
 
@@ -65,7 +65,7 @@ class OrchestratorPorts:
     environment: Callable[[str], dict | None]
     workflow: Callable[[str], WorkflowPlan | None]
     run_step: Callable[..., dict]                          # (implementation, environment, variables, context, enrich, meta)
-    draw: Callable[[str, str | None], dict | None]        # one row of a dataset, chosen at random
+    draw: Callable[[str], dict | None]        # a row of a dataset, at random: {dataset (its name), row (1…), values}
     recorded_context: Callable[[list[dict]], dict]        # last recorded answer of each step (partial retests)
     record: Callable[[dict], dict]
     new_id: Callable[[], str]
@@ -135,13 +135,19 @@ def start_workflow(plan: WorkflowPlan, ports: OrchestratorPorts, *, only_aliases
     if environment is None:
         raise ValueError('Ambiente inexistente')
     shared = dict(plan.variables or {})
-    for alias, dataset in plan.draws:
-        row = ports.draw(dataset, plan.project_id)
-        for column, value in (row or {}).items():
+    draws = []
+    for alias, dataset_id in plan.draws:
+        drawn = ports.draw(dataset_id)
+        if drawn is None:
+            raise ValueError(f'El conjunto de datos del sorteo «{alias}» ya no existe')
+        draws.append({'alias': alias, 'dataset': drawn['dataset'], 'row': drawn['row']})
+        for column, value in drawn['values'].items():
             shared.setdefault(f'draw:{alias}.{column}', value)
     summary = {'id': ports.new_id(), 'type': 'suite', 'suite_id': plan.id, 'suite_name': plan.name,
                'project_id': plan.project_id, 'started_at': ports.now(), 'case_runs': [],
                'policy': {'on_failure': plan.on_failure, 'retries': plan.retries}, 'executed_by': executed_by}
+    if draws:
+        summary['draws'] = draws   # which rows this run used
     if parent_run_id:
         summary['parent_run_id'] = parent_run_id
     return {**plan_state(plan), 'summary': summary, 'shared': shared, 'context': {}, 'seq': plan.seq_start,

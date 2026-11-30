@@ -830,7 +830,13 @@ def migrate_runs(current: Runtime, *, apply: bool, previous: dict | None = None)
     return report
 
 
-def _workflow(item: dict, created: dt.datetime, specification) -> materialization.TestWorkflow:
+def _draws_by_id(connection, project_id: str, draws: list[dict]) -> list[dict]:
+    """The v1 named the dataset; a draw from one that no longer exists is left out."""
+    named = [(d['alias'], execution.find_dataset(connection, project_id, str(d.get('dataset') or ''))) for d in draws]
+    return [{'alias': alias, 'dataset_id': found.id} for alias, found in named if found]
+
+
+def _workflow(connection, item: dict, created: dt.datetime, specification) -> materialization.TestWorkflow:
     """A v1 flow as a workflow with the same id; its steps get stable ids."""
     parts = core.workflow_parts(item)
     policy, retries, delay, seq_start = materialization.clean_workflow_policy(
@@ -844,7 +850,8 @@ def _workflow(item: dict, created: dt.datetime, specification) -> materializatio
         environment_id=parts['environment_id'], specification_id=specification.id if specification else None,
         specification_version=specification.version if specification else None, on_failure=policy,
         retries=retries, retry_delay_s=delay, variables=parts['variables'], seq_start=seq_start,
-        draws=materialization.clean_workflow_draws(parts['draws']), steps=steps, attributes=parts['attributes'],
+        draws=materialization.clean_workflow_draws(
+            _draws_by_id(connection, item['project_id'], parts['draws'])), steps=steps, attributes=parts['attributes'],
         created_by=MIGRATION_ACTOR, created_at=created, updated_by=MIGRATION_ACTOR, updated_at=max(at, created))
 
 
@@ -876,7 +883,7 @@ def migrate_workflows(current: Runtime, *, apply: bool, previous: dict | None = 
                         code = item.get('materialized_from')
                         owner = test_design.code_owner(connection, item['project_id'], code) if code else None
                         specification = test_design.get_specification(connection, owner) if owner else None
-                        workflow = _workflow(item, created, specification)
+                        workflow = _workflow(connection, item, created, specification)
                         outcome = materialization.migrate_workflow(connection, workflow)
                         if outcome == 'new':
                             record_artifact_version(connection, artifact_type=ArtifactType.TEST_WORKFLOW.value,
@@ -1239,10 +1246,11 @@ def _insert_record(connection, table, item, created) -> str:
 
 
 def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
-    """The v1 datasets, exploration trees, model profiles, users and settings
+    """The v1 exploration trees, model profiles, users and settings
     (CR-15 to CR-27): each one a record of its v2 module with the same id; the v1 record in `attributes`."""
     report = {'context': 'records', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
-              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': [], 'sequences_apart': True}
+              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': [], 'sequences_apart': True,
+              'datasets_apart': True}
     with current.engine.connect() as connection:
         transaction = connection.begin()
         try:
@@ -1264,6 +1272,23 @@ def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = No
             transaction.rollback()
             raise
     return report
+
+
+def _insert_dataset(connection, table, item, created) -> str:
+    if item['id'] in {d.id for d in execution.list_datasets(connection)}:
+        return 'unchanged'
+    execution.create_dataset(connection, project_id=item['project_id'], dataset_id=item['id'], name=item.get('name') or '',
+                             columns=item.get('columns') or [], rows=[{'values': r} for r in item.get('rows') or []],
+                             by=MIGRATION_ACTOR, at=created)
+    return 'new'
+
+
+def migrate_datasets(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 datasets -> execution (CR-19), with the same ids. An installation whose records were already migrated with
+    them has them since the database's own migration 0022."""
+    apart = bool((previous or {}).get('records', {}).get('datasets_apart'))
+    return _migrate_config(current, apply=apply, context='datasets', tables=('datasets',) if apart else (),
+                           insert=_insert_dataset)
 
 
 SEQUENCE_SETTING = 'variable_sequence'   # the v1 {{seq}}
@@ -1307,7 +1332,7 @@ def migrate_sequences(current: Runtime, *, apply: bool, previous: dict | None = 
     return report
 
 
-CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('records', migrate_records), ('observer', migrate_observer), ('test_items', migrate_test_items),
+CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('records', migrate_records), ('datasets', migrate_datasets), ('observer', migrate_observer), ('test_items', migrate_test_items),
             ('environments', migrate_environments), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),

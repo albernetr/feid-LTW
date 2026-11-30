@@ -1,224 +1,321 @@
-"""Moved from the v1 `app/pages/datasets.py` as it was (no redesign). Every name it takes from the v1 goes through the
-host (`datasets_host.py`), whose Protocol is the exact inventory of what still lives there.
+"""Conjuntos de datos (CR-19): reference values of a project (names, tax ids, salary ranges…) a request takes at random
+as {{random:nombre.columna}} and a flow draws one row of, shared by all its steps. They come from a file or are written
+here, and are always edited here. It talks only to capabilities, through the web session."""
+from __future__ import annotations
 
-Conjuntos de datos: valores de referencia (nombres, RFCs, situación laboral, rangos de sueldo…) para usarlos
-como {{random:nombre}} / {{random:nombre.columna}} en cualquier caso — cada aparición sortea una fila al azar del
-conjunto, de nuevo en cada envío. Se crean subiendo un .txt/.csv/.json, o a mano (columna por columna, fila por
-fila) — y, una vez creados, siempre se pueden editar acá, vinieron de un archivo o no. Para que varios campos de
-la misma conversación compartan la fila sorteada (la misma persona en todo el flujo), un Flujo declara un
-«Sorteo» con este conjunto (ver /suites/edit) en vez de referenciarlo directo como {{random:...}}.
-"""
-import random
-from nicegui import ui
+import base64
+
+from nicegui import run, ui
+
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
+from feid_quality.entrypoints.web.shared.variable_hints import copy_text
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
-from .datasets_host import host
+LIST_ROUTE, EDIT_ROUTE = '/datasets', '/datasets/edit'
+MAX_FILE_BYTES = 10_000_000   # execution.datasets.read_file says so too
+PAGE = 50
+PREVIEW = 10
+TOKENS_SHOWN = 4
 
 
-def dataset_grid_editor(columns, rows):
-    """Editor visual de un conjunto (columnas + filas), tipo planilla: agrega/renombra/quita columnas, agrega/quita
-    filas, edita cualquier celda. `columns` (lista de nombres) y `rows` (lista de dict) se mutan en el lugar."""
-    @ui.refreshable
-    def view():
+def _invoke(name: str, payload: dict | None, project_id: str) -> dict:
+    return session.invoke(f'execution.datasets.{name}', payload, project_id=project_id)
+
+
+def _table(columns: list[str], rows: list[dict]) -> None:
+    """Values as they are. Columns go by position: a name may hold anything, and a value may repeat."""
+    ui.table(columns=[{'name': str(i), 'label': c, 'field': str(i), 'align': 'left'} for i, c in enumerate(columns)],
+             rows=[{'row': n, **{str(i): r.get(c, '') for i, c in enumerate(columns)}} for n, r in enumerate(rows)],
+             row_key='row').classes('w-full').props('dense flat bordered')
+
+
+class Grid:
+    """A sheet to edit columns and rows, a page at a time. Cells go by position, so renaming a column moves nothing."""
+
+    def __init__(self, columns: list[str], rows: list[dict]) -> None:
+        """`rows`: {id?, values}."""
+        self.start(columns, rows)
+        self.view = ui.refreshable(self._draw)
+        self.view()
+
+    def start(self, columns: list[str], rows: list[dict]) -> None:
+        self.columns = list(columns)
+        self.rows = [{'id': r.get('id'), 'cells': [r['values'].get(c, '') for c in columns]} for r in rows]
+        self.page = 1
+
+    def reset(self, columns: list[str], rows: list[dict]) -> None:
+        self.start(columns, rows)
+        self.view.refresh()
+
+    def value(self) -> dict:
+        names = [c.strip() for c in self.columns]
+        for index, name in enumerate(names, 1):
+            if not name or name in names[:index - 1]:   # else two columns would become one
+                raise ValueError(f'La columna «{name}» está repetida' if name else f'La columna {index} no tiene nombre')
+        return {'columns': names, 'rows': [{'id': r['id'], 'values': dict(zip(names, r['cells']))} for r in self.rows]}
+
+    @property
+    def pages(self) -> int:
+        return max(1, -(-len(self.rows) // PAGE))
+
+    def _draw(self) -> None:
+        self.page = min(self.page, self.pages)
+        first = (self.page - 1) * PAGE
         with ui.element('div').classes('w-full overflow-auto'):
-            with ui.row().classes('items-start gap-1 no-wrap'):
-                for idx, col in enumerate(list(columns)):
-                    with ui.column().classes('gap-1').style('min-width:170px'):
-                        with ui.row().classes('items-center gap-1 no-wrap'):
-                            # Por índice, no por nombre capturado: cada tecleo busca/actualiza columns[i] al vuelo
-                            # (en vez de esperar a perder el foco) para que un clic inmediato en «Agregar columna»/
-                            # «Agregar fila» justo al lado nunca le gane de carrera al renombre y lo pise.
-                            def rename(e, i=idx):
-                                new = (e.value or '').strip()
-                                old = columns[i]
-                                if not new or new == old or new in columns:
-                                    return
-                                columns[i] = new
-                                for row in rows:
-                                    row[new] = row.pop(old, '')
-                            ui.input(value=col, placeholder='columna').props('outlined dense').classes('grow').on_value_change(rename)
-
-                            def remove_col(_, i=idx):
-                                if len(columns) <= 1:
-                                    ui.notify('Necesitás al menos una columna', type='negative')
-                                    return
-                                removed = columns.pop(i)
-                                for row in rows:
-                                    row.pop(removed, None)
-                                view.refresh()
-                            ui.button(icon='close', on_click=remove_col).props('flat round dense size=sm color=negative').tooltip('Quitar columna')
-                        for row in rows:
-                            def edit_cell(e, r=row, i=idx):
-                                r[columns[i]] = e.value
-                            ui.input(value=row.get(col, '')).props('outlined dense').classes('w-full').on_value_change(edit_cell)
-
-                def add_col():
-                    name = f'columna{len(columns) + 1}'
-                    columns.append(name)
-                    for row in rows:
-                        row.setdefault(name, '')
-                    view.refresh()
-                ui.button(icon='add', on_click=add_col).props('flat round dense color=primary').tooltip('Agregar columna').classes('mt-7')
-        if not rows:
+            with ui.row().classes('items-center gap-1 no-wrap'):
+                ui.label('').classes('w-10 shrink-0')
+                for index in range(len(self.columns)):
+                    with ui.row().classes('items-center gap-0 no-wrap w-48 shrink-0'):
+                        ui.input(value=self.columns[index], placeholder='columna').props('outlined dense maxlength=255') \
+                            .classes('grow').on_value_change(lambda e, i=index: self.columns.__setitem__(i, e.value or ''))
+                        ui.button(icon='close', on_click=lambda _, i=index: self._remove_column(i)) \
+                            .props('flat round dense size=sm color=negative').tooltip('Quitar columna')
+                ui.button(icon='add', on_click=self._add_column).props('flat round dense color=primary') \
+                    .tooltip('Agregar columna')
+            for number, row in enumerate(self.rows[first:first + PAGE], first + 1):
+                with ui.row().classes('items-center gap-1 no-wrap mt-1'):
+                    ui.label(str(number)).classes('w-10 shrink-0 text-right text-xs text-gray-400')
+                    for index in range(len(self.columns)):
+                        ui.input(value=row['cells'][index]).props('outlined dense').classes('w-48 shrink-0') \
+                            .on_value_change(lambda e, r=row, i=index: r['cells'].__setitem__(i, e.value or ''))
+                    ui.button(icon='close', on_click=lambda _, r=row: self._remove_row(r)) \
+                        .props('flat round dense size=sm color=negative').tooltip('Quitar fila')
+        if not self.rows:
             ui.label('Sin filas todavía.').classes('text-gray-500 text-sm mt-1')
+        with ui.row().classes('items-center gap-3 mt-2'):
+            ui.button('Agregar fila', icon='add', on_click=self._add_row).props('flat dense color=primary')
+            ui.label(f'{len(self.rows)} fila(s)').classes('text-xs text-gray-500')
+            if self.pages > 1:
+                ui.pagination(1, self.pages, value=self.page, direction_links=True).props('max-pages=5') \
+                    .on_value_change(lambda e: self._go(e.value))
 
-        def add_row():
-            rows.append({c: '' for c in columns})
-            view.refresh()
+    def _go(self, page: int) -> None:
+        self.page = page
+        self.view.refresh()
 
-        def remove_last_row():
-            if rows:
-                rows.pop()
-                view.refresh()
-        with ui.row().classes('gap-2 mt-2'):
-            ui.button('Agregar fila', icon='add', on_click=add_row).props('flat dense color=primary')
-            ui.button('Quitar última fila', icon='remove', on_click=remove_last_row).props('flat dense color=grey-8')
-    view()
-    return view
+    def _add_column(self) -> None:
+        number = len(self.columns) + 1
+        while f'columna{number}' in self.columns:
+            number += 1
+        self.columns.append(f'columna{number}')
+        for row in self.rows:
+            row['cells'].append('')
+        self.view.refresh()
 
-
-def datasets_page():
-    with host().frame('Conjuntos de datos', '/datasets'):
-        if not host().require_project():
+    def _remove_column(self, index: int) -> None:
+        if len(self.columns) <= 1:
+            ui.notify('Necesitás al menos una columna', type='negative')
             return
-        pid = host().get_active_project_id()
-        view = {'mode': 'list', 'id': None}   # 'list' | 'edit'
+        del self.columns[index]
+        for row in self.rows:
+            del row['cells'][index]
+        self.view.refresh()
 
-        def edit_dataset(dataset_id):
-            view.update(mode='edit', id=dataset_id)
-            content.refresh()
+    def _add_row(self) -> None:
+        self.rows.append({'id': None, 'cells': [''] * len(self.columns)})
+        self.page = self.pages
+        self.view.refresh()
 
-        def back_to_list():
-            view.update(mode='list', id=None)
-            content.refresh()
+    def _remove_row(self, row: dict) -> None:
+        self.rows = [r for r in self.rows if r is not row]
+        self.view.refresh()
 
-        def dataset_editor(dataset_id):
-            dataset = host().get('datasets', dataset_id)
-            ui.button('← Volver a la lista', on_click=back_to_list).props('flat dense no-caps').classes('mb-1')
-            if dataset is None:
-                ui.label('Ese conjunto ya no existe.').classes('text-amber-700')
-                return
-            with ui.card().classes('w-full gap-2'):
-                ui.label(f'Editando «{dataset["name"]}»').classes('text-lg font-semibold')
-                name_input = ui.input('Nombre', value=dataset['name']).props('outlined dense').classes('w-72')
-                columns = list(dataset['columns'])
-                rows = [dict(r) for r in dataset['rows']]
-                dataset_grid_editor(columns, rows)
 
-                def save():
-                    clean_rows = [r for r in rows if any((v or '').strip() for v in r.values())]
-                    host().save_dataset(name_input.value, pid, columns, clean_rows, id=dataset['id'])
-                    ui.notify('Conjunto actualizado', type='positive')
-                    back_to_list()
-                with ui.row().classes('gap-2 mt-2'):
-                    ui.button('Guardar cambios', icon='save', on_click=guard(save)).props('color=primary')
-                    ui.button('Volver sin guardar', on_click=back_to_list).props('flat')
+# --------------------------------------------------------------------------- the list
 
-        def dataset_list():
-            with ui.card().classes('w-full'):
-                ui.label('Nuevo conjunto de datos').classes('text-lg font-semibold')
-                ui.label('Subí un archivo, o armalo a mano abajo.').classes('text-sm text-gray-500')
-                ui.label('Un .txt (un valor por línea), un .csv (primera fila = columnas) o un .json '
-                          '(lista de objetos, o lista de valores sueltos).').classes('text-xs text-gray-500')
-                pending = {}
-                preview_box = ui.column().classes('w-full gap-2')
+class _Datasets:
+    def __init__(self, project_id: str) -> None:
+        self.project_id = project_id
+        with ui.card().classes('w-full'):
+            ui.label('Nuevo conjunto de datos').classes('text-lg font-semibold')
+            ui.label('Subí un archivo, o armalo a mano abajo.').classes('text-sm text-gray-500')
+            self._from_file()
+            ui.separator().classes('my-2')
+            self._by_hand()
+        self.stage = ui.element('div')   # what opens before the list is redrawn lives here
+        self.cards = ui.refreshable(self._cards)
+        self.cards()
 
-                async def on_upload(event):
-                    try:
-                        raw = await read_upload(event)
-                        columns, rows = host().parse_dataset_file(event.file.name, raw)
-                    except ValueError as exc:
-                        preview_box.clear()
-                        ui.notify(str(exc), type='negative', multi_line=True)
-                        return
-                    pending.update(filename=event.file.name, columns=columns, rows=rows)
-                    show_preview()
+    def _created(self, payload: dict) -> None:
+        saved = _invoke('create', payload, self.project_id)['dataset']
+        ui.notify(f'Conjunto «{saved["name"]}» guardado', type='positive')
 
-                def show_preview():
-                    preview_box.clear()
-                    with preview_box:
-                        default_name = pending['filename'].rsplit('.', 1)[0]
-                        name_input = ui.input('Nombre del conjunto', value=default_name).props('outlined dense').classes('w-72')
-                        ui.label(f'{len(pending["rows"])} fila(s) · columnas: {", ".join(pending["columns"])}').classes('text-sm text-gray-600')
-                        with ui.element('div').classes('w-full overflow-auto').style('max-height:260px'):
-                            cols = [{'name': c, 'label': c, 'field': c, 'align': 'left'} for c in pending['columns']]
-                            ui.table(columns=cols, rows=pending['rows'][:10], row_key=pending['columns'][0]).classes('w-full').props('dense flat bordered')
-                        if len(pending['rows']) > 10:
-                            ui.label(f'… y {len(pending["rows"]) - 10} fila(s) más.').classes('text-xs text-gray-500')
+    def _from_file(self) -> None:
+        ui.label('Un .txt (un valor por línea), un .csv (primera fila = columnas; separado por comas, punto y coma, '
+                 'tabuladores o barras) o un .json (lista de objetos, o lista de valores sueltos).') \
+            .classes('text-xs text-gray-500')
 
-                        def save():
-                            host().save_dataset(name_input.value, pid, pending['columns'], pending['rows'])
-                            ui.notify(f'Conjunto «{name_input.value}» guardado', type='positive')
-                            pending.clear()
-                            preview_box.clear()
-                            table_view.refresh()
-                        ui.button('Guardar conjunto', icon='save', on_click=guard(save)).props('color=primary')
-                ui.upload(label='Elige o arrastra un archivo', on_upload=on_upload, auto_upload=True, max_file_size=host().MAX_DATASET_BYTES) \
-                    .props('accept=.txt,.csv,.json flat bordered').classes('w-full')
-                preview_box
+        async def uploaded(event):
+            found_box.clear()
+            content = base64.b64encode(await read_upload(event)).decode('ascii')
+            found = await run.io_bound(session.in_background('execution.datasets.read_file', {
+                'filename': event.file.name, 'content_base64': content}))
+            with found_box:
+                self._found(event.file.name, found, found_box.clear)
 
-                ui.separator().classes('my-2')
-                ui.label('O creá uno a mano').classes('font-medium text-sm')
-                manual = {'columns': ['valor'], 'rows': [{'valor': ''}]}
-                manual_name = ui.input('Nombre del conjunto').props('outlined dense').classes('w-72')
-                dataset_grid_editor(manual['columns'], manual['rows'])
+        async def on_upload(event):
+            try:
+                await uploaded(event)
+            except ValueError as exc:
+                ui.notify(str(exc), type='negative', multi_line=True)
+            finally:
+                upload.reset()
+        upload = ui.upload(label='Elige o arrastra un archivo', on_upload=on_upload, auto_upload=True,
+                           max_file_size=MAX_FILE_BYTES,
+                           on_rejected=lambda: ui.notify(f'Solo archivos .txt, .csv o .json de hasta '
+                                                         f'{MAX_FILE_BYTES // 1_000_000} MB', type='negative')) \
+            .props('accept=.txt,.csv,.json flat bordered').classes('w-full')
+        found_box = ui.column().classes('w-full gap-2')
 
-                def save_manual():
-                    clean_rows = [r for r in manual['rows'] if any((v or '').strip() for v in r.values())]
-                    host().save_dataset(manual_name.value, pid, manual['columns'], clean_rows)
-                    ui.notify(f'Conjunto «{manual_name.value}» guardado', type='positive')
-                    manual_name.set_value('')
-                    manual['columns'][:] = ['valor']
-                    manual['rows'][:] = [{'valor': ''}]
-                    table_view.refresh()
-                ui.button('Guardar conjunto', icon='save', on_click=guard(save_manual)).props('outline color=primary').classes('mt-2')
+    def _found(self, filename: str, found: dict, done) -> None:
+        name = ui.input('Nombre del conjunto', value=filename.rsplit('.', 1)[0]) \
+            .props('outlined dense maxlength=255').classes('w-72 max-w-full').mark('dataset-file-name')
+        ui.label(f'{len(found["rows"])} fila(s) · columnas: {", ".join(found["columns"])}') \
+            .classes('text-sm text-gray-600 break-all')
+        with ui.element('div').classes('w-full overflow-auto').style('max-height:260px'):
+            _table(found['columns'], found['rows'][:PREVIEW])
+        if len(found['rows']) > PREVIEW:
+            ui.label(f'… y {len(found["rows"]) - PREVIEW} fila(s) más.').classes('text-xs text-gray-500')
+
+        def save():
+            self._created({'name': name.value or '', 'columns': found['columns'],
+                           'rows': [{'values': r} for r in found['rows']]})
+            self.cards.refresh()
+            done()
+        with ui.row().classes('gap-2'):
+            ui.button('Guardar conjunto', icon='save', on_click=guard(save)).props('color=primary')
+            ui.button('Descartar', on_click=done).props('flat')
+
+    def _by_hand(self) -> None:
+        ui.label('O creá uno a mano').classes('font-medium text-sm')
+        empty = (['valor'], [{'values': {}}])
+        name = ui.input('Nombre del conjunto').props('outlined dense maxlength=255').classes('w-72 max-w-full') \
+            .mark('dataset-name')
+        grid = Grid(*empty)
+
+        def save():
+            self._created({'name': name.value or '', **grid.value()})
+            name.set_value('')
+            self.cards.refresh()
+            grid.reset(*empty)
+        ui.button('Guardar conjunto', icon='save', on_click=guard(save)).props('outline color=primary').classes('mt-2') \
+            .mark('dataset-save')
+
+    def _cards(self) -> None:
+        found = _invoke('list', None, self.project_id)['datasets']
+        if not found:
+            empty_state('No hay conjuntos de datos todavía. Subí uno o creá uno a mano, arriba.')
+            return
+        usage = {u['dataset_id']: u for u in _invoke('usage', None, self.project_id)['datasets']}
+        for dataset in found:
+            self._card(dataset, usage[dataset['id']])
+
+    def _card(self, dataset: dict, usage: dict) -> None:
+        with ui.card().classes('w-full'):
+            with ui.row().classes('items-center gap-3 w-full sm:flex-nowrap'):
+                with ui.column().classes('gap-0 grow min-w-0'):
+                    ui.label(dataset['name']).classes('font-semibold break-all')
+                    ui.label(f'{dataset["row_count"]} fila(s) · {", ".join(dataset["columns"])}') \
+                        .classes('text-sm text-gray-500 break-all')
+                    used = _used(usage)
+                    if used:
+                        ui.label(used).classes('text-xs text-gray-500 break-words')
+                ui.button('Ver muestra', icon='casino', on_click=lambda: self._sample(dataset)).props('outline dense')
+                ui.button(icon='edit', on_click=lambda: ui.navigate.to(f'{EDIT_ROUTE}?id={dataset["id"]}')) \
+                    .props('flat round dense').tooltip('Editar')
+                ui.button(icon='delete', on_click=lambda: self._delete(dataset, usage)) \
+                    .props('flat round dense color=negative').tooltip('Eliminar')
+            with ui.row().classes('items-center gap-1 flex-wrap mt-1'):
+                ui.label('Uso:').classes('text-xs text-gray-500')
+                for token in dataset['tokens'][:TOKENS_SHOWN]:
+                    ui.label(token).classes('text-xs font-mono bg-gray-100 px-1 rounded cursor-pointer break-all') \
+                        .on('click', lambda _, token=token: copy_text(token)).tooltip('Copiar')
+                if len(dataset['tokens']) > TOKENS_SHOWN:
+                    ui.label(f'… y {len(dataset["tokens"]) - TOKENS_SHOWN} más').classes('text-xs text-gray-500')
+
+    def _sample(self, dataset: dict) -> None:
+        with self.stage, ui.dialog() as dialog, ui.card().classes('w-[700px] max-w-full'):
+            ui.label(f'Muestra de «{dataset["name"]}»').classes('text-lg font-semibold')
 
             @ui.refreshable
-            def table_view():
-                items = host().list_project_items('datasets', pid)
-                if not items:
-                    empty_state('No hay conjuntos de datos todavía. Subí uno o creá uno a mano, arriba.')
-                    return
-                for dataset in items:
-                    with ui.card().classes('w-full'):
-                        with ui.row().classes('items-center gap-3 w-full no-wrap'):
-                            with ui.column().classes('gap-0 grow'):
-                                ui.label(dataset['name']).classes('font-semibold')
-                                ui.label(f'{len(dataset["rows"])} fila(s) · {", ".join(dataset["columns"])}').classes('text-sm text-gray-500')
+            def row():
+                found = _invoke('sample', {'dataset_id': dataset['id']}, self.project_id)
+                ui.label(f'Fila {found["number"]} de {dataset["row_count"]}').classes('text-sm text-gray-600')
+                with ui.element('div').classes('w-full overflow-auto'):
+                    _table(dataset['columns'], [found['values']])
+            row()
+            ui.label('Una fila elegida al azar: así se ve exactamente lo que {{random:…}} devolvería.') \
+                .classes('text-xs text-gray-500')
+            with ui.row().classes('gap-2'):
+                ui.button('Otra fila', icon='casino', on_click=guard(lambda: row.refresh())).props('outline dense')
+                ui.button('Cerrar', on_click=dialog.close).props('flat')
+        dialog.on('hide', dialog.delete)
+        dialog.open()
 
-                            def view_sample(d=dataset):
-                                with ui.dialog() as dialog, ui.card().classes('w-[700px] max-w-full'):
-                                    ui.label(f'Muestra de «{d["name"]}»').classes('text-lg font-semibold')
-                                    cols = [{'name': c, 'label': c, 'field': c, 'align': 'left'} for c in d['columns']]
-                                    sample = [random.choice(d['rows'])] if d['rows'] else []
-                                    ui.table(columns=cols, rows=sample, row_key=d['columns'][0]).classes('w-full').props('dense flat bordered')
-                                    ui.label('Una fila elegida al azar cada vez que abrís esto — así se ve exactamente lo que {{random:…}} devolvería.') \
-                                        .classes('text-xs text-gray-500')
-                                    ui.button('Cerrar', on_click=dialog.close).props('flat')
-                                dialog.open()
-                            ui.button('Ver muestra', icon='casino', on_click=view_sample).props('outline dense')
-                            ui.button(icon='edit', on_click=lambda _, d=dataset: edit_dataset(d['id'])).props('flat round dense').tooltip('Editar')
+    def _delete(self, dataset: dict, usage: dict) -> None:
+        def accept():
+            _invoke('delete', {'dataset_id': dataset['id']}, self.project_id)
+            ui.notify(f'Conjunto «{dataset["name"]}» eliminado', type='positive')
+            self.cards.refresh()
+        named = f' Dejará de resolver en: {", ".join(usage["tests"])}.' if usage['tests'] else ''
+        with self.stage:
+            confirm(f'¿Eliminar «{dataset["name"]}»?{named}', accept)
 
-                            def remove(d=dataset):
-                                host().delete('datasets', d['id'])
-                                table_view.refresh()
-                            ui.button(icon='delete', on_click=lambda _, d=dataset, r=remove: confirm(
-                                f'¿Eliminar «{d["name"]}»? Cualquier {{{{random:{d["name"]}}}}} o Sorteo que lo use dejará de resolver.', r)) \
-                                .props('flat round dense color=negative')
 
-                        with ui.row().classes('items-center gap-1 flex-wrap mt-1'):
-                            ui.label('Uso:').classes('text-xs text-gray-500')
-                            if len(dataset['columns']) == 1:
-                                ui.label('{{random:' + dataset['name'] + '}}').classes('text-xs font-mono bg-gray-100 px-1 rounded')
-                            for column in dataset['columns'][:4]:
-                                ui.label('{{random:' + dataset['name'] + '.' + column + '}}').classes('text-xs font-mono bg-gray-100 px-1 rounded')
-            table_view()
+def _used(usage: dict) -> str:
+    parts = []
+    if usage['flows']:
+        parts.append('Sortean de él: ' + ', '.join(usage['flows']))
+    if usage['tests']:
+        parts.append('Lo nombran: ' + ', '.join(usage['tests']))
+    return ' · '.join(parts)
 
-        @ui.refreshable
-        def content():
-            if view['mode'] == 'edit':
-                dataset_editor(view['id'])
-            else:
-                dataset_list()
-        content()
+
+# --------------------------------------------------------------------------- one of them
+
+def _editor(project_id: str, dataset_id: str) -> None:
+    ui.link('← Volver a Conjuntos de datos', LIST_ROUTE).classes('text-sm')
+    try:
+        found = _invoke('get', {'dataset_id': dataset_id}, project_id)
+    except ValueError:
+        ui.label('Ese conjunto ya no existe en el proyecto activo.').classes('text-amber-700')
+        return
+    dataset = found['dataset']
+    usage = next(u for u in _invoke('usage', None, project_id)['datasets'] if u['dataset_id'] == dataset['id'])
+    with ui.card().classes('w-full gap-2'):
+        ui.label(f'Editando «{dataset["name"]}»').classes('text-lg font-semibold break-all')
+        name = ui.input('Nombre', value=dataset['name']).props('outlined dense maxlength=255').classes('w-72 max-w-full') \
+            .mark('dataset-name')
+        if usage['tests']:
+            ui.label(f'Lo nombran con {{{{random:…}}}}: {", ".join(usage["tests"])}. Si le cambias el nombre, o el de una '
+                     'columna, cámbialo también ahí.').classes('text-xs text-amber-700 break-words')
+        grid = Grid(dataset['columns'], found['rows'])
+
+        def save():
+            _invoke('update', {'dataset_id': dataset['id'], 'name': name.value or '', **grid.value()}, project_id)
+            session.notify_next('Conjunto actualizado', type='positive')
+            ui.navigate.to(LIST_ROUTE)
+        with ui.row().classes('gap-2 mt-2'):
+            ui.button('Guardar cambios', icon='save', on_click=guard(save)).props('color=primary').mark('dataset-save')
+            ui.button('Volver sin guardar', on_click=lambda: ui.navigate.to(LIST_ROUTE)).props('flat')
+
+
+def datasets() -> None:
+    with frame('Conjuntos de datos', LIST_ROUTE):
+        project_id = require_project()
+        if project_id:
+            _Datasets(project_id)
+
+
+def dataset_edit(id: str = '') -> None:
+    with frame('Conjunto de datos', LIST_ROUTE):
+        project_id = require_project()
+        if project_id:
+            _editor(project_id, id)
+
+
+def register() -> None:
+    protected_page(LIST_ROUTE)(datasets)
+    protected_page(EDIT_ROUTE)(dataset_edit)

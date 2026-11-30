@@ -35,7 +35,7 @@ def of_execution(e: TestExecution) -> dict:
         'extracted': dict(exchange.extracted) if exchange else {},
         'assertions': [{'rule': v.rule, 'passed': v.passed, 'actual': v.actual} for v in e.evaluations
                        if v.kind.value == 'DETERMINISTIC'],
-        'steps': browser, 'evidence': evidence, 'children': [],
+        'steps': browser, 'evidence': evidence, 'children': [], 'draws': [],
         'snapshot': e.effective_configuration,
     }
 
@@ -54,5 +54,5 @@ def of_run(r: TestRun) -> dict:
         'workflow_id': r.target_id if kind == 'suite' else None, 'workflow_name': None, 'alias': None,
         'http_status': None, 'duration_ms': r.duration_ms, 'network_error': False, 'request': None, 'response': None, 'enriched': [],
         'extracted': {}, 'assertions': [], 'steps': [], 'evidence': {},
-        'children': [dict(c) for c in (children or [])], 'snapshot': {},
+        'children': [dict(c) for c in (children or [])], 'draws': list(attributes.get('draws') or []), 'snapshot': {},
     }

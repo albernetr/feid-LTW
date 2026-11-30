@@ -100,7 +100,7 @@ class WorkflowStep:
 @dataclasses.dataclass(frozen=True)
 class DatasetDraw:
     alias: str
-    dataset: str          # the dataset's name in the project (`datasets` still lives in the v1)
+    dataset_id: str       # a dataset of the project (execution)
 
 
 def clean_steps(entries, ids) -> tuple[WorkflowStep, ...]:
@@ -136,11 +136,11 @@ def clean_draws(entries) -> tuple[DatasetDraw, ...]:
             raise InvalidValue(f'Sorteo {index}: el nombre «{alias}» no es válido (letras, números, _ y -; máx. 41)')
         if alias in taken:
             raise InvalidValue(f'Sorteo {index}: el nombre «{alias}» está repetido')
-        dataset = str(entry.get('dataset') or '').strip()
-        if not dataset:
+        dataset_id = str(entry.get('dataset_id') or '').strip()
+        if not dataset_id:
             raise InvalidValue(f'Sorteo {index} («{alias}»): elige un conjunto de datos')
         taken.append(alias)
-        draws.append(DatasetDraw(alias, dataset))
+        draws.append(DatasetDraw(alias, dataset_id))
     return tuple(draws)
 
 
@@ -213,7 +213,7 @@ class TestWorkflow:
                 'specification_id': self.specification_id, 'specification_version': self.specification_version,
                 'on_failure': self.on_failure.value, 'retries': self.retries, 'retry_delay_s': self.retry_delay_s,
                 'variables': self.variables, 'seq_start': self.seq_start,
-                'draws': [{'alias': d.alias, 'dataset': d.dataset} for d in self.draws],
+                'draws': [{'alias': d.alias, 'dataset_id': d.dataset_id} for d in self.draws],
                 'steps': [s.snapshot() for s in self.steps], 'attributes': self.attributes}
 
     def changed(self, *, by: str, at: dt.datetime, **fields) -> 'TestWorkflow':

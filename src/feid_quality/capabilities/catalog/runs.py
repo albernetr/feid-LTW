@@ -4,7 +4,6 @@ stop it between steps. While it goes, the run is RUNNING and keeps where it is (
 step's execution enters the history as soon as it finishes. A run of a saved flow or suite always counts."""
 from __future__ import annotations
 
-import random
 import time
 import uuid
 from typing import Literal
@@ -22,7 +21,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 from ..context import CapabilityContext
 from ..descriptor import Capability
 from .execution import RunModel, execution_from_model, run_model
-from .requests import _environment, _Ports, run_once
+from .requests import _environment, run_once
 
 RUN = ArtifactType.TEST_RUN.value
 STATE = 'orchestration'   # where a run in course keeps its state
@@ -42,7 +41,7 @@ def workflow_plan(found: materialization.TestWorkflow) -> execution.WorkflowPlan
                                                environment_id=s.environment_id, enrich=tuple(s.enrich))
                     for s in sorted(found.steps, key=lambda s: s.position)),
         on_failure=found.on_failure.value.lower(), retries=found.retries, retry_delay_s=found.retry_delay_s,
-        variables=dict(found.variables), draws=tuple((d.alias, d.dataset) for d in found.draws),
+        variables=dict(found.variables), draws=tuple((d.alias, d.dataset_id) for d in found.draws),
         seq_start=found.seq_start)
 
 
@@ -54,10 +53,11 @@ def suite_plan(found: test_design.TestSuite) -> execution.SuitePlan:
                       for m in sorted(found.members, key=lambda m: m.position)))
 
 
-def drawn_row(ctx: CapabilityContext, dataset: str, project_id: str | None) -> dict | None:
-    """One row of a dataset, at random; None when it is empty or does not exist."""
-    rows = _Ports(ctx).dataset_rows((dataset or '').strip(), project_id)
-    return random.choice(rows) if rows else None
+def drawn_row(ctx: CapabilityContext, dataset_id: str) -> dict | None:
+    """One row of a dataset of the project, at random: {dataset, row, values}; None when it no longer exists."""
+    found = next((d for d in execution.list_datasets(ctx.connection, ctx.project_id) if d.id == dataset_id), None)
+    row = execution.random_dataset_row(ctx.connection, found)
+    return {'dataset': found.name, 'row': row.position + 1, 'values': row.values} if row else None
 
 
 class _Halt:
@@ -104,8 +104,8 @@ def _ports(ctx: CapabilityContext, trigger: execution.RunTrigger) -> execution.O
         execution.record_execution(conn, execution_from_model(ctx, model.model_copy(update={'run_id': run_id})))
         return item
 
-    def draw(dataset: str, project_id: str | None) -> dict | None:
-        return drawn_row(ctx, dataset, project_id)
+    def draw(dataset_id: str) -> dict | None:
+        return drawn_row(ctx, dataset_id)
 
     def recorded_context(steps: list[dict]) -> dict:
         executions = execution.list_executions(conn, ctx.project_id)
