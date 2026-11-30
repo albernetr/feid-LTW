@@ -19,8 +19,8 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-3 | — | Banco de trabajo | 🟡 | Pantalla v2; su anfitrión (852 líneas) sigue en la v1: ejecuta, dibuja el chat y la IA |
 | CR-4 | Proyecto | Proyectos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-4») |
 | CR-5 | Proyecto | Módulos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-5») |
-| CR-6 | Proyecto | Componentes (contratos OpenAPI) | 🟡 | Datos v2 (`TestItem` COMPONENT). Su anfitrión llama 49 funciones de la v1: importar y adjuntar contratos, operaciones y vistas en `core`, la exploración automática (`explorer`), las sondas de vistas (`automation`) y la madurez (`reporting`) |
-| CR-7 | Proyecto | Ambientes | 🟡 | Datos v2 (`Environment` de `execution`). Su anfitrión llama 29 funciones de la v1: secretos, renovación de token y sesión UI en `core`, el navegador en vivo (`recorder`) y el puente MCP |
+| CR-6 | Proyecto | Componentes (contratos OpenAPI) | ✅ | Cerrado el 2026-11-30: pasa `tools/architecture/check_v2_entries.py`; `explorer` y su anfitrión borrados |
+| CR-7 | Proyecto | Ambientes | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-7») |
 | CR-8 | Especificación | Historias de usuario | 🟡 | Pantalla y datos v2. Siguen en la v1 la IA, importar, exportar y cobertura (401 líneas). Además se perdieron los paneles (ver CR-31) |
 | CR-9 | Especificación | Casos de prueba | 🟡 | Pantalla y datos v2. Siguen en la v1 la IA, la automatización y exportar (406 líneas). Además se perdieron los paneles (ver CR-31) |
 | CR-10 | Especificación | Diseñador de plantillas | 🟡 | Pantalla v2; su anfitrión (`app/pages/report_designer.py`, 69 líneas) aún lee historias, casos de prueba y la carpeta de evidencias de `core` y renderiza con `spec_report` |
@@ -113,6 +113,18 @@ Decisiones:
 Borrado de la v1: las rutas de Módulos del anfitrión de Componentes, tres nombres de su Protocolo y de `core` `create_module_group`, `update_module_group`, `delete_module_group` y `_module_group_name_taken`.
 
 Verificado en vivo en la copia: lista con conteo de componentes, borrado negado con componente ligado, nombre duplicado negado (en minúsculas), crear, editar descripción, eliminar, identificador inexistente y detalle con su componente.
+
+## Cierre de CR-7 (2026-11-30)
+
+Decisiones:
+
+- **Las reglas de lo que una persona configura** viven en `execution/domain/environment_configuration.py` y se aplican en `execution.environments.configure`. `create`/`update` siguen guardando el registro como llega (importaciones, agentes). Configurar conserva lo que el registro lleva y la pantalla no muestra.
+- **Secretos**: `governance.secrets.list|store|forget`. Ninguna capacidad devuelve un valor. `core.secret_set|names|delete` se borran y sus usuarios de la v1 (modelos, base de datos, integraciones) llaman a la capacidad.
+- **Token**: `execution.environments.obtain_token` guarda en el ambiente cómo se obtuvo y devuelve solo los últimos 4 caracteres. Es también la renovación del motor HTTP de la v1.
+- **Sesión para pruebas UI**: `execution.environments.session.*`, `execution.live_browser.*` y `execution.chrome_bridge.*`.
+- **Eliminar un ambiente** se niega si lo usa un flujo o una suite (la v1 no miraba las suites) y borra su sesión capturada y su perfil. Eliminar el proyecto también los borra.
+
+Corregido: «Cerrar navegador» solo se desconectaba y la ventana seguía abierta; ahora le pide el cierre al navegador (CDP `Browser.close`, dependencia directa `websockets`).
 
 ## Ajustes después del cierre
 

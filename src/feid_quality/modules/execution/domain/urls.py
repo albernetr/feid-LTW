@@ -29,7 +29,7 @@ def validate_base_url(url, required=True):
 
 def validate_hostname(value):
     """A bare hostname (no scheme, no path, no port needed) for `environments.trusted_hosts` — un host de SSO
-    al que un Caso UI puede navegar además de la URL base (ver automation.execute_ui)."""
+    al que un Caso UI puede navegar además de la URL base (ver application/ui_engine)."""
     value = (value or '').strip()
     if not value or '/' in value or ' ' in value or urlparse('http://' + value).hostname != value.lower():
         raise ValueError(f'«{value}» no es un host válido (sin http://, sin ruta — solo el dominio, p. ej. auth.miempresa.com)')

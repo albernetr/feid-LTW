@@ -1,6 +1,5 @@
 """The v1 hosts «Integraciones», which lives in `feid_quality.entrypoints.web.governance.connectors` (E6.4b): it
-stores secrets in the system credential store and runs the capabilities that talk to a tracker outside the event
-loop, as the person using the screen. Replaces the v1 integrations page. Everything here disappears with `app/`."""
+runs the capabilities that talk to a tracker outside the event loop, as the person using the screen. Replaces the v1 integrations page. Everything here disappears with `app/`."""
 from contextlib import contextmanager
 
 from feid_quality.entrypoints.web.governance import connectors as screen
@@ -24,12 +23,6 @@ class V1ConnectorsHost:
     def frame(self, title, route, **options):
         with frame(title, route, **options):
             yield
-
-    def secret_names(self):
-        return core.secret_names()
-
-    def set_secret(self, name, value):
-        core.secret_set(name, value)
 
     def run_blocking(self, capability_id, payload=None, *, project_id=None):
         return blocking(capability_id, payload, project_id=project_id)

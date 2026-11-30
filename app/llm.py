@@ -6,7 +6,7 @@ Whatever the model returns is advice: generated specs go through the same valida
 import json
 import re
 from feid_quality.platform.llm import transport as _transport
-from . import core
+from . import core, v2_bridge
 
 SETTING = 'llm_config'
 KEY_SECRET = 'LTW_LLM_API_KEY'
@@ -42,12 +42,12 @@ def save_config(config, api_key=None):
         raise ValueError('El tiempo de espera debe estar entre 5 y 600 segundos')
     core.set_setting(SETTING, clean)
     if api_key:
-        core.secret_set(KEY_SECRET, api_key)
+        v2_bridge.invoke('governance.secrets.store', {'name': KEY_SECRET, 'value': api_key})
     return clean
 
 
 def clear_config():
-    core.secret_delete(KEY_SECRET)
+    v2_bridge.invoke('governance.secrets.forget', {'name': KEY_SECRET})
     core.delete('settings', SETTING)
 
 
@@ -98,12 +98,12 @@ def save_profile(profile, api_key=None):
         raise ValueError(f'Ya hay un modelo registrado llamado «{clean["name"]}»')
     core.save('llm_profiles', clean)
     if api_key:
-        core.secret_set(profile_secret_name(profile_id), api_key)
+        v2_bridge.invoke('governance.secrets.store', {'name': profile_secret_name(profile_id), 'value': api_key})
     return clean
 
 
 def delete_profile(profile_id):
-    core.secret_delete(profile_secret_name(profile_id))
+    v2_bridge.invoke('governance.secrets.forget', {'name': profile_secret_name(profile_id)})
     core.delete('llm_profiles', profile_id)
     if active_profile_id() == profile_id:
         core.delete('settings', ACTIVE_PROFILE_SETTING)
@@ -159,7 +159,7 @@ def test_connection(config=None, key_override=None):
 
 def redact(text):
     """Removes every stored secret value (and the model key) from text about to be sent."""
-    for name in list(core.secret_names()) + [KEY_SECRET]:
+    for name in v2_bridge.invoke('governance.secrets.list')['names'] + [KEY_SECRET]:
         value = core.secret_get(name)
         if value and len(value) >= 4:
             text = text.replace(value, '«secreto»')

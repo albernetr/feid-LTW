@@ -8,6 +8,7 @@ from sqlalchemy import Connection
 
 from feid_quality.platform.secrets.store import DEFAULT_SERVICE, SecretStore
 from feid_quality.shared_kernel import records as shared_records
+from feid_quality.shared_kernel.errors import PreconditionFailed
 
 from ..domain.records import Setting
 from .persistence import record_repositories
@@ -23,7 +24,11 @@ class KeyringVault:
         return self._store.get(name)
 
     def set(self, name: str, value: str) -> None:
-        self._store.set(name, value)
+        try:
+            self._store.set(name, value)
+        except Exception as exc:   # whatever the system's store answers (locked, too long a value…): never the value
+            raise PreconditionFailed('El almacén de credenciales del sistema no guardó el secreto '
+                                     f'({type(exc).__name__}): está bloqueado o el valor es demasiado largo.') from exc
 
     def delete(self, name: str) -> None:
         self._store.delete(name)

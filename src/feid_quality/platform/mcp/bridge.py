@@ -1,5 +1,5 @@
 """Puente Node.js + Playwright MCP (`--extension`) para Casos UI: a diferencia de «Navegador en vivo» (CDP,
-ver recorder.py), que necesita que Playwright lance su propio Chromium con una bandera de depuración puesta
+ver execution/infrastructure/recorder), que necesita que Playwright lance su propio Chromium con una bandera de depuración puesta
 desde el arranque, este modo se engancha a una pestaña YA abierta en el Chrome/Edge de siempre del usuario, vía
 la extensión «Playwright Extension» (Chrome Web Store) — así un sitio con detección de bots (Google y otros) ve
 el navegador de siempre, no uno automatizado. Lanza `npx @playwright/mcp@latest --extension` como proceso
@@ -11,8 +11,6 @@ import subprocess
 import sys
 import time
 from . import client as mcp_client
-
-DEFAULT_MCP_PORT = 8931
 
 _PROCESSES = {}  # puerto -> subprocess.Popen, solo de los que lanzó ESTA sesión de LTW (ver close_mcp_bridge)
 
@@ -30,9 +28,9 @@ def mcp_server_running(port, timeout=1.0):
         return False
 
 
-def launch_mcp_bridge(port=DEFAULT_MCP_PORT, profile_dir_name=None, timeout=30):
+def launch_mcp_bridge(port, profile_dir_name=None, timeout=30):
     """Lanza `npx @playwright/mcp@latest --extension` apuntando a este puerto — Casos UI posteriores se
-    conectan a él en vivo (ver mcp_steps.run_mcp_steps) en lugar de que Playwright abra su propio Chromium."""
+    conectan a él en vivo (ver execution/infrastructure/mcp_driver) en lugar de que Playwright abra su propio Chromium."""
     if not node_available():
         raise ValueError('Esto necesita Node.js instalado (https://nodejs.org) — no se encontró "npx" en el PATH.')
     if mcp_server_running(port):

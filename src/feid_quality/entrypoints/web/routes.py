@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from nicegui import app
 
 from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.execution.environments import screen as environments
 from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import screen as projects
@@ -35,4 +36,5 @@ def register() -> None:
     projects.register()
     module_groups.register()
     components.register()
+    environments.register()
     workbench.register()

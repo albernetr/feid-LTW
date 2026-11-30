@@ -105,11 +105,9 @@ def _from_http(refresh: dict, variables: dict, ports: TokenPorts) -> tuple[objec
     return token, expires_in
 
 
-def refresh(auth: dict, variables: dict, ports: TokenPorts, now: dt.datetime, *,
-            config: dict | None = None) -> Refreshed:
-    """Obtains the token and stores it in its target secret. `config`: a refresh configuration to try instead of
-    the stored one (the screen's «Obtener ahora» before saving); the stored one stays as it was."""
-    refresh_config = config if config is not None else (auth or {}).get('refresh')
+def refresh(auth: dict, variables: dict, ports: TokenPorts, now: dt.datetime) -> Refreshed:
+    """Obtains the token as the authentication says and stores it in its target secret."""
+    refresh_config = (auth or {}).get('refresh')
     if not refresh_config:
         raise PreconditionFailed('Este ambiente no tiene configurada una actualización automática de token.')
     target = (refresh_config.get('target_secret') or '').strip() or _secret_name(auth or {})

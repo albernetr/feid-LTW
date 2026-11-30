@@ -23,6 +23,7 @@ from feid_quality.shared_kernel.errors import NotFound, PreconditionFailed
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
+from .environments import forget_on_this_machine
 
 PROJECT = ArtifactType.PROJECT.value
 CodedType = ArtifactType   # validated against projects.CODED_TYPES by the use case
@@ -187,6 +188,8 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     governance.delete_policies_for_project(ctx.connection, ctx.project_id)   # where its defects went, and its narrowing
     execution.delete_for_project(ctx.connection, ctx.project_id)   # its history goes with it, never blocks
     execution.delete_schedules_for_project(ctx.connection, ctx.project_id)
+    for environment in execution.list_environments(ctx.connection, ctx.project_id):
+        forget_on_this_machine(ctx, environment.id)
     execution.delete_environments_for_project(ctx.connection, ctx.project_id)   # its configuration (CR-7)
     test_items.delete_for_project(ctx.connection, ctx.project_id)   # its modules and components (CR-5/CR-6)
     projects.delete_features_for_project(ctx.connection, ctx.project_id)   # records moved from the v1

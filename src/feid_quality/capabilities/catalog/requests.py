@@ -117,13 +117,15 @@ class _Ports:
     def run_command(self, command, *, timeout):
         return execution.token_command(command, timeout=timeout)
 
-    def refresh(self, environment: dict, values: dict) -> None:
+    def refresh(self, environment: dict, values: dict) -> str:
+        """Obtains the environment's token and keeps what is known of it; the token itself goes to its secret."""
         refreshed = execution.refresh_token(environment.get('auth') or {}, {**(environment.get('variables') or {}),
                                                                             **values}, self, _now())
         if environment.get('id') and execution.get_environment(self._ctx.connection, environment['id']) is not None:
             execution.update_environment(self._ctx.connection, environment['id'], by=self._ctx.actor.id, at=utc_now(),
                                          auth=refreshed.auth)
         environment['auth'] = refreshed.auth
+        return refreshed.token
 
     def http(self) -> execution.HttpPorts:
         return execution.HttpPorts(

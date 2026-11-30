@@ -17,9 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
+from ..domain.environment_configuration import DEFAULT_LIVE_PORT
 from ..domain.ui import resolve_url
-
-DEFAULT_LIVE_PORT = 9222   # the v1 recorder opens the live browser here
 
 
 def use_system_browsers() -> None:

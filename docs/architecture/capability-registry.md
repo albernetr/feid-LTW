@@ -137,7 +137,14 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `test_items.items.delete` | DESTRUCTIVE | |
 | `execution.environments.list` · `execution.environments.get` | READ | Los ambientes del proyecto. CR-7 |
 | `execution.environments.create` · `execution.environments.update` | WRITE | URL base, variables y autenticación (solo nombres de secretos) |
-| `execution.environments.delete` | DESTRUCTIVE | |
+| `execution.environments.form` | READ | Lo configurado de un ambiente para editarlo, o lo que propone uno nuevo |
+| `execution.environments.configure` | WRITE | Registra o cambia un ambiente con sus reglas |
+| `execution.environments.obtain_token` | EXECUTE | Obtiene el token y lo guarda en su secreto; nunca devuelve su valor |
+| `execution.environments.delete` | DESTRUCTIVE | Se niega si lo usa un flujo o una suite |
+| `execution.environments.session.capture` · `execution.environments.session.clear` | EXECUTE · DESTRUCTIVE | La sesión iniciada a mano con que arrancan las pruebas UI |
+| `execution.live_browser.status` · `.open` · `.close` | READ · EXECUTE | El navegador en vivo de un ambiente |
+| `execution.chrome_bridge.status` · `.open` · `.close` | READ · EXECUTE | El puente MCP hacia el Chrome de la persona |
+| `governance.secrets.list` · `governance.secrets.store` · `governance.secrets.forget` | READ · WRITE · DESTRUCTIVE | Solo nombres: el valor va al almacén de credenciales |
 | `execution.status_report.get` · `execution.status_report.export` | READ | El reporte de estatus del proyecto (semáforo, tendencia, qué falla y desde cuándo) y el mismo reporte como archivo. CR-2 |
 | `defects.get` · `defects.list` · `defects.history` | READ | |
 | `defects.dispatch_preview` · `defects.dispatches` | READ | Lo que saldría hacia el gestor del proyecto (y si la evidencia puede salir); las entregas de un defecto. E6.4b |

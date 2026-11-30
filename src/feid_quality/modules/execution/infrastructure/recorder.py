@@ -10,20 +10,17 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 import httpx
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import connect
 
+from ..domain.environment_configuration import DEFAULT_LIVE_PORT
 from . import data_folder
-
-
-def set_data_folder(provider) -> None:
-    """`provider()` returns the data folder; the live browser keeps one profile per environment there."""
-    data_folder.configure(provider)
 
 
 def _profiles() -> Path:
     return data_folder.folder() / 'ui_browser_profiles'
 
 
-DEFAULT_LIVE_PORT = 9222
 
 def _playwright_command():
     """['python','-m','playwright'] normally; the bundled Node driver when running as a frozen .exe."""
@@ -67,13 +64,21 @@ def _navigation_failure(result):
     return None
 
 
+def _run_window(arguments, timeout):
+    """Runs the Playwright CLI and waits for the person to close its window."""
+    try:
+        return subprocess.run(_playwright_command() + arguments, check=False, timeout=timeout, env=_env(),
+                              capture_output=True, text=True)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'La ventana del navegador estuvo abierta más de {timeout // 60} minutos y se cerró.')
+
+
 def launch_codegen(url, timeout=900):
     """Opens Playwright codegen in a browser window and returns the generated script text."""
     url = _checked_url(url)
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / 'recording.py'
-        result = subprocess.run(_playwright_command() + ['codegen', '--target', 'python', '-o', str(output), url],
-                                check=False, timeout=timeout, env=_env(), capture_output=True, text=True)
+        result = _run_window(['codegen', '--target', 'python', '-o', str(output), url], timeout)
         script = output.read_text(encoding='utf-8') if output.exists() else ''
         if not script:
             failure = _navigation_failure(result)
@@ -85,14 +90,13 @@ def launch_codegen(url, timeout=900):
 def capture_session(url, timeout=900):
     """Opens the same codegen window as launch_codegen, but to log in by hand instead of recording steps — even
     through an identity provider on another domain (SSO, MFA) that a Caso UI could never navigate to on its own
-    (host bloqueado, ver automation.execute_ui). Playwright saves the resulting cookies/localStorage when the
-    window closes; that's what a later Caso UI replays against to start already logged in (ver
-    core.save_ui_session / Ambientes → «Sesión guardada»)."""
+    (host bloqueado, ver application/ui_engine). Playwright saves the resulting cookies/localStorage when the
+    window closes; that's what a later Caso UI replays against to start already logged in (Ambientes → «Sesión
+    guardada»)."""
     url = _checked_url(url)
     with tempfile.TemporaryDirectory() as tmp:
         state_path = Path(tmp) / 'state.json'
-        result = subprocess.run(_playwright_command() + ['codegen', '--target', 'python', '--save-storage', str(state_path), url],
-                                check=False, timeout=timeout, env=_env(), capture_output=True, text=True)
+        result = _run_window(['codegen', '--target', 'python', '--save-storage', str(state_path), url], timeout)
         if not state_path.exists():
             failure = _navigation_failure(result)
             raise ValueError(failure or 'No se guardó ninguna sesión (¿cerraste la ventana sin llegar a iniciar sesión?).')
@@ -108,7 +112,7 @@ def capture_session(url, timeout=900):
 def open_browser(url, timeout=900):
     """Just browse: a visible Chromium window with no recording and nothing saved."""
     url = _checked_url(url)
-    result = subprocess.run(_playwright_command() + ['open', url], check=False, timeout=timeout, env=_env(), capture_output=True, text=True)
+    result = _run_window(['open', url], timeout)
     failure = _navigation_failure(result)
     if failure:
         raise ValueError(failure)
@@ -116,10 +120,10 @@ def open_browser(url, timeout=900):
 
 # --------------------------------------------------------------------------- live browser (CDP) for SSO/MFA that
 # ties a session to the actual browser/device, not just the cookie — replaying captured cookies into a fresh
-# headless context (ver capture_session/core.save_ui_session) can get rejected by that kind of IdP even though
+# headless context (ver capture_session) can get rejected by that kind of IdP even though
 # the cookies are valid. This keeps a real, visible Chromium open (its own on-disk profile, so the login survives
 # closing/reopening it) and Casos UI connect to it live instead of starting a new context — see
-# automation.execute_ui.
+# playwright_driver.
 
 def _chromium_executable():
     from .playwright_driver import use_system_browsers
@@ -168,16 +172,31 @@ def launch_live_browser(environment_id, url, port=DEFAULT_LIVE_PORT, timeout=20)
     raise ValueError('El navegador no terminó de abrir a tiempo (¿el puerto ya estaba ocupado por otra cosa?).')
 
 
-def close_live_browser(port):
+def close_live_browser(port, timeout=10):
+    """Asks that browser to close (CDP Browser.close) and waits for it. Not through Playwright: closing a connection
+    over CDP only disconnects, and connecting waits for every page that is still loading."""
     if not live_browser_running(port):
         return
-    from playwright.sync_api import sync_playwright
-    with sync_playwright() as p:
-        p.chromium.connect_over_cdp(f'http://127.0.0.1:{port}').close()
+    try:
+        address = httpx.get(f'http://127.0.0.1:{port}/json/version', timeout=2).json()['webSocketDebuggerUrl']
+        with connect(address, open_timeout=timeout) as browser:
+            browser.send(json.dumps({'id': 1, 'method': 'Browser.close'}))
+            browser.recv(timeout=timeout)
+    except (httpx.HTTPError, WebSocketException, OSError, KeyError, ValueError):
+        pass   # it may hang up before answering: what matters is whether it is still there
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not live_browser_running(port):
+            return
+        time.sleep(0.3)
+    raise ValueError('El navegador en vivo no se cerró: ciérralo a mano.')
 
 
 def delete_live_profile(environment_id):
     """Borra el perfil en disco del navegador en vivo de este ambiente (si había uno) — p. ej. al eliminar el
     ambiente. No falla si el navegador sigue abierto (carpeta bloqueada): queda para limpiarse después."""
     import shutil
-    shutil.rmtree(_profiles() / environment_id, ignore_errors=True)
+    path = str((_profiles() / environment_id).resolve())
+    if sys.platform == 'win32':   # a profile nests beyond the 260 characters of an ordinary path
+        path = '\\\\?\\' + path
+    shutil.rmtree(path, ignore_errors=True)

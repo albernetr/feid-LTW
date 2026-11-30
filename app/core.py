@@ -14,7 +14,6 @@ import uuid
 import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
-import httpx
 from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
 from feid_quality.platform.persistence.location import on_network_drive as _platform_on_network_drive
@@ -2269,7 +2268,7 @@ INTEGRATION_FIELDS = {'jira': ('site_url', 'email', 'secret'), 'azdo': ('organiz
 
 def save_integration(name, project_id, platform, config, **options):
     """Config NO sensible de una integración: solo el NOMBRE del secreto (token API de Jira o PAT de Azure
-    DevOps), nunca su valor — vive en el almacén del sistema (secret_set/secret_get), igual que la
+    DevOps), nunca su valor — vive en el almacén del sistema, igual que la
     autenticación de un Ambiente. `platform` es 'jira' o 'azdo'; cada una exige sus propios campos."""
     if not (name or '').strip():
         raise ValueError('El nombre de la integración es obligatorio')
@@ -2299,7 +2298,6 @@ from feid_quality.modules.test_items.application.openapi import (  # noqa: E402,
 
 from feid_quality.modules.test_items.domain.component import (  # noqa: E402,F401  moved (CR-6)
     component_flags, component_kind_label, component_module_group_ids, component_tags)
-from feid_quality.modules.execution.domain.environment import environment_flags, environment_kind_label  # noqa: E402,F401  moved (CR-7)
 
 
 
@@ -2313,107 +2311,15 @@ def fetch_url_text(url, client=None):
 
 
 
-# --------------------------------------------------------------------------- token refresh
-
-def token_needs_refresh(environment):
-    """One rule: execution.token_needs_refresh (CR-3)."""
-    return _execution.token_needs_refresh(environment.get('auth') or {}, secret_get, dt.datetime.now(dt.timezone.utc))
-
-
-def refresh_token(environment, variables=None):
-    """Runs an environment's configured token refresh (an HTTP request or a local command) and writes
-    the result into the secret it targets. Remembers when the new token expires if the refresh declares
-    it (`expires_path`), so future calls know whether to refresh proactively. Raises ValueError with a
-    clear reason on any failure; never writes a partial or empty token."""
-    auth = environment.get('auth') or {}
-    cfg = auth.get('refresh')
-    if not cfg:
-        raise ValueError('Este ambiente no tiene configurada una actualización automática de token.')
-    target = (cfg.get('target_secret') or '').strip() or auth.get('secret') or auth.get('env_var')
-    if not target:
-        raise ValueError('No hay un secreto de destino para guardar el token actualizado.')
-    variables = {**environment.get('variables', {}), **(variables or {})}
-    secrets_used = set()
-    expires_in = None
-    mode = cfg.get('mode', 'http')
-    if mode == 'command':
-        command = (cfg.get('command') or '').strip()
-        if not command:
-            raise ValueError('Falta el comando para actualizar el token.')
-        import subprocess
-        try:
-            result = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=cfg.get('timeout', 30))
-        except subprocess.TimeoutExpired:
-            raise ValueError('El comando de actualización de token tardó demasiado (se agotó el tiempo).')
-        if result.returncode != 0:
-            raise ValueError(f'El comando de actualización terminó con error ({result.returncode}): {(result.stderr or result.stdout or "").strip()[:300]}')
-        token = result.stdout.strip()
-    else:
-        url = substitute(cfg.get('url', ''), variables, secrets_used)
-        headers = substitute(cfg.get('headers') or {}, variables, secrets_used)
-        body = substitute(cfg.get('body'), variables, secrets_used)
-        missing = find_unresolved(url, headers, body)
-        if missing:
-            raise ValueError('Variables sin resolver en la actualización de token: ' + ', '.join(missing))
-        validate_base_url(url)
-        try:
-            with _httpx_client(timeout=cfg.get('timeout', 20), trust_env=False) as client:
-                response = client.request(cfg.get('method', 'POST'), url, headers=headers, json=body if body is not None else None)
-        except httpx.HTTPError as exc:
-            raise ValueError(f'No se pudo contactar el endpoint de actualización de token: {exc}')
-        if response.status_code >= 400:
-            raise ValueError(f'La actualización de token respondió {response.status_code}: {response.text[:300]}')
-        try:
-            payload = response.json()
-        except ValueError:
-            raise ValueError('La respuesta de actualización de token no es JSON.')
-        try:
-            token = extract_path(payload, cfg.get('token_path', '$.access_token'))
-        except Exception:
-            raise ValueError(f'No se pudo extraer el token con la ruta «{cfg.get("token_path", "$.access_token")}».')
-        if cfg.get('expires_path'):
-            try:
-                expires_in = float(extract_path(payload, cfg['expires_path']))
-            except Exception:
-                expires_in = None
-    if not isinstance(token, str) or not token.strip():
-        raise ValueError('La actualización de token no devolvió un texto válido.')
-    token = token.strip()
-    secret_set(target, token)
-    saved = copy.deepcopy(environment)
-    saved.setdefault('auth', {})['token_refreshed_at'] = now()
-    if expires_in is not None:
-        saved['auth']['token_expires_at'] = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=expires_in)).isoformat()
-    else:
-        saved['auth'].pop('token_expires_at', None)
-    save('environments', saved)
-    return token
-
-
 from feid_quality.modules.test_items.application.openapi import operation_response_schema  # noqa: E402,F401  moved (CR-6)
 
 
 
 # --------------------------------------------------------------------------- secrets
 
-def secret_names():
-    return sorted(get_setting('secret_names', []) or [])
-
-
-def secret_set(name, value):
-    _SECRETS.set(name, value)  # validates name and value (feid_quality.platform.secrets)
-    names = set(secret_names()); names.add(name)
-    set_setting('secret_names', sorted(names))
-
-
 def secret_get(name):
     """OS credential store first; environment variable with the same name as fallback."""
     return _SECRETS.get(name)
-
-
-def secret_delete(name):
-    _SECRETS.delete(name)
-    set_setting('secret_names', [n for n in secret_names() if n != name])
 
 
 # --------------------------------------------------------------------------- users & auth
@@ -2579,17 +2485,8 @@ def dataset_sample(name, project_id):
     return random.choice(candidates[0]['rows'])
 
 
-def substitute(value, variables, secrets_used=None):
-    """Replaces {{name}} and {{secret:NAME}}; unknown names are left untouched (moved to execution, E6.3a)."""
-    return _execution.substitute(value, variables, secrets_used, lambda name: secret_get(name))
-
-
 find_unresolved = _execution.find_unresolved
 scrub = _execution.scrub
-
-# --------------------------------------------------------------------------- JSON paths (moved to execution, E6.3a)
-
-extract_path = _execution.extract_path
 
 # ASSERTION_TYPES and their validation live in materialization (E6.2b), their evaluation in execution (E6.3a).
 
@@ -2599,38 +2496,7 @@ from feid_quality.modules.materialization.application.authoring import (  # noqa
     sample_request_for_operation, snapshot_assertions)
 
 
-from feid_quality.modules.execution.domain.urls import normalize_url, split_url, validate_base_url, validate_hostname  # noqa: E402,F401  moved (CR-7)
-
-
-def ui_session_secret_name(environment_id):
-    return _execution.ui_session_secret_name(environment_id)
-
-
-def save_ui_session(environment_id, storage_state):
-    """Guarda la sesión (cookies/localStorage) que alguien capturó a mano iniciando sesión en un navegador real
-    — pensado para SSO/MFA (PingID y similares) que ningún Caso UI puede completar solo, porque la aprobación
-    por push al teléfono no la puede scriptear ninguna herramienta. Un Caso UI que corre contra este ambiente
-    arranca ya con esa sesión cargada, sin pasar por el login. Ver recorder.capture_session()."""
-    environment = get('environments', environment_id)
-    if environment is None:
-        raise ValueError('Ambiente inexistente')
-    secret_set(ui_session_secret_name(environment_id), json.dumps(storage_state, ensure_ascii=False))
-    save('environments', {**environment, 'ui_session_saved_at': now()})
-
-
-def get_ui_session(environment_id):
-    """One rule: execution.ui_session (CR-3)."""
-    return _execution.ui_session(secret_get, environment_id)
-
-
-def clear_ui_session(environment_id):
-    environment = get('environments', environment_id)
-    if environment is None:
-        raise ValueError('Ambiente inexistente')
-    secret_delete(ui_session_secret_name(environment_id))
-    env = dict(environment)
-    env.pop('ui_session_saved_at', None)
-    save('environments', env)
+from feid_quality.modules.execution.domain.urls import normalize_url, split_url  # noqa: E402,F401  moved (CR-7)
 
 
 def ensure_environment_for_url(project_id, url):
@@ -2687,8 +2553,11 @@ def http_ports():
     return _execution.HttpPorts(
         transport=_execution.HttpxTransport(lambda **kwargs: _httpx_client(**kwargs)),
         resolve_secret=lambda name: secret_get(name), builtin_variables=lambda: dynamic_variables(),
-        resolve_dynamic=_resolve_dynamic, needs_refresh=lambda environment: token_needs_refresh(environment),
-        refresh=lambda environment, variables: refresh_token(environment, variables))
+        resolve_dynamic=_resolve_dynamic, needs_refresh=lambda environment: _execution.token_needs_refresh(
+            environment.get('auth') or {}, secret_get, dt.datetime.now(dt.timezone.utc)),
+        refresh=lambda environment, variables: _v2().invoke(
+            'execution.environments.obtain_token', {'environment_id': environment['id'], 'variables': variables},
+            project_id=environment['project_id']))
 
 
 def execute_api(case, environment, variables=None, persist=True, context=None, enrich=None, meta=None):

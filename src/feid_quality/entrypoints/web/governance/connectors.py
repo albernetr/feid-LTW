@@ -1,6 +1,6 @@
 """Integrations (E6.4b): the issue trackers of the installation (Azure DevOps, Jira) as connectors — how to reach
 them and the *name* of their secret, whether they may receive a defect's evidence — and where the active project's
-defects go. Talks only to capabilities (R4); storing a secret's value is the host's (the system credential store)."""
+defects go. Talks only to capabilities (R4)."""
 from __future__ import annotations
 
 import dataclasses
@@ -23,11 +23,6 @@ class ConnectorsHost(Protocol):
     def active_project_id(self) -> str | None: ...
 
     def frame(self, title: str, route: str, **options) -> ContextManager: ...
-
-    def secret_names(self) -> list[str]: ...
-
-    def set_secret(self, name: str, value: str) -> None:
-        """Stores a secret's value in the system credential store (never in the database)."""
 
     def run_blocking(self, capability_id: str, payload: dict | None = None, *, project_id: str | None = None) -> Callable:
         """A capability that talks to an external service, to run outside the event loop (as the current person)."""
@@ -131,7 +126,7 @@ def _connector_dialog(current, on_saved):
         ui.label('Se guarda en el almacén de credenciales del sistema; aquí solo queda su nombre.') \
             .classes('text-xs text-gray-500')
         with ui.row().classes('w-full gap-2 no-wrap items-start'):
-            secret = ui.select(host().secret_names(), value=(current or {}).get('secret_ref'), label='Nombre del secreto',
+            secret = ui.select(host().invoke('governance.secrets.list')['names'], value=(current or {}).get('secret_ref'), label='Nombre del secreto',
                                with_input=True, new_value_mode='add-unique').props('outlined dense').classes('grow') \
                 .mark('connector-secret')
             value = ui.input('Valor (opcional: para guardarlo ahora)', password=True, password_toggle_button=True) \
@@ -143,7 +138,7 @@ def _connector_dialog(current, on_saved):
             if not secret.value:
                 raise ValueError('Indica el nombre del secreto')
             if value.value:
-                host().set_secret(secret.value, value.value)
+                host().invoke('governance.secrets.store', {'name': secret.value, 'value': value.value})
             payload = {'name': name.value or '', 'secret_ref': secret.value, 'endpoint': endpoint.value or None,
                        'settings': {k: settings.get(k, '') for k, _, _ in FIELDS[provider.value]},
                        'allow_evidence': bool(evidence.value)}

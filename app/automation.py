@@ -9,9 +9,6 @@ from feid_quality.shared_kernel.errors import DomainError
 from feid_quality.entrypoints.worker.runs import run_to_end
 
 from . import core, logs, v2_bridge
-from feid_quality.modules.execution.infrastructure import recorder
-
-recorder.set_data_folder(lambda: core.ROOT)
 
 # The step vocabulary lives in materialization and the engine in execution (E6.3b); these names stay for the v1.
 STEP_ACTIONS = _materialization.STEP_ACTIONS
@@ -20,7 +17,7 @@ validate_steps = _materialization.ui_steps_problems
 
 def _ui_driver(mode):
     """One rule: execution.ui_driver (CR-3)."""
-    return _execution.ui_driver(mode, core.get_ui_session)
+    return _execution.ui_driver(mode, lambda environment_id: _execution.ui_session(core.secret_get, environment_id))
 
 
 def ui_ports():

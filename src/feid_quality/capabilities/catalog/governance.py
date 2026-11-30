@@ -337,6 +337,49 @@ CAPABILITIES += [
 ]
 
 
+# --------------------------------------------------------------------------- secrets (CR-7)
+# Only their names are listed: a value goes to the operating system's credential store and no capability returns it.
+
+class SecretsOutput(BaseModel):
+    names: list[str]
+
+
+def _list_secrets(ctx: CapabilityContext, data: _NoModelInput) -> SecretsOutput:
+    return SecretsOutput(names=governance.secret_names(ctx.connection))
+
+
+class SecretRef(_Input):
+    name: str = Field(..., max_length=64)
+
+
+class SecretInput(SecretRef):
+    value: str = Field(..., repr=False, description='Va al almacén de credenciales del sistema, nunca a la base')
+
+
+class SecretOutput(BaseModel):
+    name: str
+
+
+def _store_secret(ctx: CapabilityContext, data: SecretInput) -> SecretOutput:
+    return SecretOutput(name=governance.store_secret(ctx.connection, data.name, data.value, by=ctx.actor.id,
+                                                     at=utc_now()))
+
+
+def _forget_secret(ctx: CapabilityContext, data: SecretRef) -> SecretOutput:
+    governance.forget_secret(ctx.connection, data.name, by=ctx.actor.id, at=utc_now())
+    return SecretOutput(name=data.name)
+
+
+CAPABILITIES += [
+    Capability('governance.secrets.list', 'Los nombres de los secretos guardados (nunca sus valores).',
+               EffectClass.READ, _NoModelInput, SecretsOutput, _list_secrets),
+    Capability('governance.secrets.store', 'Guarda un secreto en el almacén de credenciales del sistema.',
+               EffectClass.WRITE, SecretInput, SecretOutput, _store_secret),
+    Capability('governance.secrets.forget', 'Elimina un secreto del almacén de credenciales. Irreversible.',
+               EffectClass.DESTRUCTIVE, SecretRef, SecretOutput, _forget_secret),
+]
+
+
 # --------------------------------------------------------------------------- the AI assistant's memory (CR-3)
 # The threads of the assistant (one per conversation, story or test case it talks about), kept in the installation's
 # data folder on the backend chosen for them, apart from the workspace's data.

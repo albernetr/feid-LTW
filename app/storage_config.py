@@ -8,8 +8,14 @@ from . import core
 
 EXPORT_FORMAT = 'ltw-storage-config/1'
 
+
+def _store_secret(name, value):
+    from . import v2_bridge   # it reads this module to know the backend
+    v2_bridge.invoke('governance.secrets.store', {'name': name, 'value': value})
+
+
 _CONFIG = StorageConfig(lambda: core.ROOT, read_secret=lambda name: core.secret_get(name),
-                        write_secret=lambda name, value: core.secret_set(name, value),
+                        write_secret=lambda name, value: _store_secret(name, value),
                         backend_env='LTW_BACKEND', export_format=EXPORT_FORMAT)
 
 load = _CONFIG.load

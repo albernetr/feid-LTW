@@ -330,7 +330,7 @@ def ui_driver(mode: str | None, session_state) -> UiDriver:
     the live browser left signed in ('live') or the person's own Chrome through the MCP bridge ('mcp')."""
     if mode == 'mcp':
         return McpDriver(evidence_dir)
-    return PlaywrightDriver(evidence_dir, session_state, live=mode == 'live', live_port=_recorder.DEFAULT_LIVE_PORT)
+    return PlaywrightDriver(evidence_dir, session_state, live=mode == 'live', live_port=DEFAULT_LIVE_PORT)
 
 
 # --------------------------------------------------------------------------- the browser on the desktop (CR-3)
@@ -346,6 +346,54 @@ def record_script(url: str) -> str:
     """What the person does in a visible browser window, as the Playwright Codegen script (Python) it wrote; blocks
     until the window is closed. The script is text to be parsed, never executed."""
     return _recorder.launch_codegen(url)
+
+
+# --------------------------------------------------------------------------- what is configured of an environment (CR-7)
+from .domain.environment_configuration import (  # noqa: E402
+    DEFAULT_BRIDGE_PORT, DEFAULT_LIVE_PORT, SESSION_SAVED_AT, EnvironmentConfiguration, TokenSource, check_base_url,
+    configuration, configured, token_source)
+from feid_quality.platform.mcp import bridge as _bridge  # noqa: E402
+
+__all__ += ['DEFAULT_BRIDGE_PORT', 'DEFAULT_LIVE_PORT', 'SESSION_SAVED_AT', 'EnvironmentConfiguration', 'TokenSource',
+            'check_base_url', 'configuration', 'configured', 'token_source', 'capture_session', 'live_browser_running',
+            'open_live_browser', 'close_live_browser', 'forget_live_profile', 'bridge_running', 'open_bridge',
+            'close_bridge']
+
+
+def capture_session(url: str) -> dict:
+    """The session (cookies, storage) of who signs in by hand in a visible window; blocks until it is closed."""
+    return _recorder.capture_session(url)
+
+
+def live_browser_running(port: int) -> bool:
+    return _recorder.live_browser_running(port)
+
+
+def open_live_browser(environment_id: str, url: str, port: int) -> None:
+    """Opens the environment's own Chromium (its profile stays on disk) and leaves it open, to be driven live."""
+    _recorder.launch_live_browser(environment_id, url, port)
+
+
+def close_live_browser(port: int) -> None:
+    _recorder.close_live_browser(port)
+
+
+def forget_live_profile(environment_id: str) -> None:
+    """The live browser's profile of that environment, if any. One still open stays to be cleaned later."""
+    _recorder.delete_live_profile(environment_id)
+
+
+def bridge_running(port: int) -> bool:
+    return _bridge.mcp_server_running(port)
+
+
+def open_bridge(port: int, profile: str | None) -> None:
+    """The Playwright MCP bridge to the person's own Chrome, through its extension."""
+    _bridge.launch_mcp_bridge(port, profile)
+
+
+def close_bridge(port: int) -> None:
+    _bridge.close_mcp_bridge(port)
 
 
 from .domain.urls import normalize_url, split_url, validate_base_url  # noqa: E402

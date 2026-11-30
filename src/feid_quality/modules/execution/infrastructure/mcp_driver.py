@@ -14,6 +14,8 @@ import time
 from urllib.parse import urlparse
 from feid_quality.platform.mcp import client as mcp_client
 
+from ..domain.environment_configuration import DEFAULT_BRIDGE_PORT
+
 _SNAPSHOT_LINE = re.compile(r'^\s*-?\s*(?P<role>[a-zA-Z][a-zA-Z_]*)(?:\s+"(?P<name>[^"]*)")?.*\[ref=(?P<ref>e\d+)\]')
 _INTERACTIVE_ROLES = {'textbox', 'combobox', 'checkbox', 'radio', 'spinbutton', 'searchbox'}
 
@@ -158,8 +160,7 @@ class McpDriver:
         self._evidence_dir = evidence_dir
 
     def run(self, execution_id, steps, base, hosts, settings, environment, record):
-        from feid_quality.platform.mcp import bridge as mcp_bridge
-        port = environment.get('ui_mcp_port') or mcp_bridge.DEFAULT_MCP_PORT
+        port = environment.get('ui_mcp_port') or DEFAULT_BRIDGE_PORT
         try:
             session = mcp_client.MCPSession(port)
             session.initialize()
