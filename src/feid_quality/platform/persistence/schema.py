@@ -6,7 +6,7 @@ import datetime as dt
 import json
 from typing import Iterable
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, MetaData, Unicode, UnicodeText
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Integer, MetaData, Unicode, UnicodeText
 from sqlalchemy.types import TypeDecorator
 
 NAMING_CONVENTION = {
@@ -25,6 +25,7 @@ Key = Unicode(128)
 LongText = UnicodeText      # TEXT / NVARCHAR(MAX)
 Flag = Boolean              # INTEGER 0/1 / BIT
 Number = Integer
+BigNumber = BigInteger
 
 
 class UtcTimestamp(TypeDecorator):

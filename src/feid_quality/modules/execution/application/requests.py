@@ -96,29 +96,33 @@ def body_differences(previous: str | None, current: str | None, limit: int = 30)
 # --------------------------------------------------------------------------- dynamic values
 
 class DynamicPorts(Protocol):
-    def next_sequence(self) -> int:
-        """The installation's {{seq}}: one more on every send."""
-
-    def next_named_sequence(self, name: str) -> int:
-        """{{seq:name}}: where that name was left, plus one."""
+    def take_sequence(self, name: str, project_id: str | None) -> str:
+        """The next value of {{seq:name}} of the project; without a name, of the installation's {{seq}}."""
 
     def dataset_rows(self, name: str, project_id: str | None) -> list[dict]:
         """The rows of the project's dataset with that name (ignoring capitalization), or []."""
 
 
-def builtin_values(now, new_id: Callable[[], str], next_sequence: Callable[[], int]) -> dict:
-    """Values nobody writes by hand: the date and time now, a unique id and the sequence. Lowest precedence."""
+BUILTIN_VARIABLES = {'now_date': 'fecha de hoy', 'now_time': 'hora actual', 'now_iso': 'fecha y hora, ISO 8601',
+                     'now_epoch': 'segundos desde 1970', 'uuid': 'identificador único', 'seq': 'consecutivo global'}
+
+
+def builtin_values(now, new_id: Callable[[], str]) -> dict:
+    """Values nobody writes by hand: the date and time now and a unique id (the sequences are taken only by who uses
+    them: `resolve_dynamic`). Lowest precedence."""
     return {'now_date': now.strftime('%Y-%m-%d'), 'now_time': now.strftime('%H:%M:%S'), 'now_iso': now.isoformat(),
-            'now_epoch': str(int(now.timestamp())), 'uuid': new_id(), 'seq': str(next_sequence())}
+            'now_epoch': str(int(now.timestamp())), 'uuid': new_id()}
 
 
 def resolve_dynamic(name: str, project_id: str | None, ports: DynamicPorts, choose=random.choice):
-    """{{seq:name}} and {{random:set.column}}."""
+    """{{seq}}, {{seq:name}} and {{random:set.column}}."""
+    if name == 'seq':
+        return ports.take_sequence('', project_id)
     if name.startswith('seq:'):
         sequence = name[4:].strip()
         if not sequence:   # inside the engine: a ValueError makes the send an error, never a crash
             raise ValueError('El consecutivo con nombre necesita un nombre: {{seq:nombre}}')
-        return str(ports.next_named_sequence(sequence))
+        return ports.take_sequence(sequence, project_id)
     dataset, _, column = name[len('random:'):].strip().partition('.')
     rows = ports.dataset_rows(dataset.strip(), project_id)
     if not rows:
@@ -130,9 +134,14 @@ def resolve_dynamic(name: str, project_id: str | None, ports: DynamicPorts, choo
     return next(iter(row.values())) if len(row) == 1 else None
 
 
-def placeholders(technical: dict, environment: dict) -> tuple[list[str], list[str]]:
-    """({{variables}} the request uses that have a value — its own or its environment's —, the ones without)."""
+def placeholders(technical: dict, environment: dict, has_rows: Callable[[str], bool]) -> dict[str, list[str]]:
+    """The {{variables}} the request uses: `defined` (a value of its own or of its environment), `automatic` (worked
+    out on every send) and `missing`. `has_rows`: whether a {{random:set.column}} has where to take its value from."""
     names = find_unresolved(technical['path'], technical['headers'], technical['query'], technical['body'])
     names = [n for n in names if not n.startswith('secret:') and not n.startswith('@')]
-    defined = {**(environment.get('variables') or {}), **technical['variables']}
-    return [n for n in names if n in defined], [n for n in names if n not in defined]
+    given = {**(environment.get('variables') or {}), **technical['variables']}
+    defined = [n for n in names if n in given]
+    automatic = [n for n in names if n not in given and (
+        n in BUILTIN_VARIABLES or n.startswith('seq:') and n[4:].strip() or n.startswith('random:') and has_rows(n))]
+    return {'defined': defined, 'automatic': automatic,
+            'missing': [n for n in names if n not in defined and n not in automatic]}

@@ -1,9 +1,11 @@
 """Engine creation. SQLite gets the pragmas of persistence-model.md section 2 on every connection."""
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Connection, Engine, create_engine, event
 from sqlalchemy.pool import StaticPool
 
 DATABASE_FILE = 'feid_quality.sqlite3'
@@ -29,6 +31,20 @@ def create_database_engine(url: str, *, echo: bool = False) -> Engine:
         mode = journal_mode(database) if database else 'WAL'   # WAL is unsafe on a shared network folder
         event.listen(engine, 'connect', lambda connection, _record: _sqlite_pragmas(connection, mode))
     return engine
+
+
+@contextmanager
+def short_transaction(connection: Connection) -> Iterator[Connection]:
+    """A transaction of its own, committed at once, for a write whose lock must not last as long as the unit of work
+    of `connection` (which may be about to wait for another system). When that unit of work already wrote on SQLite
+    —one writer at a time— or the database is the in-memory one —a single connection—, it is `connection` itself."""
+    engine = connection.engine
+    if engine.dialect.name == 'sqlite' and (isinstance(engine.pool, StaticPool)
+                                            or connection.connection.dbapi_connection.in_transaction):
+        yield connection
+        return
+    with engine.begin() as own:
+        yield own
 
 
 def _sqlite_pragmas(dbapi_connection, journal: str) -> None:

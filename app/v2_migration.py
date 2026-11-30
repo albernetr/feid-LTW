@@ -1239,15 +1239,15 @@ def _insert_record(connection, table, item, created) -> str:
 
 
 def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
-    """The v1 sequences, datasets, exploration trees, model profiles, users and settings
+    """The v1 datasets, exploration trees, model profiles, users and settings
     (CR-15 to CR-27): each one a record of its v2 module with the same id; the v1 record in `attributes`."""
     report = {'context': 'records', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
-              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
+              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': [], 'sequences_apart': True}
     with current.engine.connect() as connection:
         transaction = connection.begin()
         try:
             for table in core.V2_RECORDS:
-                rows = _v1_rows(table)
+                rows = [r for r in _v1_rows(table) if r.get('id') != SEQUENCE_SETTING]   # {{seq}}: migrate_sequences
                 report['total'] += len(rows)
                 for item, created in _created_in_order(rows):
                     try:
@@ -1266,11 +1266,52 @@ def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = No
     return report
 
 
+SEQUENCE_SETTING = 'variable_sequence'   # the v1 {{seq}}
+
+
+def migrate_sequences(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """v1 sequences -> projects (CR-18): {{seq}} is the installation's; a {{seq:name}} goes, where it was left, to the
+    projects whose tests or flows use it, or to all of them when none does. An installation whose records were already
+    migrated with them has them since the database's own migration 0021."""
+    report = {'context': 'sequences', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
+              'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': []}
+    if not (previous or {}).get('records', {}).get('sequences_apart'):
+        return report
+    named, seq = _v1_rows('sequences'), [s for s in _v1_rows('settings') if s.get('id') == SEQUENCE_SETTING]
+    report['total'] = len(named) + len(seq)
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            used = {p.id: repr([materialization.list_implementations(connection, p.id),
+                                materialization.list_workflows(connection, p.id)]).replace(' ', '')
+                    for p in projects.list_projects(connection)} if named else {}
+            for item in named + seq:
+                value, at = max(int(item.get('value') or 0) + 1, 0), _timestamp(item.get('updated_at')) or utc_now()
+                try:
+                    with connection.begin_nested():
+                        if item['id'] == SEQUENCE_SETTING:
+                            projects.set_installation_sequence(connection, value, by=MIGRATION_ACTOR, at=at)
+                        else:
+                            token = '{{seq:' + item['id'] + '}}'
+                            for project_id in [p for p, text in used.items() if token in text] or list(used):
+                                projects.create_sequence(connection, project_id=project_id, name=item['id'],
+                                                         next_value=value, by=MIGRATION_ACTOR, at=at)
+                except Exception as exc:
+                    report['rejected'].append({'table': 'sequences', 'id': item['id'], 'reason': str(exc)})
+                    continue
+                report['new'] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('records', migrate_records), ('observer', migrate_observer), ('test_items', migrate_test_items),
             ('environments', migrate_environments), ('schemas', migrate_schemas), ('documents', migrate_documents),
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),
-            ('workflows', migrate_workflows), ('suites', migrate_suites), ('schedules', migrate_schedules),
+            ('workflows', migrate_workflows), ('sequences', migrate_sequences), ('suites', migrate_suites), ('schedules', migrate_schedules),
             ('runs', migrate_runs), ('lab_history', migrate_lab_history), ('integrations', migrate_integrations)]
 
 

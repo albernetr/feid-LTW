@@ -156,7 +156,7 @@ Define lo que debe cumplir la respuesta.
 - **Variables de esta petición**: pares nombre/valor disponibles como `{{nombre}}` en la URL, headers, query y body. Se guardan con el caso.
 - **Extraer de la respuesta** (para encadenar en una suite): **Guardar como** + **Ruta** (por ejemplo `$.token`). Cuando el caso se ejecute dentro de una suite, el valor queda disponible como `{{nombre}}` en los casos siguientes.
 - Orden de prioridad de las variables (de menor a mayor): **integradas → ambiente → caso → suite/valores extraídos**.
-- **Variables integradas**: `{{now_date}}`, `{{now_time}}`, `{{now_iso}}`, `{{now_epoch}}`, `{{uuid}}` y `{{seq}}` (consecutivo global, avanza en cada envío) no requieren configurarlas en ningún lado — se calculan solas en el momento de enviar. Útiles para fechas/horas de proceso, identificadores de correlación o nombres que no pueden repetirse entre ejecuciones. Si defines una variable con el mismo nombre en el ambiente, el caso o la suite, esa gana.
+- **Variables integradas**: `{{now_date}}`, `{{now_time}}`, `{{now_iso}}`, `{{now_epoch}}`, `{{uuid}}` y `{{seq}}` (consecutivo global, avanza en cada envío que lo usa) no requieren configurarlas en ningún lado — se calculan solas en el momento de enviar. Útiles para fechas/horas de proceso, identificadores de correlación o nombres que no pueden repetirse entre ejecuciones. Si defines una variable con el mismo nombre en el ambiente, el caso o la suite, esa gana.
 
 ### Chat (conversar en vivo)
 

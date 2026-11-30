@@ -919,14 +919,17 @@ class _Workbench:
             badge('Sin guardar', 'neutral', classes='text-xs')
 
     def _draw_chips(self):
-        found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(self.tab['draft'])})
-        defined, missing = found['defined'], found['missing']
-        if not defined and not missing:
+        found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(self.tab['draft'])},
+                               project_id=self.pid)
+        defined, automatic, missing = found['defined'], found['automatic'], found['missing']
+        if not defined and not automatic and not missing:
             return
         with ui.row().classes('px-3 gap-1 items-center'):
             ui.label('Variables:').classes('text-xs text-gray-500')
             for name in defined:
                 badge('{{' + name + '}}', 'positive', classes='text-xs')
+            for name in automatic:
+                badge('{{' + name + '}}', 'neutral', classes='text-xs').tooltip('Se calcula sola en cada envío')
             for name in missing:
                 badge('{{' + name + '}} sin valor', 'warning', classes='text-xs') \
                     .tooltip('Defínela en la pestaña Variables o en el ambiente')

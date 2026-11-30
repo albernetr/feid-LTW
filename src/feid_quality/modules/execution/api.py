@@ -268,6 +268,7 @@ __all__ += ['write_evidence_view']
 
 # --------------------------------------------------------------------------- sending from the workbench (CR-3)
 from .application import execution_payload as _execution_payload  # noqa: E402
+from .application import http_engine as _http_engine  # noqa: E402
 from .application import requests as _requests  # noqa: E402
 from .application import token_refresh as _token_refresh  # noqa: E402
 from .application.requests import DynamicPorts, TRANSIENT_ID  # noqa: E402
@@ -275,14 +276,16 @@ from .application.token_refresh import Refreshed, TokenPorts  # noqa: E402
 from .infrastructure import token_sources as _token_sources  # noqa: E402
 
 __all__ += ['DynamicPorts', 'TRANSIENT_ID', 'resolve_target', 'technical_of', 'request_key', 'result_of', 'placeholders',
-            'builtin_values', 'resolve_dynamic', 'execution_payload', 'evidence_size', 'Refreshed', 'TokenPorts',
+            'BUILTIN_VARIABLES', 'builtin_values', 'resolve_dynamic', 'dynamic_values', 'execution_payload', 'evidence_size', 'Refreshed', 'TokenPorts',
             'token_needs_refresh', 'refresh_token', 'token_request', 'token_command']
 resolve_target = _requests.resolve_target
 technical_of = _requests.technical_of
 request_key = _requests.request_key
 result_of = _requests.result_of
 placeholders = _requests.placeholders
+BUILTIN_VARIABLES = _requests.BUILTIN_VARIABLES
 builtin_values = _requests.builtin_values
+dynamic_values = _http_engine.dynamic_values
 resolve_dynamic = _requests.resolve_dynamic
 token_needs_refresh = _token_refresh.needs_refresh
 refresh_token = _token_refresh.refresh

@@ -3,7 +3,7 @@ the answer. It stores nothing: what to keep, and where, is decided by whoever as
 one engine, two destinations).
 
 Everything outside the request goes through ports, so the engine runs the same from the v1 bridge, a capability
-or a test: the HTTP transport, secrets, built-in and dynamic values ({{seq:name}}, {{random:set.column}}) and the
+or a test: the HTTP transport, secrets, built-in and dynamic values ({{seq}}, {{seq:name}}, {{random:set.column}}) and the
 token renewal of the environment's authentication."""
 from __future__ import annotations
 
@@ -18,9 +18,9 @@ from urllib.parse import urlparse
 from ..domain.enrichment import apply_enrichment
 from ..domain.evaluation import check_assertions, run_extractions
 from ..domain.http import HttpRequest, HttpResponse, TransportFailure
-from ..domain.variables import find_unresolved, redact_headers, substitute
+from ..domain.variables import find_unresolved, is_dynamic, redact_headers, substitute
 
-__all__ = ['HttpSender', 'HttpTransport', 'HttpPorts', 'HttpOutcome', 'run_http']
+__all__ = ['HttpSender', 'HttpTransport', 'HttpPorts', 'HttpOutcome', 'run_http', 'dynamic_values']
 
 BODY_LIMIT = 50000
 
@@ -38,7 +38,7 @@ class HttpTransport(Protocol):
 class HttpPorts:
     transport: HttpTransport
     resolve_secret: Callable[[str], str | None]
-    builtin_variables: Callable[[], dict] = dict                       # now_*, uuid, seq: lowest precedence
+    builtin_variables: Callable[[], dict] = dict                       # now_*, uuid: lowest precedence
     resolve_dynamic: Callable[[str, str | None], Any] = lambda name, project_id: None
     needs_refresh: Callable[[dict], bool] = lambda environment: False
     refresh: Callable[[dict, dict], None] = lambda environment, variables: None
@@ -61,12 +61,28 @@ def _bounded(value, limit=BODY_LIMIT):
     return value if len(text) <= limit else text[:limit] + '…[truncado]'
 
 
-def _dynamic_names(technical: dict, environment: dict, enrich) -> Iterator[str]:
-    sources = [environment.get('base_url', ''), technical.get('path', ''), technical.get('headers', {}),
-               technical.get('body'), technical.get('query', {})]
-    sources += [op.get('source', {}).get('value') for op in (enrich or [])
-                if op.get('source', {}).get('type') in ('literal', 'template')]
-    return (name for name in find_unresolved(*sources) if name.startswith(('seq:', 'random:')))
+def _sources(technical: dict, environment: dict, enrich) -> Iterator:
+    """Everything of the request where a {{variable}} may be written."""
+    yield from (environment.get('base_url', ''), technical.get('path', ''), technical.get('headers', {}),
+                technical.get('body'), technical.get('query', {}))
+    for op in enrich or []:
+        source = op.get('source') or {}
+        if source.get('type') in ('literal', 'template'):
+            yield source.get('value')
+        elif source.get('type') == 'var':
+            yield '{{' + str(source.get('name') or '') + '}}'
+
+
+def dynamic_values(sources, values: dict, resolve: Callable[[str], Any]) -> dict:
+    """The values of {{seq}}, {{seq:name}} and {{random:set.column}} that `sources` use and nobody gave: each one is
+    resolved once, so a sequence advances only for who uses it."""
+    found = {}
+    for name in find_unresolved(*sources):
+        if is_dynamic(name) and name not in values:
+            value = resolve(name)
+            if value is not None:
+                found[name] = value
+    return found
 
 
 def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables: dict | None = None,
@@ -79,10 +95,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
     secrets: set = set()
     try:
         owner = project_id or environment.get('project_id')
-        for name in _dynamic_names(technical, environment, enrich):   # resolved once per request
-            value = ports.resolve_dynamic(name, owner)
-            if value is not None:
-                values.setdefault(name, value)
+        values.update(dynamic_values(_sources(technical, environment, enrich), values,
+                                     lambda name: ports.resolve_dynamic(name, owner)))
         resolve = ports.resolve_secret
         base = substitute(environment.get('base_url', ''), values, secrets, resolve).rstrip('/')
         path = substitute(technical.get('path', ''), values, secrets, resolve)

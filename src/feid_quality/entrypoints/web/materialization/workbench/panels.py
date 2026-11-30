@@ -107,9 +107,10 @@ BATCH_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'struc
                'status': 'Solo código HTTP'}
 
 
-def _names(draft: dict) -> tuple[list[str], str | None]:
+def _names(context: WorkbenchContext) -> tuple[list[str], str | None]:
     """The {{variables}} of the request, or why it cannot say yet."""
-    found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(draft)})
+    found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(context.draft())},
+                           project_id=context.project_id)
     return found['names'], found['problem']
 
 
@@ -129,7 +130,7 @@ def _render_batch(context: WorkbenchContext) -> None:
 
     @ui.refreshable
     def rows_view():
-        names, problem = _names(context.draft())
+        names, problem = _names(context)
         if problem:
             ui.label(f'Define primero la petición: {problem}').classes('text-amber-700 text-sm')
             return
@@ -173,7 +174,7 @@ def _render_batch(context: WorkbenchContext) -> None:
     paste = ui.textarea('Pegar filas: una por línea, valores separados por coma').props('outlined dense autogrow').classes('w-full')
 
     def load_pasted():
-        names, problem = _names(context.draft())
+        names, problem = _names(context)
         if problem:
             raise ValueError(problem)
         rows = [{'name': f'fila {i}', 'values': dict(zip(names, [p.strip() for p in line.split(',')]))}
@@ -188,7 +189,7 @@ def _render_batch(context: WorkbenchContext) -> None:
 
     async def run_batch():
         draft = context.draft()
-        names, problem = _names(draft)
+        names, problem = _names(context)
         if problem:
             raise ValueError(problem)
         if not names:
@@ -197,7 +198,8 @@ def _render_batch(context: WorkbenchContext) -> None:
         for index, row in enumerate(state['rows']):
             request = _with_values(draft, {n: row['values'].get(n, '') for n in names})
             request['name'] = row['name']
-            sent = await run.io_bound(session.in_background('execution.requests.send', {'request': request}))
+            sent = await run.io_bound(session.in_background('execution.requests.send', {'request': request},
+                                                             project_id=context.project_id))
             state['results'][index] = sent['result']
         rows_view.refresh()
         results_view.refresh()
@@ -214,7 +216,7 @@ def _render_batch(context: WorkbenchContext) -> None:
         if not project_id:
             raise ValueError('Elige un proyecto activo para guardar el lote')
         draft = context.draft()
-        names, problem = _names(draft)
+        names, problem = _names(context)
         if problem:
             raise ValueError(problem)
         if len(state['results']) != len(state['rows']) or any(r['status'] == 'error' for r in state['results'].values()):
@@ -305,6 +307,8 @@ def _render_agent(context: WorkbenchContext) -> None:
         if not failing(execution):
             ui.label('Cuando una petición con pruebas falle, aquí aparece el brief listo para pasárselo a un agente.') \
                 .classes('text-xs text-gray-500')
+        elif not (context.project_id or session.active_project_id()):
+            ui.label('Elige el proyecto activo para ver el brief de este fallo.').classes('text-xs text-amber-700')
         else:
             brief = failure_of(context)
             ui.label(f'{brief["title"]} · {brief["diagnosis"]["category"]}').classes('text-sm font-medium')
@@ -403,6 +407,8 @@ def _render_ai(context: WorkbenchContext) -> None:
             if not failing_now:
                 ui.label('Cuando una petición con pruebas falle, aquí podrás pedirle una explicación al modelo.') \
                     .classes('text-xs text-gray-500')
+            elif not (context.project_id or session.active_project_id()):
+                ui.label('Elige el proyecto activo para pedir la explicación de este fallo.').classes('text-xs text-amber-700')
             else:
                 preview = session.invoke('execution.failure.explain', {**ref(), 'send': False},
                                          project_id=context.project_id or session.active_project_id())

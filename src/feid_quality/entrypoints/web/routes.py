@@ -14,7 +14,7 @@ from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.exploration import observer
 from feid_quality.entrypoints.web.materialization import workflows
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
-from feid_quality.entrypoints.web.projects import features, screen as projects
+from feid_quality.entrypoints.web.projects import features, screen as projects, sequences
 from feid_quality.entrypoints.web.representation.designer import editor as designer
 from feid_quality.entrypoints.web.requirements import screen as requirements
 from feid_quality.entrypoints.web.shared import files
@@ -54,4 +54,5 @@ def register() -> None:
     suites.register()
     observer.register()
     schedules.register()
+    sequences.register()
     workbench.register()

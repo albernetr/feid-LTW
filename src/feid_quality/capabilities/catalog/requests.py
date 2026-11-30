@@ -17,6 +17,7 @@ from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.test_items import api as test_items
 from feid_quality.platform.http.client import http_client
+from feid_quality.platform.persistence.engine import short_transaction
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
@@ -26,7 +27,6 @@ from ..descriptor import Capability
 from .execution import ExecutionModel, execution_from_model
 from .history import FailureReportPorts
 
-SEQUENCE_SETTING = 'variable_sequence'   # the installation's {{seq}}
 
 
 class _Model(BaseModel):
@@ -79,27 +79,14 @@ class _Ports:
         self._ctx = ctx
 
     # dynamic values
-    def next_sequence(self) -> int:
-        conn, at = self._ctx.connection, utc_now()
-        setting = governance.get_setting(conn, SEQUENCE_SETTING)
-        value = int((setting.attributes.get('value') if setting else 0) or 0) + 1
-        if setting is None:
-            governance.create_setting(conn, id=SEQUENCE_SETTING, attributes={'value': value}, by=self._ctx.actor.id, at=at)
-        else:
-            governance.update_setting(conn, SEQUENCE_SETTING, attributes={'value': value}, by=self._ctx.actor.id, at=at)
-        return value
-
-    def next_named_sequence(self, name: str) -> int:
-        conn, at = self._ctx.connection, utc_now()
-        current = projects.get_sequence(conn, name)
-        value = int((current.attributes.get('value') if current else 0) or 0) + 1
-        if current is None:
-            projects.create_sequence(conn, id=name, attributes={'value': value}, by=self._ctx.actor.id, at=at)
-        else:
-            projects.update_sequence(conn, name, attributes={'value': value}, by=self._ctx.actor.id, at=at)
-        return value
+    def take_sequence(self, name: str, project_id: str | None) -> str:
+        """Taken for good, whatever comes of the send: nothing stays locked while the answer is awaited."""
+        with short_transaction(self._ctx.connection) as connection:
+            return projects.take_sequence(connection, project_id or self._ctx.project_id, name,
+                                          by=self._ctx.actor.id, at=utc_now())
 
     def dataset_rows(self, name: str, project_id: str | None) -> list[dict]:
+        project_id = project_id or self._ctx.project_id
         found = [d for d in execution.list_datasets(self._ctx.connection, project_id)
                  if d.name.strip().lower() == name.lower()] if project_id else []
         return list(found[0].attributes.get('rows') or []) if found else []
@@ -119,20 +106,30 @@ class _Ports:
 
     def refresh(self, environment: dict, values: dict) -> str:
         """Obtains the environment's token and keeps what is known of it; the token itself goes to its secret."""
-        refreshed = execution.refresh_token(environment.get('auth') or {}, {**(environment.get('variables') or {}),
-                                                                            **values}, self, _now())
+        auth = environment.get('auth') or {}
+        values = {**self._builtin(), **(environment.get('variables') or {}), **values}
+        wanted = auth.get('refresh') or {}
+        values.update(execution.dynamic_values([wanted.get(k) for k in ('url', 'headers', 'body')], values,
+                                               lambda name: self._dynamic(name, environment.get('project_id'))))
+        refreshed = execution.refresh_token(auth, values, self, _now())
         if environment.get('id') and execution.get_environment(self._ctx.connection, environment['id']) is not None:
             execution.update_environment(self._ctx.connection, environment['id'], by=self._ctx.actor.id, at=utc_now(),
                                          auth=refreshed.auth)
         environment['auth'] = refreshed.auth
         return refreshed.token
 
+    @staticmethod
+    def _builtin() -> dict:
+        return execution.builtin_values(_now(), lambda: str(uuid.uuid4()))
+
+    def _dynamic(self, name: str, project_id: str | None):
+        return execution.resolve_dynamic(name, project_id, self)
+
     def http(self) -> execution.HttpPorts:
         return execution.HttpPorts(
             transport=execution.HttpxTransport(lambda **kwargs: http_client(**kwargs)),
             resolve_secret=governance.read_secret,
-            builtin_variables=lambda: execution.builtin_values(_now(), lambda: str(uuid.uuid4()), self.next_sequence),
-            resolve_dynamic=lambda name, project_id: execution.resolve_dynamic(name, project_id, self),
+            builtin_variables=self._builtin, resolve_dynamic=self._dynamic,
             needs_refresh=lambda environment: execution.token_needs_refresh(environment.get('auth') or {},
                                                                            governance.read_secret, _now()),
             refresh=self.refresh)
@@ -225,9 +222,11 @@ class PlaceholdersInput(_Model):
 
 
 class PlaceholdersOutput(BaseModel):
-    names: list[str] = Field([], description='Todas las {{variables}} que usa, en orden (sin secretos ni referencias a pasos)')
-    defined: list[str] = Field(description='{{variables}} usadas que tienen valor (en la petición o en su ambiente)')
-    missing: list[str] = Field(description='Las que no tienen valor')
+    names: list[str] = Field([], description='Las {{variables}} que usa y alguien tiene que dar, en orden (sin secretos, '
+                                             'referencias a pasos ni las que se calculan solas)')
+    defined: list[str] = Field([], description='{{variables}} usadas que tienen valor (en la petición o en su ambiente)')
+    automatic: list[str] = Field([], description='Las que se calculan solas en cada envío')
+    missing: list[str] = Field([], description='Las que no tienen valor')
     problem: str | None = Field(None, description='Por qué todavía no se puede decir (una petición incompleta)')
 
 
@@ -238,12 +237,11 @@ def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> Placeholde
                                                      _environment(ctx.connection, request['environment_id']))
         technical = execution.technical_of(request, path)
     except InvalidValue as exc:   # an incomplete draft: nothing to say yet
-        return PlaceholdersOutput(defined=[], missing=[], problem=str(exc))
-    defined, missing = execution.placeholders(technical, environment)
-    used = set(defined) | set(missing)
-    names = [n for n in execution.find_unresolved(technical['path'], technical['headers'], technical['query'],
-                                                  technical['body']) if n in used]
-    return PlaceholdersOutput(names=names, defined=defined, missing=missing)
+        return PlaceholdersOutput(problem=str(exc))
+    ports, owner = _Ports(ctx), environment.get('project_id')
+    found = execution.placeholders(technical, environment,
+                                   lambda name: execution.resolve_dynamic(name, owner, ports) is not None)
+    return PlaceholdersOutput(names=sorted(found['defined'] + found['missing']), **found)
 
 
 # --------------------------------------------------------------------------- running a browser test

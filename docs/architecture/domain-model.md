@@ -43,7 +43,7 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 |---|---|---|---|---|---|
 | projects | `Project` | AR | Contenedor; prefijos de códigos y valores por defecto | `projects` | ✓ |
 | projects | `Feature` | AR | Funcionalidad de negocio que agrupa requisitos | `features` | |
-| projects | `Sequence` | AR | Consecutivo con nombre (`{{seq:…}}`) | `sequences` | |
+| projects | `Sequence` | AR | Consecutivo con nombre del proyecto (`{{seq:…}}`) y el de la instalación (`{{seq}}`) | `sequences` | |
 | test_items | `TestItem` | AR | Lo que se prueba; jerárquico por `kind` (SYSTEM, COMPONENT, API_OPERATION, SCREEN, BOT, AGENT, MCP_SERVER…) | `module_groups`, `modules`, `operations[]` | ✓ |
 | test_items | `ApiContract` | VO de TestItem | OpenAPI importado | `modules.source_spec` | |
 | test_items | `ConversationContract` | VO de TestItem | Cómo se habla con un bot: rutas de mensaje, respuesta, opciones e hilo | `cases.chat` | |

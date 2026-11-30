@@ -10,17 +10,22 @@ from feid_quality.shared_kernel.artifacts import ArtifactType
 
 from .application import features as _features
 from .application import projects as _projects
+from .application import sequences as _sequences
 from .domain.codes import CODED_TYPES, CodeCounter, format_code
 from .domain.feature import Feature
 from .domain.project import Project
+from .domain.sequence import Sequence
 from .infrastructure.persistence.feature_repository import SqlFeatureRepository
 from .infrastructure.persistence.project_repository import SqlProjectRepository
+from .infrastructure.persistence.sequence_repository import SqlSequenceRepository
 
 __all__ = [
     'Project', 'CodeCounter', 'CODED_TYPES', 'format_code', 'get_project', 'find_project', 'list_projects',
     'code_counters', 'create_project', 'update_project', 'archive_project', 'restore_project', 'delete_project',
     'configure_codes', 'next_codes', 'migrate_project', 'Feature', 'get_feature', 'find_feature', 'list_features',
     'create_feature', 'update_feature', 'delete_feature', 'delete_features_for_project',
+    'Sequence', 'list_sequences', 'create_sequence', 'update_sequence', 'delete_sequence', 'delete_sequences_for_project',
+    'installation_sequence', 'set_installation_sequence', 'take_sequence',
 ]
 
 
@@ -108,33 +113,38 @@ def delete_features_for_project(connection: Connection, project_id: str) -> int:
     return SqlFeatureRepository(connection).delete_for_project(project_id)
 
 
-# --------------------------------------------------------------------------- records moved from the v1
+# --------------------------------------------------------------------------- sequences (CR-18)
 
-from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
-from .domain.records import Sequence  # noqa: E402,F401
-from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
-
-
-def get_sequence(connection: Connection, record_id: str) -> Sequence | None:
-    return _record_repos.sequences(connection).get(record_id)
-
-
-def list_sequences(connection: Connection, project_id: str | None = None) -> list[Sequence]:
-    """Newest first; without a project, all of them."""
-    return _record_repos.sequences(connection).list(project_id)
+def list_sequences(connection: Connection, project_id: str) -> list[Sequence]:
+    """Those of the project, by name."""
+    return SqlSequenceRepository(connection).list(project_id)
 
 
 def create_sequence(connection: Connection, **fields) -> Sequence:
-    return _shared_records.create(_record_repos.sequences(connection), Sequence, **fields)
+    return _sequences.create(SqlSequenceRepository(connection), **fields)
 
 
-def update_sequence(connection: Connection, record_id: str, **fields) -> Sequence:
-    return _shared_records.change(_record_repos.sequences(connection), record_id, **fields)
+def update_sequence(connection: Connection, sequence_id: str, **fields) -> Sequence:
+    return _sequences.update(SqlSequenceRepository(connection), sequence_id, **fields)
 
 
-def delete_sequence(connection: Connection, record_id: str) -> Sequence:
-    return _shared_records.remove(_record_repos.sequences(connection), record_id)
+def delete_sequence(connection: Connection, sequence_id: str, *, project_id: str) -> Sequence:
+    return _sequences.delete(SqlSequenceRepository(connection), sequence_id, project_id=project_id)
 
 
 def delete_sequences_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.sequences(connection).delete_for_project(project_id)
+    return SqlSequenceRepository(connection).delete_for_project(project_id)
+
+
+def installation_sequence(connection: Connection, *, by: str, at: dt.datetime) -> Sequence:
+    """{{seq}}, which every project shares."""
+    return _sequences.installation(SqlSequenceRepository(connection), by=by, at=at)
+
+
+def set_installation_sequence(connection: Connection, next_value: int, *, by: str, at: dt.datetime) -> Sequence:
+    return _sequences.set_installation(SqlSequenceRepository(connection), next_value, by=by, at=at)
+
+
+def take_sequence(connection: Connection, project_id: str | None, name: str, *, by: str, at: dt.datetime) -> str:
+    """The next value of a sequence (without a name, {{seq}}), which nobody else receives."""
+    return _sequences.take(SqlSequenceRepository(connection), project_id, name, by=by, at=at)

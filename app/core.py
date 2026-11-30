@@ -165,7 +165,7 @@ MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
                 'modules': "get('modules') / save('modules') / delete('modules') (test_items)",
                 'environments': "get('environments') / save('environments') / delete('environments') (execution)",
                 'features': "get('features') / save('features') / delete('features') (projects)",
-                'sequences': "get('sequences') / save('sequences') / delete('sequences') (projects)",
+                'sequences': 'projects.sequences.* (v2)',
                 'datasets': "get('datasets') / save('datasets') / delete('datasets') (execution)",
                 'taps': 'exploration.taps.* (v2)',
                 'interfaces': 'exploration.interfaces.* (v2)',
@@ -1711,11 +1711,10 @@ def _delete_config(table, identifier):
 
 
 # --------------------------------------------------------------------------- records moved as they were (CR-12 to CR-27)
-# sequences, datasets, exploration trees, model profiles, users and settings: each one
+# datasets, exploration trees, model profiles, users and settings: each one
 # is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
 
 V2_RECORDS = {
-    'sequences': ('projects', 'sequences', 'sequence', 'projects.sequences', False, False),
     'datasets': ('execution', 'datasets', 'dataset', 'execution.datasets', True, True),
     'exploration_trees': ('exploration', 'conversations', 'conversation', 'exploration.conversations', True, True),
     'llm_profiles': ('governance', 'model_profiles', 'model_profile', 'governance.model_profiles', False, True),
@@ -1933,61 +1932,9 @@ def user_display_name(value):
 
 # --------------------------------------------------------------------------- variables
 
-SEQ_SETTING = 'variable_sequence'
-
-
-def next_sequence():
-    """Consecutivo global, persistido entre ejecuciones: cada envío lo avanza en uno (se use o no {{seq}} en ese
-    caso puntual) — igual de simple que {{uuid}}, y de sobra para distinguir peticiones de prueba entre sí."""
-    value = int(get_setting(SEQ_SETTING, 0)) + 1
-    set_setting(SEQ_SETTING, value)
-    return value
-
-
-def next_named_sequence(name):
-    """Un consecutivo propio, identificado por nombre ({{seq:nombre}}) y persistido en su propia fila (tabla
-    `sequences`) — a diferencia de {{seq}} (uno solo, compartido por toda la app) o el de una suite (se reinicia
-    en cada corrida), este sigue exactamente donde quedó la última vez que se usó ESE nombre, sea en un caso
-    suelto, en una suite, o en cualquier combinación de los dos."""
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('El consecutivo con nombre necesita un nombre: {{seq:nombre}}')
-    current = get('sequences', name)
-    value = (current['value'] if current else 0) + 1
-    save('sequences', {'id': name, 'value': value})
-    return value
-
-
-def peek_named_sequence(name):
-    """El valor actual de un consecutivo con nombre, sin avanzarlo — para mostrarlo en pantalla."""
-    current = get('sequences', (name or '').strip())
-    return current['value'] if current else 0
-
-
-def reset_named_sequence(name, value=0):
-    name = (name or '').strip()
-    if not name:
-        raise ValueError('Falta el nombre del consecutivo')
-    save('sequences', {'id': name, 'value': int(value)})
-
-
-def list_named_sequences():
-    """Todos los {{seq:nombre}} usados hasta ahora, por nombre — para mostrarlos y ajustarlos a mano en pantalla."""
-    return sorted(({'name': s['id'], 'value': s['value']} for s in list_items('sequences')), key=lambda s: s['name'].lower())
-
-
-def current_sequence():
-    """El valor actual de {{seq}} (global), sin avanzarlo."""
-    return int(get_setting(SEQ_SETTING, 0))
-
-
-def set_sequence(value):
-    set_setting(SEQ_SETTING, int(value))
-
-
 def dynamic_variables():
-    """{{now_*}}, {{uuid}} and {{seq}}: one rule, execution.builtin_values (CR-3)."""
-    return _execution.builtin_values(dt.datetime.now(dt.timezone.utc), uid, next_sequence)
+    """{{now_*}} and {{uuid}}: one rule, execution.builtin_values (CR-3)."""
+    return _execution.builtin_values(dt.datetime.now(dt.timezone.utc), uid)
 
 
 # --------------------------------------------------------------------------- datasets ({{random:nombre.columna}})
@@ -2036,11 +1983,8 @@ def slugify_alias(name, taken=()):
 # --------------------------------------------------------------------------- API execution
 
 class _DynamicPorts:
-    def next_sequence(self):
-        return next_sequence()
-
-    def next_named_sequence(self, name):
-        return next_named_sequence(name)
+    def take_sequence(self, name, project_id):
+        return _v2().invoke('projects.sequences.take', {'name': name}, project_id=project_id)['value']
 
     def dataset_rows(self, name, project_id):
         found = [d for d in list_project_items('datasets', project_id) if d['name'].strip().lower() == name.lower()]
@@ -2048,7 +1992,7 @@ class _DynamicPorts:
 
 
 def _resolve_dynamic(name, project_id):
-    """{{seq:name}} and {{random:set.column}}: one rule, execution.resolve_dynamic (CR-3)."""
+    """{{seq}}, {{seq:name}} and {{random:set.column}}: one rule, execution.resolve_dynamic (CR-3)."""
     return _execution.resolve_dynamic(name, project_id, _DynamicPorts())
 
 

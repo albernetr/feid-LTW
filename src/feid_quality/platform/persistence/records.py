@@ -10,7 +10,7 @@ _FIELDS = ('id', 'project_id', 'name', 'attributes', 'revision', 'created_by', '
 
 
 def record_table(name: str) -> Table:
-    """`id` up to 255 characters: some v1 ids are a name (a setting, a sequence) or a hash (an observed interface)."""
+    """`id` up to 255 characters: some v1 ids are a name (a setting)."""
     return Table(
         name, METADATA,
         Column('id', Unicode(255), primary_key=True),

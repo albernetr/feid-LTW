@@ -224,7 +224,7 @@ Espacio de trabajo: historial propio de peticiones sueltas (no necesita proyecto
 | **Observador** | Taps, catálogo de interfaces y cambios. |
 | **Programaciones** | Ejecuciones automáticas. |
 | **Modelos de IA** | Registra varios modelos de lenguaje (locales o en la nube) y elige cuál está activo, sin repetir URL ni clave cada vez. |
-| **Variables y secuencias** | Lo que cada variable integrada (`{{now_date}}`, `{{uuid}}`, `{{seq}}`…) resolvería ahora mismo, el consecutivo global y cada consecutivo con nombre (`{{seq:nombre}}`) usado hasta ahora, con su valor editable. |
+| **Variables y secuencias** | Lo que cada variable integrada (`{{now_date}}`, `{{uuid}}`, `{{seq}}`…) resolvería ahora mismo, el consecutivo global y los consecutivos con nombre (`{{seq:nombre}}`) del proyecto activo: dónde van, de a cuánto avanzan y cómo se escriben (p. ej. `FAC-{n:04}`). |
 | **Conjuntos de datos** | Valores de referencia subidos (.txt/.csv/.json) o armados a mano, para usar como `{{random:conjunto.columna}}` en cualquier caso. |
 | **Integraciones** | Configura Jira o Azure DevOps para adjuntar la evidencia de una corrida a un ticket/work item con un clic, usando tus propias credenciales. |
 | **Historial** | Resultados de ejecuciones y evidencias. |

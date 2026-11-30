@@ -139,7 +139,7 @@ Campo **«Consecutivo propio de esta suite (opcional)»**. Si lo completás con 
 > ¿Necesitás un consecutivo que seguir usando **fuera** de una suite (por ejemplo, en Casos API o en Chat) y que
 > una suite después continúe exactamente donde quedó, en vez de reiniciarse? Usá `{{seq:nombre}}` (con un nombre
 > a elección, ej. `{{seq:conversacion}}`) en el caso — es un consecutivo con nombre propio, independiente del
-> global y del de la suite, que retoma donde quedó sin importar desde dónde se use.
+> global y del de la suite, propio del proyecto, que retoma donde quedó sin importar desde dónde se use.
 
 ---
 

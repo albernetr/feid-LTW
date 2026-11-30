@@ -192,7 +192,8 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
         forget_on_this_machine(ctx, environment.id)
     execution.delete_environments_for_project(ctx.connection, ctx.project_id)   # its configuration (CR-7)
     test_items.delete_for_project(ctx.connection, ctx.project_id)   # its modules and components (CR-5/CR-6)
-    projects.delete_features_for_project(ctx.connection, ctx.project_id)   # records moved from the v1
+    projects.delete_features_for_project(ctx.connection, ctx.project_id)
+    projects.delete_sequences_for_project(ctx.connection, ctx.project_id)
     execution.delete_datasets_for_project(ctx.connection, ctx.project_id)
     exploration.delete_taps_for_project(ctx.connection, ctx.project_id)
     exploration.delete_interfaces_for_project(ctx.connection, ctx.project_id)

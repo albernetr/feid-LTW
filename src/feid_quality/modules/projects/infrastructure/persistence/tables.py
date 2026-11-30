@@ -2,7 +2,7 @@
 from sqlalchemy import Column, ForeignKey, Table, Unicode, UniqueConstraint
 
 from feid_quality.platform.persistence.schema import (
-    METADATA, UUID, Json, Key, LongText, Name, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
+    METADATA, UUID, BigNumber, Json, Key, LongText, Name, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 
 from ...domain.codes import CODED_TYPES
 from ...domain.project import STATUSES
@@ -52,7 +52,19 @@ FEATURES = Table(
     UniqueConstraint('project_id', 'name_key'),
 )
 
-# Records moved from the v1 as they were (shared_kernel/records.py)
-from feid_quality.platform.persistence.records import record_table  # noqa: E402
-
-SEQUENCES = record_table('sequences')
+SEQUENCES = Table(
+    'sequences', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id')),   # none: the installation's {{seq}}
+    Column('name', Name, nullable=False),
+    Column('name_key', Name, nullable=False),
+    Column('next_value', BigNumber, nullable=False, server_default='1'),
+    Column('step', Number, nullable=False, server_default='1'),
+    Column('format', Name, nullable=False, server_default=''),
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    UniqueConstraint('project_id', 'name_key'),
+)

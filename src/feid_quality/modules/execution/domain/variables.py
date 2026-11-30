@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-__all__ = ['VAR_RE', 'SENSITIVE_HEADERS', 'substitute', 'find_unresolved', 'scrub', 'redact_headers']
+__all__ = ['VAR_RE', 'SENSITIVE_HEADERS', 'substitute', 'find_unresolved', 'is_dynamic', 'scrub', 'redact_headers']
 
 VAR_RE = re.compile(r'\{\{\s*([\w.:-]+)\s*\}\}')
 SENSITIVE_HEADERS = ('authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization')
@@ -51,6 +51,11 @@ def find_unresolved(*values) -> list[str]:
     for value in values:
         walk(value)
     return sorted(found)
+
+
+def is_dynamic(name: str) -> bool:
+    """Worked out only when a request uses it: {{seq}}, {{seq:name}}, {{random:set.column}}."""
+    return name == 'seq' or name.startswith(('seq:', 'random:'))
 
 
 def scrub(value, secrets):

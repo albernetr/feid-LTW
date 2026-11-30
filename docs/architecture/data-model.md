@@ -144,7 +144,7 @@ Mismas convenciones del §1. Estas tablas no entran en el primer corte, pero que
 
 **features** — `id` R · `project_id` R · `code` R · `title` R · `description` · `external_refs` JSON D `[]` · `lifecycle_status` D · `revision` D · `created_*`/`updated_*` R.
 
-**sequences** — `id` R · `project_id` R · `name` R (único con el proyecto) · `current_value` D 0 · `step` D 1 · `format` (p. ej. `{prefix}-{n:04}`) · `updated_at` R.
+**sequences** — `id` R · `project_id` → `projects` (vacío: el `{{seq}}` de la instalación, uno solo) · `name` R · `name_key` R (único con el proyecto) · `next_value` D 1 · `step` D 1 · `format` D vacío (p. ej. `FAC-{n:04}`) · `revision` D 1 · `created_*`/`updated_*` R.
 
 **ConversationContract** *(VO, sin tabla)* — vive en `test_items.definition` cuando `kind = BOT`: `{method, path, message_path, reply_path, options_path, thread_request_path, thread_response_path}`.
 

@@ -31,7 +31,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-15 | Pruebas | Conversaciones | 🟡 | 2026-11-29: la pantalla de conversaciones pasa a `entrypoints/web/exploration/chat.py` y sus árboles son registros `ConversationExploration` de `exploration`; el motor del chat y la IA siguen en la v1 (anfitrión: 45 nombres: `llm`, `workspace`, `core`) |
 | CR-16 | Automatización | Observador | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-16») |
 | CR-17 | Automatización | Programaciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-17») |
-| CR-18 | Automatización | Variables y secuencias | 🟡 | 2026-11-29: un consecutivo es un registro `Sequence` de `projects`; pantalla en `entrypoints/web/projects/sequences.py` (anfitrión: 7 nombres) |
+| CR-18 | Automatización | Variables y secuencias | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-18») |
 | CR-19 | Automatización | Conjuntos de datos | 🟡 | 2026-11-29: un conjunto de datos es un registro `Dataset` de `execution`; pantalla en `entrypoints/web/execution/datasets.py` (anfitrión: 9 nombres) |
 | CR-20 | Automatización | Integraciones | 🟡 | Pantalla y datos v2; su anfitrión aporta los secretos y «Enviar evidencia a un ticket» sigue en la v1 (263 líneas) |
 | CR-21 | Resultados | Historial | 🟡 | 2026-11-29: pantalla en `entrypoints/web/execution/history.py` (anfitrión: 9 nombres) |
@@ -235,6 +235,21 @@ Corregido: el candado dejaba de latir durante una ejecución larga y otro progra
 Borrado de la v1: `schedules_host`, `schedules_list` y su Protocolo, las programaciones y el programador de `automation.py`, `DispatchPorts` / `dispatch_due` y la escritura de portables en las tablas v1.
 
 Queda para CR-23: un portable no lleva los esquemas propios del proyecto, así que importarlo como proyecto nuevo falla si sus historias o casos los usan.
+
+## Cierre de CR-18 (2026-11-30)
+
+Decisiones:
+
+- **Un consecutivo con nombre es una entidad del proyecto** (`projects.domain.sequence`, tabla `sequences`, migración 0021) con su próximo valor, su paso y su formato, como pide el modelo de datos. Su nombre no distingue mayúsculas. `{{seq}}` es el consecutivo de la instalación y dejó de ser un ajuste. Los que había pasan a los proyectos que los usan, donde iban.
+- **`{{seq}}` avanza solo con el envío que lo usa**, como decía la pantalla; la v1 lo avanzaba (y escribía en la base) en todos. El avance se hace en la base, así que dos envíos no reciben el mismo número.
+- **El número se toma en una transacción corta propia** (`short_transaction`): nada queda bloqueado mientras se espera la respuesta, y un envío que falla no lo devuelve.
+- Las variables que se calculan solas (`execution.variables.builtin`) tienen una sola definición, la del motor. El banco las muestra aparte de las que faltan y el lote no las pide como columnas.
+
+Corregido: varios envíos lentos a la vez fallaban con «Error inesperado» (la base quedaba bloqueada); `{{uuid}}` y los consecutivos salían como «sin valor»; un lote los reemplazaba por vacío; `{{random:…}}` no funcionaba con una URL libre; «Obtener token» a mano no conocía las variables integradas; sin proyecto activo, un envío con error rompía el panel «Agente» del banco.
+
+Borrado de la v1: `sequences_host` y su Protocolo, las funciones de consecutivos de `core.py`, `sequences` de `V2_RECORDS` y el registro genérico de `projects`.
+
+Queda para CR-23: los consecutivos no viajan en un portable (en la v1 tampoco).
 
 ## Ajustes después del cierre
 
