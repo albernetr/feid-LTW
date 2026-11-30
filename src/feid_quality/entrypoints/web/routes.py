@@ -11,7 +11,7 @@ from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import screen as projects
 from feid_quality.entrypoints.web.shell.home import screen as home
-from feid_quality.entrypoints.web.test_items import module_groups
+from feid_quality.entrypoints.web.test_items import components, module_groups
 from feid_quality.platform.files import evidence_folder
 
 EVIDENCE_ROUTE = '/evidence/{record_id}/{filename}'
@@ -34,4 +34,5 @@ def register() -> None:
     summary.register()
     projects.register()
     module_groups.register()
+    components.register()
     workbench.register()

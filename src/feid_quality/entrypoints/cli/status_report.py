@@ -9,41 +9,15 @@ from __future__ import annotations
 import base64
 import sys
 from pathlib import Path
-from typing import Callable
 
 from feid_quality.capabilities import CapabilityError
+
+from .arguments import Invoke, project_id as _project_id, take as _take
 
 FLAG = '--status-report'
 RAG = {'green': 'VERDE', 'amber': 'ÁMBAR', 'red': 'ROJO', 'grey': 'SIN DATOS'}
 EXIT = {'green': 0, 'grey': 0, 'amber': 1, 'red': 1}
 FORMATS = ('html', 'pdf', 'md', 'json')
-
-Invoke = Callable[..., dict]
-
-
-def _take(args: list[str], flag: str, default=None):
-    if flag in args:
-        index = args.index(flag)
-        value = args[index + 1] if index + 1 < len(args) else default
-        del args[index:index + 2]
-        return value
-    return default
-
-
-def _project_id(invoke: Invoke, name: str | None) -> str | None:
-    """The project named (ignoring capitalization) or, without a name, the active one; None after saying why."""
-    if not name:
-        project_id = invoke('projects.active.get')['project_id']
-        if not project_id:
-            print('No hay un proyecto activo: indica --project NOMBRE', file=sys.stderr)
-        return project_id
-    projects = invoke('projects.list')['projects']
-    match = next((p for p in projects if p['name'].strip().lower() == name.strip().lower()), None)
-    if match is None:
-        print(f'No existe el proyecto «{name}». Disponibles: ' + ', '.join(p['name'] for p in projects), file=sys.stderr)
-        return None
-    return match['id']
-
 
 def main(argv: list[str], invoke: Invoke) -> int:
     args = list(argv)

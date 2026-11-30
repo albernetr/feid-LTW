@@ -207,3 +207,25 @@ from .application.conversation_tree import _merge_exploration_path as merge_conv
 from .application.conversation_tree import pending_branches  # noqa: E402
 
 __all__ += ['merge_conversation_path', 'pending_branches']
+
+
+# --------------------------------------------------------------------------- learning an interface (CR-6, for CR-16)
+from .application import interfaces as _interfaces  # noqa: E402
+from .domain.interface_shape import (  # noqa: E402
+    SENSITIVE_KEY, flatten, mask, merge_section, new_section, parent_path, path_segment, required_paths, signature,
+    type_name)
+
+__all__ += ['learn_interface', 'interface_document', 'SENSITIVE_KEY', 'flatten', 'mask', 'merge_section',
+            'new_section', 'parent_path', 'path_segment', 'required_paths', 'signature', 'type_name']
+interface_document = _interfaces.document_of
+
+
+def learn_interface(connection: Connection, **observation) -> ObservedInterface:
+    """One more request and response of an interface (see application/interfaces.py)."""
+    return _interfaces.learn(_record_repos.interfaces(connection), **observation)
+
+
+# --------------------------------------------------------------------------- exploring a contract (CR-6)
+from .domain import contract_probe  # noqa: E402
+
+__all__ += ['contract_probe']

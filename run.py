@@ -32,8 +32,9 @@ if __name__ in {'__main__', '__mp_main__'}:
         from feid_quality.entrypoints.cli import status_report
         sys.exit(status_report.main(sys.argv[1:], v2_bridge.invoke))
     if EXPLORE_FLAG in sys.argv:                                 # auto-discover and run read-only cases from an imported contract
-        from app.explorer import cli as explore_cli
-        sys.exit(explore_cli(sys.argv[1:]))
+        from app import v2_bridge
+        from feid_quality.entrypoints.cli import explore
+        sys.exit(explore.main(sys.argv[1:], v2_bridge.invoke))
     if RESET_FLAG in sys.argv:                                   # wipe the database and evidence: irreversible, no web server
         from app import core
         if '--yes' not in sys.argv:

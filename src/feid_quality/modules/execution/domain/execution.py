@@ -110,7 +110,7 @@ class TestExecution:
     execution_status: ExecutionStatus
     outcome: Outcome | None
     started_at: dt.datetime
-    implementation_id: str | None = None   # none for a hand capture, and for a request the v1 explorer tries
+    implementation_id: str | None = None   # none for a hand capture, and for a request an exploration tries
     implementation_version: int | None = None
     specification_id: str | None = None
     specification_version: int | None = None

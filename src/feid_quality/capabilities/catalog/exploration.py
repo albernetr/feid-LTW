@@ -506,7 +506,35 @@ def _observed_modules(ctx: CapabilityContext, data: ObservedModulesInput) -> Obs
     return ObservedModulesOutput(modules=exploration.observed_modules(ctx.connection, ctx.project_id))
 
 
+class LearnInput(_Input):
+    module: str = Field(..., min_length=1, max_length=255, description='El componente (o ambiente) observado')
+    method: str = Field(..., min_length=1, max_length=10)
+    path: str = Field(..., max_length=4000, description='La ruta pedida; se agrupa por su plantilla')
+    query: str = Field('', max_length=4000)
+    request_text: str = ''
+    status: int = 0
+    response_text: str = ''
+    duration_ms: float = 0.0
+    templates: list[str] = Field(default_factory=list, description='Las plantillas del contrato, si se conocen')
+    origin: str | None = Field(None, max_length=2000)
+
+
+class LearnOutput(BaseModel):
+    interface: dict = Field(description='La interfaz observada con lo aprendido (su forma, códigos, muestras y los '
+                                        'cambios respecto a su línea base)')
+
+
+def _learn(ctx: CapabilityContext, data: LearnInput) -> LearnOutput:
+    found = exploration.learn_interface(ctx.connection, by=ctx.actor.id, at=utc_now(), project_id=ctx.project_id,
+                                        **data.model_dump())
+    ctx.touch(ArtifactType.OBSERVED_INTERFACE.value, found.id, found.revision)
+    return LearnOutput(interface=exploration.interface_document(found))
+
+
 CAPABILITIES += [
+    Capability('exploration.interfaces.learn', 'El Observador aprende de una petición y su respuesta: la forma del '
+               'JSON (valores sensibles ocultos), los códigos y, si tiene línea base, lo que cambió.',
+               EffectClass.WRITE, LearnInput, LearnOutput, _learn, requires_project=True),
     Capability('exploration.observed_modules', 'Lo que el Observador vio, por componente observado: interfaces, '
                'llamadas, cambios pendientes y sin línea base.', EffectClass.READ, ObservedModulesInput,
                ObservedModulesOutput, _observed_modules, requires_project=True),

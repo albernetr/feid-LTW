@@ -1,7 +1,6 @@
 """Local suite runner, Playwright UI cases and persistent schedule dispatch."""
 import datetime as dt
 import os
-import threading
 import time
 from feid_quality.modules.execution import api as _execution
 from feid_quality.modules.materialization import api as _materialization
@@ -46,12 +45,6 @@ def execute_ui(case, environment, variables=None, meta=None, persist=True):
     logs.event('run.finished', run_id=run['id'], case=run['case_name'], status=run['status'], type='ui',
                persisted=persist)
     return core.save('runs', run) if persist else run   # persist=False: a workbench try (exploration)
-
-
-# --------------------------------------------------------------------------- suites
-
-def new_cancel_token():
-    return threading.Event()
 
 
 # --------------------------------------------------------------------------- schedules (execution, E6.3c-2)

@@ -413,3 +413,15 @@ def check_view(url: str) -> dict:
 def crawl_views(walk: Crawl, base_url: str, max_pages: int, batch: int) -> Crawl:
     """Walks up to `batch` more pages of the site's rendered links, inside its origin."""
     return _views.crawl(walk, base_url, max_pages, batch, open_pages)
+
+
+def failure_category(fields: dict) -> str:
+    """What kind of problem a failed run of a request points to (auth, not_found, contract_mismatch, network…), from
+    the fields its engine answered — the same heuristic as the failure brief."""
+    view = {'status': fields.get('status'), 'error': fields.get('error'), 'network_error': bool(fields.get('network_error')),
+            'assertions': fields.get('assertions') or [], 'http_status': fields.get('http_status'),
+            'response': fields.get('response')}
+    return _failure_report.diagnose(view, _failure_report.kind_of(view))['category']
+
+
+__all__ += ['failure_category']

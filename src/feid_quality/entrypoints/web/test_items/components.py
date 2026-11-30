@@ -7,9 +7,7 @@ from nicegui import ui, run
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
-from feid_quality.entrypoints.web.shell.frame import frame, require_project
-
-from .host import host
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 LIST_ROUTE, EDIT_ROUTE = '/modules', '/modules/edit'
 STATUS_COLORS = {'development': 'grey-6', 'qa': 'amber', 'ready': 'teal', 'production': 'positive'}
@@ -994,47 +992,53 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                             result_box = ui.column().classes('w-full gap-2')
 
                                             async def explore():
-                                                explore_env = host().get('environments', env_select.value)
                                                 header_key = (header_name.value or '').strip()
                                                 if header_key and not (header_value.value or '').strip():
                                                     ui.notify(f'Escribiste el nombre de la cabecera «{header_key}» pero el valor está vacío: no se enviará.', type='warning')
                                                 extra_headers = {header_key: header_value.value} if header_key and (header_value.value or '').strip() else {}
-                                                plan = await run.io_bound(host().discover, module, explore_env, extra_headers)
+                                                payload = {'test_item_id': module['id'], 'environment_id': env_select.value, 'headers': extra_headers}
+                                                plan = await run.io_bound(session.in_background('exploration.contract.plan', payload, project_id=pid))
                                                 if not plan['ready']:
                                                     ui.notify('Nada que ejecutar: ' + (f'{len(plan["blocked"])} operación(es) sin datos para resolver sus parámetros.' if plan['blocked'] else
                                                                                         'el componente no tiene lecturas (GET) sin autenticación.'), type='warning')
                                                     return
-                                                token = host().new_cancel_token()
-                                                progress = []
+                                                total, stopped, results = len(plan['ready']), [], []
                                                 with ui.dialog().props('persistent') as dialog, ui.card().classes('w-96'):
                                                     ui.label(f'Explorando «{module["name"]}»').classes('text-lg font-semibold')
                                                     bar = ui.linear_progress(value=0, show_value=False)
-                                                    status = ui.label(f'0 de {len(plan["ready"])} operación(es)').classes('text-gray-600 text-sm')
+                                                    status = ui.label(f'0 de {total} operación(es)').classes('text-gray-600 text-sm')
 
                                                     def cancel():
-                                                        token.set()
+                                                        stopped.append(True)
                                                         status.set_text('Cancelando tras la petición en curso…')
-                                                    ui.button('Cancelar', icon='stop', on_click=cancel).props('outline color=negative')
+                                                    ui.button('Cancelar', icon='stop', on_click=cancel).props('outline color=negative').mark('module-explore-cancel')
                                                 dialog.open()
-
-                                                def tick():
-                                                    status.set_text(f'{len(progress)} de {len(plan["ready"])} operación(es)')
-                                                    bar.set_value(len(progress) / len(plan['ready']))
-                                                timer = ui.timer(0.3, tick)
                                                 try:
-                                                    E['result'] = await run.io_bound(host().run_plan, plan, module, pid, explore_env, extra_headers=extra_headers, on_progress=progress.append, cancel=token)
+                                                    for entry in plan['ready']:     # one operation per call: progress, and a stop between them
+                                                        if stopped:
+                                                            break
+                                                        results.append(await run.io_bound(session.in_background(
+                                                            'exploration.contract.probe', {**payload, 'entry': entry}, project_id=pid)))
+                                                        if not stopped:
+                                                            status.set_text(f'{len(results)} de {total} operación(es)')
+                                                        bar.set_value(len(results) / total)
                                                 finally:
-                                                    timer.cancel()
                                                     dialog.close()
+                                                E['result'] = {'tests': [r['test'] for r in results], 'environment_id': env_select.value}
+                                                report = _invoke('exploration.contract.report', {
+                                                    'test_item_id': module['id'], 'blocked': plan['blocked'],
+                                                    'results': [{key: r[key] for key in ('operation', 'classification', 'http_status', 'error')} for r in results]}, pid)
                                                 result_box.clear()
                                                 with result_box:
-                                                    ui.code(host().narrate(module, E['result'], host().get_project(pid)['name']), language='markdown').classes('w-full').style('max-height:50vh;overflow:auto')
-                                                    if E['result']['results']:
-                                                        ui.button('Guardar como casos', icon='save', on_click=guard(save_results)).props('dense size=sm no-caps color=primary')
+                                                    ui.code(report['markdown'], language='markdown').classes('w-full').style('max-height:50vh;overflow:auto')
+                                                    if results:
+                                                        ui.button('Guardar como casos', icon='save', on_click=guard(save_results)).props('dense size=sm no-caps color=primary') \
+                                                            .mark('module-explore-save')
 
                                             def save_results():
-                                                saved = host().save_generated_cases(E['result'], pid)
-                                                ui.notify(f'{len(saved)} caso(s) guardados/actualizados en «Casos API» (etiqueta «{host().GENERATED_TAG}»)', type='positive')
+                                                saved = _invoke('exploration.contract.save', {'test_item_id': module['id'], 'environment_id': E['result']['environment_id'],
+                                                                                              'tests': E['result']['tests']}, pid)
+                                                ui.notify(f'{saved["saved"]} caso(s) guardados/actualizados en «Casos API» (etiqueta «{saved["tag"]}»)', type='positive')
                                                 ui.navigate.reload()
                                             ui.button('Explorar automáticamente', icon='travel_explore', on_click=guard(explore)).props('dense no-caps color=primary').mark('module-explore')
 
@@ -1078,3 +1082,8 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                     with ui.row().classes('items-center gap-2 w-full cursor-pointer hover:bg-gray-50').on('click', lambda _, fid=f['id']: ui.navigate.to(f'/features/edit?id={fid}')):
                                         ui.icon('chevron_right', color='pink')
                                         ui.label(f['name']).classes('text-sm text-gray-700 grow truncate')
+
+
+def register() -> None:
+    protected_page(LIST_ROUTE)(modules_list)
+    protected_page(EDIT_ROUTE)(module_detail)

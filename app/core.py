@@ -2589,7 +2589,6 @@ scrub = _execution.scrub
 
 # --------------------------------------------------------------------------- JSON paths (moved to execution, E6.3a)
 
-PathError = _execution.PathError
 extract_path = _execution.extract_path
 
 # ASSERTION_TYPES and their validation live in materialization (E6.2b), their evaluation in execution (E6.3a).
