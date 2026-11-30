@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sqlite3
 import threading
 import uuid
 
@@ -51,17 +52,10 @@ def runtime() -> Runtime:
                 import logging
                 logging.getLogger(__name__).warning('La base nueva sigue en SQLite local: Azure SQL espera la prueba Q-020')
             current = build_runtime(default_database_url(core.ROOT, backend), data_dir=core.ROOT)
+            current.events.subscribe('workspace.reset', lambda event, root=core.ROOT: _forget_the_v1(root))
             _runtimes[key] = current
             _migrate_once(current)
         return current
-
-
-def forget() -> None:
-    """Drops the cached runtimes (after the v1 database is wiped or its folder changes)."""
-    with _lock:
-        for current in _runtimes.values():
-            current.engine.dispose()
-        _runtimes.clear()
 
 
 @contextlib.contextmanager
@@ -119,6 +113,21 @@ def ledger() -> dict:
         return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     except (ValueError, OSError):
         return {}
+
+
+def _forget_the_v1(root) -> None:
+    """The workspace starts from zero: nothing is left of what was migrated, and nothing is migrated again."""
+    path = root / LEDGER_FILE
+    if path.is_file():
+        path.write_text(json.dumps({context: {} for context in json.loads(path.read_text(encoding='utf-8'))}, indent=2),
+                        encoding='utf-8')
+    old = root / core.DB.name
+    if old.is_file():
+        with contextlib.closing(sqlite3.connect(old, timeout=30)) as con:
+            for (table,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
+                con.execute(f'DELETE FROM "{table}"')
+            con.commit()
+            con.execute('VACUUM')
 
 
 def _migrate_once(current: Runtime) -> None:

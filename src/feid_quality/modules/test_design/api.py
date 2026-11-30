@@ -10,6 +10,7 @@ from .domain.specification import FREE_STATUSES, Source, TestSpecification, Test
 from .infrastructure.persistence.specification_repository import SqlSpecificationRepository
 
 __all__ = [
+    'put_specification',
     'TestSpecification', 'TestStep', 'TestType', 'Source', 'FREE_STATUSES', 'NextCode', 'get_specification',
     'list_specifications', 'code_owner', 'count_with_schema', 'create_specification', 'update_specification',
     'transition_specification', 'approve_specification', 'archive_specification', 'delete_specification',
@@ -63,6 +64,10 @@ def number_uncoded(connection: Connection, project_id: str, next_code: NextCode)
     return _specifications.number_uncoded(SqlSpecificationRepository(connection), project_id, next_code)
 
 
+def put_specification(connection: Connection, specification: TestSpecification) -> TestSpecification:
+    return _specifications.put(SqlSpecificationRepository(connection), specification)
+
+
 def migrate_specification(connection: Connection, specification: TestSpecification) -> str:
     return _specifications.migrate(SqlSpecificationRepository(connection), specification)
 
@@ -73,7 +78,7 @@ from .domain.suite import MemberType, SuitePolicy, TestSuite, TestSuiteItem  # n
 from .domain.suite import clean_members as clean_suite_members  # noqa: E402
 from .infrastructure.persistence.suite_repository import SqlSuiteRepository  # noqa: E402
 
-__all__ += ['TestSuite', 'TestSuiteItem', 'MemberType', 'SuitePolicy', 'get_suite', 'list_suites', 'suites_with',
+__all__ += ['put_suite', 'TestSuite', 'TestSuiteItem', 'MemberType', 'SuitePolicy', 'get_suite', 'list_suites', 'suites_with',
             'create_suite', 'update_suite', 'delete_suite', 'delete_suites_for_project', 'migrate_suite',
             'clean_suite_members']
 
@@ -106,6 +111,10 @@ def delete_suite(connection: Connection, suite_id: str) -> TestSuite:
 
 def delete_suites_for_project(connection: Connection, project_id: str) -> list[TestSuite]:
     return _suites.delete_for_project(SqlSuiteRepository(connection), project_id)
+
+
+def put_suite(connection: Connection, suite: TestSuite) -> TestSuite:
+    return _suites.put(SqlSuiteRepository(connection), suite)
 
 
 def migrate_suite(connection: Connection, suite: TestSuite) -> str:

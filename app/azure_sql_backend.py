@@ -168,16 +168,6 @@ def list_items(table):
         return [row[0] for row in cur.fetchall()]
 
 
-def get(table, identifier):
-    _check_table(table)
-    with _lock:
-        con = _live_connection()
-        cur = con.cursor()
-        cur.execute(f'SELECT payload FROM {table} WHERE id=%s', (identifier,))
-        row = cur.fetchone()
-        return row[0] if row else None
-
-
 def save(table, identifier, payload_json):
     """Upsert: UPDATE primero (la mayoría de los guardados son ediciones), INSERT si no existía la fila."""
     _check_table(table)
@@ -189,40 +179,3 @@ def save(table, identifier, payload_json):
             cur.execute(f'INSERT INTO {table} (id, payload) VALUES (%s, %s)', (identifier, payload_json))
 
 
-def delete(table, identifier):
-    _check_table(table)
-    with _lock:
-        con = _live_connection()
-        cur = con.cursor()
-        cur.execute(f'DELETE FROM {table} WHERE id=%s', (identifier,))
-
-
-class TransactionCursor:
-    """Lo que core.transaction() entrega cuando el backend es Azure SQL — misma superficie que un
-    sqlite3.Connection (`.execute(sql, params).fetchone()/.fetchall()`), para que el puñado de funciones de
-    core.py que arman SQL crudo dentro de una transacción (core.save, delete_project_cascade, import_workspace)
-    no tengan que saber contra qué motor corren. Solo traduce el placeholder `?` de SQLite al `%s` de pytds —
-    nunca dentro de los valores, solo en el texto del SQL — y da `.upsert(...)` para el único punto donde el
-    dialecto SÍ cambia de verdad (T-SQL no tiene `INSERT OR REPLACE`)."""
-
-    def __init__(self, con):
-        self.con = con
-        self.cur = con.cursor()
-
-    def execute(self, sql, params=()):
-        self.cur.execute(sql.replace('?', '%s'), params)
-        return self.cur
-
-    def upsert(self, table, identifier, payload_json):
-        _check_table(table)
-        self.cur.execute(f'UPDATE {table} SET payload=%s WHERE id=%s', (payload_json, identifier))
-        if self.cur.rowcount == 0:
-            self.cur.execute(f'INSERT INTO {table} (id, payload) VALUES (%s, %s)', (identifier, payload_json))
-
-
-def connect_for_transaction():
-    """Conexión propia (no la cacheada: no queremos que otra operación la comparta a medio commitear),
-    sin autocommit mientras dura la transacción."""
-    con = _connect()
-    con.autocommit = False
-    return con

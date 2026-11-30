@@ -7,6 +7,7 @@ import datetime as dt
 import uuid
 from typing import Callable, Protocol
 
+from feid_quality.shared_kernel import stored
 from feid_quality.shared_kernel.artifacts import ArtifactType, LifecycleStatus, Priority
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
 
@@ -202,6 +203,14 @@ def number_uncoded(repository: RequirementRepository, project_id: str, artifact_
         repository.update(updated)
         changed.append(updated)
     return changed
+
+
+def put(repository: RequirementRepository, requirement: Requirement) -> Requirement:
+    """What comes from another installation (a package): added, or replacing the one with its id."""
+    requirement = dataclasses.replace(requirement, title=clean_title(requirement.title), parent_id=_parent(
+        repository, requirement.project_id, requirement.parent_id, requirement.id))
+    stored.put(repository, requirement)
+    return requirement
 
 
 def migrate(repository: RequirementRepository, requirement: Requirement) -> str:

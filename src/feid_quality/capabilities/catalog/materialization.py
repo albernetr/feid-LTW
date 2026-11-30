@@ -92,7 +92,7 @@ def _first_version(ctx: CapabilityContext, implementation_id: str) -> int:
     return history[-1].version + 1 if history else 1
 
 
-def _link(ctx: CapabilityContext, implementation: materialization.TestImplementation) -> None:
+def link_specification(ctx: CapabilityContext, implementation: materialization.TestImplementation) -> None:
     targets = [(SPECIFICATION, implementation.specification_id, implementation.specification_version)] \
         if implementation.specification_id else []
     traceability.set_outgoing_links(ctx.connection, project_id=implementation.project_id, link_type=IMPLEMENTS,
@@ -104,7 +104,7 @@ def _link(ctx: CapabilityContext, implementation: materialization.TestImplementa
 def _versioned(ctx: CapabilityContext, before, after, summary: str) -> None:
     if before is None or after.version != before.version:
         ctx.record_version(IMPLEMENTATION, after.id, after.version, after.snapshot(), summary)
-        _link(ctx, after)
+        link_specification(ctx, after)
         ctx.emit('test_implementation.saved', IMPLEMENTATION, after.id, {'version': after.version})
     else:
         ctx.touch(IMPLEMENTATION, after.id, after.version)   # unchanged, or only a proof / exploration state

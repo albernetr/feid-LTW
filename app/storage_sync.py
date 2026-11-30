@@ -7,7 +7,7 @@ hace core.py internamente (core._open() siempre-SQLite) o azure_sql_backend (lis
 flag global). Forzar ese flag temporalmente con os.environ para sincronizar rompería cualquier otra
 pestaña/sesión que esté corriendo al mismo tiempo.
 
-Mismo límite de «qué es portable» que ya usa export_workspace/import_workspace: core.TABLES. El historial de
+Copia core.TABLES. El historial de
 ejecuciones vive en la base nueva desde E6.3a, que no sincroniza con Azure SQL hasta Q-020: `include_runs` ya no
 copia nada. No se tocan settings/users/sequences/llm_profiles/lab_history/interfaces/taps."""
 import json
@@ -59,7 +59,7 @@ def _source_and_target(direction):
 
 
 def preview_sync(direction, strategy='merge', include_runs=False):
-    """Mismo tipo de resumen que core.preview_import: {tabla: {total, new, existing}} — total/new/existing son
+    """{tabla: {total, new, existing}} — total/new/existing son
     del lado del ORIGEN relativos a lo que ya existe en el destino. No escribe nada."""
     if strategy not in STRATEGIES:
         raise ValueError('Estrategia inválida')

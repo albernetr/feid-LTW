@@ -49,6 +49,29 @@ def _owned(collection: Collection, actor_id: str, what: str) -> None:
         raise PreconditionFailed(f'Solo quien creó la colección puede {what}')
 
 
+def shared_in(repository, project_id: str) -> list[tuple[Collection, list[CollectionItem]]]:
+    """The ones the project shares, whoever made them."""
+    found = sorted((c for c in repository.for_project(project_id) if c.shared), key=lambda c: (c.title, c.created_at))
+    items = repository.items([c.id for c in found])
+    return [(c, [i for i in items if i.collection_id == c.id]) for c in found]
+
+
+def put(repository, collection: Collection, items: list[CollectionItem]) -> None:
+    """One that comes from another installation (a package): added, or replacing the one with its id. An item that
+    is still there keeps the response pinned here."""
+    current = repository.get_collection(collection.id)
+    (repository.add_collection if current is None else repository.update_collection)(collection)
+    here = {i.id: i for i in repository.items([collection.id])}
+    for item in items:
+        mine = here.pop(item.id, None)
+        if mine is None:
+            repository.add_item(item)
+        else:
+            repository.update_item(dataclasses.replace(item, response=mine.response, summary=mine.summary))
+    for gone in here:
+        repository.delete_item(gone)
+
+
 def update(repository, collection_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
            title: str | None = None, shared: bool | None = None, description: str | None = None) -> Collection:
     current = collection_for(repository, collection_id, actor_id, project_id)

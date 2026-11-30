@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import datetime as dt
 import io
 import json
@@ -75,6 +76,17 @@ def update(repository: DatasetRepository, dataset_id: str, *, project_id: str, n
     _check_name_free(repository, changed)
     repository.update(changed, cleaned)
     return changed
+
+
+def put(repository, dataset: Dataset, rows: list[DatasetRow]) -> Dataset:
+    """What comes from another installation (a package): added, or replacing the one with its id. Its rows keep
+    theirs."""
+    columns = clean_columns(dataset.columns)
+    kept = clean_rows([{'id': r.id, 'values': r.values} for r in sorted(rows, key=lambda r: r.position)], columns,
+                      _ids)
+    dataset = dataclasses.replace(dataset, name=dataset.name.strip(), columns=columns, row_count=len(kept))
+    (repository.add if repository.get(dataset.id) is None else repository.update)(dataset, kept)
+    return dataset
 
 
 def delete(repository: DatasetRepository, dataset_id: str, *, project_id: str) -> Dataset:

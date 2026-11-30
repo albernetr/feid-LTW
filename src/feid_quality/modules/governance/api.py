@@ -289,3 +289,9 @@ def _folder():
 
 
 assistant_memory = _assistant_memory.AssistantMemory(_folder)
+
+
+# --------------------------------------------------------------------------- the package between installations (CR-23)
+from .application import portable_package as package  # noqa: E402,F401
+
+__all__ += ['package']

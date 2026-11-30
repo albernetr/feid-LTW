@@ -39,6 +39,9 @@ class SqlDocumentRepository:
     def update(self, document: DocumentTemplate) -> None:
         self._connection.execute(update(DOCUMENT_TEMPLATES).where(D.id == document.id).values(**_row(document)))
 
+    def delete_for_project(self, project_id: str) -> int:
+        return self._connection.execute(delete(DOCUMENT_TEMPLATES).where(D.project_id == project_id)).rowcount
+
     def delete(self, document_id: str) -> None:
         self._connection.execute(delete(DOCUMENT_TEMPLATES).where(D.id == document_id))
 

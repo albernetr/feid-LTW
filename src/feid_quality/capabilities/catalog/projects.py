@@ -12,6 +12,7 @@ from feid_quality.modules.governance import api as governance
 from feid_quality.modules.exploration import api as exploration
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
+from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
 from feid_quality.modules.test_design import api as test_design
 from feid_quality.modules.test_items import api as test_items
@@ -214,6 +215,7 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
             requirements.delete_requirement(ctx.connection, requirement_id)
             traceability.remove_links_of(ctx.connection, ArtifactType.REQUIREMENT.value, requirement_id)
             del remaining[requirement_id]
+    representation.delete_for_project(ctx.connection, ctx.project_id)
     project = projects.delete_project(ctx.connection, ctx.project_id)
     _forget_if_active(ctx, project.id)
     ctx.touch(PROJECT, project.id, project.version)

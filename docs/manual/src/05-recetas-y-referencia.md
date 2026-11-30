@@ -331,7 +331,7 @@ Una aserción mal formada **no rompe** la ejecución: simplemente falla y muestr
 | Elemento | Límite |
 |---|---|
 | Contrato OpenAPI importado | 10 MB |
-| Paquete ZIP a importar | 50 MB subida · 5000 entradas · 100 MB descomprimido · 10 MB por entrada |
+| Paquete ZIP a importar | 50 MB subida · 50 000 entradas · 200 MB descomprimido · 10 MB por entrada |
 | Historial del Espacio de trabajo | 300 peticiones por persona (las marcadas con ⭐ no cuentan) · cuerpo guardado hasta 100 000 caracteres |
 | Cuerpo de respuesta en una ejecución | 50 000 caracteres |
 | Visor de respuestas | 200 000 caracteres |

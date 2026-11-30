@@ -73,6 +73,18 @@ def collections(connection: Connection, **filters) -> list[tuple[Collection, lis
     return _collections.visible(SqlCollectionRepository(connection), **filters)
 
 
+def shared_collections(connection: Connection, project_id: str) -> list[tuple[Collection, list[CollectionItem]]]:
+    return _collections.shared_in(SqlCollectionRepository(connection), project_id)
+
+
+def find_collection(connection: Connection, collection_id: str) -> Collection | None:
+    return SqlCollectionRepository(connection).get_collection(collection_id)
+
+
+def put_collection(connection: Connection, collection: Collection, items: list[CollectionItem]) -> None:
+    _collections.put(SqlCollectionRepository(connection), collection, items)
+
+
 def get_collection(connection: Connection, collection_id: str, actor_id: str, project_id: str | None) -> Collection:
     return _collections.collection_for(SqlCollectionRepository(connection), collection_id, actor_id, project_id)
 

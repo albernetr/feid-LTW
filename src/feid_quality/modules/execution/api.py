@@ -6,6 +6,8 @@ import datetime as dt
 
 from sqlalchemy import Connection
 
+from feid_quality.shared_kernel import stored as _stored
+
 from .application import records as _records
 from .application.http_engine import HttpOutcome, HttpPorts, HttpSender, HttpTransport, run_http
 from .application.records import standalone_run, with_run
@@ -141,6 +143,11 @@ def report_schedule(connection: Connection, schedule_id: str, outcome: str) -> S
     return _schedules.report(SqlScheduleRepository(connection), schedule_id, outcome)
 
 
+def put_schedule(connection: Connection, schedule: Schedule) -> None:
+    """One that comes from another installation (a package): added, or replacing the one with its id."""
+    _stored.put(SqlScheduleRepository(connection), schedule)
+
+
 def delete_schedule(connection: Connection, schedule_id: str) -> Schedule:
     return _schedules.delete(SqlScheduleRepository(connection), schedule_id)
 
@@ -180,6 +187,11 @@ def create_environment(connection: Connection, **fields) -> Environment:
 
 def update_environment(connection: Connection, environment_id: str, **fields) -> Environment:
     return _environment_cases.change(_environments.SqlEnvironmentRepository(connection), environment_id, **fields)
+
+
+def put_environment(connection: Connection, environment: Environment) -> None:
+    """One that comes from another installation (a package): added, or replacing the one with its id."""
+    _stored.put(_environments.SqlEnvironmentRepository(connection), environment)
 
 
 def delete_environment(connection: Connection, environment_id: str) -> Environment:
@@ -231,6 +243,14 @@ def create_dataset(connection: Connection, **fields) -> Dataset:
 
 def update_dataset(connection: Connection, dataset_id: str, **fields) -> Dataset:
     return _datasets.update(_SqlDatasets(connection), dataset_id, **fields)
+
+
+def put_dataset(connection: Connection, dataset: Dataset, rows: list[DatasetRow]) -> Dataset:
+    return _datasets.put(_SqlDatasets(connection), dataset, rows)
+
+
+def get_dataset(connection: Connection, dataset_id: str) -> Dataset | None:
+    return _SqlDatasets(connection).get(dataset_id)
 
 
 def delete_dataset(connection: Connection, dataset_id: str, *, project_id: str) -> Dataset:
@@ -342,8 +362,10 @@ def execution_payload(item: dict, **versions) -> dict:
 
 from .infrastructure import event_log as _event_log  # noqa: E402
 
-__all__ += ['log_event']
+__all__ += ['log_event', 'recent_log', 'data_folder']
 log_event = _event_log.event
+recent_log = _event_log.recent
+data_folder = _data_folder.folder
 
 
 # --------------------------------------------------------------------------- running a browser test (CR-3)

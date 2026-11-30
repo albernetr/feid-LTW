@@ -1,7 +1,7 @@
 """SQL implementation of `SchemaRepository`, bound to the connection of the current unit of work."""
 from __future__ import annotations
 
-from sqlalchemy import Connection, insert, or_, select, update
+from sqlalchemy import Connection, delete, insert, or_, select, update
 
 from feid_quality.shared_kernel.artifacts import ArtifactType
 
@@ -55,6 +55,9 @@ class SqlSchemaRepository:
 
     def add(self, schema: FieldSchema) -> None:
         self._connection.execute(insert(FIELD_SCHEMAS).values(**_row(schema)))
+
+    def delete_for_project(self, project_id: str) -> int:
+        return self._connection.execute(delete(FIELD_SCHEMAS).where(S.project_id == project_id)).rowcount
 
     def update(self, schema: FieldSchema) -> None:
         self._connection.execute(update(FIELD_SCHEMAS).where(S.id == schema.id).values(**_row(schema)))

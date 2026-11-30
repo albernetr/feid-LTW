@@ -11,6 +11,7 @@ from .domain.requirement import (
 from .infrastructure.persistence.requirement_repository import SqlRequirementRepository
 
 __all__ = [
+    'put_requirement',
     'Requirement', 'AcceptanceCriterion', 'CriterionFormat', 'RequirementType', 'FREE_STATUSES', 'NextCode',
     'get_requirement', 'list_requirements', 'code_owner', 'create_requirement', 'update_requirement',
     'transition_requirement', 'approve_requirement', 'archive_requirement', 'delete_requirement',
@@ -62,6 +63,10 @@ def delete_requirement(connection: Connection, requirement_id: str) -> Requireme
 
 def number_uncoded(connection: Connection, project_id: str, artifact_type, next_code: NextCode) -> list[Requirement]:
     return _requirements.number_uncoded(SqlRequirementRepository(connection), project_id, artifact_type, next_code)
+
+
+def put_requirement(connection: Connection, requirement: Requirement) -> Requirement:
+    return _requirements.put(SqlRequirementRepository(connection), requirement)
 
 
 def migrate_requirement(connection: Connection, requirement: Requirement) -> str:

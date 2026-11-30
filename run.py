@@ -36,13 +36,13 @@ if __name__ in {'__main__', '__mp_main__'}:
         from feid_quality.entrypoints.cli import explore
         sys.exit(explore.main(sys.argv[1:], v2_bridge.invoke))
     if RESET_FLAG in sys.argv:                                   # wipe the database and evidence: irreversible, no web server
-        from app import core
         if '--yes' not in sys.argv:
             print('Esto borra TODO el workspace (proyectos, casos, historial…) y no se puede deshacer.\n'
                   'Vuelve a ejecutar con --reset-workspace --yes para confirmar (agrega --keep-evidence para '
                   'conservar capturas y trazas).', file=sys.stderr)
             sys.exit(2)
-        core.reset_workspace(remove_evidence='--keep-evidence' not in sys.argv)
+        from app import v2_bridge
+        v2_bridge.invoke('workspace.reset', {'confirmation': 'REINICIAR', 'keep_evidence': '--keep-evidence' in sys.argv})
         print('Workspace reiniciado.')
         sys.exit(0)
     if any(flag in sys.argv for flag in AGENT_FLAGS):          # agent protocol: no web server, file in / file out, exit code

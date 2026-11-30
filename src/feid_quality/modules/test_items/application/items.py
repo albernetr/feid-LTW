@@ -6,6 +6,7 @@ import datetime as dt
 import uuid
 from typing import Protocol
 
+from feid_quality.shared_kernel import stored
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
 
 from ..domain.item import TestItem, TestItemKind
@@ -53,6 +54,15 @@ def update(repo: TestItemRepository, item_id: str, *, by: str, at: dt.datetime, 
     _unique_name(repo, found)
     repo.update(found)
     return found
+
+
+def put(repo: TestItemRepository, item: TestItem) -> TestItem:
+    """What comes from another installation (a package): added, or replacing the one with its id."""
+    if item.parent_id is not None:
+        _parent(repo, item.project_id, item.parent_id)
+    _unique_name(repo, item)
+    stored.put(repo, item)
+    return item
 
 
 def delete(repo: TestItemRepository, item_id: str) -> TestItem:

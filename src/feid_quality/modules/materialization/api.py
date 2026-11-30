@@ -14,6 +14,7 @@ from .domain.implementation import (
 from .infrastructure.persistence.implementation_repository import SqlImplementationRepository
 
 __all__ = [
+    'put_implementation',
     'TestImplementation', 'ImplementationStep', 'StepKind', 'HTTP_METHODS', 'PROOF_KEYS', 'EPHEMERAL_ATTRIBUTES',
     'clean_technical', 'ASSERTION_TYPES', 'JSON_TYPES', 'EXTRACTION_SOURCES', 'assertion_problem',
     'extraction_problem', 'implementation_id_for', 'is_own', 'get_implementation', 'implementations_of',
@@ -60,6 +61,10 @@ def delete_for_project(connection: Connection, project_id: str) -> list[TestImpl
     return _implementations.delete_for_project(SqlImplementationRepository(connection), project_id)
 
 
+def put_implementation(connection: Connection, implementation: TestImplementation) -> TestImplementation:
+    return _implementations.put(SqlImplementationRepository(connection), implementation)
+
+
 def migrate_implementation(connection: Connection, implementation: TestImplementation) -> str:
     return _implementations.migrate(SqlImplementationRepository(connection), implementation)
 
@@ -75,6 +80,7 @@ from .domain.workflow import clean_steps as clean_workflow_steps  # noqa: E402
 from .infrastructure.persistence.workflow_repository import SqlWorkflowRepository  # noqa: E402
 
 __all__ += [
+    'put_workflow',
     'TestWorkflow', 'WorkflowStep', 'DatasetDraw', 'FailurePolicy', 'ALIAS_RE', 'ENRICH_TARGETS', 'ENRICH_ACTIONS',
     'SOURCE_TYPES', 'enrichment_problems', 'slugify_alias', 'get_workflow', 'list_workflows', 'workflows_of',
     'create_workflow', 'update_workflow', 'delete_workflow', 'release_workflows', 'delete_workflows_for_project',
@@ -118,6 +124,10 @@ def release_workflows(connection: Connection, specification_id: str, **fields) -
 
 def delete_workflows_for_project(connection: Connection, project_id: str) -> list[TestWorkflow]:
     return _workflows.delete_for_project(SqlWorkflowRepository(connection), project_id)
+
+
+def put_workflow(connection: Connection, workflow: TestWorkflow) -> TestWorkflow:
+    return _workflows.put(SqlWorkflowRepository(connection), workflow)
 
 
 def migrate_workflow(connection: Connection, workflow: TestWorkflow) -> str:

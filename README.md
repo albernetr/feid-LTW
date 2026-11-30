@@ -56,7 +56,7 @@ python run.py --scheduler    # scheduler (un proceso por workspace)
 - **Suites**: orden editable, política de fallo (continuar/detener), reintentos, variables compartidas, encadenamiento de respuestas y cancelación.
 - **Programaciones**: diaria, lunes-viernes, semanal, única e intervalo; zona horaria IANA; política para ejecuciones perdidas; un único scheduler por workspace.
 - **Historial y evidencias**: capturas siempre, trazas Playwright en fallos, descarga segura, retención configurable; también se puede ver en una pestaña nueva sin descargar o guardar a demanda en una carpeta propia configurada de antemano.
-- **Importar/Exportar**: workspace, proyecto, suites o casos (con dependencias), vista previa y transacción todo-o-nada.
+- **Importar/Exportar**: workspace, proyecto, flujos o casos (con dependencias), vista previa y transacción todo-o-nada.
 - **Seguridad**: secretos en el almacén del sistema operativo (Windows Credential Manager), redacción en historial/exportaciones/logs, validación de variables sin resolver, ZIP endurecido, interfaz solo en `127.0.0.1`.
 - **Diagnóstico**: paquete ZIP con versiones, conteos y logs sin secretos.
 

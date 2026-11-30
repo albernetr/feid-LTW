@@ -1,6 +1,7 @@
 """Use cases of the sequences: of a project ({{seq:name}}) and of the installation ({{seq}})."""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 
@@ -46,6 +47,18 @@ def update(repository: SequenceRepository, sequence_id: str, *, project_id: str,
     if changed is not current:
         repository.update(changed, next_value='next_value' in fields)
     return changed
+
+
+def put(repository: SequenceRepository, sequence: Sequence) -> Sequence:
+    """What comes from another installation (a package): added, or replacing the one with its id. It never goes back,
+    so no value is given twice."""
+    current = repository.get(sequence.id)
+    if current is None:
+        repository.add(sequence)
+        return sequence
+    sequence = dataclasses.replace(sequence, next_value=max(sequence.next_value, current.next_value))
+    repository.update(sequence, next_value=sequence.next_value > current.next_value)
+    return sequence
 
 
 def delete(repository: SequenceRepository, sequence_id: str, *, project_id: str) -> Sequence:

@@ -26,6 +26,16 @@ def discard(folder: Path, storage_paths: list[str]) -> int:
     return removed
 
 
+def clear(folder: Path) -> None:
+    """Everything in it. A file someone has open stays, and the log says so."""
+    folder = Path(folder)
+    for target in sorted(folder.rglob('*'), key=lambda p: len(p.parts), reverse=True) if folder.is_dir() else []:
+        try:
+            target.rmdir() if target.is_dir() and not target.is_symlink() else target.unlink()
+        except OSError as exc:
+            _log.warning('Evidence not removed: %s (%s)', target, exc)
+
+
 def resolve(folder: Path, record_id: str, filename: str) -> Path:
     """The evidence file of an entry of the history, only if it lives right inside the folder and belongs to that
     entry (its name starts with the entry's id). ValueError when the request is not allowed; FileNotFoundError when

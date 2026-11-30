@@ -138,6 +138,23 @@ def archive(repository: SchemaRepository, *, project_id: str | None, key: str, b
     return archived
 
 
+def own_versions(repository: SchemaRepository, project_id: str | None) -> list[FieldSchema]:
+    """Every version of the schemas of that scope (the project's, or the global library's), none built in."""
+    return [version for latest in repository.latest(project_id)
+            if not latest.is_builtin and latest.project_id == project_id
+            for version in repository.versions(project_id, latest.key) if version.project_id == project_id]
+
+
+def put(repository: SchemaRepository, schema: FieldSchema) -> FieldSchema:
+    """A version that comes from another installation (a package) and is not here. A key another scope already has
+    gets a suffix."""
+    others = [s for s in repository.versions(schema.project_id, schema.key) if s.project_id != schema.project_id]
+    schema = dataclasses.replace(schema, key=_free_key(repository, schema.key) if others else schema.key,
+                                 is_builtin=False)
+    repository.add(schema)
+    return schema
+
+
 def get(repository: SchemaRepository, project_id: str | None, key: str, version: int | None = None) -> FieldSchema:
     schema = repository.version(project_id, key, version)
     if schema is None:

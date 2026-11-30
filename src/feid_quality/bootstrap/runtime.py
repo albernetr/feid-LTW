@@ -65,6 +65,13 @@ def seed_reference_data(engine: Engine) -> None:
         representation.ensure_builtin_documents(connection)
 
 
+def _forget_files(folder: Path, keep_evidence: bool) -> None:
+    """What an installation that starts from zero leaves outside the database."""
+    governance.assistant_memory.clear_all()
+    if not keep_evidence:
+        evidence_folder.clear(folder / EVIDENCE)
+
+
 def build_runtime(database_url: str | None = None, *, migrate: bool | None = None,
                   data_dir: Path | None = None) -> Runtime:
     """`migrate`: defaults to True on SQLite (local, upgraded at startup) and False elsewhere (a shared database
@@ -84,5 +91,6 @@ def build_runtime(database_url: str | None = None, *, migrate: bool | None = Non
         governance.configure_data_folder(lambda: folder)
         events.subscribe('execution.evidence_discarded',
                          lambda event: evidence_folder.discard(folder / EVIDENCE, event['payload']['storage_paths']))
+        events.subscribe('workspace.reset', lambda event: _forget_files(folder, event['payload']['keep_evidence']))
     return Runtime(engine=engine, registry=registry, pipeline=CapabilityPipeline(registry, engine, events=events),
                    events=events)

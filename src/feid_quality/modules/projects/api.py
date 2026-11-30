@@ -6,6 +6,7 @@ import datetime as dt
 
 from sqlalchemy import Connection
 
+from feid_quality.shared_kernel import stored as _stored
 from feid_quality.shared_kernel.artifacts import ArtifactType
 
 from .application import features as _features
@@ -77,6 +78,14 @@ def next_codes(connection: Connection, project_id: str, artifact_type: ArtifactT
     return _projects.next_codes(SqlProjectRepository(connection), project_id, artifact_type, count)
 
 
+def put_project(connection: Connection, project: Project) -> Project:
+    return _projects.put(SqlProjectRepository(connection), project)
+
+
+def put_code_counter(connection: Connection, counter: CodeCounter) -> None:
+    _projects.put_counter(SqlProjectRepository(connection), counter)
+
+
 def migrate_project(connection: Connection, project: Project, counters: list[CodeCounter]) -> str:
     return _projects.migrate(SqlProjectRepository(connection), project, counters)
 
@@ -105,6 +114,11 @@ def update_feature(connection: Connection, feature_id: str, **fields) -> Feature
     return _features.update(SqlFeatureRepository(connection), feature_id, **fields)
 
 
+def put_feature(connection: Connection, feature: Feature) -> None:
+    """One that comes from another installation (a package): added, or replacing the one with its id."""
+    _stored.put(SqlFeatureRepository(connection), feature)
+
+
 def delete_feature(connection: Connection, feature_id: str, *, project_id: str) -> Feature:
     return _features.delete(SqlFeatureRepository(connection), feature_id, project_id=project_id)
 
@@ -126,6 +140,18 @@ def create_sequence(connection: Connection, **fields) -> Sequence:
 
 def update_sequence(connection: Connection, sequence_id: str, **fields) -> Sequence:
     return _sequences.update(SqlSequenceRepository(connection), sequence_id, **fields)
+
+
+def get_sequence(connection: Connection, sequence_id: str) -> Sequence | None:
+    return SqlSequenceRepository(connection).get(sequence_id)
+
+
+def find_sequence(connection: Connection, project_id: str, name: str) -> Sequence | None:
+    return SqlSequenceRepository(connection).find_by_name(project_id, name)
+
+
+def put_sequence(connection: Connection, sequence: Sequence) -> Sequence:
+    return _sequences.put(SqlSequenceRepository(connection), sequence)
 
 
 def delete_sequence(connection: Connection, sequence_id: str, *, project_id: str) -> Sequence:

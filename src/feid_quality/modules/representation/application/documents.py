@@ -78,6 +78,16 @@ def clone(repository: DocumentRepository, *, project_id: str | None, key: str, n
     return copy
 
 
+def put(repository: DocumentRepository, document: DocumentTemplate) -> DocumentTemplate:
+    """One that comes from another installation (a package) and is not here. A key already taken where it is seen
+    gets a suffix."""
+    taken = repository.by_key(document.project_id, document.key) is not None
+    document = dataclasses.replace(document, key=_free_key(repository, document.key) if taken else document.key,
+                                   is_builtin=False)
+    repository.add(document)
+    return document
+
+
 _KEEP = object()
 
 

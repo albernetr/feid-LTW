@@ -80,14 +80,15 @@ class SpecificationOut(BaseModel):
     updated_at: dt.datetime
 
 
-def _verifies(ctx: CapabilityContext, specification_id: str) -> tuple[str | None, list[str]]:
-    links = traceability.outgoing_links(ctx.connection, SPECIFICATION, specification_id, VERIFIES)
+def verifies(connection, specification_id: str) -> tuple[str | None, list[str]]:
+    """(the requirement it verifies, those of its criteria it covers)."""
+    links = traceability.outgoing_links(connection, SPECIFICATION, specification_id, VERIFIES)
     requirement_id = next((l.target_id for l in links if l.target_type == REQUIREMENT), None)
     return requirement_id, [l.target_id for l in links if l.target_type == CRITERION]
 
 
 def _out(ctx: CapabilityContext, s: test_design.TestSpecification) -> SpecificationOut:
-    requirement_id, criterion_ids = _verifies(ctx, s.id)
+    requirement_id, criterion_ids = verifies(ctx.connection, s.id)
     return SpecificationOut(
         id=s.id, project_id=s.project_id, code=s.code, title=s.title, preconditions=s.preconditions,
         lifecycle_status=s.lifecycle_status.value, version=s.version, priority=s.priority.value,
@@ -112,16 +113,16 @@ def _own(ctx: CapabilityContext, specification_id: str) -> test_design.TestSpeci
     return found
 
 
-def _set_verifies(ctx: CapabilityContext, s: test_design.TestSpecification, verifies: Verifies) -> None:
+def link_verifies(ctx: CapabilityContext, s: test_design.TestSpecification, what: Verifies) -> None:
     """The requirement of the same project the specification verifies, and those of its criteria it covers;
     anything else is dropped (as the v1 did with a criterion that no longer exists)."""
     targets = []
-    requirement = requirements.get_requirement(ctx.connection, verifies.requirement_id) \
-        if verifies.requirement_id else None
+    requirement = requirements.get_requirement(ctx.connection, what.requirement_id) \
+        if what.requirement_id else None
     if requirement is not None and requirement.project_id == s.project_id:
         targets.append((REQUIREMENT, requirement.id, requirement.version))
         own = {c.id for c in requirement.criteria}
-        targets += [(CRITERION, cid, requirement.version) for cid in dict.fromkeys(verifies.criterion_ids) if cid in own]
+        targets += [(CRITERION, cid, requirement.version) for cid in dict.fromkeys(what.criterion_ids) if cid in own]
     traceability.set_outgoing_links(ctx.connection, project_id=s.project_id, link_type=VERIFIES,
                                     source_type=SPECIFICATION, source_id=s.id, source_version=s.version,
                                     targets=targets, by=ctx.actor.id, at=utc_now())
@@ -217,7 +218,7 @@ def _create(ctx: CapabilityContext, data: CreateInput) -> SpecificationOut:
         attributes=data.attributes, tags=data.tags, steps=[s.model_dump() for s in data.steps or []],
         specification_id=data.id, version=history[-1].version + 1 if history else 1, source=data.source)
     if data.verifies:
-        _set_verifies(ctx, created, data.verifies)
+        link_verifies(ctx, created, data.verifies)
     _versioned(ctx, None, created, 'Caso de prueba creado')
     ctx.emit('test_specification.created', SPECIFICATION, created.id, {'code': created.code, 'title': created.title})
     return _out(ctx, created)
@@ -239,7 +240,7 @@ def _update(ctx: CapabilityContext, data: UpdateInput) -> SpecificationOut:
     after = test_design.update_specification(ctx.connection, before.id, by=ctx.actor.id, at=utc_now(),
                                              may_change_approved=ctx.may_change_approved, **fields)
     if 'verifies' in data.model_fields_set:
-        _set_verifies(ctx, after, data.verifies or Verifies())
+        link_verifies(ctx, after, data.verifies or Verifies())
     _versioned(ctx, before, after, 'Caso de prueba actualizado')
     if after.version != before.version:
         ctx.emit('test_specification.updated', SPECIFICATION, after.id, {'version': after.version})

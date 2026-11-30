@@ -7,6 +7,7 @@ import datetime as dt
 import uuid
 from typing import Protocol
 
+from feid_quality.shared_kernel import stored
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..domain.implementation import (
@@ -213,6 +214,17 @@ def get(repository: ImplementationRepository, implementation_id: str) -> TestImp
     if found is None:
         raise NotFound('Implementación inexistente', implementation_id=implementation_id)
     return found
+
+
+def put(repository: ImplementationRepository, implementation: TestImplementation) -> TestImplementation:
+    """What comes from another installation (a package): added, or replacing the one with its id. Its steps keep
+    their ids and are checked like any other's."""
+    implementation = dataclasses.replace(
+        implementation, title=implementation.title if is_own(implementation) else clean_title(implementation.title),
+        steps=tuple(dataclasses.replace(s, position=n, technical=clean_technical(s.kind, s.technical))
+                    for n, s in enumerate(sorted(implementation.steps, key=lambda s: s.position))))
+    stored.put(repository, implementation)
+    return implementation
 
 
 def migrate(repository: ImplementationRepository, implementation: TestImplementation) -> str:

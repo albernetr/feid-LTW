@@ -36,7 +36,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-20 | Automatización | Integraciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-20») |
 | CR-21 | Resultados | Historial | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-21») |
 | CR-22 | Resultados | Defectos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-22») |
-| CR-23 | Resultados | Importar / Exportar | 🟡 | 2026-11-29: pantalla en `entrypoints/web/governance/portable.py`; importar y exportar escriben y leen la base nueva a través de `core` (anfitrión: 9 nombres) |
+| CR-23 | Resultados | Importar / Exportar | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-23») |
 | CR-24 | Reportes | Los 6 reportes | 🟡 | 2026-11-29: pantalla en `entrypoints/web/representation/reports.py` y el visor en `representation/spec_viewer.py`; lo que arma cada reporte (`spec_report`, `evidence_report`, `report_catalog`, `reporting`) sigue en la v1 (anfitriones: 15 y 11 nombres) |
 | CR-25 | Configuraciones | Modelos de IA | 🟡 | 2026-11-29: un perfil de modelo es un registro `ModelProfile` de `governance` (tabla `model_profiles`; se unificará con `Connector` en la etapa de IA); pantalla en `entrypoints/web/governance/models.py`; el cliente de IA (`llm.py`) sigue en la v1 (anfitrión: 17 nombres) |
 | CR-26 | Configuraciones | Base de datos (Azure SQL) | 🟡 | 2026-11-29: pantalla en `entrypoints/web/governance/storage.py`; el backend Azure SQL y la sincronización (`azure_sql_backend`, `storage_sync`) siguen en la v1 (anfitrión: 16 nombres) |
@@ -234,8 +234,6 @@ Corregido: el candado dejaba de latir durante una ejecución larga y otro progra
 
 Borrado de la v1: `schedules_host`, `schedules_list` y su Protocolo, las programaciones y el programador de `automation.py`, `DispatchPorts` / `dispatch_due` y la escritura de portables en las tablas v1.
 
-Queda para CR-23: un portable no lleva los esquemas propios del proyecto, así que importarlo como proyecto nuevo falla si sus historias o casos los usan.
-
 ## Cierre de CR-18 (2026-11-30)
 
 Decisiones:
@@ -248,8 +246,6 @@ Decisiones:
 Corregido: varios envíos lentos a la vez fallaban con «Error inesperado» (la base quedaba bloqueada); `{{uuid}}` y los consecutivos salían como «sin valor»; un lote los reemplazaba por vacío; `{{random:…}}` no funcionaba con una URL libre; «Obtener token» a mano no conocía las variables integradas; sin proyecto activo, un envío con error rompía el panel «Agente» del banco.
 
 Borrado de la v1: `sequences_host` y su Protocolo, las funciones de consecutivos de `core.py`, `sequences` de `V2_RECORDS` y el registro genérico de `projects`.
-
-Queda para CR-23: los consecutivos no viajan en un portable (en la v1 tampoco).
 
 ## Cierre de CR-19 (2026-11-30)
 
@@ -305,6 +301,29 @@ Decisiones:
 Borrado de la v1: `defects_host` y su Protocolo, `app/automation.py` y `show_run`.
 
 Conocido: el motor de UI marca como «falló» también lo que no se pudo ejecutar (un paso inválido, sin conexión), así que en una prueba UI esa verificación cuenta como que sigue fallando.
+
+## Cierre de CR-23 (2026-11-30)
+
+Decisiones:
+
+- **El paquete es nativo (`ltw.package/1`)**: un registro por archivo, en una carpeta por tipo, con la entidad tal como la guarda su módulo. Un paquete de la v1 no se lee.
+- **Cada módulo recibe lo suyo con su `put_*`** (agrega o reemplaza por id, con sus reglas). Qué lleva cada tipo está en `catalog/portable_contents.py` y cómo entra en `catalog/portable_import.py`.
+- **Todo en una transacción**: o entra completo o no entra nada. **La vista previa es la importación misma**, en una transacción que se revierte, así que dice exactamente lo que va a pasar.
+- **Viaja todo lo del proyecto**: ajustes, prefijos, esquemas y documentos propios (y los globales que usa), consecutivos, conjuntos de datos, historias con su jerarquía, dependencias, criterios y códigos, casos de prueba, pruebas, flujos, suites, programaciones, conexiones y colecciones compartidas. El historial es opcional y ahora se puede reimportar.
+- **No viajan**: secretos, lo que se envió o recibió al ejecutar, evidencias, defectos, taps e interfaces observadas, exploraciones de conversación, colecciones personales, usuarios, modelos de IA ni configuración.
+- **Una credencial fija no sale** (headers de autorización, variables de nombre sensible del ambiente, del caso y del flujo, y enriquecimientos que la escriben); la que solo refiere a un secreto (`Bearer {{secret:X}}`) sí. Al importar se avisa qué prueba llega sin la suya, y reemplazar conserva las de aquí.
+- **Lo que en un proyecto se identifica por su nombre es el mismo si se llama igual** (módulos, funcionalidades, consecutivos, conjuntos de datos): la v1 lo duplicaba como «(importada)» y los `{{seq:…}}` y `{{random:…}}` quedaban apuntando al otro.
+- **Un gestor nuevo llega sin autorizar**: la v1 lo autorizaba al importar.
+- **Reemplazar no retrocede**: la versión sigue después de la mayor de las dos, un consecutivo no repite valores y una programación de aquí conserva si está activa.
+- **Aprobar es de una persona**: lo aprobado que trae un agente entra en revisión, y no cambia lo aprobado de aquí si no puede.
+- **Reiniciar vacía las tablas en una transacción** (`workspace.reset`) en vez de borrar el archivo de la base, que fallaba si otro proceso lo tenía abierto; incluye la memoria del asistente y las sesiones capturadas, y deja vacía la base de la v1. `run.py --reset-workspace` usa la misma capacidad.
+- **Eliminar un proyecto elimina sus esquemas y documentos propios**, que quedaban huérfanos.
+
+Corregido (la v1 con el mismo escenario): importar como copia fallaba con un esquema propio y dejaba medio proyecto; reimportar o reemplazar fallaba con cualquier caso de prueba; un paquete con historial no se podía importar; una copia sin esquema propio habría dejado los miembros de las suites y los criterios apuntando al original (visto en su código, no ejecutado); los casos y flujos elegidos iban sin conjuntos de datos, consecutivos ni ambientes; una variable sensible de un flujo salía en el paquete; dos personas importando a la vez compartían el mismo archivo temporal.
+
+Borrado de la v1: `portable_host` y su Protocolo, la portabilidad y el reinicio de `core`, `logs.diagnostic_package` y los adaptadores de escritura y lectura que solo usaba importar (casos, flujos, suites, programaciones, conjuntos, integraciones, componentes), con las transacciones de la base v1.
+
+Queda para CR-28: `run.py --run` termina con error al listar fallos si la salida de Windows no es UTF-8 (imprime «✗»).
 
 ## Ajustes después del cierre
 

@@ -181,15 +181,20 @@ def _first_version(ctx: CapabilityContext, workflow_id: str) -> int:
     return history[-1].version + 1 if history else 1
 
 
+def link_workflow_specification(ctx: CapabilityContext, workflow: materialization.TestWorkflow) -> None:
+    targets = [(SPECIFICATION, workflow.specification_id, workflow.specification_version)] if workflow.specification_id else []
+    traceability.set_outgoing_links(ctx.connection, project_id=workflow.project_id,
+                                    link_type=traceability.LinkType.IMPLEMENTS, source_type=WORKFLOW,
+                                    source_id=workflow.id, source_version=workflow.version, targets=targets,
+                                    by=ctx.actor.id, at=utc_now())
+
+
 def _versioned(ctx: CapabilityContext, before, after, summary: str) -> None:
     if before is not None and after.version == before.version:
         ctx.touch(WORKFLOW, after.id, after.version)
         return
     ctx.record_version(WORKFLOW, after.id, after.version, after.snapshot(), summary)
-    targets = [(SPECIFICATION, after.specification_id, after.specification_version)] if after.specification_id else []
-    traceability.set_outgoing_links(ctx.connection, project_id=after.project_id, link_type=traceability.LinkType.IMPLEMENTS,
-                                    source_type=WORKFLOW, source_id=after.id, source_version=after.version,
-                                    targets=targets, by=ctx.actor.id, at=utc_now())
+    link_workflow_specification(ctx, after)
     ctx.emit('test_workflow.saved', WORKFLOW, after.id, {'version': after.version})
 
 

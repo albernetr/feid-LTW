@@ -1,14 +1,16 @@
 """Projects use cases. They receive a repository bound to the unit of work and never commit themselves."""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 
+from feid_quality.shared_kernel import stored
 from feid_quality.shared_kernel.artifacts import ArtifactType, LifecycleStatus
 from feid_quality.shared_kernel.errors import Conflict, InvalidValue, NotFound
 
 from ..domain.codes import CODED_TYPES, CodeCounter, clean_prefix
-from ..domain.project import Project, clean_name
+from ..domain.project import NAME_MAX, Project, clean_name
 from .ports import ProjectRepository
 
 
@@ -111,6 +113,30 @@ def next_codes(repository: ProjectRepository, project_id: str, artifact_type: Ar
     counter, codes = counter.reserve(count)
     repository.save_counter(counter)
     return codes
+
+
+def put(repository: ProjectRepository, project: Project) -> Project:
+    """What comes from another installation (a package): added, or replacing the one with its id. A name another
+    project has gets a suffix: a project never becomes another one because of its name."""
+    wanted = clean_name(project.name)
+    name, n = wanted, 1
+    while (other := repository.find_by_name(name)) is not None and other.id != project.id:
+        n += 1
+        suffix = ' (importado)' if n == 2 else f' (importado {n - 1})'
+        name = wanted[:NAME_MAX - len(suffix)].rstrip() + suffix
+    project = dataclasses.replace(project, name=name)
+    stored.put(repository, project)
+    return project
+
+
+def put_counter(repository: ProjectRepository, counter: CodeCounter) -> None:
+    """The counter a package brings: the project's own prefix wins, and it never goes back."""
+    current = repository.counter(counter.project_id, _coded_type(counter.artifact_type))
+    if current is None:
+        repository.save_counter(dataclasses.replace(counter, prefix=clean_prefix(counter.prefix),
+                                                    next_value=max(1, counter.next_value)))
+    elif counter.prefix == current.prefix and counter.next_value > current.next_value:
+        repository.save_counter(dataclasses.replace(current, next_value=counter.next_value))
 
 
 def migrate(repository: ProjectRepository, project: Project, counters: list[CodeCounter]) -> str:

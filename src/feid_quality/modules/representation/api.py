@@ -66,6 +66,14 @@ def update_schema(connection: Connection, in_use: InUse, **fields) -> Edit:
     return _schemas.update(SqlSchemaRepository(connection), in_use, **fields)
 
 
+def own_schema_versions(connection: Connection, project_id: str | None) -> list[FieldSchema]:
+    return _schemas.own_versions(SqlSchemaRepository(connection), project_id)
+
+
+def put_schema(connection: Connection, schema: FieldSchema) -> FieldSchema:
+    return _schemas.put(SqlSchemaRepository(connection), schema)
+
+
 def archive_schema(connection: Connection, **fields) -> FieldSchema:
     return _schemas.archive(SqlSchemaRepository(connection), **fields)
 
@@ -91,6 +99,16 @@ def create_document(connection: Connection, **fields) -> DocumentTemplate:
 
 def clone_document(connection: Connection, **fields) -> DocumentTemplate:
     return _documents.clone(SqlDocumentRepository(connection), **fields)
+
+
+def put_document(connection: Connection, document: DocumentTemplate) -> DocumentTemplate:
+    return _documents.put(SqlDocumentRepository(connection), document)
+
+
+def delete_for_project(connection: Connection, project_id: str) -> int:
+    """The project's own schemas and documents."""
+    return SqlSchemaRepository(connection).delete_for_project(project_id) + \
+        SqlDocumentRepository(connection).delete_for_project(project_id)
 
 
 def update_document(connection: Connection, **fields) -> tuple[DocumentTemplate, DocumentTemplate]:

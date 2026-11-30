@@ -249,14 +249,15 @@ Elige **Qué exportar**:
 
 | Opción | Contenido |
 |---|---|
-| **Todo el workspace** | Todos los proyectos y sus recursos. Con **Incluir historial** agrega las ejecuciones **sin** cuerpos de petición ni respuesta. |
-| **Solo el proyecto activo** | El proyecto y todo lo suyo. |
-| **Suites seleccionadas** | Las suites elegidas **más sus dependencias** (casos, ambientes —también los de cada paso—, componentes y proyecto). |
-| **Casos seleccionados** | Los casos elegidos más sus dependencias. |
+| **Todo el workspace** | Todos los proyectos y sus recursos, y las plantillas de la biblioteca global. |
+| **Solo el proyecto activo** | El proyecto y todo lo suyo: plantillas propias, componentes, ambientes, consecutivos, conjuntos de datos, historias, casos, flujos, suites, programaciones, integraciones y colecciones compartidas. |
+| **Flujos y casos seleccionados** | Los elegidos **con todo lo que necesitan**: casos, ambientes (también los de cada paso), componentes, conjuntos de datos, consecutivos y el caso de prueba que implementan. |
+
+Con **Incluir el historial** viajan también las ejecuciones, **sin** lo que se envió ni lo que se recibió.
 
 Pulsa **Exportar (.zip)** y se descarga.
 
-**Qué NO se exporta (a propósito):** los **secretos**, las variables de ambiente cuyo nombre sea sensible (`token`, `password`, `secret`, `key`, `authorization`, `cookie`), los headers de **autorización/cookies** de los casos, los cuerpos de ejecuciones, y las **programaciones viajan desactivadas**.
+**Qué NO viaja (a propósito):** los **secretos**; las variables cuyo nombre sea sensible (`token`, `password`, `secret`, `key`, `authorization`, `cookie`) y los headers de **autorización o cookies** con un valor fijo (los que usan `{{secret:NOMBRE}}` sí viajan); los cuerpos y evidencias de las ejecuciones; los defectos; lo aprendido por el Observador y las exploraciones; los usuarios y la configuración. Las **programaciones viajan desactivadas**.
 
 ## 14.2 Importar
 
@@ -264,19 +265,25 @@ Pulsa **Exportar (.zip)** y se descarga.
 
 | Estrategia | Efecto |
 |---|---|
-| **Fusionar (omite lo que ya existe)** | Agrega lo nuevo y deja intacto lo existente (por identificador). |
-| **Reemplazar coincidencias** | Sobrescribe lo que ya existe con lo del paquete. |
-| **Importar como copia nueva** | Crea todo con **identificadores nuevos** (una copia independiente; las relaciones entre elementos se conservan). |
+| **Fusionar (deja como está lo que ya existe)** | Agrega lo nuevo y no toca lo existente. |
+| **Reemplazar lo que ya existe** | Además, deja lo existente como en el paquete (una versión nueva). Conserva tus credenciales y si tus programaciones están activas. |
+| **Importar como copia nueva** | Crea todo con **identificadores nuevos**, en un proyecto aparte; las relaciones entre elementos se conservan. |
 
 2. **Elige o arrastra** un `.zip` (hasta 50 MB).
-3. Aparece una **Vista previa**: cuántos elementos hay de cada tipo (nuevos y existentes), el alcance del paquete y **advertencias** (referencias que no existen y se vaciarán, casos faltantes en una suite, programaciones que se importan desactivadas). **Aún no se ha escrito nada.**
+3. Aparece **lo que haría**: cuántos elementos de cada tipo son nuevos, se reemplazan o quedan sin cambios, y las **advertencias** (una prueba que llega sin su credencial, un código que ya tiene otro, un gestor que llega sin autorizar…). **Aún no se ha escrito nada**; puedes cambiar la estrategia y comparar.
 4. Pulsa **Confirmar importación**. Es **todo o nada**: si algo falla, no queda ningún cambio parcial.
 
-**Seguridad del paquete.** Antes de importar se valida todo: se rechazan rutas peligrosas (`..`, rutas absolutas), enlaces simbólicos, entradas duplicadas, archivos que se expanden de forma sospechosa (zip bomb), entradas de más de 10 MB, paquetes de más de 5000 entradas o 100 MB descomprimidos, y registros con formato inválido.
+Un elemento es el mismo si tiene el mismo identificador; los módulos, funcionalidades, consecutivos y conjuntos de datos de un proyecto, también si se llaman igual.
+
+**Seguridad del paquete.** Antes de importar se valida todo: se rechazan rutas peligrosas (`..`, rutas absolutas), enlaces simbólicos, entradas duplicadas o que no son de un paquete, entradas de más de 10 MB, paquetes de más de 50 000 entradas o 200 MB descomprimidos, y registros con formato inválido. Un paquete nunca autoriza un servicio externo.
 
 ## 14.3 Diagnóstico
 
 **Descargar diagnóstico** genera un ZIP con versiones, conteos, ambientes (sin secretos) y los registros recientes **ya sin secretos**, para reportar un problema.
+
+## 14.4 Reiniciar el workspace
+
+**Reiniciar workspace** borra **todo**: proyectos, historial, usuarios, modelos de IA, la memoria del asistente y la configuración. Pide escribir `REINICIAR`, no se puede deshacer y al terminar se crea la primera cuenta de nuevo. Puedes conservar los archivos de evidencia; los secretos del Administrador de credenciales no se tocan.
 
 ---
 

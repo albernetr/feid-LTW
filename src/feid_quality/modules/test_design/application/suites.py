@@ -6,6 +6,7 @@ import dataclasses
 import datetime as dt
 import uuid
 
+from feid_quality.shared_kernel import stored
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..domain.suite import MemberType, SuitePolicy, TestSuite, clean_members, clean_suite_title
@@ -77,6 +78,16 @@ def delete_for_project(repository, project_id: str) -> list[TestSuite]:
     for suite in found:
         repository.delete(suite.id)
     return found
+
+
+def put(repository, suite: TestSuite) -> TestSuite:
+    """What comes from another installation (a package): added, or replacing the one with its id."""
+    members = [{'member_type': m.member_type.value, 'member_id': m.member_id}
+               for m in sorted(suite.members, key=lambda m: m.position)]
+    suite = dataclasses.replace(suite, **_fields({'title': suite.title, 'members': members}))
+    _check(suite)
+    stored.put(repository, suite)
+    return suite
 
 
 def migrate(repository, suite: TestSuite) -> str:

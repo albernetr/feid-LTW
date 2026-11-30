@@ -132,7 +132,7 @@ def _link(ctx: CapabilityContext, specification_id: str, implementation_id: str 
 def _test(ctx: CapabilityContext, tests, specification, position: int, step, technical: dict, requirement) -> str:
     """The test of one proven step, created or brought up to date; its id."""
     code = specification.code
-    criterion_ids = set(_test_design._verifies(ctx, specification.id)[1])
+    criterion_ids = set(_test_design.verifies(ctx.connection, specification.id)[1])
     criterion = next((c for c in requirement.criteria if c.id in criterion_ids), None) if requirement else None
     title = made.test_title(code, position, step.action, (requirement.code or '') if requirement else '',
                             (criterion.code or '') if criterion else '')
@@ -195,7 +195,7 @@ def _flow(ctx: CapabilityContext, specification: test_design.TestSpecification) 
                            == ctx.project_id), None)
     if environment_id is None:
         return None, 'sus pasos probados no forman un flujo: el ambiente donde pasaron ya no existe'
-    requirement_id = _test_design._verifies(ctx, specification.id)[0]
+    requirement_id = _test_design.verifies(ctx.connection, specification.id)[0]
     requirement = requirements.get_requirement(ctx.connection, requirement_id) if requirement_id else None
     tests = materialization.list_implementations(ctx.connection, ctx.project_id)
     made_ids = [_test(ctx, tests, specification, position, step, request, requirement) for position, step, request in proven]

@@ -151,6 +151,8 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `governance.connectors.list` · `.create` · `.update` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | Los gestores de la instalación |
 | `governance.connections.list` · `.save` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | A qué gestores se conecta un proyecto y cuál recibe sus defectos |
 | `governance.tickets.get` · `.update` | EXECUTE | Leer, asignar y cambiar de estado un ticket o work item |
+| `portable.export` · `portable.preview` · `portable.import` | READ / READ / WRITE | El paquete para otra instalación, qué haría importarlo e importarlo (todo o nada) |
+| `workspace.diagnostics` · `workspace.reset` | READ / DESTRUCTIVE | El diagnóstico de la instalación y empezarla de cero |
 | `execution.datasets.list` · `.usage` · `.get` · `.sample` · `.read_file` | READ | Los conjuntos de datos, quién los usa y leer uno de un archivo |
 | `execution.datasets.create` · `.update` · `.delete` | WRITE / DESTRUCTIVE | Administrar los conjuntos de datos |
 | `execution.variables.builtin` · `projects.sequences.global` · `.list` | READ | Las variables que se calculan solas y los consecutivos |

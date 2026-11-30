@@ -6,6 +6,7 @@ import dataclasses
 import datetime as dt
 import uuid
 
+from feid_quality.shared_kernel import stored
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..domain.implementation import clean_object
@@ -134,6 +135,19 @@ def delete_for_project(repository, project_id: str) -> list[TestWorkflow]:
     for workflow in found:
         repository.delete(workflow.id)
     return found
+
+
+def put(repository, workflow: TestWorkflow) -> TestWorkflow:
+    """What comes from another installation (a package): added, or replacing the one with its id. Checked like any
+    other; its steps keep their ids."""
+    policy, retries, delay, seq_start = clean_policy(workflow.on_failure.value, workflow.retries,
+                                                     workflow.retry_delay_s, workflow.seq_start)
+    workflow = dataclasses.replace(
+        workflow, title=clean_title(workflow.title), on_failure=policy, retries=retries, retry_delay_s=delay,
+        seq_start=seq_start, draws=clean_draws([dataclasses.asdict(d) for d in workflow.draws]),
+        steps=clean_steps([s.snapshot() for s in sorted(workflow.steps, key=lambda s: s.position)], _ids))
+    stored.put(repository, workflow)
+    return workflow
 
 
 def migrate(repository, workflow: TestWorkflow) -> str:

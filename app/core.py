@@ -2,15 +2,12 @@
 import contextlib
 import copy
 import datetime as dt
-import json
 import os
 import re
 import shutil
 import sqlite3
 import sys
-import time
 import uuid
-import zipfile
 from pathlib import Path
 from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
@@ -48,16 +45,13 @@ ARTIFACTS = ROOT / 'evidence'
 
 SECRET_SERVICE = 'local-test-workspace'
 _SECRETS = SecretStore(SECRET_SERVICE)  # moved to feid_quality.platform.secrets (ADR-0004, M3)
-from feid_quality.modules.governance.application.portable_package import MAX_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, SENSITIVE_NAME, UUID_RE  # noqa: E402,F401  moved (CR-23)
 # 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
 # (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
-# 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: portable (PORTABLE_TABLES), no longer v1 tables.
+# 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: no longer v1 tables.
 TABLES = ('module_groups', 'modules', 'environments', 'features', 'datasets', 'integrations')
 # 'test_case_specs' moved too (E6.1); how its steps are carried out lives in materialization (E6.2a), and so do the
 # standalone executable cases, 'cases' (E6.2b): each one is a TestImplementation with the same id.
 # Flows ('suites') and suites ('suite_groups') moved too (E6.3c-1): TestWorkflow and TestSuite with the same ids.
-PORTABLE_TABLES = ('projects',) + TABLES[:3] + ('cases', 'features', 'suites', 'schedules', 'datasets', 'suite_groups',
-                                               'integrations', 'user_stories', 'test_case_specs')
 ALL_TABLES = TABLES + ('suites', 'suite_groups', 'schedules', 'settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 
 
@@ -84,13 +78,6 @@ def uid():
 
 
 # --------------------------------------------------------------------------- storage
-
-class ConflictError(ValueError):
-    """Someone else saved the record after it was loaded (shared database)."""
-
-
-_UNSET = object()
-
 
 on_network_drive = _platform_on_network_drive  # moved to feid_quality.platform.persistence (ADR-0004, M3); tests patch it here
 
@@ -121,123 +108,25 @@ def initialize():
         key = str(DB)
 
 
-def reset_workspace(remove_evidence=True):
-    """Wipes the current workspace (database and, by default, evidence/): irreversible, meant for
-    "start from zero". Secrets in the OS credential manager are untouched; they are not tied to this database."""
-    if azure_sql_backend.enabled():
-        raise ValueError('Reiniciar el workspace no está disponible con el backend Azure SQL: '
-                          'borra las tablas a mano en el servidor si realmente quieres empezar de cero.')
-    for suffix in ('', '-wal', '-shm', '-journal'):
-        path = Path(str(DB) + suffix)
-        if path.exists():
-            try:
-                path.unlink()
-            except OSError as exc:
-                raise ValueError(
-                    f'No se pudo borrar «{path.name}»: está en uso. Cierra el scheduler (scheduler.bat) y '
-                    'cualquier otra ventana o proceso de la aplicación, y vuelve a intentar.') from exc
-    _v2().forget()   # the new database (projects…) is part of "start from zero" too
-    for name in ('feid_quality.sqlite3', 'feid_quality.sqlite3-wal', 'feid_quality.sqlite3-shm',
-                 'feid_quality.sqlite3-journal', 'feid_quality_migrations.json'):
-        path = ROOT / name
-        if path.exists():
-            try:
-                path.unlink()
-            except OSError as exc:
-                raise ValueError(f'No se pudo borrar «{path.name}»: está en uso. Cierra cualquier otra ventana o '
-                                 'proceso de la aplicación, y vuelve a intentar.') from exc
-    if remove_evidence and ARTIFACTS.exists():
-        shutil.rmtree(ARTIFACTS, ignore_errors=True)
-    initialize()
-
-
-MOVED_TABLES = {'projects': 'get_project / list_projects / create_project',
-                'user_stories': 'get_story / list_stories / create_user_story',
-                'test_case_specs': 'get_test_case_spec / list_test_case_specs / create_test_case_spec',
-                'cases': "get('cases') / save('cases') / delete('cases'), outside a v1 transaction",
-                'runs': "get('runs') / save('runs') / delete('runs'), outside a v1 transaction",
-                'suites': "get('suites') / save('suites') / delete('suites'), outside a v1 transaction",
-                'suite_groups': "get('suite_groups') / save('suite_groups') / delete('suite_groups'), outside a v1 transaction",
-                'schedules': "get('schedules') / save('schedules') / delete('schedules'), outside a v1 transaction",
-                'lab_history': '(nada: el historial del banco vive en exploration.records.* de la v2)',
-                'integrations': 'governance.connections.* (v2)',
-                'module_groups': "get('module_groups') / save('module_groups') / delete('module_groups') (test_items)",
-                'modules': "get('modules') / save('modules') / delete('modules') (test_items)",
-                'environments': "get('environments') / save('environments') / delete('environments') (execution)",
-                'features': "get('features') / save('features') / delete('features') (projects)",
-                'sequences': 'projects.sequences.* (v2)',
-                'datasets': 'execution.datasets.* (v2)',
-                'taps': 'exploration.taps.* (v2)',
-                'interfaces': 'exploration.interfaces.* (v2)',
-                'exploration_trees': "get('exploration_trees') / save('exploration_trees') / delete('exploration_trees') (exploration)",
-                'llm_profiles': "get('llm_profiles') / save('llm_profiles') / delete('llm_profiles') (governance)",
-                'users': "get('users') / save('users') / delete('users') (governance)",
-                'settings': "get('settings') / save('settings') / delete('settings') (governance)"}
-
-
-def _not_moved(table):
-    """A table whose context moved to the new database must never be read or written here again (D7)."""
-    if table in MOVED_TABLES:
-        raise RuntimeError(f'«{table}» vive en la base nueva; usa core.{MOVED_TABLES[table]}')
-
-
 def list_items(table):
-    if table == 'cases':
-        return _list_cases()
     if table == 'runs':
         return _list_runs()
-    if table == 'suites':
-        return _list_workflows()
-    if table == 'suite_groups':
-        return _list_suites()
-    if table == 'schedules':
-        return _list_schedules()
-    if table == 'integrations':
-        return _list_integrations()
-    if table in V2_CONFIG_TABLES:
-        return _list_config(table)
-    if table == 'datasets':
-        return _list_datasets()
     if table in V2_RECORDS:
         return _list_records(table)
-    _not_moved(table)
-    initialize()
-    if azure_sql_backend.enabled():
-        return [json.loads(payload) for payload in azure_sql_backend.list_items(table)]
-    with _open() as con:
-        return [json.loads(row[0]) for row in con.execute(f'SELECT payload FROM {table} ORDER BY rowid DESC')]
+    raise ValueError(f'«{table}» ya no se lee desde aquí')
 
 
 def list_project_items(table, project_id):
-    """Items of the project; without a project (None) every item is returned. Report and preview code picks the
-    table by artifact type, so the moved user stories are answered here from the new database."""
-    if table == 'user_stories':
-        return list_stories(project_id)
+    """Items of the project; without a project (None) every item is returned."""
     if table == 'test_case_specs':
         return list_test_case_specs(project_id)
     if table == 'cases':
         return _list_cases(project_id)
-    if table == 'runs':
-        return _list_runs(project_id)
-    if table == 'suites':
-        return _list_workflows(project_id)
     if table == 'suite_groups':
         return _list_suites(project_id)
-    if table == 'schedules':
-        return _list_schedules(project_id)
-    if table == 'integrations':
-        return _list_integrations(project_id)
     if table in V2_CONFIG_TABLES:
         return _list_config(table, project_id)
-    if table == 'datasets':
-        return _list_datasets(project_id)
-    if table in V2_RECORDS:
-        return _list_records(table, project_id) if V2_RECORDS[table][4] or project_id is None else \
-            [i for i in _list_records(table) if i.get('project_id') == project_id]
-    items = list_items(table)
-    if project_id is None:
-        return items
-    return [item for item in items if item.get('project_id') == project_id]
+    raise ValueError(f'«{table}» ya no se lee desde aquí')
 
 
 def get(table, identifier):
@@ -248,135 +137,25 @@ def get(table, identifier):
     if table == 'suites':
         found = _workflow_of(identifier)
         return _workflow_dict(found) if found else None
-    if table == 'suite_groups':
-        found = _suite_of(identifier)
-        return _suite_dict(found) if found else None
-    if table == 'schedules':
-        found = _schedule_of(identifier)
-        return _schedule_dict(found) if found else None
-    if table == 'integrations':
-        return _get_integration(identifier)
     if table in V2_CONFIG_TABLES:
         return _get_config(table, identifier)
-    if table == 'datasets':
-        return next((d for d in _list_datasets() if d['id'] == identifier), None)
     if table in V2_RECORDS:
         return _get_record(table, identifier)
-    _not_moved(table)
-    initialize()
-    if azure_sql_backend.enabled():
-        payload = azure_sql_backend.get(table, identifier)
-        return json.loads(payload) if payload else None
-    with _open() as con:
-        row = con.execute(f'SELECT payload FROM {table} WHERE id=?', (identifier,)).fetchone()
-    return json.loads(row[0]) if row else None
+    raise ValueError(f'«{table}» ya no se lee desde aquí')
 
 
-def save(table, item, expected_updated_at=_UNSET):
-    """Insert or replace. With expected_updated_at the write is refused (ConflictError) if the stored record
-    changed since it was loaded, so two people editing the same record cannot silently overwrite each other."""
-    if table == 'cases':
-        return _save_case(item, expected_updated_at)
+def save(table, item):
     if table == 'runs':
         return _save_run(item)
-    if table == 'suites':
-        return _save_workflow(item, expected_updated_at)
-    if table == 'suite_groups':
-        return _save_suite_group(item, expected_updated_at)
-    if table == 'schedules':
-        return _save_schedule(item, expected_updated_at)
-    if table == 'integrations':
-        return _save_integration(item)
-    if table in V2_CONFIG_TABLES:
-        return _save_config(table, item, expected_updated_at)
-    if table == 'datasets':
-        return _save_dataset(item)
     if table in V2_RECORDS:
-        return _save_record(table, item, expected_updated_at)
-    _not_moved(table)
-    initialize()
-    item = copy.deepcopy(item)
-    item.setdefault('id', uid())
-    if expected_updated_at is not _UNSET:
-        with transaction() as con:
-            row = con.execute(f'SELECT payload FROM {table} WHERE id=?', (item['id'],)).fetchone()
-            stored = json.loads(row[0]).get('updated_at') if row else None
-            if stored != expected_updated_at:
-                raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
-            return save_in(con, table, item)
-    item['updated_at'] = now()
-    if azure_sql_backend.enabled():
-        azure_sql_backend.save(table, item['id'], json.dumps(item, ensure_ascii=False))
-        return item
-    with _open() as con:
-        con.execute(f'INSERT OR REPLACE INTO {table} VALUES (?,?)', (item['id'], json.dumps(item, ensure_ascii=False)))
-    return item
+        return _save_record(table, item)
+    raise ValueError(f'«{table}» ya no se guarda desde aquí')
 
 
 def delete(table, identifier):
-    if table == 'cases':
-        return _delete_case(identifier)
-    if table == 'suites':
-        return _delete_workflow(identifier)
-    if table == 'suite_groups':
-        return _delete_suite_group(identifier)
-    if table == 'schedules':
-        return _delete_schedule(identifier)
-    if table in V2_CONFIG_TABLES:
-        return _delete_config(table, identifier)
-    if table == 'datasets':
-        return _delete_dataset(identifier)
     if table in V2_RECORDS:
         return _delete_record(table, identifier)
-    _not_moved(table)
-    initialize()
-    if azure_sql_backend.enabled():
-        azure_sql_backend.delete(table, identifier)
-        return
-    with _open() as con:
-        con.execute(f'DELETE FROM {table} WHERE id=?', (identifier,))
-
-
-@contextlib.contextmanager
-def transaction():
-    """Single transaction (SQLite or Azure SQL); any exception rolls everything back. Yields something that
-    supports `.execute(sql, params).fetchone()/.fetchall()` either way — see azure_sql_backend.TransactionCursor
-    for what makes that true on the Azure SQL side (it translates SQLite's `?` placeholders on the fly)."""
-    initialize()
-    if azure_sql_backend.enabled():
-        con = azure_sql_backend.connect_for_transaction()
-        try:
-            yield azure_sql_backend.TransactionCursor(con)
-            con.commit()
-        except BaseException:
-            con.rollback()
-            raise
-        finally:
-            con.close()
-        return
-    con = sqlite3.connect(DB, timeout=30, isolation_level=None)
-    try:
-        con.execute('BEGIN IMMEDIATE')
-        yield con
-        con.execute('COMMIT')
-    except BaseException:
-        con.execute('ROLLBACK')
-        raise
-    finally:
-        con.close()
-
-
-def save_in(con, table, item):
-    _not_moved(table)
-    item = copy.deepcopy(item)
-    item.setdefault('id', uid())
-    item['updated_at'] = now()
-    payload = json.dumps(item, ensure_ascii=False)
-    if azure_sql_backend.enabled():
-        con.upsert(table, item['id'], payload)
-    else:
-        con.execute(f'INSERT OR REPLACE INTO {table} VALUES (?,?)', (item['id'], payload))
-    return item
+    raise ValueError(f'«{table}» ya no se elimina desde aquí')
 
 
 def get_setting(name, default=None):
@@ -439,13 +218,6 @@ def list_projects():
         return [_project_dict(p, projects.code_counters(connection, p.id)) for p in projects.list_projects(connection)]
 
 
-def find_project_by_name(name):
-    from feid_quality.modules.projects import api as projects
-    with _v2().reading() as connection:
-        project = projects.find_project(connection, name or '')
-        return _project_dict(project, projects.code_counters(connection, project.id)) if project else None
-
-
 def get_active_project_id():
     """The project people work on: one rule, `projects.active.get` (CR-4)."""
     return _v2().invoke('projects.active.get')['project_id']
@@ -453,25 +225,6 @@ def get_active_project_id():
 
 def set_active_project(project_id):
     _v2().invoke('projects.active.set', {'project_id': project_id})
-
-
-def set_project_enabled(project_id, enabled):
-    """Archiving also forgets it as the active project (projects.archive)."""
-    project = get_project(project_id)
-    if project is None:
-        raise ValueError('Proyecto inexistente')
-    if project['disabled'] == (not enabled):
-        return project
-    return _project_dict(_v2().invoke('projects.restore' if enabled else 'projects.archive', project_id=project_id))
-
-
-
-def update_project(project_id, name, description=''):
-    if get_project(project_id) is None:
-        raise ValueError('Proyecto inexistente')
-    return _project_dict(_v2().invoke('projects.update', {'name': name or '', 'description': description or ''},
-                                      project_id=project_id))
-
 
 
 # --------------------------------------------------------------------------- especificación: historias de usuario,
@@ -850,36 +603,6 @@ def _get_case(case_id):
     return _case_dict(found) if found else None
 
 
-def _save_case(item, expected_updated_at=_UNSET):
-    """Creates or replaces the case (as v1 save did), through the materialization capabilities."""
-    item = copy.deepcopy(item)
-    project_id = item.get('project_id')
-    if not project_id:
-        raise ValueError('El caso necesita un proyecto')
-    current = _case_implementation(item.get('id'))
-    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
-        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
-    parts = case_parts(item)
-    if current is None:
-        payload = dict(parts, id=item['id']) if item.get('id') else parts
-        saved = _v2().invoke('materialization.implementations.create', payload, project_id=project_id)
-    else:
-        if current.project_id != project_id:
-            raise ValueError('Un caso no cambia de proyecto: duplícalo en el otro proyecto')
-        for step, kept in zip(parts['steps'], current.steps):   # a step keeps its identity while it is edited
-            step['id'] = kept.id
-        saved = _v2().invoke('materialization.implementations.update', dict(parts, implementation_id=current.id),
-                             project_id=project_id)
-    return _case_dict(saved['implementation'])
-
-
-def _delete_case(case_id):
-    found = _case_implementation(case_id)
-    if found is not None:
-        _v2().invoke('materialization.implementations.delete', {'implementation_id': found.id},
-                     project_id=found.project_id)
-
-
 # --------------------------------------------------------------------------- run history (E6.3a: execution)
 # A v1 record of type api/ui (and a hand capture: screenshot/video) is a TestExecution; a record of type
 # suite/suite_group is a TestRun of target WORKFLOW/SUITE. The v1 shape is rebuilt from both, with every key the
@@ -1030,8 +753,7 @@ def _run_project(item):
         return item['project_id']
     if (item.get('case_snapshot') or {}).get('project_id'):
         return item['case_snapshot']['project_id']
-    for key, table in (('case_id', 'cases'), ('suite_id', 'suites'), ('group_id', 'suite_groups'),
-                       ('environment_id', 'environments')):
+    for key, table in (('case_id', 'cases'), ('suite_id', 'suites'), ('environment_id', 'environments')):
         if item.get(key):
             owner = (get(table, item[key]) or {}).get('project_id')
             if owner:
@@ -1076,17 +798,6 @@ _V1_MEMBER_TYPES = {v: k for k, v in _MEMBER_TYPES.items()}
 def _test_design():
     from feid_quality.modules.test_design import api as test_design
     return test_design
-
-
-def _owner_project(item, references):
-    """The project of a flow or suite saved without one: its environment's, or that of what it runs."""
-    if item.get('project_id'):
-        return item['project_id']
-    for table, identifier in references:
-        owner = (get(table, identifier) or {}).get('project_id') if identifier else None
-        if owner:
-            return owner
-    return None
 
 
 def workflow_parts(item, specification_id=None):
@@ -1147,54 +858,6 @@ def _workflow_of(workflow_id):
         return _materialization().get_workflow(connection, workflow_id)
 
 
-def _list_workflows(project_id=None):
-    materialization = _materialization()
-    with _v2().reading() as connection:
-        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
-        found = [w for pid in project_ids for w in materialization.list_workflows(connection, pid)]
-    return [_workflow_dict(w) for w in found]
-
-
-def _materialized_specification(project_id, code):
-    """The test specification a flow was materialized from (`materialized_from` is its code)."""
-    if not code:
-        return None
-    with _v2().reading() as connection:
-        return _test_design().code_owner(connection, project_id, code)
-
-
-def _save_workflow(item, expected_updated_at=_UNSET):
-    item = copy.deepcopy(item)
-    project_id = _owner_project(item, [('environments', item.get('environment_id'))] +
-                                [('cases', c) for c in (item.get('case_ids') or [])[:1]])
-    if not project_id:
-        raise ValueError('El flujo necesita un proyecto')
-    item['project_id'] = project_id
-    current = _workflow_of(item.get('id'))
-    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
-        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
-    if current is not None and 'materialized_from' not in item and current.attributes.get('materialized_from'):
-        item['materialized_from'] = current.attributes['materialized_from']   # an edit keeps what it implements
-    parts = workflow_parts(item, _materialized_specification(project_id, item.get('materialized_from')))
-    if current is None:
-        payload = dict(parts, id=item['id']) if item.get('id') else parts
-        saved = _v2().invoke('materialization.workflows.create', payload, project_id=project_id)
-    else:
-        if current.project_id != project_id:
-            raise ValueError('Un flujo no cambia de proyecto: duplícalo en el otro proyecto')
-        for step, kept in zip(parts['steps'], current.steps):   # a step keeps its identity while it is edited
-            step['id'] = kept.id
-        saved = _v2().invoke('materialization.workflows.update', dict(parts, workflow_id=current.id),
-                             project_id=project_id)
-    return _workflow_dict(saved['workflow'])
-
-
-def _delete_workflow(workflow_id):
-    found = _workflow_of(workflow_id)
-    if found is not None:
-        _v2().invoke('materialization.workflows.delete', {'workflow_id': found.id}, project_id=found.project_id)
-
-
 def suite_parts(item):
     """A v1 suite (group of flows and cases) as the payload of test_design.suites.create/update."""
     return {'title': (item.get('name') or '').strip(), 'environment_id': item.get('environment_id') or None,
@@ -1215,46 +878,12 @@ def _suite_dict(s):
             'updated_at': _iso(data['updated_at'])}
 
 
-def _suite_of(suite_id):
-    if not suite_id:
-        return None
-    with _v2().reading() as connection:
-        return _test_design().get_suite(connection, suite_id)
-
-
 def _list_suites(project_id=None):
     test_design = _test_design()
     with _v2().reading() as connection:
         project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
         found = [s for pid in project_ids for s in test_design.list_suites(connection, pid)]
     return [_suite_dict(s) for s in found]
-
-
-def _save_suite_group(item, expected_updated_at=_UNSET):
-    item = copy.deepcopy(item)
-    first = next(iter(item.get('members') or []), {})
-    project_id = _owner_project(item, [('environments', item.get('environment_id')),
-                                       ('suites' if first.get('type') == 'flow' else 'cases', first.get('id'))])
-    if not project_id:
-        raise ValueError('La suite necesita un proyecto')
-    current = _suite_of(item.get('id'))
-    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
-        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
-    parts = suite_parts(item)
-    if current is None:
-        payload = dict(parts, id=item['id']) if item.get('id') else parts
-        saved = _v2().invoke('test_design.suites.create', payload, project_id=project_id)
-    else:
-        if current.project_id != project_id:
-            raise ValueError('Una suite no cambia de proyecto: duplícala en el otro proyecto')
-        saved = _v2().invoke('test_design.suites.update', dict(parts, suite_id=current.id), project_id=project_id)
-    return _suite_dict(saved['suite'])
-
-
-def _delete_suite_group(suite_id):
-    found = _suite_of(suite_id)
-    if found is not None:
-        _v2().invoke('test_design.suites.delete', {'suite_id': found.id}, project_id=found.project_id)
 
 
 # --------------------------------------------------------------------------- schedules (E6.3c-2)
@@ -1277,65 +906,6 @@ def schedule_parts(item):
     for key in _SCHEDULE_TIMES:
         parts[key] = _when(item.get(key))
     return parts
-
-
-def _schedule_dict(found):
-    data = found if isinstance(found, dict) else {
-        **{k: getattr(found, k) for k in ('id', 'project_id', 'workflow_id', 'time', 'weekday', 'run_at',
-                                          'interval_minutes', 'timezone', 'enabled', 'last_outcome', 'attributes',
-                                          'updated_at') + _SCHEDULE_TIMES},
-        'frequency': found.frequency.value, 'missed_policy': found.missed_policy.value}
-    item = {**data['attributes'], 'id': data['id'], 'suite_id': data['workflow_id'], 'project_id': data['project_id'],
-            'frequency': data['frequency'], 'time': data['time'], 'timezone': data['timezone'],
-            'weekday': data['weekday'], 'enabled': data['enabled'], 'missed_policy': data['missed_policy'],
-            'updated_at': _iso(data['updated_at'])}
-    for key in ('run_at', 'interval_minutes'):
-        if data.get(key):
-            item[key] = data[key]
-    for key in _SCHEDULE_TIMES:
-        if data.get(key):
-            item[key] = _iso(data[key])
-    if data.get('last_outcome'):
-        item['last_outcome'] = data['last_outcome']
-    return item
-
-
-def _schedule_of(schedule_id):
-    if not schedule_id:
-        return None
-    with _v2().reading() as connection:
-        return _execution_api().get_schedule(connection, schedule_id)
-
-
-def _list_schedules(project_id=None):
-    with _v2().reading() as connection:
-        found = _execution_api().list_schedules(connection, project_id)
-    return [_schedule_dict(s) for s in found]
-
-
-def _save_schedule(item, expected_updated_at=_UNSET):
-    item = copy.deepcopy(item)
-    project_id = _owner_project(item, [('suites', item.get('suite_id'))])
-    if not project_id:
-        raise ValueError('La programación necesita un proyecto')
-    current = _schedule_of(item.get('id'))
-    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
-        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
-    parts = schedule_parts(item)
-    if current is None:
-        payload = dict(parts, id=item['id']) if item.get('id') else parts
-        saved = _v2().invoke('execution.schedules.create', payload, project_id=project_id)
-    else:
-        if current.project_id != project_id:
-            raise ValueError('Una programación no cambia de proyecto')
-        saved = _v2().invoke('execution.schedules.update', dict(parts, schedule_id=current.id), project_id=project_id)
-    return _schedule_dict(saved['schedule'])
-
-
-def _delete_schedule(schedule_id):
-    found = _schedule_of(schedule_id)
-    if found is not None:
-        _v2().invoke('execution.schedules.delete', {'schedule_id': found.id}, project_id=found.project_id)
 
 
 def _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids, schema_key,
@@ -1500,66 +1070,6 @@ def suite_steps(suite):
     return steps
 
 
-# --------------------------------------------------------------------------- suite groups ("Suites": grupos de Flujos/Casos)
-
-# --------------------------------------------------------------------------- integrations (Jira / Azure DevOps)
-
-# An integration is a connection of a project to a connector of the installation (governance, CR-20); these answer and
-# take the shape a portable carries: {id (the connection), name, platform, config, project_id}.
-_PROVIDERS = {'azdo': 'azure_devops', 'jira': 'jira'}
-_PLATFORMS = {v: k for k, v in _PROVIDERS.items()}
-
-
-def _integration_dict(connector, policy):
-    config = {'secret': connector.secret_ref or '', 'endpoint': connector.endpoint or '', 'project': policy.target,
-              'work_item_type': policy.work_item_type, 'receives_defects': policy.defect_destination,
-              'allow_evidence': 'evidence' in policy.data_policy.allowed_data, **connector.settings}
-    return {'id': policy.id, 'name': connector.name, 'platform': _PLATFORMS.get(connector.provider, connector.provider),
-            'config': config, 'project_id': policy.project_id, 'updated_at': _iso(policy.updated_at) if policy.updated_at else None}
-
-
-def _list_integrations(project_id=None):
-    from feid_quality.modules.governance import api as governance
-    with _v2().reading() as connection:
-        return [_integration_dict(c, p) for c, p in governance.connections(connection, project_id)]
-
-
-def _get_integration(identifier):
-    from feid_quality.modules.governance import api as governance
-    with _v2().reading() as connection:
-        found = governance.connection(connection, identifier)
-    return _integration_dict(*found) if found else None
-
-
-def _save_integration(item):
-    """The connector it names, if the installation has it (or a new one, authorized without letting evidence out), and
-    this project's connection to it."""
-    config = item.get('config') or {}
-    provider = _PROVIDERS.get(item.get('platform'))
-    if provider is None:
-        raise ValueError('Plataforma inválida (jira o azdo)')
-    settings = {k: config.get(k) or '' for k in (('site_url', 'email') if provider == 'jira' else ('organization',))}
-    listed = _v2().invoke('governance.connectors.list', {})['connectors']
-    known = next((c for c in listed if c['provider'] == provider and c['settings'] == settings
-                  and c['secret_ref'] == config.get('secret') and (c['endpoint'] or '') == (config.get('endpoint') or '')), None)
-    if known is None:
-        taken, name, n = {c['name'].casefold() for c in listed}, item.get('name') or provider, 1
-        base = name
-        while name.casefold() in taken:
-            n += 1
-            name = f'{base} ({n})'
-        known = _v2().invoke('governance.connectors.create', {
-            'provider': provider, 'name': name, 'secret_ref': config.get('secret') or '', 'settings': settings,
-            'endpoint': config.get('endpoint') or None})['connector']
-    target = config.get('project') or ''
-    receives = bool(config.get('receives_defects', bool(target)))
-    _v2().invoke('governance.connections.save', {
-        'connection_id': item.get('id'), 'connector_id': known['id'], 'target': target,
-        'work_item_type': config.get('work_item_type') or 'Bug', 'receives_defects': receives,
-        'allow_evidence': bool(config.get('allow_evidence', True))}, project_id=item.get('project_id'))
-    return _get_integration(item['id']) if item.get('id') else None
-
-
 # --------------------------------------------------------------------------- modules, components, environments (CR-5 to CR-7)
 # A v1 «módulo» (module_groups) is a TestItem of kind SYSTEM and a «componente» (modules) one of kind COMPONENT,
 # with the same id; a v1 environment is an execution Environment with the same id. Every key the model does not
@@ -1664,53 +1174,6 @@ def _get_config(table, identifier):
     return {'environments': _environment_record, 'features': _feature_record}.get(table, _item_record)(found)
 
 
-def _save_config(table, item, expected_updated_at=_UNSET):
-    """Creates or replaces the record (as the v1 save did), through the capabilities of its context."""
-    item = copy.deepcopy(item)
-    project_id = item.get('project_id')
-    if not project_id:
-        raise ValueError('Necesita un proyecto: elige el proyecto activo primero')
-    current = _config_found(table, item.get('id'))
-    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
-        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
-    if current is not None and current.project_id != project_id:
-        raise ValueError('No cambia de proyecto: créalo de nuevo en el otro proyecto')
-    if table == 'environments':
-        parts = environment_parts(item)
-        if current is None:
-            saved = _v2().invoke('execution.environments.create', dict(parts, id=item.get('id')), project_id=project_id)
-        else:
-            saved = _v2().invoke('execution.environments.update', dict(parts, environment_id=current.id),
-                                 project_id=project_id)
-        return _environment_record(saved['environment'])
-    if table == 'features':
-        parts = feature_parts(item)
-        if current is None:
-            saved = _v2().invoke('projects.features.create', dict(parts, id=item.get('id')), project_id=project_id)
-        else:
-            saved = _v2().invoke('projects.features.update', dict(parts, feature_id=current.id), project_id=project_id)
-        return _feature_record(saved['feature'])
-    parts = item_parts(item)
-    if current is None:
-        saved = _v2().invoke('test_items.items.create', dict(parts, id=item.get('id'), kind=ITEM_KINDS[table]),
-                             project_id=project_id)
-    else:
-        saved = _v2().invoke('test_items.items.update', dict(parts, test_item_id=current.id), project_id=project_id)
-    return _item_record(saved['item'])
-
-
-def _delete_config(table, identifier):
-    found = _config_found(table, identifier)
-    if found is None:
-        return
-    if table == 'environments':
-        _v2().invoke('execution.environments.delete', {'environment_id': found.id}, project_id=found.project_id)
-    elif table == 'features':
-        _v2().invoke('projects.features.delete', {'feature_id': found.id}, project_id=found.project_id)
-    else:
-        _v2().invoke('test_items.items.delete', {'test_item_id': found.id}, project_id=found.project_id)
-
-
 # --------------------------------------------------------------------------- records moved as they were (CR-12 to CR-27)
 # exploration trees, model profiles, users and settings: each one
 # is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
@@ -1773,7 +1236,7 @@ def _get_record(table, identifier):
     return _record_dict(table, found) if found is not None else None
 
 
-def _save_record(table, item, expected_updated_at=_UNSET):
+def _save_record(table, item):
     """Creates or replaces the record (as the v1 save did), through the capabilities of its module."""
     item = copy.deepcopy(item)
     module, noun, one, prefix, scoped, has_name = V2_RECORDS[table]
@@ -1781,8 +1244,6 @@ def _save_record(table, item, expected_updated_at=_UNSET):
     if scoped and not project_id:
         raise ValueError('Necesita un proyecto: elige el proyecto activo primero')
     current = _record_found(table, item.get('id'))
-    if expected_updated_at is not _UNSET and (_iso(current.updated_at) if current else None) != expected_updated_at:
-        raise ConflictError('Otra persona modificó este registro mientras lo editabas. Recarga la página y vuelve a aplicar tus cambios.')
     if current is not None and scoped and current.project_id != project_id:
         raise ValueError('No cambia de proyecto: créalo de nuevo en el otro proyecto')
     parts = _record_parts(table, item)
@@ -1793,30 +1254,6 @@ def _save_record(table, item, expected_updated_at=_UNSET):
         saved = _v2().invoke(f'{prefix}.update', dict(parts, record_id=current.id), project_id=project_id)
     found = _record_found(table, saved['record']['id'])   # the facade's copy: a capability masks secrets
     return _record_dict(table, found)
-
-
-def _list_datasets(project_id=None):
-    """With their rows, as a portable carries them."""
-    with _v2().reading() as connection:
-        return [{'id': d.id, 'project_id': d.project_id, 'name': d.name, 'columns': list(d.columns),
-                 'rows': [r.values for r in _execution.dataset_rows(connection, d.id)], 'updated_at': _iso(d.updated_at)}
-                for d in _execution.list_datasets(connection, project_id)]
-
-
-def _save_dataset(item):
-    payload = {'name': item.get('name') or '', 'columns': list(item.get('columns') or []),
-               'rows': [{'values': r} for r in item.get('rows') or []]}
-    if item.get('id') and get('datasets', item['id']) is not None:
-        _v2().invoke('execution.datasets.update', dict(payload, dataset_id=item['id']), project_id=item.get('project_id'))
-        return get('datasets', item['id'])
-    saved = _v2().invoke('execution.datasets.create', dict(payload, id=item.get('id')), project_id=item.get('project_id'))
-    return get('datasets', saved['dataset']['id'])
-
-
-def _delete_dataset(identifier):
-    found = get('datasets', identifier)
-    if found is not None:
-        _v2().invoke('execution.datasets.delete', {'dataset_id': identifier}, project_id=found['project_id'])
 
 
 def _delete_record(table, identifier):
@@ -1834,14 +1271,11 @@ from feid_quality.modules.test_items.application.openapi import (  # noqa: E402,
     looks_like_openapi, normalize_spec_url, parse_openapi, spec_links_in_page)
 
 
-
 from feid_quality.modules.test_items.domain.component import (  # noqa: E402,F401  moved (CR-6)
     component_flags, component_kind_label, component_module_group_ids, component_tags)
 
 
-
 from feid_quality.modules.test_items.application.openapi import operation_response_schema  # noqa: E402,F401  moved (CR-6)
-
 
 
 # --------------------------------------------------------------------------- secrets
@@ -1924,11 +1358,8 @@ scrub = _execution.scrub
 # ASSERTION_TYPES and their validation live in materialization (E6.2b), their evaluation in execution (E6.3a).
 
 
-
 from feid_quality.modules.materialization.application.authoring import (  # noqa: E402,F401  moved (CR-3)
     sample_request_for_operation)
-
-
 
 
 # --------------------------------------------------------------------------- enrichment between steps
@@ -1943,7 +1374,6 @@ def slugify_alias(name, taken=()):
     while alias in taken:
         alias, number = f'{base}_{number}', number + 1
     return alias
-
 
 
 # --------------------------------------------------------------------------- API execution
@@ -2018,320 +1448,3 @@ def set_evidence_folder(path):
         raise ValueError(f'No se puede escribir en «{value}»')
     set_setting(EVIDENCE_FOLDER_SETTING, str(folder))
     return str(folder)
-
-
-
-# --------------------------------------------------------------------------- portability
-
-REFERENCE_FIELDS = {'project_id': 'projects', 'module_id': 'modules', 'environment_id': 'environments',
-                    'case_id': 'cases', 'suite_id': 'suites', 'feature_id': 'features', 'story_id': 'user_stories',
-                    'linked_case_id': 'cases'}
-
-
-from feid_quality.modules.governance.application.portable_package import (  # noqa: E402,F401  moved (CR-23)
-    _safe_entry_name, _sanitize_for_export, read_package as _read_package)
-
-
-def read_package(source):
-    return _read_package(source, PORTABLE_TABLES)
-
-
-def _record(table, identifier):
-    """A portable record by id, wherever it lives now (projects: the new database)."""
-    if table == 'projects':
-        return get_project(identifier)
-    if table == 'user_stories':
-        return get_story(identifier)
-    if table == 'test_case_specs':
-        return get_test_case_spec(identifier)
-    return get(table, identifier)
-
-
-def _records(table):
-    if table == 'projects':
-        return list_projects()
-    if table == 'user_stories':
-        return list_stories()
-    if table == 'test_case_specs':
-        return list_test_case_specs()
-    return list_items(table)
-
-
-def _closure(project_id=None, case_ids=None, suite_ids=None):
-    """Selects records for a project / case / suite export including their dependencies."""
-    selected = {t: {} for t in PORTABLE_TABLES}
-
-    def add(table, item):
-        if item:
-            selected[table][item['id']] = item
-
-    if case_ids or suite_ids:
-        case_ids = list(case_ids or [])
-        for suite_id in suite_ids or []:
-            suite = get('suites', suite_id)
-            if suite is None:
-                raise ValueError('Suite inexistente')
-            add('suites', suite)
-            add('environments', get('environments', suite.get('environment_id')))
-            for step in suite.get('steps') or []:
-                if step.get('environment_id'):
-                    add('environments', get('environments', step['environment_id']))
-            case_ids += list(suite.get('case_ids', []))
-        for case_id in case_ids:
-            case = get('cases', case_id)
-            if case is None:
-                raise ValueError('Caso inexistente')
-            add('cases', case)
-            add('modules', get('modules', case['module_id']) if case.get('module_id') else None)
-        for table in ('suites', 'cases', 'environments', 'modules'):
-            for item in list(selected[table].values()):
-                if item.get('project_id'):
-                    add('projects', get_project(item['project_id']))
-    elif project_id:
-        add('projects', get_project(project_id))
-        for table in PORTABLE_TABLES[1:]:   # every portable table but projects, the moved ones included
-            for item in list_project_items(table, project_id):
-                add(table, item)
-    else:
-        for table in PORTABLE_TABLES:
-            for item in _records(table):
-                add(table, item)
-    return selected
-
-
-def export_workspace(destination, include_runs=False, project_id=None, case_ids=None, suite_ids=None):
-    """Whole workspace, one project, or selected cases/suites (with dependencies)."""
-    destination = Path(destination)
-    selected = _closure(project_id, case_ids, suite_ids)
-    scope = 'selection' if (case_ids or suite_ids) else 'project' if project_id else 'workspace'
-    with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as z:
-        z.writestr('manifest.json', json.dumps({'format': 'local-test-workspace', 'schema_version': 1, 'created_at': now(), 'scope': scope}, indent=2))
-        for table in PORTABLE_TABLES:
-            for obj in selected[table].values():
-                z.writestr(f'{table}/{obj["id"]}.json', json.dumps(_sanitize_for_export(table, obj), ensure_ascii=False))
-        if include_runs and scope == 'workspace':
-            for obj in list_items('runs'):
-                z.writestr(f'runs/{obj["id"]}.json', json.dumps(_sanitize_for_export('runs', obj), ensure_ascii=False))
-    return destination
-
-
-def preview_import(source, strategy='merge'):
-    """What an import would do, without changing anything."""
-    if strategy not in ('merge', 'replace', 'new'):
-        raise ValueError('Estrategia inválida')
-    package = read_package(source)
-    summary = {t: {'total': 0, 'new': 0, 'existing': 0} for t in PORTABLE_TABLES}
-    items, warnings = [], []
-    ids = {obj['id'] for _, obj in package['records']}
-    for table, obj in package['records']:
-        exists = strategy != 'new' and _record(table, obj['id']) is not None
-        summary[table]['total'] += 1
-        summary[table]['existing' if exists else 'new'] += 1
-        label = obj.get('name') or obj['id'][:8]
-        items.append({'table': table, 'name': label, 'action': ('omitir' if strategy == 'merge' else 'reemplazar') if exists else 'crear'})
-        for field, ref_table in REFERENCE_FIELDS.items():
-            ref = obj.get(field)
-            if ref and ref not in ids and _record(ref_table, ref) is None:
-                warnings.append(f'{table}/{label}: la referencia {field} no existe; se vaciará')
-        for case_id in obj.get('case_ids', []):
-            if case_id not in ids and get('cases', case_id) is None:
-                warnings.append(f'suite {label}: el caso {case_id[:8]} no existe y se omitirá')
-        for env_id in obj.get('environment_ids', []):
-            if env_id not in ids and get('environments', env_id) is None:
-                warnings.append(f'{table}/{label}: un ambiente ligado ya no existe y se quitará')
-        for group_id in obj.get('module_group_ids', []):
-            if group_id not in ids and get('module_groups', group_id) is None:
-                warnings.append(f'{table}/{label}: un módulo ligado ya no existe y se quitará')
-        if table == 'schedules':
-            warnings.append(f'programación {label}: se importará desactivada')
-    return {'scope': package['manifest'].get('scope', 'workspace'), 'summary': summary, 'items': items, 'warnings': sorted(set(warnings))}
-
-
-def _free_project_name(name):
-    """A name not taken yet: an imported project never merges into another one by name."""
-    candidate, n = name, 1
-    while find_project_by_name(candidate) is not None:
-        n += 1
-        candidate = f'{name} (importado{"" if n == 2 else f" {n - 1}"})'
-    return candidate
-
-
-def _free_feature_name(obj):
-    """A name no other feature of its project has: an imported one never merges into another by name."""
-    taken = {f['name'].casefold() for f in list_project_items('features', obj['project_id']) if f['id'] != obj['id']}
-    name = (obj.get('name') or '').strip() or 'Funcionalidad'
-    candidate, n = name, 1
-    while candidate.casefold() in taken:
-        n += 1
-        candidate = f'{name} (importada{"" if n == 2 else f" {n - 1}"})'
-    return candidate
-
-
-def _import_project(obj, strategy):
-    """True when the project was written."""
-    current = get_project(obj['id'])
-    if current is not None:
-        if strategy == 'merge':
-            return False
-        update_project(obj['id'], obj.get('name') or current['name'], obj.get('description') or '')
-    else:
-        _v2().invoke('projects.create', {'name': _free_project_name((obj.get('name') or '').strip() or 'Proyecto'),
-                                         'description': obj.get('description') or '', 'id': obj['id']})
-        counters = obj.get('id_counters') or {}
-        for applies_to, prefix in (obj.get('id_prefixes') or {}).items():
-            if applies_to in V1_CODE_TYPES and prefix:
-                _v2().invoke('projects.codes.configure', {'artifact_type': V1_CODE_TYPES[applies_to], 'prefix': prefix,
-                                                          'reserve': int(counters.get(applies_to, 0) or 0)},
-                             project_id=obj['id'])
-    if obj.get('disabled') is not None:
-        set_project_enabled(obj['id'], not obj['disabled'])
-    return True
-
-
-_STORY_ARGS = ('as_a', 'i_want', 'so_that', 'feature_id', 'priority', 'criteria', 'definition_of_ready', 'definition_of_done',
-               'depends_on', 'story_points', 'assigned_to', 'business_rules', 'assumptions', 'risks', 'out_of_scope', 'content',
-               'custom_fields', 'input_template_id')
-
-
-def _import_story(obj, strategy):
-    """True when the story was written. References that do not exist here (feature, assignee) are dropped."""
-    if not obj.get('project_id') or get_project(obj['project_id']) is None:
-        return False
-    fields = {k: obj.get(k) for k in _STORY_ARGS}
-    if fields['feature_id'] and get('features', fields['feature_id']) is None:
-        fields['feature_id'] = None
-    if fields['assigned_to'] and get('users', fields['assigned_to']) is None:
-        fields['assigned_to'] = None
-    if get_story(obj['id']) is not None:
-        if strategy == 'merge':
-            return False
-        update_user_story(obj['id'], obj.get('title') or '', status=obj.get('status'), **fields)
-        return True
-    create_user_story(obj.get('title') or '', obj['project_id'], source=obj.get('source') or 'import', story_id=obj['id'], **fields)
-    if obj.get('status') and obj['status'] != 'draft':
-        update_user_story(obj['id'], obj.get('title') or '', status=obj['status'], **fields)
-    return True
-
-
-_SPEC_ARGS = ('story_id', 'feature_id', 'preconditions', 'steps', 'priority', 'type', 'linked_case_id', 'custom_fields',
-              'input_template_id', 'criteria_ids')
-
-
-def _import_spec(obj, strategy):
-    """True when the specification was written. References that do not exist here are dropped."""
-    if not obj.get('project_id') or get_project(obj['project_id']) is None:
-        return False
-    fields = {k: obj.get(k) for k in _SPEC_ARGS}
-    if fields['story_id'] and get_story(fields['story_id']) is None:
-        fields['story_id'] = None
-    if fields['feature_id'] and get('features', fields['feature_id']) is None:
-        fields['feature_id'] = None
-    if fields['linked_case_id'] and get('cases', fields['linked_case_id']) is None:
-        fields['linked_case_id'] = None
-    if fields['input_template_id'] and get_input_template(fields['input_template_id']) is None:
-        fields['input_template_id'] = None
-    if get_test_case_spec(obj['id']) is not None:
-        if strategy == 'merge':
-            return False
-        update_test_case_spec(obj['id'], obj.get('title') or '', status=obj.get('status'), **fields)
-        return True
-    create_test_case_spec(obj.get('title') or '', obj['project_id'], source=obj.get('source') or 'import',
-                          spec_id=obj['id'], **fields)
-    if obj.get('status') == 'ready':
-        update_test_case_spec(obj['id'], obj.get('title') or '', status='ready', **fields)
-    return True
-
-
-def _import_moved(table, obj, strategy):
-    """True when the record was written in the new database (a case, a flow or a suite)."""
-    if not obj.get('project_id') or get_project(obj['project_id']) is None:
-        return False
-    if get(table, obj['id']) is not None and strategy == 'merge':
-        return False
-    if table == 'features':
-        obj = dict(obj, name=_free_feature_name(obj))
-    save(table, obj)
-    return True
-
-
-def _import_case(obj, strategy):
-    return _import_moved('cases', obj, strategy)
-
-
-def import_workspace(source, strategy='merge'):
-    """Validates everything first, then writes each record through its capability; a failure leaves what it had
-    written, which importing again completes."""
-    if strategy not in ('merge', 'replace', 'new'):
-        raise ValueError('Estrategia inválida')
-    package = read_package(source)
-    data = package['records']
-    imported = {t: 0 for t in PORTABLE_TABLES}
-    ids = {obj['id'] for _, obj in data}
-    id_map = {obj['id']: uid() for _, obj in data} if strategy == 'new' else {}
-    prepared = []
-    for table, obj in data:
-        obj = copy.deepcopy(obj)
-        if strategy == 'new':
-            obj['id'] = id_map[obj['id']]
-        for field, ref_table in REFERENCE_FIELDS.items():
-            ref = obj.get(field)
-            if not ref:
-                continue
-            if ref in id_map:
-                obj[field] = id_map[ref]
-            elif ref not in ids and _record(ref_table, ref) is None:
-                obj[field] = None
-        if 'case_ids' in obj:
-            obj['case_ids'] = [id_map.get(x, x) for x in obj['case_ids'] if x in ids or get('cases', x) is not None]
-        if table == 'modules' and obj.get('environment_ids'):
-            obj['environment_ids'] = [id_map.get(e, e) for e in obj['environment_ids'] if e in ids or e in id_map or get('environments', e)]
-        if table == 'modules' and obj.get('module_group_ids'):
-            obj['module_group_ids'] = [id_map.get(g, g) for g in obj['module_group_ids'] if g in ids or g in id_map or get('module_groups', g)]
-        if table == 'suites' and obj.get('steps'):    # flow steps (UI cases also have a 'steps' key: their browser steps): remap case / environment ids, drop steps whose case is gone
-            kept = set(obj['case_ids'])
-            steps = []
-            for step in obj['steps']:
-                step['case_id'] = id_map.get(step.get('case_id'), step.get('case_id'))
-                env = step.get('environment_id')
-                if env:
-                    step['environment_id'] = id_map.get(env, env) if (env in ids or env in id_map or get('environments', env)) else None
-                if step['case_id'] in kept:
-                    steps.append(step)
-            obj['steps'] = steps
-        if table == 'schedules':
-            obj['enabled'] = False
-        if table == 'user_stories' and strategy == 'new':
-            # criteria ids are global keys in the new database: a copy needs its own
-            for criterion in obj.get('criteria') or []:
-                criterion['id'] = uid()
-            obj['depends_on'] = [id_map.get(d, d) for d in obj.get('depends_on') or []]
-        if table == 'test_case_specs' and strategy == 'new':
-            for step in obj.get('steps') or []:   # step ids are global keys in the new database too
-                step.pop('id', None)
-        prepared.append((table, obj))
-    for table, obj in prepared:
-        if table == 'projects' and _import_project(obj, strategy):
-            imported['projects'] += 1
-    for table, obj in prepared:   # before what refers to them
-        if table == 'features' and _import_moved(table, obj, strategy):
-            imported['features'] += 1
-    for table, obj in prepared:
-        if table == 'cases' and _import_case(obj, strategy):
-            imported['cases'] += 1
-    for table, obj in prepared:
-        if table == 'user_stories' and _import_story(obj, strategy):
-            imported['user_stories'] += 1
-    for table, obj in prepared:
-        if table == 'test_case_specs' and _import_spec(obj, strategy):
-            imported['test_case_specs'] += 1
-    for moved in V2_CONFIG_TABLES + ('datasets',) + tuple(V2_RECORDS) + ('integrations',):
-        for table, obj in prepared:
-            if table == moved and table != 'features' and _import_moved(table, obj, strategy):
-                imported[table] += 1
-    for moved in ('suites', 'suite_groups', 'schedules'):   # after the cases they run and the specifications they implement
-        for table, obj in prepared:
-            if table == moved and _import_moved(table, obj, strategy):
-                imported[table] += 1
-    from . import logs
-    logs.event('workspace.imported', strategy=strategy, counts=imported)
-    return imported

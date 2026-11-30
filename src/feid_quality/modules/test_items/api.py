@@ -10,7 +10,7 @@ from .domain.component import component_kind_label
 from .domain.item import TestItem, TestItemKind
 from .infrastructure.persistence.item_repository import SqlTestItemRepository
 
-__all__ = ['TestItem', 'TestItemKind', 'get_item', 'list_items', 'create_item', 'update_item', 'delete_item',
+__all__ = ['TestItem', 'TestItemKind', 'get_item', 'list_items', 'put_item', 'create_item', 'update_item', 'delete_item',
            'delete_for_project', 'component_kind_label']
 
 
@@ -32,6 +32,10 @@ def create_item(connection: Connection, *, project_id: str, kind: TestItemKind, 
 
 def update_item(connection: Connection, item_id: str, *, by: str, at: dt.datetime, **fields) -> TestItem:
     return _items.update(SqlTestItemRepository(connection), item_id, by=by, at=at, **fields)
+
+
+def put_item(connection: Connection, item: TestItem) -> TestItem:
+    return _items.put(SqlTestItemRepository(connection), item)
 
 
 def delete_item(connection: Connection, item_id: str) -> TestItem:

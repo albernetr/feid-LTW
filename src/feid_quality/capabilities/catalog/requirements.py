@@ -71,8 +71,11 @@ class RequirementOut(BaseModel):
     updated_at: dt.datetime
 
 
+def depends_on(connection, requirement_id: str) -> list[str]:
+    return [l.target_id for l in traceability.outgoing_links(connection, REQUIREMENT, requirement_id, DEPENDS_ON)]
+
+
 def _out(ctx: CapabilityContext, r: requirements.Requirement) -> RequirementOut:
-    depends = [l.target_id for l in traceability.outgoing_links(ctx.connection, REQUIREMENT, r.id, DEPENDS_ON)]
     return RequirementOut(
         id=r.id, project_id=r.project_id, code=r.code, title=r.title, description=r.description,
         lifecycle_status=r.lifecycle_status.value, version=r.version, requirement_type=r.requirement_type.value,
@@ -81,7 +84,7 @@ def _out(ctx: CapabilityContext, r: requirements.Requirement) -> RequirementOut:
         external_refs=list(r.external_refs),
         criteria=[CriterionOut(id=c.id, code=c.code, position=c.position, text=c.text, format=c.format.value,
                                attributes=c.attributes) for c in r.criteria],
-        depends_on=depends, created_by=r.created_by, created_at=r.created_at, updated_by=r.updated_by,
+        depends_on=depends_on(ctx.connection, r.id), created_by=r.created_by, created_at=r.created_at, updated_by=r.updated_by,
         updated_at=r.updated_at)
 
 
@@ -99,11 +102,11 @@ def _own(ctx: CapabilityContext, requirement_id: str) -> requirements.Requiremen
     return found
 
 
-def _set_depends_on(ctx: CapabilityContext, r: requirements.Requirement, depends_on: list[str]) -> None:
+def link_depends_on(ctx: CapabilityContext, r: requirements.Requirement, others: list[str]) -> None:
     """Other requirements of the same project this one depends on; never itself (unknown ids are dropped, as
     the v1 did)."""
     targets = []
-    for other_id in depends_on:
+    for other_id in others:
         other = requirements.get_requirement(ctx.connection, other_id)
         if other is not None and other.id != r.id and other.project_id == r.project_id:
             targets.append((REQUIREMENT, other.id, other.version))
@@ -200,7 +203,7 @@ def _create(ctx: CapabilityContext, data: CreateInput) -> RequirementOut:
         criteria=[c.model_dump() for c in data.criteria or []], requirement_id=data.id,
         version=history[-1].version + 1 if history else 1)   # an id that comes back continues its history
     if data.depends_on:
-        _set_depends_on(ctx, created, data.depends_on)
+        link_depends_on(ctx, created, data.depends_on)
     _versioned(ctx, None, created, 'Requisito creado')
     ctx.emit('requirement.created', REQUIREMENT, created.id, {'code': created.code, 'title': created.title})
     return _out(ctx, created)
@@ -221,7 +224,7 @@ def _update(ctx: CapabilityContext, data: UpdateInput) -> RequirementOut:
                                             at=utc_now(), may_change_approved=ctx.may_change_approved,
                                             schema=schema, **given)
     if data.depends_on is not None:
-        _set_depends_on(ctx, after, data.depends_on)
+        link_depends_on(ctx, after, data.depends_on)
     _versioned(ctx, before, after, 'Requisito actualizado')
     if after.version != before.version:
         ctx.emit('requirement.updated', REQUIREMENT, after.id, {'version': after.version})
