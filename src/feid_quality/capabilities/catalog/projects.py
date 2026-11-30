@@ -297,7 +297,7 @@ def _contents(connection, project_id: str) -> dict[str, list[ContentItemOut]]:
                       for name, when in [_schedule_detail(s, titles)]],
         'taps': [item(id=t.id, name=t.name) for t in exploration.list_taps(connection, project_id)],
         'datasets': [item(id=d.id, name=d.name) for d in execution.list_datasets(connection, project_id)],
-        'integrations': [item(id=p.id, name=c.name) for c, p in governance.project_policies(connection, project_id)],
+        'integrations': [item(id=p.id, name=c.name, detail=p.target) for c, p in governance.connections(connection, project_id)],
         'requirements': [item(id=r.id, name=r.title) for r in requirements.list_requirements(connection, project_id)],
         'specifications': [item(id=s.id, name=s.title)
                            for s in test_design.list_specifications(connection, project_id)],

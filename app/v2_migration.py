@@ -1111,8 +1111,7 @@ def migrate_integrations(current: Runtime, *, apply: bool, previous: dict | None
                     policies.append(governance.ConnectivityPolicy(
                         id=item['id'], connector_id=connector.id, scope=governance.PolicyScope.PROJECT,
                         project_id=project_id, allowed=True, data_policy=governance.DataPolicy(frozenset({'evidence'})),
-                        settings={'defect_destination': destination, 'target': target, 'work_item_type': 'Bug',
-                                  'v1_name': item.get('name') or ''},
+                        settings={'defect_destination': destination, 'target': target, 'work_item_type': 'Bug'},
                         updated_by=MIGRATION_ACTOR, updated_at=_timestamp(item.get('updated_at')) or at))
                     if provider == 'jira':
                         report['notes'].append(f'«{item.get("name")}» (Jira): elige la clave del proyecto destino de '

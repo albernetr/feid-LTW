@@ -15,6 +15,7 @@ from typing import Iterable
 from feid_quality.shared_kernel.errors import InvalidValue
 
 SECRET_NAME = re.compile(r'[\w.-]{1,64}')
+BASE_URL = re.compile(r'https?://[^\s/@?#]+(/[^\s@?#]*)?')
 EVIDENCE = 'evidence'          # data a policy may let out: the evidence of a defect (request and response bodies)
 # provider -> the settings a connector of that provider needs
 TRACKER_PROVIDERS = {'azure_devops': ('organization',), 'jira': ('site_url', 'email')}
@@ -50,8 +51,16 @@ class Connector:
     updated_at: dt.datetime | None = None
 
     def checked(self) -> 'Connector':
-        """An issue tracker needs a name, a secret name and its provider's settings."""
-        if not (self.name or '').strip():
+        """As it is kept (without spaces around). An issue tracker needs a name, a secret name and its provider's
+        settings; where it is reached is a web address."""
+        tidy = dataclasses.replace(
+            self, name=(self.name or '').strip(), secret_ref=(self.secret_ref or '').strip() or None,
+            endpoint=(self.endpoint or '').strip().rstrip('/') or None,
+            settings={k: v.strip() if isinstance(v, str) else v for k, v in (self.settings or {}).items()})
+        return tidy._checked()
+
+    def _checked(self) -> 'Connector':
+        if not self.name:
             raise InvalidValue('El conector necesita un nombre')
         if self.kind is ConnectorKind.ISSUE_TRACKER:
             if self.provider not in TRACKER_PROVIDERS:
@@ -61,7 +70,10 @@ class Connector:
                 raise InvalidValue(f'{PROVIDER_LABELS[self.provider]}: falta ' + ', '.join(missing))
             if not SECRET_NAME.fullmatch(self.secret_ref or ''):
                 raise InvalidValue('Indica el nombre del secreto (token o PAT): letras, números, . _ -')
-        return dataclasses.replace(self, name=self.name.strip())
+            for label, url in (('La URL base', self.endpoint), ('El sitio de Jira', self.settings.get('site_url'))):
+                if url and not BASE_URL.fullmatch(url):
+                    raise InvalidValue(f'{label} debe ser una dirección http:// o https://, sin usuario ni parámetros')
+        return self
 
 
 @dataclasses.dataclass(frozen=True)
@@ -88,6 +100,15 @@ class ConnectivityPolicy:
     @property
     def defect_destination(self) -> bool:
         return bool(self.settings.get('defect_destination'))
+
+    @property
+    def target(self) -> str:
+        """The tracker's project a project is connected to: its name (Azure DevOps) or its key (Jira)."""
+        return self.settings.get('target') or ''
+
+    @property
+    def work_item_type(self) -> str:
+        return self.settings.get('work_item_type') or 'Bug'
 
     def __post_init__(self) -> None:
         if self.scope is PolicyScope.PROJECT and not self.project_id:
@@ -123,5 +144,6 @@ def effective_access(connector: Connector, policies: Iterable[ConnectivityPolicy
         return EffectiveAccess(True, installation.data_policy, 'Autorizado por la instalación.')
     if not project.allowed:
         return EffectiveAccess(False, DataPolicy(), 'El proyecto restringe este servicio externo.')
-    return EffectiveAccess(True, installation.data_policy.restricted_by(project.data_policy),
-                           'Autorizado por la instalación y restringido por el proyecto.')
+    data = installation.data_policy.restricted_by(project.data_policy)
+    return EffectiveAccess(True, data, 'Autorizado por la instalación.' if data == installation.data_policy
+                           else 'Autorizado por la instalación y restringido por el proyecto.')

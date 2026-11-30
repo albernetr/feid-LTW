@@ -373,7 +373,7 @@ from feid_quality.modules.governance import api as governance  # noqa: E402
 from feid_quality.platform import trackers  # noqa: E402
 from feid_quality.shared_kernel.errors import PreconditionFailed  # noqa: E402
 
-from .governance import tracker_client  # noqa: E402
+from .connectors import tracker_client  # noqa: E402
 
 
 class DispatchOut(BaseModel):

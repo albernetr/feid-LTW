@@ -33,7 +33,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-17 | Automatización | Programaciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-17») |
 | CR-18 | Automatización | Variables y secuencias | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-18») |
 | CR-19 | Automatización | Conjuntos de datos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-19») |
-| CR-20 | Automatización | Integraciones | 🟡 | Pantalla y datos v2; su anfitrión aporta los secretos y «Enviar evidencia a un ticket» sigue en la v1 (263 líneas) |
+| CR-20 | Automatización | Integraciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-20») |
 | CR-21 | Resultados | Historial | 🟡 | 2026-11-29: pantalla en `entrypoints/web/execution/history.py` (anfitrión: 9 nombres) |
 | CR-22 | Resultados | Defectos | 🟡 | Pantalla y datos v2; su anfitrión aún arma el resumen de un fallo, vuelve a ejecutar y abre el detalle de una ejecución con piezas de la v1 |
 | CR-23 | Resultados | Importar / Exportar | 🟡 | 2026-11-29: pantalla en `entrypoints/web/governance/portable.py`; importar y exportar escriben y leen la base nueva a través de `core` (anfitrión: 9 nombres) |
@@ -263,6 +263,22 @@ Decisiones:
 Corregido: un `.csv` separado por punto y coma (o tabuladores) quedaba en una sola columna; dos columnas con el mismo nombre se pisaban en silencio; en un `.json` un nulo quedaba como «None» y mezclar objetos y valores daba «Error inesperado»; se podía reemplazar el conjunto de otro proyecto por su id; un archivo demasiado grande no decía nada; el editor cargaba todas las filas a la vez.
 
 Borrado de la v1: `datasets_host` y su Protocolo, `save_dataset`, `datasets` de `V2_RECORDS` y el registro genérico de `execution`.
+
+## Cierre de CR-20 (2026-11-30)
+
+Decisiones:
+
+- **Una conexión es la política de un proyecto hacia un gestor** (`governance.connections.*`): a qué proyecto de allá, si recibe los defectos (solo una) y si deja salir la evidencia. Un proyecto puede tener varias, como en la v1; E6.4b había dejado una sola y las demás no se podían ver ni quitar. Reemplaza a `governance.defect_destination.*`.
+- **Se repone «Asignar/Estado»** de un ticket (`governance.tickets.*`), que se perdió en E6.4b: lee el ticket, propone los estados a los que puede pasar y comprueba el estado antes de cambiar nada.
+- La instalación puede retirar la autorización de un gestor desde la pantalla y nada sale hacia él, tampoco al probarlo.
+- El valor del secreto se guarda con el gestor en la misma operación: si el gestor no es válido, no queda un secreto suelto.
+- Lo que una persona escribe como ticket debe ser un número (Azure DevOps) o una clave (Jira): antes se pegaba en la dirección.
+
+Corregido: importar un portable con una integración de Jira la perdía, y al reemplazar cambiaba el destino de los defectos del proyecto; la URL base y el sitio aceptaban cualquier texto; dos gestores podían llamarse igual; «restringido por el proyecto» salía aunque no restringiera.
+
+Borrado de la v1: `connectors_host`, `app/integrations.py` (263 líneas), `save_integration` y el puente de una integración que no usaba nadie.
+
+Queda para CR-22: si al entregar un defecto se crea el work item y falla el adjunto, la entrega queda como fallida y sin el número del work item creado.
 
 ## Ajustes después del cierre
 

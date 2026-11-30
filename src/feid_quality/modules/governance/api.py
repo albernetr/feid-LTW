@@ -21,8 +21,9 @@ __all__ = [
     'decide_autonomy', 'Connector', 'ConnectorKind', 'ConnectivityPolicy', 'DataPolicy', 'EffectiveAccess',
     'PolicyScope', 'effective_access', 'record_audit_event', 'list_audit_events', 'EVIDENCE', 'PROVIDER_LABELS',
     'TRACKER_PROVIDERS', 'get_connector', 'find_connector', 'connectors', 'create_connector', 'update_connector',
-    'delete_connector', 'connector_access', 'defect_destination', 'set_defect_destination',
-    'delete_policies_for_project', 'migrate_connector', 'project_policies', 'get_policy', 'delete_policy',
+    'delete_connector', 'connector_access', 'defect_destination',
+    'delete_policies_for_project', 'migrate_connector', 'connections', 'connection', 'connection_access',
+    'save_connection', 'delete_connection',
 ]
 
 
@@ -70,10 +71,6 @@ def defect_destination(connection: Connection, project_id: str):
     return _connectors.destination(SqlConnectorRepository(connection), project_id)
 
 
-def set_defect_destination(connection: Connection, project_id: str, **fields):
-    return _connectors.set_destination(SqlConnectorRepository(connection), project_id, **fields)
-
-
 def delete_policies_for_project(connection: Connection, project_id: str) -> int:
     return _connectors.delete_for_project(SqlConnectorRepository(connection), project_id)
 
@@ -82,16 +79,25 @@ def migrate_connector(connection: Connection, connector: Connector, policies: li
     return _connectors.migrate(SqlConnectorRepository(connection), connector, policies)
 
 
-def project_policies(connection: Connection, project_id: str | None = None):
-    return _connectors.project_policies(SqlConnectorRepository(connection), project_id)
+def connections(connection: Connection, project_id: str | None = None) -> list[tuple[Connector, ConnectivityPolicy]]:
+    """The connections of a project to the installation's trackers (of every project when None)."""
+    return _connectors.connections(SqlConnectorRepository(connection), project_id)
 
 
-def get_policy(connection: Connection, policy_id: str):
-    return _connectors.get_policy(SqlConnectorRepository(connection), policy_id)
+def connection(connection: Connection, connection_id: str) -> tuple[Connector, ConnectivityPolicy] | None:
+    return _connectors.connection(SqlConnectorRepository(connection), connection_id)
 
 
-def delete_policy(connection: Connection, policy_id: str) -> None:
-    _connectors.delete_policy(SqlConnectorRepository(connection), policy_id)
+def connection_access(connection: Connection, connector: Connector, policy: ConnectivityPolicy) -> EffectiveAccess:
+    return _connectors.connection_access(SqlConnectorRepository(connection), connector, policy)
+
+
+def save_connection(connection: Connection, **fields) -> tuple[Connector, ConnectivityPolicy]:
+    return _connectors.save_connection(SqlConnectorRepository(connection), **fields)
+
+
+def delete_connection(connection: Connection, connection_id: str) -> None:
+    _connectors.delete_connection(SqlConnectorRepository(connection), connection_id)
 
 
 # --------------------------------------------------------------------------- records moved from the v1

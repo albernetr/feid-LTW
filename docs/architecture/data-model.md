@@ -134,7 +134,7 @@ Esquemas incorporados (2026-11-27, E4.2): **«Requisito»** (base de todo tipo, 
 `id` R · `kind` R (STORAGE, MODEL, ISSUE_TRACKER, MCP_SERVER, BROWSER) · `provider` R (p. ej. `azure_foundry`, `ollama`, `azure_sql`, `azure_devops`, `jira`) · `name` R · `endpoint` (otra URL base) · `secret_ref` (el NOMBRE del secreto del almacén del sistema) · `settings` JSON (por proveedor: `organization`; `site_url`, `email`; modelo, timeout…) · `is_local` R · `created_*`/`updated_*` R. Implementado para gestores de defectos en E6.4b (migración 0016).
 
 ### connectivity_policies
-`id` R · `scope` R (INSTALLATION, PROJECT) · `project_id` (si el alcance es proyecto) · `connector_id` R · `allowed` R · `data_policy` JSON (qué puede salir hacia el conector: `evidence`) · `settings` JSON (de un proyecto: `defect_destination`, `target` —el proyecto de Azure DevOps o la clave de Jira—, `work_item_type`) · `updated_by` R · `updated_at` R. Regla: una política de proyecto solo puede restringir la de la instalación. Crear un conector crea su política de instalación.
+`id` R · `scope` R (INSTALLATION, PROJECT) · `project_id` (si el alcance es proyecto) · `connector_id` R · `allowed` R · `data_policy` JSON (qué puede salir hacia el conector: `evidence`) · `settings` JSON (de un proyecto: `defect_destination`, `target` —el proyecto de Azure DevOps o la clave de Jira—, `work_item_type`) · `updated_by` R · `updated_at` R. Regla: una política de proyecto solo puede restringir la de la instalación. Crear un conector crea su política de instalación. La política de un proyecto es una conexión suya: puede tener varias (una por gestor y proyecto de allá) y una sola recibe los defectos.
 
 ## 4. Resto del catálogo v1
 

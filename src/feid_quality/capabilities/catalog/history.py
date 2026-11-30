@@ -27,7 +27,7 @@ from feid_quality.shared_kernel.errors import NotFound, PreconditionFailed
 
 from ..context import CapabilityContext
 from .execution import ExecutionModel, execution_from_model
-from .governance import tracker_client
+from .connectors import tracker_client, usable_connection
 from ..descriptor import Capability
 
 EXECUTION, RUN = ArtifactType.TEST_EXECUTION.value, ArtifactType.TEST_RUN.value
@@ -469,7 +469,7 @@ def _explain(ctx: CapabilityContext, data: ExplainInput) -> ExplainOutput:
 # --------------------------------------------------------------------------- its evidence, into a ticket
 
 class DestinationOut(BaseModel):
-    id: str = Field(description='La integración del proyecto (su política hacia un gestor)')
+    id: str = Field(description='La conexión del proyecto con un gestor')
     name: str
     platform: str
 
@@ -480,9 +480,9 @@ class DestinationsOutput(BaseModel):
 
 def _destinations(ctx: CapabilityContext, data: BaseModel) -> DestinationsOutput:
     return DestinationsOutput(destinations=[
-        DestinationOut(id=policy.id, name=policy.settings.get('v1_name') or connector.name,
+        DestinationOut(id=policy.id, name=connector.name + (f' · {policy.target}' if policy.target else ''),
                        platform=governance.PROVIDER_LABELS.get(connector.provider, connector.provider))
-        for connector, policy in governance.project_policies(ctx.connection, ctx.project_id)])
+        for connector, policy in governance.connections(ctx.connection, ctx.project_id)])
 
 
 class AttachInput(EvidenceInput):
@@ -498,19 +498,13 @@ class AttachOutput(BaseModel):
 
 def _attach(ctx: CapabilityContext, data: AttachInput) -> AttachOutput:
     """Sends the evidence to a ticket of the project's tracker, only if the installation lets evidence go there."""
-    found = governance.get_policy(ctx.connection, data.destination_id)
-    if found is None or found[1].project_id != ctx.project_id:
-        raise NotFound('Esa integración ya no existe en el proyecto', destination_id=data.destination_id)
-    connector, policy = found
-    access = governance.connector_access(ctx.connection, connector, ctx.project_id)
-    if not access.allowed:
-        raise PreconditionFailed(access.reason)
+    connector, policy, access = usable_connection(ctx, data.destination_id)
     if governance.EVIDENCE not in access.data_policy.allowed_data:
-        raise PreconditionFailed(f'La instalación no deja salir evidencia hacia «{connector.name}» (Integraciones).')
+        raise PreconditionFailed(f'No se deja salir evidencia hacia «{connector.name}» (Integraciones).')
     filename, content = _evidence(ctx, data)
     ticket = data.ticket.strip()
     try:
-        tracker_client(connector).attach(policy.settings.get('target'), ticket, filename, content, MEDIA[data.format])
+        tracker_client(connector).attach(policy.target, ticket, filename, content, MEDIA[data.format])
     except trackers.TrackerError as exc:
         raise PreconditionFailed(str(exc)) from exc
     return AttachOutput(filename=filename, ticket=ticket)

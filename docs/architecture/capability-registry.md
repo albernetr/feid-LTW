@@ -144,6 +144,9 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `exploration.taps.list` · `exploration.interfaces.list` · `.get` · `.compare` | READ | Los taps y lo que el Observador aprendió, también contra el contrato |
 | `exploration.taps.create` · `.record` · `exploration.interfaces.set_baseline` · `.learn_history` · `.create_case` | WRITE | Observar, fijar lo conocido y convertirlo en una prueba |
 | `exploration.taps.delete` · `exploration.interfaces.forget` | DESTRUCTIVE | Quita un tap u olvida una interfaz |
+| `governance.connectors.list` · `.create` · `.update` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | Los gestores de la instalación |
+| `governance.connections.list` · `.save` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | A qué gestores se conecta un proyecto y cuál recibe sus defectos |
+| `governance.tickets.get` · `.update` | EXECUTE | Leer, asignar y cambiar de estado un ticket o work item |
 | `execution.datasets.list` · `.usage` · `.get` · `.sample` · `.read_file` | READ | Los conjuntos de datos, quién los usa y leer uno de un archivo |
 | `execution.datasets.create` · `.update` · `.delete` | WRITE / DESTRUCTIVE | Administrar los conjuntos de datos |
 | `execution.variables.builtin` · `projects.sequences.global` · `.list` | READ | Las variables que se calculan solas y los consecutivos |
@@ -179,10 +182,6 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `defects.dispatch` | EXECUTE | Crea el work item o el issue (o lo vincula a uno existente) y adjunta la evidencia si la política lo permite |
 | `defects.sync` | EXECUTE | Lee el estado externo; corregido allá deja el defecto corregido esperando la verificación |
 | `defects.notify_tracker` | EXECUTE | Tras verificar: cierra (pasó) o reactiva con un comentario (falló) el work item |
-| `governance.connectors.list` · `governance.defect_destination.get` | READ | Los gestores de la instalación; a dónde entrega el proyecto sus defectos |
-| `governance.connectors.create` · `governance.connectors.update` · `governance.defect_destination.set` | WRITE | Un gestor (solo el nombre de su secreto) y lo que deja salir; el destino del proyecto, que solo restringe |
-| `governance.connectors.delete` | DESTRUCTIVE | Elimina un gestor y sus políticas |
-| `governance.connectors.test` | EXECUTE | Prueba la conexión |
 | `traceability.links` | READ | Vínculos de un artefacto, en ambos sentidos |
 | `traceability.coverage` | READ | Cobertura de requisitos y criterios por pruebas y resultados |
 
