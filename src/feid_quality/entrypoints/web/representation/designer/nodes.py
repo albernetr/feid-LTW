@@ -18,11 +18,13 @@ def uid() -> str:
 # them through `representation.schemas.get` (R4); the v1 registers the same definitions at import (see core).
 BASE_FIELD_DEFS: list[dict] = []
 STORY_FIELD_DEFS: list[dict] = []
+DEFECT_FIELD_DEFS: list[dict] = []
 
 
-def set_builtin_fields(base: list[dict], story: list[dict]) -> None:
+def set_builtin_fields(base: list[dict], story: list[dict], defect: list[dict] = ()) -> None:
     BASE_FIELD_DEFS[:] = base
     STORY_FIELD_DEFS[:] = story
+    DEFECT_FIELD_DEFS[:] = defect
 
 
 # Eje PROPIO de `report_layouts` -- spec_templates.py (Plantillas) NO SE TOCA, así que no amplía
@@ -75,7 +77,11 @@ KNOWN_REPORT_FIELDS = ('story', 'as_a', 'i_want', 'so_that', 'content', 'criteri
                        'evidence_status', 'evidence_summary', 'evidence_verdict', 'evidence_steps')
 
 
-KNOWN_FIELDS_BY_APPLIES_TO = {'user_story': KNOWN_STORY_FIELDS, 'test_case': KNOWN_TEST_CASE_FIELDS, 'report': KNOWN_REPORT_FIELDS}
+# What every defect has, and what the built-in schema declares (a template may leave any of these out).
+KNOWN_DEFECT_FIELDS = ('title', 'severity', 'priority', 'description', 'steps_to_reproduce', 'expected_result',
+                       'actual_result', 'impact', 'workaround')
+KNOWN_FIELDS_BY_APPLIES_TO = {'user_story': KNOWN_STORY_FIELDS, 'test_case': KNOWN_TEST_CASE_FIELDS, 'report': KNOWN_REPORT_FIELDS,
+                              'defect': KNOWN_DEFECT_FIELDS}
 
 
 def _slugify_field_key(label):
@@ -191,6 +197,9 @@ def custom_field_type_catalog(body):
 # "Campo existente" de un editor de árbol de plantilla; no es un contrato de datos, por eso vive acá y no en
 # core.py. Compartido entre el editor de Plantillas (ya retirado) y el Diseñador (Secciones y campos).
 KNOWN_FIELD_LABELS = {
+    'defect': {'title': 'Título', 'severity': 'Severidad', 'priority': 'Prioridad', 'description': 'Descripción',
+               'steps_to_reproduce': 'Pasos para reproducir', 'expected_result': 'Resultado esperado',
+               'actual_result': 'Resultado obtenido', 'impact': 'Impacto', 'workaround': 'Solución temporal'},
     'user_story': {'title': 'Título', 'feature_id': 'Funcionalidad', 'priority': 'Prioridad', 'status': 'Estado',
                   'as_a': 'Como (rol)', 'i_want': 'Quiero (acción)', 'so_that': 'Para (beneficio)', 'content': 'Contenido (formato libre)',
                   'criteria': 'Criterios de aceptación', 'given': 'Dado (contexto inicial)', 'when': 'Cuando (acción)', 'then': 'Entonces (resultado esperado)',
@@ -227,7 +236,7 @@ GROUP_ICON_OPTIONS = {
     'folder': 'Carpeta (general)', 'edit_note': 'Notas', 'description': 'Documento', 'checklist': 'Lista',
     'fact_check': 'Validación', 'business_center': 'Negocio', 'science': 'Ciencia / pruebas',
     'flag': 'Bandera', 'bookmark': 'Marcador', 'label': 'Etiqueta', 'build': 'Herramientas',
-    'security': 'Seguridad', 'insights': 'Métricas',
+    'security': 'Seguridad', 'insights': 'Métricas', 'bug_report': 'Defecto',
 }
 
 
@@ -302,7 +311,8 @@ def nodes_from_layout(layout: dict | None) -> list:
 def fields_from_nodes(nodes, applies_to: str = 'user_story') -> list[dict]:
     """The schema fields a v1 input template implies. A story template: the requirement base always; Como/Quiero/
     Para if the layout shows them; process fields it shows; its own typed custom fields. A test case template: only
-    its typed custom fields (everything else is a core field of the test specification)."""
+    its typed custom fields (everything else is a core field of the test specification). A defect template: the
+    built-in fields it shows and its own."""
     if applies_to != 'test_case' and not BASE_FIELD_DEFS:
         raise RuntimeError('Faltan los campos incorporados (set_builtin_fields): un esquema de historia sin su base no se guarda')
     placed = [n for n in walk(nodes) if n.get('kind') == 'field']
@@ -310,6 +320,9 @@ def fields_from_nodes(nodes, applies_to: str = 'user_story') -> list[dict]:
     fields = []
     if applies_to == 'test_case':
         return [_custom_field(n) for n in placed if n.get('field_type') is not None]
+    if applies_to == 'defect':
+        return [dict(f) for f in DEFECT_FIELD_DEFS if f['key'] in keys] + \
+            [_custom_field(n) for n in placed if n.get('field_type') is not None]
     if keys & set(STORY_KEYS):
         fields += [dict(f) for f in STORY_FIELD_DEFS]
     fields += [dict(f) for f in BASE_FIELD_DEFS]

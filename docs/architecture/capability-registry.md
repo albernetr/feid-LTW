@@ -141,6 +141,8 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `test_design.specifications.save` | WRITE | El caso con su automatización y el flujo de sus pasos probados: todo o nada. CR-9 |
 | `test_design.steps.try` · `test_design.steps.proven` | EXECUTE · READ | Probar un paso sin dejarlo en el historial; qué pasos siguen probados |
 | `test_design.specifications.coverage` | READ | Casos de prueba, qué los automatiza y su última corrida |
+| `representation.documents.render` · `.export` | READ | Un documento (o un borrador) con los datos del registro indicado |
+| `representation.files.store` | WRITE | Guarda una imagen o un adjunto y devuelve su referencia |
 | `representation.specification_reports.get` · `.export` · `.preview` | READ | El reporte de un requisito, de un caso o la matriz |
 | `representation.specification_reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |
 | `execution.environments.list` · `execution.environments.get` | READ | Los ambientes del proyecto. CR-7 |

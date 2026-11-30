@@ -23,7 +23,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-7 | Proyecto | Ambientes | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-7») |
 | CR-8 | Especificación | Historias de usuario | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-8»); los paneles perdidos siguen en CR-31 |
 | CR-9 | Especificación | Casos de prueba | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-9»); los paneles perdidos siguen en CR-31 |
-| CR-10 | Especificación | Diseñador de plantillas | 🟡 | Pantalla v2; su anfitrión (`app/pages/report_designer.py`, 69 líneas) aún lee historias, casos de prueba y la carpeta de evidencias de `core` y renderiza con `spec_report` |
+| CR-10 | Especificación | Diseñador de plantillas | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-10») |
 | CR-11 | Pruebas | Casos API / Casos UI | 🟡 | Son el banco enfocado en su tipo; mismo estado que el banco (CR-3) |
 | CR-12 | Pruebas | Funcionalidades | 🟡 | 2026-11-29: una funcionalidad es un registro `Feature` de `projects` (tabla `features`, capacidades `projects.features.*`); pantalla en `entrypoints/web/projects/features.py` (anfitrión: 11 nombres de la v1) |
 | CR-13 | Pruebas | Flujos | 🟡 | 2026-11-29: el listado pasa a `entrypoints/web/materialization/workflows_list.py` (anfitrión: 26 nombres de la v1: correr flujos y lotes en `core`/`automation`) |
@@ -158,6 +158,21 @@ Decisiones:
 Corregido: `materialization.workflows.update` fallaba al insertar un paso en medio (el paso nuevo tomaba el id de otro).
 
 Borrado de la v1: `test_design_host`, el Protocolo `test_design/host.py`, `step_cleaning`, y de `core` `materialize_spec_steps_as_flow`, `save_spec_implementation`, `_link_case`, `get_spec_implementation`, `_upsert_by_field`, `delete_test_case_spec` y `TEST_CASE_STATUSES`.
+
+## Cierre de CR-10 (2026-11-30)
+
+Decisiones:
+
+- **Los datos los lee la capacidad**: `representation.documents.render` y `.export` reciben `record_id` y arman ellas lo que el documento muestra (el registro, sus casos relacionados y el listado del proyecto). Ya nadie les manda datos desde fuera; Reportes (CR-24) usa lo mismo.
+- **Archivos**: `representation.files.store` guarda las imágenes y adjuntos (máximo 30 MB). Lo usan el Diseñador y los campos de archivo de Historias, Casos de prueba y Defectos. Una referencia nunca sale de la carpeta de evidencias.
+- **Las imágenes viajan dentro** de todo HTML y PDF que se genera, y salen en Word también dentro de una fila o en el encabezado.
+- **La vista previa de campos** va en la propia página, sin escribir archivos y sin guardar antes, con un ejemplo para cada campo de la plantilla.
+- **Defecto** es un esquema más del Diseñador: se clona, se edita y se guarda con sus campos.
+- El título se captura siempre en Historias y Casos de prueba, aunque el esquema no lo ubique.
+
+Corregido: el esquema de Defecto y los que tenían un campo «lista» antiguo daban error 500 al abrirlos; una tabla o una fila en el encabezado hacía fallar el Word; un contenedor soltado dentro de sí mismo desaparecía; el botón de la vista previa quedaba invertido; los documentos incorporados mostraban «None/12»; la lista y el lienzo de campos no cabían en el panel.
+
+Borrado de la v1: `report_designer`, el Protocolo `designer/host.py`, `v2_render.snapshot`, `V1Resolver` y `layout_to_blocks`, `common.render_template_tree`, y de `core` `save_custom_field_file`, `set_default_template`, `visible_input_templates` y las constantes de plantillas.
 
 ## Ajustes después del cierre
 

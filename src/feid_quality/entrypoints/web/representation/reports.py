@@ -116,11 +116,11 @@ def _layout_doc_for_items(layout, items, rt, pid, header_mode='per_item'):
     rendered = {}
 
     def regions(record):
-        """The one engine, through its capability, with the data photo of `record` (E5.4)."""
+        """The one engine, through its capability, with the data of `record`."""
         if record['id'] not in rendered:
             rendered[record['id']] = host().invoke('representation.documents.render', {
                 'key': layout['key'], 'target': applies_to, 'field_types': field_types,
-                'snapshot': host().snapshot(record, applies_to, pid, with_records=True)}, project_id=pid)
+                'record_id': record['id']}, project_id=pid)
         return rendered[record['id']]
 
     def header_for(record):

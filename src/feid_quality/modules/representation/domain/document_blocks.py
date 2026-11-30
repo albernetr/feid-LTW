@@ -91,3 +91,23 @@ def divider(orientation='horizontal', thickness=1, color='#d1d5db'):
     """Línea separadora (diseñador visual, Reportería): `orientation` 'horizontal'|'vertical'. En Markdown se
     degrada a `---` (vertical no tiene equivalente, se omite, mismo criterio que `svg`)."""
     return {'kind': 'divider', 'orientation': orientation, 'thickness': thickness, 'color': color}
+
+
+def embed_images(blocks: list) -> list:
+    """The same blocks with each image that is on this machine inside (a data URI): a file that leaves the
+    application, or a page printed outside it, cannot ask for it."""
+    import base64
+    import mimetypes
+    from pathlib import Path
+
+    def embedded(block):
+        if isinstance(block, list):
+            return [embedded(b) for b in block]
+        if not isinstance(block, dict):
+            return block
+        block = {k: embedded(v) if k in ('children', 'cells', 'blocks') else v for k, v in block.items()}
+        if block.get('kind') == 'file' and block.get('image') and block.get('path') and Path(block['path']).is_file():
+            media = mimetypes.guess_type(block['path'])[0] or 'image/png'
+            block['url'] = f'data:{media};base64,{base64.b64encode(Path(block["path"]).read_bytes()).decode("ascii")}'
+        return block
+    return [embedded(b) for b in blocks]

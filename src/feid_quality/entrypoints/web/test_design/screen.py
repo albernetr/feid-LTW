@@ -12,7 +12,7 @@ from nicegui import ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
-from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, schema_form
+from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, placed_keys, schema_form
 
 from feid_quality.entrypoints.web.shared import people
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
@@ -431,6 +431,7 @@ def _page(pid, current, story_id):
                 def pick_schema(e):
                     state['schema'] = next(s for s in schemas if s['key'] == e.value)
                     form_view.refresh()
+                    schema_line.refresh()
                 ui.select({s['key']: s['name'] for s in schemas}, value=state['schema']['key'], label='Esquema de captura') \
                     .props('outlined dense').classes('w-80').on_value_change(pick_schema).mark('spec-schema')
 
@@ -442,6 +443,8 @@ def _page(pid, current, story_id):
                                         'children': [{'id': f'f-{k}', 'kind': 'FIELD', 'children': [],
                                                       'attributes': {'field_key': k}}
                                                      for k in ('title', 'story_id', 'preconditions', 'steps')]}]}
+                if 'title' not in placed_keys(layout['body']):
+                    slot_title({})   # every test case has one, whatever its schema places
                 schema_form(layout, state['schema']['fields'], state['attributes'], slots=slots, on_change=changed)
             form_view()
             panel_card('assistant', 'Asistente de IA', 'auto_awesome', panels.assistant_panel_of)
@@ -449,7 +452,11 @@ def _page(pid, current, story_id):
         with ui.column().classes('col-span-12 lg:col-span-4 gap-3'):
             with ui.card().classes('w-full gap-2').mark('spec-card-record'):
                 ui.label('Ficha').classes('font-semibold')
-                ui.label(f'Esquema: {state["schema"]["name"]} · v{state["schema"]["version"]}').classes('text-xs text-gray-500')
+
+                @ui.refreshable
+                def schema_line():
+                    ui.label(f'Esquema: {state["schema"]["name"]} · v{state["schema"]["version"]}').classes('text-xs text-gray-500')
+                schema_line()
                 if current and latest > current['schema_version']:
                     ui.label(f'El esquema ya va en la versión {latest}: este caso conserva la versión con la que se '
                              'capturó.').classes('text-xs text-amber-700')

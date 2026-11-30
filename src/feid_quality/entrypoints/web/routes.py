@@ -7,11 +7,14 @@ from fastapi.responses import FileResponse
 from nicegui import app
 
 from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.design_system.components.editors import set_file_saver
 from feid_quality.entrypoints.web.execution.environments import screen as environments
 from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import screen as projects
+from feid_quality.entrypoints.web.representation.designer import editor as designer
 from feid_quality.entrypoints.web.requirements import screen as requirements
+from feid_quality.entrypoints.web.shared import files
 from feid_quality.entrypoints.web.shell.home import screen as home
 from feid_quality.entrypoints.web.test_design import screen as specifications
 from feid_quality.entrypoints.web.test_items import components, module_groups
@@ -32,6 +35,7 @@ def evidence_file(record_id: str, filename: str) -> FileResponse:
 
 
 def register() -> None:
+    set_file_saver(files.store)
     app.get(EVIDENCE_ROUTE)(evidence_file)
     home.register()
     summary.register()
@@ -41,4 +45,5 @@ def register() -> None:
     environments.register()
     requirements.register()
     specifications.register()
+    designer.register()
     workbench.register()

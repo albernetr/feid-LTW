@@ -175,15 +175,51 @@ def of_test_case(spec: dict | None, body=None, name: str = '', *, generated_at: 
                    name or DEFAULT_NAMES['test_case'], generated_at, sample)
 
 
+def _example_values(body) -> dict:
+    """An example for each field the template itself declares, so its preview shows where everything goes."""
+    examples = {}
+    for node in body or []:
+        node = node if isinstance(node, dict) else {}
+        examples.update(_example_values(node.get('children')))
+        attributes = node.get('attributes', node)
+        label = attributes.get('label') or attributes.get('field_key') or 'campo'
+        kind = attributes.get('field_type')
+        if kind in ('text', 'textarea'):
+            value = f'Ejemplo de «{label}»'
+        elif kind == 'radio':
+            value = next(iter(attributes.get('options') or []), None)
+        elif kind in ('list', 'checklist'):
+            value = [{'text': 'Primer elemento', 'done': True}, {'text': 'Segundo elemento', 'done': False}]
+        elif kind == 'bullet_list':
+            value = ['Primer elemento', 'Segundo elemento']
+        elif kind == 'table':
+            value = {'headers': ['Columna 1', 'Columna 2'], 'rows': [['Valor', 'Valor']]}
+        else:
+            value = None   # an image or an attachment: there is no file to show
+        examples[attributes.get('field_key') or ''] = value
+    return examples
+
+
+def _resolve_example(field, resolve, record):
+    """What a report knows how to resolve, or the plain value the example record has."""
+    value = resolve(field)
+    if value is None and isinstance(record.get(field), str):
+        value = {'priority': PRIORITY_ES, 'status': _STORY_STATUS_ES}.get(field, {}).get(record[field], record[field])
+    return value
+
+
 def preview(applies_to: str, body, name: str, *, generated_at: str) -> dict:
     """A template (of capture or of output) with example data."""
+    examples = _example_values(body)
     if applies_to == 'test_case':
         record = PLACEHOLDER_CASES[0]
-        return _report('test_case', record['title'], body, lambda f: _resolve_test_case_field(f, record), None, name,
+        return _report('test_case', record['title'], body,
+                       lambda f: _resolve_example(f, lambda k: _resolve_test_case_field(k, record), record), examples, name,
                        generated_at, True)
     if applies_to == 'user_story':
         found = {'story': PLACEHOLDER_STORY, 'stories': [PLACEHOLDER_STORY], 'rows': _example_rows()}
-        return _report('user_story', PLACEHOLDER_STORY['title'], body, lambda f: _resolve_field(f, found), None, name,
+        return _report('user_story', PLACEHOLDER_STORY['title'], body,
+                       lambda f: _resolve_example(f, lambda k: _resolve_field(k, found), PLACEHOLDER_STORY), examples, name,
                        generated_at, True)
     return of_story(None, [], body, name, generated_at=generated_at)
 

@@ -8,6 +8,8 @@ import io
 import json
 from pathlib import Path
 
+from ...domain import document_blocks as rd
+
 HTML_CSS = '''
 :root{color-scheme:light}*{box-sizing:border-box}body{font-family:Segoe UI,Calibri,Arial,sans-serif;color:#111827;margin:0;background:#f3f4f6}
 main{max-width:980px;margin:0 auto;padding:24px 20px 48px}h1{font-size:24px;margin:0 0 2px}h2{font-size:16px;margin:26px 0 8px;border-bottom:1px solid #e5e7eb;padding-bottom:4px}
@@ -105,7 +107,7 @@ def render_html(doc):
     body = [f'<h1>{e(doc["title"])}</h1>']
     if doc.get('meta'):
         body.append(f'<div class="meta">{e(doc["meta"])}</div>')
-    body += [_block_html(b, e) for b in doc['blocks']]
+    body += [_block_html(b, e) for b in rd.embed_images(doc['blocks'])]   # it is read outside the application too
     return (f'<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{e(doc["title"])}</title><style>{HTML_CSS}</style></head><body><main>{"".join(body)}</main></body></html>')
 
@@ -192,10 +194,8 @@ def render_markdown(doc):
 # --------------------------------------------------------------------------- DOCX
 
 class _CellSink:
-    """Adaptador para que `_block_docx` escriba dentro de una celda de tabla (una columna de una fila de la
-    grilla) con la MISMA lógica que escribe sobre el `Document` -- una celda de python-docx no tiene
-    `add_heading`/`add_picture`, solo `add_paragraph`/`add_table`; acá se las da, degradando lo que no tiene
-    equivalente directo (imagen dentro de una celda) a una nota de texto, igual que `svg` ya se omite hoy."""
+    """Lets `_block_docx` write inside a table cell (a column of a grid row) with the same logic it writes on the
+    `Document`: a python-docx cell has no `add_heading`/`add_picture`."""
 
     def __init__(self, cell):
         self._cell = cell
@@ -221,8 +221,9 @@ class _CellSink:
     def add_table(self, rows, cols):
         return self._cell.add_table(rows=rows, cols=cols)
 
-    def add_picture(self, *_args, **_kwargs):
-        self.add_paragraph('[imagen no disponible dentro de una fila de la grilla — ver la versión HTML]')
+    def add_picture(self, path, width=None):
+        room = self._cell.width
+        self._paragraph().add_run().add_picture(path, width=min(width, room) if width and room else width)
 
 
 def _block_docx(doc, block, level=2):
@@ -360,10 +361,11 @@ class _SectionSink:
         return p
 
     def add_table(self, rows, cols):
-        return self._part.add_table(rows=rows, cols=cols)
+        from docx.shared import Inches
+        return self._part.add_table(rows=rows, cols=cols, width=Inches(6.5))
 
-    def add_picture(self, *args, **kwargs):
-        return self._part.add_picture(*args, **kwargs)
+    def add_picture(self, path, width=None):
+        self._paragraph().add_run().add_picture(path, width=width)
 
 
 def render_layout_docx(header_blocks, body_doc, footer_blocks):
@@ -427,7 +429,7 @@ def render_layout_pdf(header_blocks, body_doc, footer_blocks, destination):
     def _fragment(blocks):
         if not blocks:
             return '<div></div>'
-        inner = ''.join(_block_html(b, e) for b in blocks)
+        inner = ''.join(_block_html(b, e) for b in rd.embed_images(blocks))
         return (f'<div style="width:100%;font-family:Segoe UI,Calibri,Arial,sans-serif;font-size:9px;'
                 f'color:#374151;padding:0 12mm;box-sizing:border-box">{inner}</div>')
 

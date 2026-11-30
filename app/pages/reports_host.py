@@ -2,7 +2,7 @@
 routes. Everything here disappears with `app/`."""
 from feid_quality.entrypoints.web.representation import reports_host as _host
 
-from .. import core, report_catalog, v2_bridge, v2_render
+from .. import core, report_catalog, v2_bridge
 from . import common  # noqa: F401
 from feid_quality.modules.representation.domain import document_blocks
 from feid_quality.modules.representation.infrastructure.renderers import render
@@ -27,7 +27,6 @@ class V1ReportsHost:
     rd = _v1(document_blocks)
     report_render = _v1(render)
     require_project = _v1(common.require_project)
-    snapshot = _v1(v2_render.snapshot)
     uid = _v1(core.uid)
     visible_templates = _v1(core.visible_templates)
 

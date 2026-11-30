@@ -1,20 +1,20 @@
 """The template Designer (E5.4): one editor for capture schemas (`FieldSchema`, the «Secciones y campos» of an
-input template) and output documents (`DocumentTemplate`: header, body and footer). Moved from the v1
-`app/pages/report_designer.py`: the canvas, the palette and the inspector are the same; what changed is the
-edge — it talks only to capabilities (R4) through its host (`host.py`), and previews render with a data photo
-the host supplies (option A)."""
+input template) and output documents (`DocumentTemplate`: header, body and footer). It talks only to capabilities
+(R4), through the web session; a preview renders with the data of the record the person chooses."""
 import base64
+import html
 
-from nicegui import ui
+from nicegui import run, ui
 
+from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.documents import doc_typography, live_doc_html, typography_button
 from feid_quality.entrypoints.web.design_system.components.editors import (
     custom_list_editor, custom_table_editor, radio_options_editor as _radio_options_editor, read_upload, save_file)
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.design_system.layouts import Panel, RailAction, workspace_layout
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
-from .host import host
 from .nodes import (
     CUSTOM_FIELD_TYPE_LABELS, CUSTOM_SENTINEL, GROUP_ICON_OPTIONS, ICON_SEP as _ICON_SEP, KNOWN_FIELD_LABELS,
     KNOWN_FIELDS_BY_APPLIES_TO, custom_field_type_catalog, element_from_node, fields_from_nodes, iter_template_fields,
@@ -25,11 +25,11 @@ ROUTE = '/report-designer'
 # What a design is about: the v1 «Aplica a» values and the document target / schema type each one is.
 APPLIES_TO_LABELS = {'user_story': 'Historia de usuario', 'test_case': 'Caso de prueba', 'report': 'Reporte',
                      'suite': 'Suite', 'executable_case': 'Caso ejecutable', 'evidence': 'Evidencia',
-                     'traceability_matrix': 'Matriz de trazabilidad'}
+                     'traceability_matrix': 'Matriz de trazabilidad', 'defect': 'Defecto'}
 TARGET_OF = {'user_story': 'USER_STORY', 'test_case': 'TEST_CASE', 'report': 'SPECIFICATION', 'suite': 'SUITE',
              'executable_case': 'EXECUTABLE_CASE', 'evidence': 'EVIDENCE', 'traceability_matrix': 'TRACEABILITY_MATRIX'}
 APPLIES_TO_OF = {v: k for k, v in TARGET_OF.items()}
-SCHEMA_TYPE_OF = {'user_story': 'REQUIREMENT', 'test_case': 'TEST_SPECIFICATION'}
+SCHEMA_TYPE_OF = {'user_story': 'REQUIREMENT', 'test_case': 'TEST_SPECIFICATION', 'defect': 'DEFECT'}
 APPLIES_TO_OF_SCHEMA = {v: k for k, v in SCHEMA_TYPE_OF.items()}
 _ELEMENT_KINDS = ('CONTAINER', 'LINE', 'TABLE', 'TEXT', 'IMAGE', 'LIST', 'CHECKLIST', 'FIELD', 'REPEAT', 'RELATED')
 _WIDTH_TO_COL_SPAN = {'half': 6, 'full': 12}
@@ -40,16 +40,32 @@ def node_col_span(node):
 
 
 def _invoke(capability, payload=None, project_id=None):
-    return host().invoke(capability, payload, project_id=project_id)
+    return session.invoke(capability, payload, project_id=project_id)
 
 
 def _load_builtin_fields(pid):
-    """The requirement base and the story fields, as the built-in schemas declare them (R4: through capabilities),
-    so a story template saved here always carries them."""
+    """The requirement base, the story fields and the defect's, as the built-in schemas declare them (R4: through
+    capabilities), so a template saved here always carries them."""
     base = _invoke('representation.schemas.get', {'key': 'requirement'}, pid)['field_schema']['fields']
     story = _invoke('representation.schemas.get', {'key': 'user_story'}, pid)['field_schema']['fields']
     base_keys = {f['key'] for f in base}
-    set_builtin_fields(base, [f for f in story if f['key'] not in base_keys])
+    defect = _invoke('representation.schemas.get', {'key': 'defect'}, pid)['field_schema']['fields']
+    set_builtin_fields(base, [f for f in story if f['key'] not in base_keys], defect)
+
+
+def _preview_records(applies_to, pid):
+    """[{id, title}] a design can be previewed with."""
+    if applies_to == 'user_story':
+        return _invoke('requirements.list', {}, pid)['requirements']
+    if applies_to == 'test_case':
+        return _invoke('test_design.specifications.list', {}, pid)['specifications']
+    return []
+
+
+def _inside(node, siblings):
+    """Whether that list of siblings is somewhere inside the node."""
+    children = node.get('children')
+    return children is not None and (children is siblings or any(_inside(c, siblings) for c in children))
 
 
 def _schema_templates(applies_to, pid):
@@ -60,23 +76,14 @@ def _schema_templates(applies_to, pid):
     return [template_from_schema(s, applies_to) for s in found if s['status'] != 'ARCHIVED']
 
 
-# "Aplica a" sale de las 7 Category reales (ver render_general) -- este dict ya NO decide sus opciones, pero
-# sigue siendo la referencia legible de qué significa cada valor legacy, usado en comentarios/docstrings de
-# este archivo.
-# Tipo (Entrada/Salida/Mixta) -- PROPIO del Diseñador (ver core.REPORT_LAYOUT_KINDS), nunca el
-# `spec_templates.KIND_LABELS` de 2 opciones que usa Plantillas (que no se toca).
 TEMPLATE_KIND_LABELS = {'input': 'Entrada (esquema de captura)', 'output': 'Salida (documento)'}
 WIDTH_OPTIONS = {12: 'Completo (12/12)', 6: 'Mitad (6/12)', 4: 'Tercio (4/12)', 3: 'Cuarto (3/12)'}
-# Tabla del proyecto donde viven los registros reales para previsualizar un 'field' con su valor real (en vez
-# de lorem ipsum) -- 'report' no tiene una tabla única (Suite/Caso/Evidencia/HU/TC/Matriz comparten el pool
-# KNOWN_REPORT_FIELDS sin un resolvedor único), así que esa combinación siempre usa placeholders por ahora.
-PREVIEW_TABLE_BY_APPLIES_TO = {'user_story': 'user_stories', 'test_case': 'test_case_specs'}
+# What a design can be previewed and list real records of.
+WITH_RECORDS = ('user_story', 'test_case')
 _NODE_ICON = {'container': 'crop_din', 'line': 'horizontal_rule', 'table': 'table_chart', 'text': 'text_fields',
              'image': 'image', 'list': 'format_list_bulleted', 'checklist': 'checklist', 'field': 'data_object',
              'repeat': 'repeat', 'related': 'fact_check'}
-# Campos propios de un Caso de prueba (ver core.KNOWN_TEST_CASE_FIELDS/spec_templates.KNOWN_FIELD_LABELS) +
-# dos sintéticos (nunca existen como campo de datos, se calculan de su última corrida real vía
-# core.story_coverage) -- catálogo de un 'field' hijo de un 'related' (ver _node_to_block/_resolve_related_value).
+# What a field inside «Casos de prueba de la HU» can also show: how the test case did last time.
 RELATED_EXTRA_FIELD_LABELS = {'_last_run_status': 'Estado de la última corrida', '_last_run_at': 'Fecha de la última corrida'}
 # Etiqueta de paleta por `ElementKind` -- CONTAINER queda afuera a propósito: no es "un kind, un ítem", son
 # 2 PRESETS del mismo kind (fila/columna, ver _new_node) para arrastrar ya con esa `direction` puesta, no una
@@ -103,6 +110,17 @@ PALETTE_ITEMS = [
     for kind in _ELEMENT_KINDS if kind != 'CONTAINER'
 ]
 _REGIONS = (('header', 'Encabezado'), ('body', 'Cuerpo'), ('footer', 'Pie de página'))
+
+
+def _width_options(node):
+    """The usual widths, plus the one the node already has (a document may come with any of the twelve)."""
+    span = node_col_span(node)
+    return {**WIDTH_OPTIONS, **({} if span in WIDTH_OPTIONS else {span: f'{span}/12'})}
+
+
+def _type_options(node):
+    """The types a field can have, plus the retired one a saved template may still have."""
+    return {**CUSTOM_FIELD_TYPE_LABELS, **({'list': 'Lista con casillas (anterior)'} if node.get('field_type') == 'list' else {})}
 
 
 def _new_node(new_kind):
@@ -215,30 +233,6 @@ def _related_field_catalog():
     return {**KNOWN_FIELD_LABELS.get('test_case', {}), **RELATED_EXTRA_FIELD_LABELS}
 
 
-def _resolve_related_value(field_key, related):
-    """Valor real de un 'field' con source='related': `related` es UN row de `core.story_coverage(hu_id)`
-    (`{'spec', 'last_run', 'automated'}`) -- None fuera de un 'related' (o si ese Caso de prueba no tiene
-    corrida todavía, para los 2 campos sintéticos de corrida se devuelve un texto real igual, nunca None,
-    porque "sin corridas" ES el dato real, no una ausencia de dato)."""
-    if related is None:
-        return None
-    if field_key in ('_last_run_status', '_last_run_at'):
-        last_run = related.get('last_run')
-        if not last_run:
-            return 'Sin corridas'
-        if field_key == '_last_run_status':
-            return {'passed': 'Aprobado', 'failed': 'Fallido', 'error': 'Error'}.get(last_run.get('status'), last_run.get('status'))
-        return last_run.get('started_at') or 'Sin corridas'
-    value = (related.get('spec') or {}).get(field_key)
-    if isinstance(value, (list, dict)) or value in (None, ''):
-        return None
-    return str(value)
-
-
-
-
-
-
 def _manual_example_editor(node, on_change, key='example'):
     """Valor de EJEMPLO/`elementData` -- se usa en la vista previa/exportación en vez de lorem ipsum (o en vez
     del placeholder vacío) cuando no hay dato real todavía. Reusa los mismos editores que ya existen para
@@ -272,10 +266,10 @@ def _manual_example_editor(node, on_change, key='example'):
 
 def designer_list():
     """Every template the project sees: capture schemas and output documents, global and its own."""
-    with host().frame('Diseñador de plantillas', ROUTE, doc_style=True):
-        if not host().require_project():
+    with frame('Diseñador de plantillas', ROUTE, doc_style=True):
+        pid = require_project()
+        if not pid:
             return
-        pid = host().active_project_id()
         ui.label('Esquemas de captura (los campos de una Historia o un Caso de prueba) y documentos de salida '
                  '(reportes). Los incorporados se clonan para adaptarlos.').classes('text-sm text-gray-500')
         ui.button('Nuevo diseño', icon='add', on_click=lambda: ui.navigate.to(f'{ROUTE}/edit')).props('color=primary')
@@ -285,7 +279,7 @@ def designer_list():
         def act(action, done):
             try:
                 action()
-                ui.notify(done, type='positive')
+                session.notify_next(done, type='positive')
                 ui.navigate.reload()
             except Exception as exc:
                 ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
@@ -334,7 +328,7 @@ def designer_list():
                 empty_state('Nada acá todavía.')
             for item in schemas:
                 applies_to = APPLIES_TO_OF_SCHEMA.get(item['artifact_type'])
-                row(APPLIES_TO_LABELS.get(applies_to, item['artifact_type']), 'schema', item['key'], item, applies_to)
+                row(APPLIES_TO_LABELS[applies_to], 'schema', item['key'], item, applies_to)
         with ui.card().classes('w-full'):
             ui.label(f'Documentos ({len(documents)})').classes('font-semibold')
             if not documents:
@@ -346,10 +340,10 @@ def designer_list():
 
 def designer_edit(doc: str = '', schema: str = ''):
     title_text = 'Diseño de plantilla' if (doc or schema) else 'Nuevo diseño de plantilla'
-    with host().frame(title_text, ROUTE, full_width=True, doc_style=True):
-        if not host().require_project():
+    with frame(title_text, ROUTE, full_width=True, doc_style=True):
+        pid = require_project()
+        if not pid:
             return
-        pid = host().active_project_id()
         current = _load(doc, schema, pid)
         if (doc or schema) and current is None:
             with ui.column().classes('w-full p-4 gap-2'):
@@ -408,10 +402,10 @@ def designer_edit(doc: str = '', schema: str = ''):
             # poder cambiar entre la vista previa legacy (Secciones y campos, recién migrada) y la nativa del
             # Diseñador (Lienzo/Documento) mientras ambas conviven, sin dejarla abierta siempre por defecto.
             if attrs_preview_state['open']:
-                workspace_handle['value'].remove_from_center('attrs_document')
-            else:
-                workspace_handle['value'].add_to_center('attrs_document')
-            attrs_preview_state['open'] = not attrs_preview_state['open']
+                workspace_handle['value'].remove_from_center('attrs_document')   # tells _on_attrs_preview_removed
+                return
+            workspace_handle['value'].add_to_center('attrs_document')
+            attrs_preview_state['open'] = True
             attrs_preview_button.refresh()
 
         def _on_attrs_preview_removed():
@@ -477,8 +471,8 @@ def designer_edit(doc: str = '', schema: str = ''):
 
         @ui.refreshable
         def _preview_record_row():
-            records = host().preview_records(applies_to.value, pid)
-            if not records and applies_to.value not in PREVIEW_TABLE_BY_APPLIES_TO:
+            records = _preview_records(applies_to.value, pid)
+            if not records and applies_to.value not in WITH_RECORDS:
                 ui.label('Vista previa con dato real: no disponible para este «Aplica a» en esta fase -- '
                          'elegí Historia de usuario o Caso de prueba.').classes('text-xs text-gray-400')
                 return
@@ -583,7 +577,7 @@ def designer_edit(doc: str = '', schema: str = ''):
 
             def _field_catalog():
                 known = KNOWN_FIELDS_BY_APPLIES_TO.get(applies_to.value, ())
-                labels = KNOWN_FIELD_LABELS.get(applies_to.value, {})
+                labels = {**KNOWN_FIELD_LABELS.get(applies_to.value, {}), 'linked_test_cases': 'Casos de prueba'}
                 return known, labels
 
             @ui.refreshable
@@ -600,12 +594,15 @@ def designer_edit(doc: str = '', schema: str = ''):
                             _attrs_refresh()
 
                     with ui.column().classes('w-full gap-1').style(f'margin-left:{depth * 28}px'):
-                        with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                        with ui.row().classes('items-center gap-2 w-full'):
                             ui.icon((node.get('icon') or 'folder') if node['kind'] == 'group' else 'description', size='sm', color='grey')
                             ui.input('Etiqueta', value=node.get('label', '')).props('outlined dense').classes('grow') \
-                                .mark('layout-attr-label').on_value_change(lambda e, node=node: node.__setitem__('label', e.value))
+                                .mark('layout-attr-label').style('min-width:160px') \
+                                .on_value_change(lambda e, node=node: node.__setitem__('label', e.value)) \
+                                .on('blur', lambda: attrs_document_view.refresh())
                             if node['kind'] == 'group':
-                                icon_options = {k: f'{k}{_ICON_SEP}{v}' for k, v in GROUP_ICON_OPTIONS.items()}
+                                icons = {**({node['icon']: node['icon']} if node.get('icon') else {}), **GROUP_ICON_OPTIONS}
+                                icon_options = {k: f'{k}{_ICON_SEP}{v}' for k, v in icons.items()}
                                 icon_select = ui.select(icon_options, value=node.get('icon') or 'folder', label='Ícono') \
                                     .props('outlined dense').classes('w-44').mark('layout-attr-icon') \
                                     .on_value_change(lambda e, node=node: (node.__setitem__('icon', e.value), _attrs_refresh()))
@@ -634,11 +631,12 @@ def designer_edit(doc: str = '', schema: str = ''):
                                     else:
                                         node['field_key'] = e.value
                                         node['field_type'] = None
+                                        node['label'] = node.get('label') or labels.get(e.value, e.value)
                                     _attrs_refresh()
                                 ui.select(options, value=choice, label='Campo').props('outlined dense').classes('w-64') \
                                     .mark('layout-attr-field').on_value_change(on_choice)
                                 if choice == CUSTOM_SENTINEL:
-                                    ui.select(CUSTOM_FIELD_TYPE_LABELS, value=node.get('field_type') or 'text', label='Tipo') \
+                                    ui.select(_type_options(node), value=node.get('field_type') or 'text', label='Tipo') \
                                         .props('outlined dense').classes('w-40').mark('layout-attr-type') \
                                         .on_value_change(lambda e, node=node: (node.__setitem__('field_type', e.value), _attrs_refresh()))
                                     if node.get('field_type') == 'radio':
@@ -678,6 +676,9 @@ def designer_edit(doc: str = '', schema: str = ''):
             def _attrs_drop(target_siblings, target_index):
                 if attrs_drag_state['kind'] == 'move' and attrs_drag_state['siblings'] is not None:
                     origin_siblings, origin_index = attrs_drag_state['siblings'], attrs_drag_state['index']
+                    if _inside(origin_siblings[origin_index], target_siblings):
+                        attrs_drag_state['kind'] = None
+                        return
                     node = origin_siblings.pop(origin_index)
                     insert_at = target_index - 1 if origin_siblings is target_siblings and origin_index < target_index else target_index
                     target_siblings.insert(max(0, insert_at), node)
@@ -700,8 +701,9 @@ def designer_edit(doc: str = '', schema: str = ''):
                     return
                 with ui.row().classes('items-center gap-2 w-full no-wrap'):
                     ui.input('Etiqueta', value=node.get('label', '')).props('outlined dense').classes('grow') \
-                        .on_value_change(lambda e, node=node: (node.__setitem__('label', e.value), _attrs_refresh()))
-                    ui.select(WIDTH_OPTIONS, value=node_col_span(node), label='Ancho').props('outlined dense').classes('w-36') \
+                        .on_value_change(lambda e, node=node: node.__setitem__('label', e.value)) \
+                        .on('blur', lambda: _attrs_refresh())   # not on each key: redrawing this panel would take the focus
+                    ui.select(_width_options(node), value=node_col_span(node), label='Ancho').props('outlined dense').classes('w-36') \
                         .on_value_change(lambda e, node=node: (node.__setitem__('col_span', e.value), _attrs_refresh()))
 
                     def remove_selected(node=node):
@@ -753,8 +755,8 @@ def designer_edit(doc: str = '', schema: str = ''):
 
             def _attrs_palette():
                 known, labels = _field_catalog()
-                with ui.column().classes('gap-1').style('width:220px;flex-shrink:0'):
-                    ui.label('Campos (arrastrá al lienzo)').classes('text-xs text-gray-500 font-semibold')
+                with ui.row().classes('gap-1').style('flex:0 1 220px'):
+                    ui.label('Campos (arrastrá al lienzo)').classes('w-full text-xs text-gray-500 font-semibold')
                     for key in known:
                         chip = ui.chip(labels.get(key, key), icon='drag_indicator').props('outline dense square')
                         chip.props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{key}\')"') \
@@ -767,8 +769,8 @@ def designer_edit(doc: str = '', schema: str = ''):
             def _canvas_rows():
                 if attrs_view_mode['value'] != 'canvas':
                     return
-                with ui.row().classes('w-full gap-4 items-start no-wrap'):
-                    with ui.column().classes('grow gap-2').style('min-width:0'):
+                with ui.row().classes('w-full gap-4 items-start'):   # the palette goes below when the panel is narrow
+                    with ui.column().classes('gap-2').style('flex:1 1 260px;min-width:0'):
                         if not d['attrs']:
                             ui.label('Ninguno todavía — arrastrá un campo de la derecha.').classes('text-sm text-gray-400')
                         _attrs_grid(d['attrs'])
@@ -810,48 +812,23 @@ def designer_edit(doc: str = '', schema: str = ''):
             attrs_linked_story_panel = _panel
             _panel()
 
-        # Vista previa de "Secciones y campos" (ver _attrs_refresh/render_sections arriba) -- un ANCLA DE
-        # CENTRO extra ("Vista previa (campos)"), separada de "Documento" (que sigue resolviendo
-        # Encabezado/Cuerpo/Pie del Lienzo, el diseño de SALIDA). `d['attrs']` todavía no se renderiza con
-        # datos reales (eso -- conectar HU/TC al dominio nuevo -- es el siguiente incremento grande, ver
-        # memoria de sesión); mientras tanto, reusa el MISMO previsualizador que ya usa spec_templates.py
-        # (spec_report.build_template_preview/render_spec_html, con lorem ipsum/placeholders) para poder
-        # comparar ambos (el legacy recién traído y el nativo) hasta que todo se homologue. Es un documento
-        # HTML completo (HTML_CSS propio, no la tipografía del Diseñador) -- se embebe en un <iframe srcdoc>
-        # en vez de con live_doc_html (que espera un FRAGMENTO, no un documento completo).
+        # The preview of «Secciones y campos», with example data: one more panel of the center, apart from «Documento»
+        # (which draws the header, body and footer of an output design).
         @ui.refreshable
         def attrs_document_view():
-            # build_template_preview solo sabe previsualizar 'user_story'/'test_case' como plantilla de
-            # ENTRADA (cualquier otro "Aplica a" cae a build_story_report_data, pensado para un diseño de
-            # SALIDA 'report' de spec_templates.py, no para esto) -- coherente con que "Secciones y campos"
-            # solo tiene sentido declarando campos propios de una Historia o un Caso de prueba.
             if applies_to.value not in ('user_story', 'test_case'):
                 ui.label('Vista previa de «Secciones y campos» disponible solo para "Aplica a: Historia de '
                          'usuario" o "Caso de prueba".').classes('text-sm text-gray-400 p-4')
                 return
-            if current is None:
-                ui.label('Guardá el diseño primero (botón «Guardar» del riel) para ver esta vista previa.') \
-                    .classes('text-sm text-gray-400 p-4')
-                return
-            # Un documento HTML COMPLETO (HTML_CSS propio, no la tipografía del Diseñador) no cabe como
-            # `ui.html(..., sanitize=False)` (eso espera un FRAGMENTO, ver live_doc_html) -- se escribe a disco
-            # y se embebe por <iframe src=...>, mismo mecanismo que ya sirve evidencias (core.evidence_path
-            # exige que el nombre empiece con el id real, nunca 'draft'). `?v=` fuerza al iframe a recargar en
-            # cada refresh (si no, el navegador cachearía la primera versión server-side al no cambiar la URL).
-            attrs_preview_state['version'] = attrs_preview_state.get('version', 0) + 1
-            draft = {'name': name.value or 'Vista previa', 'applies_to': applies_to.value, 'body': d['attrs']}
-            url = host().serve_html(current['id'], 'attrs-preview.html', host().input_preview_html(draft))
-            ui.html(f'<iframe style="width:100%;height:100%;min-height:70vh;border:none" '
-                   f'src="{url}?v={attrs_preview_state["version"]}"></iframe>', sanitize=False).classes('w-full h-full')
+            # a complete HTML document with its own styles: it goes inside an iframe
+            page = _invoke('representation.specification_reports.preview', {
+                'applies_to': applies_to.value, 'name': name.value or 'Vista previa', 'body': normalize_template_body(d['attrs'], applies_to.value)}, pid)['html']
+            ui.html('<iframe style="width:100%;height:100%;min-height:70vh;border:none" '
+                    f'srcdoc="{html.escape(page, quote=True)}"></iframe>', sanitize=False).classes('w-full h-full')
 
         def _loaded_input_templates():
             chosen = set(state['input_template_ids'])
             return [t for t in _schema_templates(applies_to.value, pid) if t['id'] in chosen]
-
-        def _get_preview_record():
-            if not state['preview_record_id']:
-                return None
-            return host().preview_record(applies_to.value, state['preview_record_id'])
 
         def _all_sibling_lists():
             def _siblings_in(nodes):
@@ -897,6 +874,9 @@ def designer_edit(doc: str = '', schema: str = ''):
         def _drop(target_siblings, target_index):
             if drag_state['kind'] == 'move' and drag_state['siblings'] is not None:
                 origin_siblings, origin_index = drag_state['siblings'], drag_state['index']
+                if _inside(origin_siblings[origin_index], target_siblings):
+                    drag_state['kind'] = None
+                    return
                 node = origin_siblings.pop(origin_index)
                 insert_at = target_index - 1 if origin_siblings is target_siblings and origin_index < target_index else target_index
                 target_siblings.insert(max(0, insert_at), node)
@@ -909,7 +889,7 @@ def designer_edit(doc: str = '', schema: str = ''):
             _refresh(tree=True, inspector=True, document=True)
 
         def _render_node(node, siblings, index):
-            span = node.get('col_span', 12)
+            span = node_col_span(node)
             with ui.element('div').style(f'grid-column:span {span};min-width:0') \
                     .on('dragover.prevent', lambda: None).on('drop', lambda s=siblings, i=index: _drop(s, i)):
                 border = '2px solid #2563eb' if selected['node'] is node else '1px solid #e5e7eb'
@@ -1001,7 +981,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                 ui.label('Hacé clic en un elemento del árbol para editarlo.').classes('text-sm text-gray-400')
                 return
             with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                ui.select(WIDTH_OPTIONS, value=node.get('col_span', 12), label='Ancho (dentro de una fila)').props('outlined dense').classes('w-56') \
+                ui.select(_width_options(node), value=node_col_span(node), label='Ancho (dentro de una fila)').props('outlined dense').classes('w-56') \
                     .on_value_change(lambda e, node=node: (node.__setitem__('col_span', e.value), _refresh(tree=True, document=True)))
 
                 def remove_selected(node=node):
@@ -1060,7 +1040,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                     node['field_type'] = 'table'
                     _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
                 elif node.get('mode') == 'listing':
-                    if not PREVIEW_TABLE_BY_APPLIES_TO.get(applies_to.value):
+                    if applies_to.value not in WITH_RECORDS:
                         ui.label('Listado: no disponible para "Aplica a: Reporte" en esta fase -- elegí Historia de usuario o Caso de prueba.') \
                             .classes('text-xs text-amber-700 mt-2')
                     else:
@@ -1133,7 +1113,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                         _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
                 else:
                     ui.label('Contenido de la tabla:').classes('text-xs text-gray-500 mt-2')
-                    custom_table_editor({'data': node}, 'data', lambda: document_view.refresh())
+                    custom_table_editor({'data': node}, 'data', lambda: _refresh(tree=True, document=True))
             elif node['kind'] == 'text':
                 with ui.row().classes('items-center gap-2 w-full no-wrap mt-2'):
                     ui.checkbox('Es un título', value=bool(node.get('heading'))) \
@@ -1157,7 +1137,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                     try:
                         raw = await read_upload(event)
                         node['file'] = save_file(raw, event.file.name, event.file.content_type)
-                        _refresh(tree=True, document=True)
+                        _refresh(tree=True, inspector=True, document=True)
                     except Exception as exc:
                         ui.notify(str(exc) or type(exc).__name__, type='negative', multi_line=True)
                 ui.upload(on_upload=on_upload, auto_upload=True).props('flat bordered accept="image/*"').classes('w-full')
@@ -1316,17 +1296,17 @@ def designer_edit(doc: str = '', schema: str = ''):
                 # cual sea su origen, puede tener uno (útil para previsualizar una Plantilla de entrada/salida
                 # que todavía no tiene conexión real o está vacía). Mismo patrón prioridad que ya existía:
                 # dato real (a futuro, cuando exista el resolutor) -> elementData -> lorem ipsum.
-                ui.select(CUSTOM_FIELD_TYPE_LABELS, value=node.get('field_type') or 'text', label='Tipo (del valor de ejemplo)') \
+                ui.select(_type_options(node), value=node.get('field_type') or 'text', label='Tipo (del valor de ejemplo)') \
                     .props('outlined dense').classes('w-56 mt-3') \
-                    .on_value_change(lambda e, node=node: (node.__setitem__('field_type', e.value), _refresh(inspector=True, document=True)))
+                    .on_value_change(lambda e, node=node: (node.update(field_type=e.value, element_data=None),   # the example has another shape
+                                                           _refresh(inspector=True, document=True)))
                 _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
 
         def _render(regions=('header', 'body', 'footer')):
-            """The three regions by `representation.documents.render`, with the data photo of the chosen record."""
-            record = _get_preview_record()
+            """The three regions by `representation.documents.render`, with the data of the chosen record."""
             payload = {r: [element_from_node(n) for n in d[r]] for r in regions}
             payload.update(target=applies_to.value, field_types=_field_types_for(_loaded_input_templates()),
-                           snapshot=host().snapshot(record, applies_to.value, pid))
+                           record_id=state['preview_record_id'])
             return _invoke('representation.documents.render', payload, pid)
 
         @ui.refreshable
@@ -1346,19 +1326,17 @@ def designer_edit(doc: str = '', schema: str = ''):
             ui.html(live_doc_html(''.join(parts), doc_typography()[0]), sanitize=False).classes('w-full')
 
         async def _export(fmt):
-            record = _get_preview_record()
             payload = {r: [element_from_node(n) for n in d[r]] for r in ('header', 'body', 'footer')}
             payload.update(target=applies_to.value, field_types=_field_types_for(_loaded_input_templates()),
-                           snapshot=host().snapshot(record, applies_to.value, pid), format=fmt,
-                           title=name.value or 'Diseño')
-            answer = _invoke('representation.documents.export', payload, pid)
+                           record_id=state['preview_record_id'], format=fmt, title=name.value or 'Diseño')
+            answer = await run.io_bound(session.in_background('representation.documents.export', payload, project_id=pid))
             ui.download(base64.b64decode(answer['content_base64']), answer['filename'])
             ui.notify('Exportado', type='positive')
 
         def save():
             if kind.value == 'input':
                 if applies_to.value not in SCHEMA_TYPE_OF:
-                    raise ValueError('Una plantilla de entrada es de Historia de usuario o de Caso de prueba')
+                    raise ValueError('Una plantilla de entrada es de Historia de usuario, de Caso de prueba o de Defecto')
                 _load_builtin_fields(pid)
                 nodes = normalize_template_body(d['attrs'], applies_to.value)
                 linked = d['linked_story_fields'] if applies_to.value == 'test_case' else None
@@ -1369,16 +1347,18 @@ def designer_edit(doc: str = '', schema: str = ''):
                     answer = _invoke('representation.schemas.update', dict(payload, key=current['key']), pid)
                     if answer.get('new_version'):
                         lost = ', '.join(answer['removed'] + [r['key'] for r in answer['retyped']])
-                        ui.notify(f'Versión {answer["field_schema"]["version"]}: los {answer["records_on_previous"]} '
+                        session.notify_next(f'Versión {answer["field_schema"]["version"]}: los {answer["records_on_previous"]} '
                                   'registro(s) existentes conservan la anterior' + (f' (cambia: {lost})' if lost else ''),
                                   type='info', multi_line=True)
                     key = current['key']
                 else:
                     key = _invoke('representation.schemas.create',
                                   dict(payload, artifact_type=SCHEMA_TYPE_OF[applies_to.value]), pid)['key']
-                ui.notify('Plantilla guardada', type='positive')
+                session.notify_next('Plantilla guardada', type='positive')
                 ui.navigate.to(f'{ROUTE}/edit?schema={key}')
                 return
+            if applies_to.value not in TARGET_OF:
+                raise ValueError('Un defecto todavía no tiene documentos de salida: elige otro «Aplica a»')
             regions = {r: ([element_from_node(n) for n in clean_layout_region(d[r])] if (r == 'body' or state[f'has_{r}']) else None)
                        for r in ('header', 'body', 'footer')}
             regions['body'] = regions['body'] or []
@@ -1388,7 +1368,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                 key = _invoke('representation.documents.update', dict(payload, key=current['key']), pid)['key']
             else:
                 key = _invoke('representation.documents.create', payload, pid)['key']
-            ui.notify('Diseño guardado', type='positive')
+            session.notify_next('Diseño guardado', type='positive')
             ui.navigate.to(f'{ROUTE}/edit?doc={key}')
 
         def render_export():
@@ -1402,10 +1382,13 @@ def designer_edit(doc: str = '', schema: str = ''):
             def remove():
                 capability = 'representation.schemas.archive' if current['kind'] == 'input' else 'representation.documents.delete'
                 _invoke(capability, {'key': current['key']}, pid)
-                ui.notify('Listo', type='positive')
+                session.notify_next('Listo', type='positive')
                 ui.navigate.to(ROUTE)
-            rail_actions.append(RailAction('delete', 'Eliminar diseño',
-                                           lambda: confirm(f'¿Eliminar el diseño «{current["name"]}»? No se puede deshacer.', remove), color='negative', mark='layout-delete'))
+            question = (f'¿Archivar el esquema «{current["name"]}»? Lo que ya lo usa lo conserva.' if current['kind'] == 'input'
+                        else f'¿Eliminar el diseño «{current["name"]}»? No se puede deshacer.')
+            verb = 'Archivar' if current['kind'] == 'input' else 'Eliminar'
+            rail_actions.append(RailAction('delete', f'{verb} diseño', lambda: confirm(question, remove, verb),
+                                           color='negative', mark='layout-delete'))
 
         # Mismo bloque Nivel 1 (`workspace_layout`) que ya usan Historias de usuario/Casos de prueba -- acá con
         # DOS anclas de centro (Lienzo y Documento, los 2 paneles MAYORES del área de diseño): por defecto se
@@ -1460,3 +1443,8 @@ def _load(doc: str, schema: str, pid: str) -> dict | None:
     except ValueError:
         return None
     return None
+
+
+def register() -> None:
+    protected_page(ROUTE)(designer_list)
+    protected_page(f'{ROUTE}/edit')(designer_edit)

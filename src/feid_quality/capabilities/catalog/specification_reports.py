@@ -19,6 +19,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 from ..context import CapabilityContext
 from ..descriptor import Capability
 from .history import MEDIA
+from .representation import file_path
 from .specification_records import Specifications, requirement_record
 
 reports = representation.specification_report
@@ -36,10 +37,6 @@ class ReportInput(_Input):
 
 class ReportOutput(BaseModel):
     data: dict = Field(description='ltw.spec_report/1')
-
-
-def _file_path(ref: dict) -> str:
-    return str(execution.evidence_dir() / f'{ref["id"]}-{ref["filename"]}')
 
 
 def _report(ctx: CapabilityContext, data: ReportInput) -> dict:
@@ -81,7 +78,7 @@ class FileOutput(BaseModel):
 
 def _export(ctx: CapabilityContext, data: ExportInput) -> FileOutput:
     report = _report(ctx, data)
-    content = representation.export_report(reports.document(report, _file_path), data.format)
+    content = representation.export_report(reports.document(report, file_path), data.format)
     stem = re.sub(r'[\\/:*?"<>|]+', '_', report['title']).replace(' ', '_') if data.kind != 'matrix' else 'matriz_trazabilidad'
     return FileOutput(filename=f'{stem}.{data.format}', media_type=MEDIA[data.format],
                       content_base64=base64.b64encode(content).decode('ascii'))
@@ -95,7 +92,7 @@ class ViewOutput(BaseModel):
 def _view(ctx: CapabilityContext, data: ReportInput) -> ViewOutput:
     if not data.record_id:
         raise InvalidValue('Indica el requisito o el caso de prueba')
-    content = representation.export_report(reports.document(_report(ctx, data), _file_path), 'html')
+    content = representation.export_report(reports.document(_report(ctx, data), file_path), 'html')
     return ViewOutput(record_id=data.record_id, file=execution.write_evidence_view(data.record_id, content.decode('utf-8')))
 
 
@@ -111,7 +108,7 @@ class PreviewOutput(BaseModel):
 
 def _preview(ctx: CapabilityContext, data: PreviewInput) -> PreviewOutput:
     report = reports.preview(data.applies_to, data.body, data.name, generated_at=utc_now().isoformat())
-    return PreviewOutput(html=representation.export_report(reports.document(report, _file_path), 'html').decode('utf-8'))
+    return PreviewOutput(html=representation.export_report(reports.document(report, file_path), 'html').decode('utf-8'))
 
 
 _REF = dict(requires_project=True)

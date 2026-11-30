@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from pathlib import Path
 
 _log = logging.getLogger(__name__)
@@ -57,3 +58,14 @@ def save_unique(folder: Path, filename: str, content: bytes | str) -> Path:
     else:
         target.write_bytes(content)
     return target
+
+
+def keep(folder: Path, filename: str, content: bytes) -> dict:
+    """A file someone attaches (an image of a document, a field's attachment), under an id of its own so it can be
+    served like an entry's evidence. Answers {id, filename, size}."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    file_id = str(uuid.uuid4())
+    safe_name = re.sub(r'[\\/:*?"<>|]+', '_', filename or 'archivo').strip() or 'archivo'
+    (folder / f'{file_id}-{safe_name}').write_bytes(content)
+    return {'id': file_id, 'filename': safe_name, 'size': len(content)}

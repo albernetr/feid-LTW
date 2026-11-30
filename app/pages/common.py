@@ -7,17 +7,10 @@ from pathlib import Path
 from nicegui import app, ui, run
 from .. import core, evidence_report, reporting, v2_bridge
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, empty_state, guard
-from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved (E5.4)
-    CUSTOM_SENTINEL, GROUP_ICON_OPTIONS, ICON_SEP, KNOWN_FIELD_LABELS, new_field_node, new_group_node,
-    slugify_node_label)
-from feid_quality.entrypoints.web.design_system.components.editors import (  # moved (E5.4)
-    _custom_file_editor, custom_list_editor, custom_table_editor, radio_options_editor, read_upload, set_file_saver)
 from feid_quality.entrypoints.web.design_system.components.documents import (  # moved (E5.4)
     DOC_FONT_LABELS, DOC_FONT_STACKS, DOC_SIZE_LABELS, DOC_SIZE_PX, DOC_SPACING_LABELS, DOC_SPACING_PX,
     DOC_TYPOGRAPHY_DEFAULT, doc_typography, live_doc_html, typography_button)
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered  # moved (E5.4)
-
-set_file_saver(core.save_custom_field_file)   # files live in the v1 evidence folder while it exists
 
 STATUS_TONE = {'passed': 'positive', 'failed': 'negative', 'error': 'warning', 'cancelled': 'neutral', 'skipped': 'neutral'}
 STATUS_LABEL = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
@@ -122,73 +115,6 @@ def fmt_time(iso):
     except ValueError:
         return iso
 
-
-
-# --------------------------------------------------------------------------- Rediseño de Plantillas: motor
-# genérico de ENTRADA (recorre el árbol `body` de una plantilla — ver core.py, sección «plantillas») y el
-# visor de pestañas/vista dividida reutilizable (mismo recipe que construyó Historias de usuario, Fase 6).
-
-
-def render_template_tree(body, values, known_renderers, on_change=None):
-    """Renderer genérico de ENTRADA para el árbol `body` de una plantilla (ver core.py, constantes
-    CUSTOM_FIELD_TYPES/KNOWN_*_FIELDS y _clean_template_body): recorre los nodos y, por cada 'field' —
-    - con `field_type is None` (un campo FIJO conocido: as_a, criteria, preconditions, ...): delega al editor
-      especializado ya construido para ese field_key, tomado de `known_renderers` (dict {field_key: callable
-      sin argumentos}) — cero regresión en las UX ya existentes.
-    - con `field_type` declarado (un campo NUEVO definido por la plantilla): renderiza un editor genérico según
-      el tipo, guardando el valor en `values[field_key]` (el dict `custom_fields` del registro, mutado en el
-      lugar — el caller es quien lo persiste al guardar).
-    Un nodo 'group' (sección/subsección) solo agrega un encabezado y recursión sobre sus `children`.
-    `on_change()` (sin argumentos) se llama después de cada edición — mismo espíritu que el document_view.
-    refresh() que ya usa cada página de Especificación. Dos nodos HERMANOS consecutivos con `width == 'half'`
-    quedan lado a lado en una fila de dos columnas (ver core.pair_rows) — el mismo `width` que ya gobernaba
-    esto en el documento exportado, ahora también acá."""
-    on_change = on_change or (lambda: None)
-
-    def render_node(node):
-        if node.get('kind') == 'group':
-            if node.get('label'):
-                ui.label(node['label']).classes('font-semibold mt-2')
-            render_template_tree(node.get('children') or [], values, known_renderers, on_change)
-            return
-        field_key, field_type = node.get('field_key'), node.get('field_type')
-        if field_type is None:
-            renderer = known_renderers.get(field_key)
-            if renderer:
-                renderer()
-            return
-        label = node.get('label') or field_key
-        if field_type in ('text', 'textarea'):
-            # label directo en el widget (mismo estilo que el resto de la app, p. ej. ui.input('Nombre', ...))
-            # — no un ui.label aparte arriba: así el campo se puede ubicar por su propio prop `label`.
-            value = values.get(field_key) if isinstance(values.get(field_key), str) else ''
-            widget = ui.textarea if field_type == 'textarea' else ui.input
-            widget(label, value=value).props('outlined dense' + (' autogrow' if field_type == 'textarea' else '')).classes('w-full') \
-                .on_value_change(lambda e, k=field_key: (values.__setitem__(k, e.value), on_change()))
-        else:
-            ui.label(label).classes('text-sm text-gray-500 mt-1')
-            if field_type in ('list', 'checklist'):
-                custom_list_editor(values, field_key, on_change, with_done=True)
-            elif field_type == 'bullet_list':
-                custom_list_editor(values, field_key, on_change, with_done=False)
-            elif field_type == 'table':
-                custom_table_editor(values, field_key, on_change)
-            elif field_type in ('image', 'attachment'):
-                _custom_file_editor(values, field_key, on_change, 'image/*' if field_type == 'image' else '*/*')
-            elif field_type == 'radio':
-                options = [o for o in (node.get('options') or []) if o]
-                value = values.get(field_key) if values.get(field_key) in options else None
-                ui.radio(options, value=value).props('inline' if len(options) <= 4 else '') \
-                    .on_value_change(lambda e, k=field_key: (values.__setitem__(k, e.value), on_change()))
-
-    for row in core.pair_rows([n for n in (body or []) if isinstance(n, dict)]):
-        if len(row) == 2:
-            with ui.row().classes('w-full gap-3 no-wrap items-start'):
-                for node in row:
-                    with ui.column().classes('gap-1').style('flex:1 1 0;min-width:0'):
-                        render_node(node)
-        else:
-            render_node(row[0])
 
 
 def tabbed_split_view(panels, mode='tabs', max_open=3, compact=False):

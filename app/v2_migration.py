@@ -186,7 +186,7 @@ def migrate_schemas(current: Runtime, *, apply: bool, previous: dict | None = No
                         if t.get('project_id') and projects.get_project(connection, t['project_id']) is None:
                             raise ValueError('El proyecto de la plantilla no existe en la base nueva')
                         test_case = t.get('applies_to') == 'test_case'
-                        body = core.normalize_template_body(t.get('body'), t.get('applies_to'))
+                        body = v2_templates.normalize_template_body(t.get('body'), t.get('applies_to'))
                         linked = {mapping.get(k, k): v for k, v in (t.get('linked_story_fields') or {}).items()}
                         schema = representation.create_schema(
                             connection, project_id=t.get('project_id'),
@@ -260,7 +260,7 @@ def migrate_documents(current: Runtime, *, apply: bool, previous: dict | None = 
                         document = representation.create_document(
                             connection, project_id=t.get('project_id'), target=representation.DocumentTarget.SPECIFICATION,
                             name=t.get('name') or 'Documento', description=t.get('description') or '',
-                            body=v2_templates.document_body_from_nodes(core.normalize_template_body(t.get('body'), 'report')),
+                            body=v2_templates.document_body_from_nodes(v2_templates.normalize_template_body(t.get('body'), 'report')),
                             by=MIGRATION_ACTOR, at=utc_now())
                 except Exception as exc:
                     report['rejected'].append({'id': t['id'], 'name': t.get('name'), 'reason': str(exc)})
@@ -269,7 +269,6 @@ def migrate_documents(current: Runtime, *, apply: bool, previous: dict | None = 
                 report['new'] += 1
             # the Designer's own layouts (E5.4): header/body/footer as Element trees, the input templates it
             # offers as the schemas they became
-            from . import v2_render
             schema_map = ((previous or {}).get('schemas') or {}).get('template_map') or {}
             for layout in _v1_rows('report_layouts'):
                 if layout.get('kind') == 'input':
@@ -279,7 +278,7 @@ def migrate_documents(current: Runtime, *, apply: bool, previous: dict | None = 
                     with connection.begin_nested():
                         if projects.get_project(connection, layout.get('project_id') or '') is None:
                             raise ValueError('El proyecto del diseño no existe en la base nueva')
-                        regions = {r: [v2_render.element_from_node(n) for n in layout.get(r) or []] or None
+                        regions = {r: [v2_templates.element_from_node(n) for n in layout.get(r) or []] or None
                                    for r in ('header', 'footer')}
                         refs = [schema_map[i] for i in (layout.get('input_template_ids') or
                                                         ([layout['input_template_id']] if layout.get('input_template_id') else []))
@@ -288,7 +287,7 @@ def migrate_documents(current: Runtime, *, apply: bool, previous: dict | None = 
                             connection, project_id=layout['project_id'],
                             target=representation.DocumentTarget(V1_LAYOUT_TARGET.get(layout.get('applies_to'), 'SPECIFICATION')),
                             name=layout.get('name') or 'Diseño', description=layout.get('description') or '',
-                            body=[v2_render.element_from_node(n) for n in layout.get('body') or []],
+                            body=[v2_templates.element_from_node(n) for n in layout.get('body') or []],
                             schema_refs=refs, by=MIGRATION_ACTOR, at=utc_now(), **regions)
                 except Exception as exc:
                     report['rejected'].append({'id': layout['id'], 'name': layout.get('name'), 'reason': str(exc)})

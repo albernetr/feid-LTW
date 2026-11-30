@@ -1,5 +1,5 @@
 """Value editors for typed custom fields (list, checklist, table, image/attachment, radio options), moved from
-the v1 `app/pages/common.py` (E5.4). File uploads go through the saver the host registers (`set_file_saver`):
+the v1 `app/pages/common.py` (E5.4). File uploads go through the saver the application registers (`set_file_saver`):
 where files live is not the design system's business."""
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def set_file_saver(saver: Callable) -> None:
 
 def save_file(raw, filename, content_type):
     if _file_saver is None:
-        raise RuntimeError('No hay dónde guardar archivos: el anfitrión no registró un almacén')
+        raise RuntimeError('No hay dónde guardar archivos: falta set_file_saver al arrancar')
     return _file_saver(raw, filename, content_type)
 
 async def read_upload(event):
@@ -94,7 +94,7 @@ def custom_table_editor(values, key, on_change):
 
 
 def _custom_file_editor(values, key, on_change, accept):
-    """Imagen/adjunto: sube el archivo con el almacén del anfitrión (`set_file_saver`) y guarda solo la
+    """Imagen/adjunto: sube el archivo con el almacén registrado (`set_file_saver`) y guarda solo la
     referencia {id, filename, content_type, size} en `values` — nunca el blob."""
     label = ui.label('')
 

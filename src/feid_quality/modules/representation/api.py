@@ -104,11 +104,12 @@ def delete_document(connection: Connection, **fields) -> DocumentTemplate:
 # --------------------------------------------------------------------------- rendering (E5.4)
 
 def render_blocks(*, header=None, body=(), footer=None, target: str | None = None, project_id: str | None = None,
-                  field_types: dict | None = None, snapshot: dict | None = None) -> dict:
-    """A document (or an unsaved draft) as blocks per region, with the data photo the caller supplies."""
+                  field_types: dict | None = None, snapshot: dict | None = None, file_path=None) -> dict:
+    """A document (or an unsaved draft) as blocks per region, with the data photo the caller supplies. `file_path`:
+    where a file it names is, for the exports that carry it inside."""
     from .application import rendering
     data = snapshot or {}
-    resolver = rendering.SnapshotResolver(data.get('record'), data.get('related'), data.get('records'))
+    resolver = rendering.SnapshotResolver(data.get('record'), data.get('related'), data.get('records'), file_path)
     ctx = rendering.RenderContext(resolver=resolver, record=data.get('record'), project_id=project_id,
                                   target=target, field_types=field_types)
     return {region: rendering.elements_to_blocks(list(elements or []), ctx)
@@ -126,7 +127,7 @@ def export_document(title: str, regions: dict, kind: str, meta: str = '') -> byt
     import tempfile
     from .domain import document_blocks as rd
     from .infrastructure.renderers import render
-    header, body, footer = regions.get('header') or [], regions.get('body') or [], regions.get('footer') or []
+    header, body, footer = (regions.get(r) or [] for r in ('header', 'body', 'footer'))
     if kind == 'pdf':
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / 'document.pdf'

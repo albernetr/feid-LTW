@@ -171,3 +171,13 @@ def declared_values(fields: list[dict], values: dict) -> dict:
     if values.get('legacy'):
         kept['legacy'] = values['legacy']
     return kept
+
+
+def placed_keys(elements) -> set:
+    """The keys of the fields a capture layout places, at any depth."""
+    keys = set()
+    for element in elements or []:
+        if element.get('kind') == 'FIELD':
+            keys.add((element.get('attributes') or {}).get('field_key'))
+        keys |= placed_keys(element.get('children'))
+    return keys

@@ -17,12 +17,6 @@ from urllib.parse import urlparse
 from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
 from feid_quality.platform.persistence.location import on_network_drive as _platform_on_network_drive
-from feid_quality.entrypoints.web.representation.designer.nodes import (  # moved: the Designer's editing format (E5.4)
-    CUSTOM_FIELD_TYPE_LABELS, CUSTOM_FIELD_TYPES, CUSTOM_FIELD_TYPES_WITH_OPTIONS, KNOWN_FIELDS_BY_APPLIES_TO,
-    LAYOUT_NODE_KINDS, _clean_layout_node, _clean_layout_region, _clean_manual_example, _clean_table_example,
-    KNOWN_REPORT_FIELDS, KNOWN_STORY_FIELDS, KNOWN_TEST_CASE_FIELDS, REPORT_LAYOUT_APPLIES_TO, REPORT_LAYOUT_KINDS,
-    _clean_template_body, _clean_template_node, _slugify_field_key, custom_field_type_catalog, iter_template_fields,
-    normalize_template_body)
 from feid_quality.platform.secrets.store import SecretStore
 from feid_quality.modules.execution import api as _execution   # the engine and its rules (E6.3a)
 from feid_quality.modules.materialization.api import ASSERTION_TYPES
@@ -1480,38 +1474,7 @@ def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, precon
     return saved['record']
 
 
-# --------------------------------------------------------------------------- plantillas (biblioteca global +
-# propias por proyecto): `project_id=None` = global. `body` es un ÁRBOL ordenado de nodos — nunca un motor de
-# plantillas tipo Jinja, no hace falta para esto. Cada nodo:
-#   {'id', 'kind': 'field'|'group', 'label', 'width': 'full'|'half' (solo con efecto en plantillas de salida),
-#    # kind == 'field':
-#    'field_key', 'field_type': None | uno de CUSTOM_FIELD_TYPES
-#       # field_type es None SOLO para un campo FIJO conocido (KNOWN_FIELDS_BY_APPLIES_TO) — ese sigue usando su
-#       # editor/renderer especializado ya construido (as_a/i_want/so_that, criterios Gherkin, DoR/DoD, pasos de
-#       # Caso de prueba, ...). Para un campo NUEVO que la plantilla define, field_type es obligatorio.
-#    # kind == 'group' (una sección o subsección — anidable sin límite de profundidad):
-#    'as_tab': bool,   # solo con efecto en plantillas de salida: True => pestaña propia en el visor interactivo
-#    'children': [...]}  # nodos del mismo tipo
-# Una plantilla vieja (antes de este esquema) solo tenía `{'field': clave, 'label': etiqueta}` planos — `_clean_
-# template_body` los sigue aceptando y los sube de versión automáticamente (ver abajo), así que no hace falta
-# ninguna migración de datos.
-
-TEMPLATE_KINDS = ('input', 'output')
-TEMPLATE_APPLIES_TO = ('user_story', 'test_case', 'report')
-
-
-                                              # atributo de la Historia (la relación ya vive en test_case_specs.
-                                              # story_id), solo una sección que una plantilla de entrada puede
-                                              # ubicar en su árbol, igual que 'given'/'when'/'then' no aplican a
-                                              # todas las plantillas de HU.
-
-# Las 7 plantillas globales por defecto viven en default_spec_templates.json (al lado de este archivo, NO en
-# ROOT/data — ese es el directorio de datos de runtime, gitignored) — versionado, legible y editable sin tocar
-# Python. seed_default_spec_templates() las sincroniza en SQLite sin condición en cada arranque (ver abajo); el
-# JSON es la fuente de verdad real, la fila en la base es solo una copia materializada para que las páginas la
-# consulten igual que a cualquier plantilla propia de un proyecto (mismo core.list_items/core.get).
-DEFAULT_SPEC_TEMPLATES = []   # every built-in template moved to feid_quality.modules.representation (E5.2-E5.4)
-
+# --------------------------------------------------------------------------- templates (schemas and documents)
 
 def get_default_template_id(project_id, applies_to):
     """La plantilla de ENTRADA que usan, por defecto, las Historias/Casos de prueba NUEVOS de este proyecto
@@ -1519,26 +1482,6 @@ def get_default_template_id(project_id, applies_to):
     en cuyo caso el caller sigue con su heurístico de siempre (ver user_stories.py/test_case_specs.py)."""
     project = get_project(project_id)
     return (project or {}).get('default_templates', {}).get(applies_to)
-
-
-def set_default_template(project_id, applies_to, template_id):
-    """Fija la plantilla por defecto de este proyecto para `applies_to` — un solo default activo a la vez por
-    tipo (fijar uno nuevo reemplaza al anterior, no hace falta "quitarlo" antes). Solo Historias de usuario y
-    Casos de prueba tienen default (ver get_default_template_id); un Reporte se elige a mano cada vez que se
-    exporta/visualiza, nunca queda ligado a un registro, así que "por defecto" no aplica ahí."""
-    if applies_to not in ('user_story', 'test_case'):
-        raise ValueError('Solo Historias de usuario y Casos de prueba tienen plantilla por defecto')
-    project = get_project(project_id)
-    if project is None:
-        raise ValueError('Proyecto inexistente')
-    template = get_input_template(template_id)
-    if template is None or template.get('kind') != 'input' or template.get('applies_to') != applies_to:
-        raise ValueError('Plantilla inválida para este tipo')
-    if not any(t['id'] == template_id for t in visible_input_templates(applies_to, project_id)):
-        raise ValueError('Esa plantilla no está disponible para este proyecto')
-    defaults = dict(project.get('default_templates') or {})
-    defaults[applies_to] = template_id
-    _set_project_setting(project_id, 'default_templates', defaults)
 
 
 _SCHEMA_TYPE_OF = {'user_story': 'REQUIREMENT', 'test_case': 'TEST_SPECIFICATION'}
@@ -1589,14 +1532,6 @@ def visible_templates(kind, applies_to, project_id):
     return []   # every template is a schema or a document since E5.4: nothing else to offer
 
 
-def visible_input_templates(applies_to, project_id):
-    """Plantillas de ENTRADA visibles para Historias/Casos de prueba: unión de las clásicas (spec_templates,
-    kind='input' -- su editor dedicado ya no existe, quedan como dato de solo lectura) y las nuevas
-    (Diseñador, ver _domain_input_templates). Mismo shape legacy en ambas, así el resto de user_stories.py/
-    test_case_specs.py/common.render_template_tree no distingue el origen."""
-    return visible_templates('input', applies_to, project_id)
-
-
 def get_input_template(template_id):
     """Una Plantilla de ENTRADA por id, sea cual sea su origen -- usar donde antes se hacía
     `get('spec_templates', id)` para resolver la Plantilla de entrada de una Historia/Caso de prueba ya
@@ -1614,22 +1549,6 @@ def get_input_template(template_id):
         match = next((s for s in found if s.key == template_id), None)
         return v2_templates.template_from_schema(match, _APPLIES_TO_OF[match.artifact_type.value]) if match else None
     return None   # an unknown v1 template: the v1 template tables are no longer read (E5.4)
-
-
-_WIDTH_TO_COL_SPAN = {'full': 12, 'half': 6}
-
-
-def save_custom_field_file(raw_bytes, filename, content_type=None):
-    """Guarda el archivo de un campo custom tipo imagen/adjunto en core.ARTIFACTS (la misma carpeta que ya usan
-    capturas/videos de evidencia) — nunca el blob inline en el registro. El nombre arranca con un uid propio
-    (no reutiliza ningún run_id de 'runs') para que evidence_path lo pueda servir vía /evidence/{id}/{filename}
-    exigiendo solo que el nombre de archivo empiece con ese id, igual que ya hace con las capturas de pantalla."""
-    initialize()
-    file_id = uid()
-    safe_name = re.sub(r'[\\/:*?"<>|]+', '_', filename or 'archivo').strip() or 'archivo'
-    target = ARTIFACTS / f'{file_id}-{safe_name}'
-    target.write_bytes(raw_bytes)
-    return {'id': file_id, 'filename': safe_name, 'content_type': content_type or '', 'size': len(raw_bytes)}
 
 
 def suite_steps(suite):

@@ -2,19 +2,24 @@
 with one, on the schemas that project sees (global + its own)."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.execution import api as execution
 from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
 from feid_quality.modules.test_design import api as test_design
+from feid_quality.platform.files import evidence_folder
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.artifacts import ArtifactType
 from feid_quality.shared_kernel.effects import EffectClass
+from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
+from .specification_records import Specifications, requirement_record
 
 SCHEMA = 'FIELD_SCHEMA'
 
@@ -322,24 +327,15 @@ CAPABILITIES += [
 
 # --------------------------------------------------------------------------- render and export (E5.4)
 
-import base64  # noqa: E402
-
-
-class Snapshot(BaseModel):
-    """The photo of data a preview renders with; supplied by the caller (the screen's host)."""
-    record: dict | None = None
-    related: list[dict] | None = None
-    records: list[dict] | None = None
-
 
 class RenderInput(_Input):
     key: str | None = Field(None, max_length=128, description='Un documento guardado, o vacío para un borrador')
     header: list | None = None
     body: list | None = None
     footer: list | None = None
-    target: str | None = Field(None, max_length=64)
+    target: str | None = Field(None, max_length=64, description='De qué se lee: user_story o test_case (otro: sin datos)')
     field_types: dict | None = None
-    snapshot: Snapshot | None = None
+    record_id: str | None = Field(None, max_length=36, description='El registro que se muestra; vacío: los ejemplos del diseño')
 
 
 class RenderOutput(BaseModel):
@@ -350,6 +346,33 @@ class RenderOutput(BaseModel):
     html: dict = Field(description='Fragmento HTML de cada región, para una vista previa en pantalla')
 
 
+def file_path(ref: dict) -> str | None:
+    """Where a kept file is ({id, filename}: `representation.files.store`); None when it is not there any more. A
+    document may come from outside, so its references never leave the folder."""
+    try:
+        return str(evidence_folder.resolve(execution.evidence_dir(), str(ref['id']), f'{ref["id"]}-{ref["filename"]}'))
+    except (ValueError, FileNotFoundError):
+        return None
+
+
+def _photo(ctx: CapabilityContext, target: str | None, record_id: str | None) -> dict | None:
+    """The data a document is drawn with: the record, what is related to it (a requirement's test cases) and every
+    record of the project (for a listing)."""
+    if not ctx.project_id or target not in ('user_story', 'test_case'):
+        return None
+    specifications = Specifications(ctx.connection, ctx.project_id)
+    if target == 'test_case':
+        records = [specifications.record(s) for s in sorted(specifications.found, key=lambda s: s.created_at, reverse=True)]
+    else:
+        found = requirements.list_requirements(ctx.connection, ctx.project_id)
+        records = [requirement_record(ctx.connection, r) for r in sorted(found, key=lambda r: r.created_at, reverse=True)]
+    record = next((r for r in records if r['id'] == record_id), None)
+    if record_id and record is None:
+        raise NotFound('El registro ya no existe en el proyecto', record_id=record_id)
+    related = specifications.verifying(record_id) if record and target == 'user_story' else None
+    return {'record': record, 'related': related or None, 'records': records}
+
+
 def _regions(ctx: CapabilityContext, data: RenderInput) -> tuple[str, dict]:
     title, header, body, footer = 'Borrador', data.header, data.body or [], data.footer
     if data.key:
@@ -357,7 +380,7 @@ def _regions(ctx: CapabilityContext, data: RenderInput) -> tuple[str, dict]:
         title, header, body, footer = saved.name, saved.header, saved.body, saved.footer
     regions = representation.render_blocks(header=header, body=body, footer=footer, target=data.target,
                                            project_id=ctx.project_id, field_types=data.field_types,
-                                           snapshot=data.snapshot.model_dump() if data.snapshot else None)
+                                           snapshot=_photo(ctx, data.target, data.record_id), file_path=file_path)
     return title, regions
 
 
@@ -392,8 +415,41 @@ def _export(ctx: CapabilityContext, data: ExportInput) -> ExportOutput:
 
 
 CAPABILITIES += [
-    Capability('representation.documents.render', 'Dibuja un documento (o un borrador) con una foto de datos.',
+    Capability('representation.documents.render', 'Dibuja un documento (o un borrador), con los datos de un registro si se indica.',
                EffectClass.READ, RenderInput, RenderOutput, _render),
     Capability('representation.documents.export', 'Exporta un documento (o un borrador) a HTML, Markdown, Word o PDF.',
                EffectClass.READ, ExportInput, ExportOutput, _export),
+]
+
+
+# --------------------------------------------------------------------------- files a document or a field carries
+
+MAX_FILE_BYTES = 30 * 1024 * 1024
+
+
+class FileInput(_Input):
+    filename: str = Field(..., max_length=255)
+    content_type: str = Field('', max_length=255)
+    content_base64: str
+
+
+class FileOutput(BaseModel):
+    file: dict = Field(description='{id, filename, content_type, size}: se sirve en /evidence/<id>/<id>-<filename>')
+
+
+def _store_file(ctx: CapabilityContext, data: FileInput) -> FileOutput:
+    """The file is kept on disk and only its reference goes into the record."""
+    try:
+        content = base64.b64decode(data.content_base64, validate=True)
+    except ValueError as exc:
+        raise InvalidValue('El contenido del archivo no es base64 válido') from exc
+    if len(content) > MAX_FILE_BYTES:
+        raise InvalidValue(f'El archivo supera {MAX_FILE_BYTES // 1024 // 1024} MB')
+    kept = evidence_folder.keep(execution.evidence_dir(), data.filename, content)
+    return FileOutput(file={**kept, 'content_type': data.content_type})
+
+
+CAPABILITIES += [
+    Capability('representation.files.store', 'Guarda un archivo (imagen o adjunto) que lleva un documento o un campo, y '
+               'devuelve su referencia.', EffectClass.WRITE, FileInput, FileOutput, _store_file),
 ]

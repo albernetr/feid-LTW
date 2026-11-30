@@ -20,7 +20,6 @@ class ReportsHost(Protocol):
     rd: Any     # v1 `feid_quality.modules.representation.domain:document_blocks`
     report_render: Any     # v1 `feid_quality.modules.representation.infrastructure.renderers:render`
     require_project: Any     # v1 `common.require_project`
-    snapshot: Any     # v1 `v2_render.snapshot`
     uid: Any     # v1 `core.uid`
     visible_templates: Any     # v1 `core.visible_templates`
 

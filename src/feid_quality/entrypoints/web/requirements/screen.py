@@ -10,7 +10,7 @@ from nicegui import ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, empty_state, guard
-from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, schema_form
+from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, placed_keys, schema_form
 
 from feid_quality.entrypoints.web.shared import people
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
@@ -383,13 +383,7 @@ def _page(pid, current):
                         ui.menu_item('Archivar', on_click=archive).mark('requirement-archive')
                     ui.menu_item('Eliminar', on_click=guard(remove)).mark('requirement-delete')
 
-    def placed_keys(elements):
-        for element in elements or []:
-            if element.get('kind') == 'FIELD':
-                yield (element.get('attributes') or {}).get('field_key')
-            yield from placed_keys(element.get('children'))
-
-    placed = set(placed_keys((state['schema'].get('capture_layout') or {}).get('body')))
+    placed = placed_keys((state['schema'].get('capture_layout') or {}).get('body'))
     side = [('tests', 'Casos de prueba', 'science', panels.test_cases_panel)] if 'linked_test_cases' not in placed else []
     side.append(('export', 'Exportar', 'download', panels.export_panel))
 
@@ -406,11 +400,14 @@ def _page(pid, current):
                 def pick_schema(e):
                     state['schema'] = next(s for s in schemas if s['key'] == e.value)
                     form_view.refresh()
+                    schema_line.refresh()
                 ui.select({s['key']: s['name'] for s in schemas}, value=state['schema']['key'], label='Esquema de captura') \
                     .props('outlined dense').classes('w-80').on_value_change(pick_schema).mark('requirement-schema')
 
             @ui.refreshable
             def form_view():
+                if 'title' not in placed_keys((state['schema'].get('capture_layout') or {}).get('body')):
+                    slot_title({})   # every requirement has one, whatever its schema places
                 schema_form(state['schema'].get('capture_layout') or {}, state['schema']['fields'], state['attributes'],
                             slots=slots, on_change=changed)
             form_view()
@@ -422,8 +419,11 @@ def _page(pid, current):
                 ui.select(TYPE_LABELS, value=state['requirement_type'], label='Tipo de requisito') \
                     .props('outlined dense').classes('w-full').mark('requirement-type') \
                     .on_value_change(lambda e: (state.__setitem__('requirement_type', e.value), changed()))
-                schema_line = f'Esquema: {state["schema"]["name"]} · v{state["schema"]["version"]}'
-                ui.label(schema_line).classes('text-xs text-gray-500')
+
+                @ui.refreshable
+                def schema_line():
+                    ui.label(f'Esquema: {state["schema"]["name"]} · v{state["schema"]["version"]}').classes('text-xs text-gray-500')
+                schema_line()
                 if current and latest > current['schema_version']:
                     ui.label(f'El esquema ya va en la versión {latest}: este requisito conserva la versión con la '
                              'que se capturó.').classes('text-xs text-amber-700')
