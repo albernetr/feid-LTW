@@ -30,7 +30,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
-from feid_quality.entrypoints.web.shared import execution_detail, run_follow
+from feid_quality.entrypoints.web.shared import execution_detail, report_export, run_follow
 
 from feid_quality.entrypoints.web.shared.widgets import assertion_rows
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page
@@ -1300,6 +1300,10 @@ class _Workbench:
                     .props('outline dense no-caps').mark('wb-save-as-new')
                 ui.button(icon='delete', on_click=self.delete).props('flat dense color=negative') \
                     .tooltip('Eliminar del proyecto').mark('wb-delete')
+                kind = {'implementation': 'case', 'suite': 'suite'}.get(source['type'])
+                if kind:
+                    with ui.button(icon='assessment').props('flat dense').tooltip('Reporte: cómo le ha ido')                             .mark('wb-report'), ui.menu().props('auto-close'), ui.column().classes('p-2 gap-1'):
+                        report_export.menu_items(project_id, {'kind': kind, 'ids': [source['id']]})
         if drafts.kind_of(draft) in drafts.ITEM_KINDS:
             ui.button('Agregar a una colección', icon='bookmark_add',
                       on_click=guard(lambda: collections_view.add_tab(self))).props('flat dense no-caps') \

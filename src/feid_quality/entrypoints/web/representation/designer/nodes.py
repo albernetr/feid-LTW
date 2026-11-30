@@ -224,6 +224,17 @@ KNOWN_FIELD_LABELS = {
 }
 
 
+def _report_labels(*keys) -> dict:
+    return {k: v for k, v in KNOWN_FIELD_LABELS['report'].items() if k.startswith(keys)}
+
+
+# A document about one kind of report offers what that report knows.
+KNOWN_FIELD_LABELS.update({
+    'suite': _report_labels('suite_'), 'executable_case': _report_labels('case_'), 'evidence': _report_labels('evidence_'),
+    'traceability_matrix': {k: KNOWN_FIELD_LABELS['report'][k] for k in
+                            ('matrix', 'summary', 'coverage', 'risks', 'criteria', 'test_cases', 'traceability')}})
+
+
 CUSTOM_SENTINEL = '__custom__'
 
 
@@ -451,7 +462,8 @@ def _clean_layout_node(entry):
         gap = gap if isinstance(gap, int) and 0 <= gap <= 64 else 16
         background = (entry.get('background') or '').strip() or None
         return {'id': node_id, 'kind': 'container', 'col_span': col_span, 'direction': direction, 'gap': gap,
-               'background': background, 'border': bool(entry.get('border')), 'children': children}
+               'background': background, 'border': bool(entry.get('border')), 'children': children,
+               'label': str(entry.get('label') or '').strip(), 'as_tab': bool(entry.get('as_tab'))}   # of a report's section
     if entry['kind'] == 'line':
         orientation = entry.get('orientation') if entry.get('orientation') in ('horizontal', 'vertical') else 'horizontal'
         thickness = entry.get('thickness')

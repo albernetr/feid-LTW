@@ -18,6 +18,7 @@ from feid_quality.entrypoints.web.materialization import workflows
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import features, screen as projects, sequences
 from feid_quality.entrypoints.web.representation.designer import editor as designer
+from feid_quality.entrypoints.web.representation import reports, spec_viewer
 from feid_quality.entrypoints.web.requirements import screen as requirements
 from feid_quality.entrypoints.web.shared import files
 from feid_quality.entrypoints.web.shell.home import screen as home
@@ -62,4 +63,6 @@ def register() -> None:
     history.register()
     defects.register()
     portable.register()
+    reports.register()
+    spec_viewer.register()
     workbench.register()

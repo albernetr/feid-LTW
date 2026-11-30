@@ -120,10 +120,6 @@ def list_project_items(table, project_id):
     """Items of the project; without a project (None) every item is returned."""
     if table == 'test_case_specs':
         return list_test_case_specs(project_id)
-    if table == 'cases':
-        return _list_cases(project_id)
-    if table == 'suite_groups':
-        return _list_suites(project_id)
     if table in V2_CONFIG_TABLES:
         return _list_config(table, project_id)
     raise ValueError(f'«{table}» ya no se lee desde aquí')
@@ -233,7 +229,6 @@ def set_active_project(project_id):
 # a un `cases` una vez automatizado (`linked_case_id`).
 
 PRIORITIES = ('low', 'medium', 'high', 'critical')
-PRIORITY_LABELS = {'low': 'Baja', 'medium': 'Media', 'high': 'Alta', 'critical': 'Crítica'}
 STORY_SOURCES = ('manual', 'ai', 'import', 'agent')
 
 
@@ -587,17 +582,6 @@ def _case_implementation(case_id):
     return None if found is None or materialization.is_own(found) else found
 
 
-def _list_cases(project_id=None):
-    """The standalone implementations of a project (every project without one), newest first."""
-    materialization = _materialization()
-    with _v2().reading() as connection:
-        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
-        found = [i for pid in project_ids for i in materialization.list_implementations(connection, pid)
-                 if not materialization.is_own(i)]
-    found.sort(key=lambda i: i.created_at, reverse=True)
-    return [_case_dict(i) for i in found]
-
-
 def _get_case(case_id):
     found = _case_implementation(case_id)
     return _case_dict(found) if found else None
@@ -792,9 +776,6 @@ _WORKFLOW_KEYS = {'id', 'name', 'project_id', 'environment_id', 'case_ids', 'ste
                   'retry_delay_s', 'variables', 'seq_start', 'draws', 'updated_at'}
 _SUITE_KEYS = {'id', 'name', 'project_id', 'environment_id', 'members', 'on_failure', 'updated_at'}
 _MEMBER_TYPES = {'flow': 'WORKFLOW', 'case': 'IMPLEMENTATION'}
-_V1_MEMBER_TYPES = {v: k for k, v in _MEMBER_TYPES.items()}
-
-
 def _test_design():
     from feid_quality.modules.test_design import api as test_design
     return test_design
@@ -865,25 +846,6 @@ def suite_parts(item):
             'members': [{'member_type': _MEMBER_TYPES.get(m.get('type'), str(m.get('type') or '')),
                          'member_id': m.get('id')} for m in item.get('members') or []],
             'attributes': {k: v for k, v in item.items() if k not in _SUITE_KEYS}}
-
-
-def _suite_dict(s):
-    data = s if isinstance(s, dict) else {
-        'id': s.id, 'project_id': s.project_id, 'title': s.title, 'environment_id': s.environment_id,
-        'on_failure': s.on_failure.value, 'attributes': s.attributes, 'updated_at': s.updated_at,
-        'members': [{'member_type': m.member_type.value, 'member_id': m.member_id} for m in s.members]}
-    return {**data['attributes'], 'id': data['id'], 'name': data['title'], 'project_id': data['project_id'],
-            'environment_id': data['environment_id'], 'on_failure': data['on_failure'].lower(),
-            'members': [{'type': _V1_MEMBER_TYPES[m['member_type']], 'id': m['member_id']} for m in data['members']],
-            'updated_at': _iso(data['updated_at'])}
-
-
-def _list_suites(project_id=None):
-    test_design = _test_design()
-    with _v2().reading() as connection:
-        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
-        found = [s for pid in project_ids for s in test_design.list_suites(connection, pid)]
-    return [_suite_dict(s) for s in found]
 
 
 # --------------------------------------------------------------------------- schedules (E6.3c-2)
@@ -995,48 +957,14 @@ _SCHEMA_TYPE_OF = {'user_story': 'REQUIREMENT', 'test_case': 'TEST_SPECIFICATION
 _APPLIES_TO_OF = {v: k for k, v in _SCHEMA_TYPE_OF.items()}
 
 
-def _schema_templates(project_id, applies_to):
-    """Input templates (stories E5.2, test cases E5.4): the schemas the project sees, in the v1 template shape."""
-    from feid_quality.modules.representation import api as representation
-    from feid_quality.shared_kernel.artifacts import ArtifactType
-    from . import v2_templates
-    with _v2().reading() as connection:
-        found = representation.list_schemas(connection, project_id, ArtifactType(_SCHEMA_TYPE_OF[applies_to]))
-    return [v2_templates.template_from_schema(s, applies_to) for s in found if s.status.value != 'ARCHIVED']
+def _is_schema_key(template_id):
+    """Schema keys are snake_case; v1 template ids are UUIDs (always with dashes)."""
+    return bool(template_id) and '-' not in template_id
 
 
-def _output_templates(project_id):
-    """Output templates (E5.3): the document templates the project sees, in the v1 template shape."""
-    from feid_quality.modules.representation import api as representation
-    from . import v2_templates
-    with _v2().reading() as connection:
-        found = representation.list_documents(connection, project_id)
-    return [v2_templates.template_from_document(d) for d in found
-            if d.status.value == 'ACTIVE' and d.target.value == 'SPECIFICATION']
-
-
-def get_output_template(template_id, project_id=None):
-    """An output template by its id: a document key since E5.3."""
-    if not template_id:
-        return None
-    project_id = project_id or get_active_project_id()
-    return next((t for t in _output_templates(project_id) if t['id'] == template_id), None)
-
-
-from feid_quality.modules.representation.application.layout_grid import (  # noqa: E402,F401  moved (CR-24)
-    _clean_custom_fields, _is_schema_key, node_col_span, pack_grid_rows, pair_rows, template_top_level_groups)
-
-
-def visible_templates(kind, applies_to, project_id):
-    """Plantillas que un selector (de entrada o de salida) debe ofrecer para ESTE proyecto: las propias del
-    proyecto, más las globales que todavía no adoptó (ver adopt_template) — create_project() adopta de entrada
-    cada plantilla global `is_builtin`, así que sin este filtro cada una aparecería DOS veces (la global y la
-    copia propia recién clonada, con el mismo nombre) apenas se crea un proyecto."""
-    if kind == 'input' and applies_to in _SCHEMA_TYPE_OF:
-        return _schema_templates(project_id, applies_to)
-    if kind == 'output':
-        return _output_templates(project_id)
-    return []   # every template is a schema or a document since E5.4: nothing else to offer
+def _clean_custom_fields(custom_fields):
+    """The values of the schema's own fields, by their (trimmed) key."""
+    return {key.strip(): value for key, value in (custom_fields or {}).items() if (key or '').strip()}
 
 
 def get_input_template(template_id):

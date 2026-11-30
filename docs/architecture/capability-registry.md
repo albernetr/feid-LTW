@@ -161,8 +161,7 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `execution.schedules.create` · `.update` · `.set_enabled` · `.delete` | WRITE | Programar un flujo, pausarlo o activarlo |
 | `execution.scheduler.take` · `.report` | WRITE | Del programador: tomar la vencida que más esperaba y dejar dicho qué pasó |
 | `test_design.suites.overview` | READ | Las suites con lo que juntan y su último resultado |
-| `representation.health_reports.get` · `.export` | READ | Cómo le ha ido a una suite o a un caso ejecutable |
-| `representation.health_reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |
+| `representation.health_reports.get` | READ | Cómo le ha ido a una suite o a un caso ejecutable, como datos |
 | `materialization.workflows.overview` | READ | Los flujos con su recorrido, funcionalidad, último resultado y lo que los usa |
 | `materialization.workflows.clone` · `.variants` | WRITE | Copia un flujo, o N copias con sus sorteos ya resueltos |
 | `projects.features.list` · `.get` · `.health` | READ | Las funcionalidades y los flujos que validan cada una, con su último resultado |
@@ -170,8 +169,9 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `projects.features.delete` | DESTRUCTIVE | Elimina una que nada usa |
 | `representation.documents.render` · `.export` | READ | Un documento (o un borrador) con los datos del registro indicado |
 | `representation.files.store` | WRITE | Guarda una imagen o un adjunto y devuelve su referencia |
-| `representation.specification_reports.get` · `.export` · `.preview` | READ | El reporte de un requisito, de un caso o la matriz |
-| `representation.specification_reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |
+| `representation.specification_reports.get` · `.pages` · `.preview` | READ | El reporte de un requisito, de un caso o la matriz: como datos, para leerlo en pantalla, o una plantilla con datos de ejemplo |
+| `representation.reports.documents` · `.items` · `.export` | READ | Qué documentos le sirven a un reporte, de qué registros se saca y el archivo (uno, varios o la matriz) |
+| `representation.reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |
 | `execution.environments.list` · `execution.environments.get` | READ | Los ambientes del proyecto. CR-7 |
 | `execution.environments.create` · `execution.environments.update` | WRITE | URL base, variables y autenticación (solo nombres de secretos) |
 | `execution.environments.form` | READ | Lo configurado de un ambiente para editarlo, o lo que propone uno nuevo |

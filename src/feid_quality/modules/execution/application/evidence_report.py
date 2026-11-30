@@ -74,12 +74,19 @@ def build(view: dict, lookup: Lookup, generated_at: str, verdict: dict | None = 
                         'skipped': sum(s['status'] in ('skipped', 'cancelled') for s in steps)}}
 
 
-def build_many(title: str, views: list[dict], generated_at: str, verdict: dict | None = None) -> dict:
-    """Several executions chosen by hand under one title (the turns of a conversation, which never enter the
-    history), each one as a step of the report."""
-    steps = [leaf(view) for view in views]
+def _entry(view: dict, lookup: Lookup) -> dict:
+    if view['kind'] in ('suite', 'suite_group'):
+        return {'name': view['name'], 'type': 'flow', 'status': view['status'], 'substeps': steps_of(view, lookup)}
+    return leaf(view)
+
+
+def build_many(title: str, views: list[dict], generated_at: str, verdict: dict | None = None,
+               lookup: Lookup = lambda record_id: None, run_type: str = 'conversation') -> dict:
+    """Several entries chosen by hand under one title (the turns of a conversation, which never enter the history, or
+    some of the history), each one as a step of the report."""
+    steps = [_entry(view, lookup) for view in views]
     failed = sum(s['status'] in ('failed', 'error') for s in steps)
-    return {'format': FORMAT, 'title': title, 'run_id': None, 'run_type': 'conversation',
+    return {'format': FORMAT, 'title': title, 'run_id': None, 'run_type': run_type,
             'status': 'passed' if failed == 0 else 'failed',
             'started_at': views[0]['started_at'] if views else None,
             'finished_at': views[-1]['finished_at'] if views else None,

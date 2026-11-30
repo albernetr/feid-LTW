@@ -8,6 +8,7 @@ The five screen types (list, artifact editor, exploration space, designer, dashb
 these two; each preset is added when the first screen of that type moves here."""
 from ._types import Panel, RailAction
 from .app_shell import app_shell
+from .pages_view import pages_view
 from .workspace import WorkspaceHandle, workspace_layout
 
-__all__ = ['Panel', 'RailAction', 'app_shell', 'workspace_layout', 'WorkspaceHandle']
+__all__ = ['Panel', 'RailAction', 'app_shell', 'pages_view', 'workspace_layout', 'WorkspaceHandle']

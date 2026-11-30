@@ -10,22 +10,22 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import guard
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
-from feid_quality.entrypoints.web.shared import spec_export
+from feid_quality.entrypoints.web.shared import report_export
 
 EDIT_ROUTE = '/stories/edit'
 IMPORT_TEXT_EXTENSIONS = ('.md', '.txt', '.csv', '.json')
 
 
 def open_export_matrix(pid):
-    options = spec_export.documents(pid)
+    options = report_export.options(report_export.documents(pid, 'matrix'))
     with ui.dialog() as dialog, ui.card().classes('w-96'):
         ui.label('Exportar matriz de trazabilidad').classes('text-lg font-semibold')
         ui.label('Toda la Especificación del proyecto: Requisitos, Criterios y Casos de prueba, con su estado.').classes('text-sm text-gray-500')
-        template_select = ui.select(options, value=spec_export.preferred(options, 'trazabilidad'), label='Plantilla de salida').props('outlined dense').classes('w-full').mark('matrix-export-template')
+        template_select = ui.select(options, value=report_export.preferred(options, 'trazabilidad'), label='Plantilla de salida').props('outlined dense').classes('w-full').mark('matrix-export-template')
         kind_select = ui.select({'html': 'HTML', 'pdf': 'PDF', 'docx': 'Word', 'md': 'Markdown'}, value='html', label='Formato').props('outlined dense').classes('w-full')
 
         async def do_export():
-            await spec_export.download(pid, {'kind': 'matrix', 'document_key': template_select.value, 'format': kind_select.value})
+            await report_export.download(pid, {'kind': 'matrix', 'document_key': template_select.value, 'format': kind_select.value})
             dialog.close()
         with ui.row().classes('w-full justify-end gap-2 mt-2'):
             ui.button('Cancelar', on_click=dialog.close).props('flat')

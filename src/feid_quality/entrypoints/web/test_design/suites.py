@@ -7,7 +7,7 @@ from nicegui import ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import empty_state, guard
-from feid_quality.entrypoints.web.shared import spec_export
+from feid_quality.entrypoints.web.shared import report_export
 from feid_quality.entrypoints.web.shared.run_page import RunPage
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
@@ -28,15 +28,6 @@ class _Suites(RunPage):
     def remove(self, item: dict) -> None:
         session.invoke('test_design.suites.delete', {'suite_id': item['id']}, project_id=self.project_id)
 
-    async def report(self, suite: dict, fmt: str | None) -> None:
-        """As a file, or in a new tab (no format)."""
-        payload = {'kind': 'suite', 'target_id': suite['id']}
-        if fmt is None:
-            await spec_export.open_in_tab(self.project_id, payload, spec_export.HEALTH)
-            return
-        await spec_export.download(self.project_id, {**payload, 'format': fmt}, spec_export.HEALTH)
-        ui.notify('Reporte generado', type='positive')
-
     def new_button(self) -> None:
         ui.button('Nueva suite', icon='add', on_click=lambda: ui.navigate.to(EDIT_ROUTE)).props('color=primary')
 
@@ -53,8 +44,7 @@ class _Suites(RunPage):
     def actions(self, suite: dict) -> None:
         self.action('play_arrow', 'Ejecutar', lambda: self.run_one(suite), 'positive')
         with ui.button(icon='assessment').props('flat round').tooltip('Reporte'), ui.menu().props('auto-close'), ui.column().classes('p-2 gap-1'):
-            for label, icon, fmt in [('Vista previa', 'open_in_new', None)] + [(f[1], f[2], f[0]) for f in spec_export.FORMATS]:
-                ui.button(label, icon=icon, on_click=guard(lambda fmt=fmt: self.report(suite, fmt))).props('flat dense no-caps')
+            report_export.menu_items(self.project_id, {'kind': 'suite', 'ids': [suite['id']]})
         self.action('edit', 'Editar', lambda: ui.navigate.to(f'{EDIT_ROUTE}?id={suite["id"]}'))
         self.action('delete', 'Eliminar', lambda: self.delete([suite], f'¿Eliminar la suite «{suite["title"]}»?'), 'negative')
 

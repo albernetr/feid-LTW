@@ -1003,6 +1003,10 @@ def designer_edit(doc: str = '', schema: str = ''):
                         .on_value_change(lambda e, node=node: (node.__setitem__('background', (e.value or '').strip() or None), _refresh(document=True)))
                     ui.checkbox('Borde', value=bool(node.get('border'))) \
                         .on_value_change(lambda e, node=node: (node.__setitem__('border', e.value), _refresh(document=True)))
+                if applies_to.value not in WITH_RECORDS:      # a report's document: a container is a section of it
+                    with ui.row().classes('items-center gap-2 w-full no-wrap mt-2'):
+                        ui.input('Título de la sección', value=node.get('label') or '').props('outlined dense').classes('w-72')                             .mark('layout-container-label').on_value_change(lambda e, node=node: node.__setitem__('label', e.value or ''))
+                        ui.checkbox('Pestaña en el visor', value=bool(node.get('as_tab'))).mark('layout-container-as-tab')                             .on_value_change(lambda e, node=node: node.__setitem__('as_tab', e.value))
             elif node['kind'] == 'line':
                 with ui.row().classes('items-center gap-2 w-full no-wrap mt-2'):
                     ui.select({'horizontal': 'Horizontal', 'vertical': 'Vertical'}, value=node.get('orientation', 'horizontal'), label='Orientación') \

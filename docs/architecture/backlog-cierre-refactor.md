@@ -37,7 +37,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-21 | Resultados | Historial | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-21») |
 | CR-22 | Resultados | Defectos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-22») |
 | CR-23 | Resultados | Importar / Exportar | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-23») |
-| CR-24 | Reportes | Los 6 reportes | 🟡 | 2026-11-29: pantalla en `entrypoints/web/representation/reports.py` y el visor en `representation/spec_viewer.py`; lo que arma cada reporte (`spec_report`, `evidence_report`, `report_catalog`, `reporting`) sigue en la v1 (anfitriones: 15 y 11 nombres) |
+| CR-24 | Reportes | Los 6 reportes | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-24») |
 | CR-25 | Configuraciones | Modelos de IA | 🟡 | 2026-11-29: un perfil de modelo es un registro `ModelProfile` de `governance` (tabla `model_profiles`; se unificará con `Connector` en la etapa de IA); pantalla en `entrypoints/web/governance/models.py`; el cliente de IA (`llm.py`) sigue en la v1 (anfitrión: 17 nombres) |
 | CR-26 | Configuraciones | Base de datos (Azure SQL) | 🟡 | 2026-11-29: pantalla en `entrypoints/web/governance/storage.py`; el backend Azure SQL y la sincronización (`azure_sql_backend`, `storage_sync`) siguen en la v1 (anfitrión: 16 nombres) |
 | CR-27 | Fuera del menú | Inicio de sesión y usuarios | 🟡 | 2026-11-29: usuarios y ajustes son registros `UserAccount` y `Setting` de `governance` (las contraseñas y el token de agentes no salen en las capacidades); pantallas en `shell/login.py` y `governance/users.py` (anfitriones: 6 y 4 nombres) |
@@ -324,6 +324,24 @@ Corregido (la v1 con el mismo escenario): importar como copia fallaba con un esq
 Borrado de la v1: `portable_host` y su Protocolo, la portabilidad y el reinicio de `core`, `logs.diagnostic_package` y los adaptadores de escritura y lectura que solo usaba importar (casos, flujos, suites, programaciones, conjuntos, integraciones, componentes), con las transacciones de la base v1.
 
 Queda para CR-28: `run.py --run` termina con error al listar fallos si la salida de Windows no es UTF-8 (imprime «✗»).
+
+## Cierre de CR-24 (2026-11-30)
+
+Decisiones:
+
+- **Un solo lugar saca reportes** (`representation.reports.*`): qué documentos le sirven a cada tipo, qué registros hay, el archivo y la vista previa. Lo usan las seis pantallas y los botones de Historias, Casos de prueba, Suites y el banco; se quitaron `.export` y `.view` de `specification_reports` y `health_reports`, que quedan como datos.
+- **Solo se ofrecen los documentos que muestran algo en ese reporte**: antes los seis compartían todos y la mitad salía vacía.
+- **El motor es uno**: un documento hecho en el Diseñador para un reporte muestra también su texto, tablas e imágenes fijas, sus filas y fondos, y su encabezado y pie. Antes salía en blanco, porque sus campos se leían como campos propios del registro.
+- **Los documentos de Suite, Caso ejecutable, Evidencia y Matriz sirven**: el Diseñador ofrece sus campos y Reportes los usa.
+- **Un contenedor de un documento de reporte es una sección**: tiene título y puede ser una pestaña del visor (el Diseñador había perdido las dos cosas y guardar las borraba).
+- **La evidencia es un documento más** (`representation.evidence_document`), la misma en el detalle de una ejecución, en una conversación y en Reportes, donde ahora se pueden elegir también flujos y suites.
+- **Un criterio se cumple si lo que lo verifica corrió y todo pasó**: los reportes decían siempre 0, porque ese estado nunca se guarda.
+- **El visor interactivo** se lee por páginas (`representation.specification_reports.pages`) y vuelve a tener su botón en Exportar.
+- La vista previa de un reporte ocupa el lugar de la anterior de la misma persona, en vez de dejar un archivo cada vez.
+
+Corregido: varios casos o suites ignoraban la plantilla elegida; las fechas salían en UTC con microsegundos; el reporte de un caso ejecutable no tenía botón desde CR-11; importar la configuración del equipo fallaba por una importación que faltaba en `common` (visto en el código; se ejercita en CR-25/CR-26).
+
+Borrado de la v1: `reports_host`, `spec_viewer_host` y sus Protocolos, `report_catalog`, `spec_report`, `evidence_report`, `v2_render`, las plantillas y listados de `core` y lo que quedaba del detalle en `common`; y de la v2, `layout_grid` y `shared/spec_export`.
 
 ## Ajustes después del cierre
 

@@ -355,22 +355,32 @@ def file_path(ref: dict) -> str | None:
         return None
 
 
-def _photo(ctx: CapabilityContext, target: str | None, record_id: str | None) -> dict | None:
-    """The data a document is drawn with: the record, what is related to it (a requirement's test cases) and every
-    record of the project (for a listing)."""
-    if not ctx.project_id or target not in ('user_story', 'test_case'):
-        return None
-    specifications = Specifications(ctx.connection, ctx.project_id)
-    if target == 'test_case':
-        records = [specifications.record(s) for s in sorted(specifications.found, key=lambda s: s.created_at, reverse=True)]
-    else:
-        found = requirements.list_requirements(ctx.connection, ctx.project_id)
-        records = [requirement_record(ctx.connection, r) for r in sorted(found, key=lambda r: r.created_at, reverse=True)]
-    record = next((r for r in records if r['id'] == record_id), None)
-    if record_id and record is None:
-        raise NotFound('El registro ya no existe en el proyecto', record_id=record_id)
-    related = specifications.verifying(record_id) if record and target == 'user_story' else None
-    return {'record': record, 'related': related or None, 'records': records}
+class Photos:
+    """The data documents are drawn with: a record, what is related to it (a requirement's test cases) and every record
+    of the project (for a listing), read once."""
+
+    def __init__(self, ctx: CapabilityContext, target: str | None) -> None:
+        self._target = target
+        self._records: list[dict] | None = None
+        if not ctx.project_id or target not in ('user_story', 'test_case'):
+            return
+        self._specifications = Specifications(ctx.connection, ctx.project_id)
+        if target == 'test_case':
+            self._records = [self._specifications.record(s) for s in
+                             sorted(self._specifications.found, key=lambda s: s.created_at, reverse=True)]
+        else:
+            found = requirements.list_requirements(ctx.connection, ctx.project_id)
+            self._records = [requirement_record(ctx.connection, r)
+                             for r in sorted(found, key=lambda r: r.created_at, reverse=True)]
+
+    def of(self, record_id: str | None) -> dict | None:
+        if self._records is None:
+            return None
+        record = next((r for r in self._records if r['id'] == record_id), None)
+        if record_id and record is None:
+            raise NotFound('El registro ya no existe en el proyecto', record_id=record_id)
+        related = self._specifications.verifying(record_id) if record and self._target == 'user_story' else None
+        return {'record': record, 'related': related or None, 'records': self._records}
 
 
 def _regions(ctx: CapabilityContext, data: RenderInput) -> tuple[str, dict]:
@@ -380,7 +390,7 @@ def _regions(ctx: CapabilityContext, data: RenderInput) -> tuple[str, dict]:
         title, header, body, footer = saved.name, saved.header, saved.body, saved.footer
     regions = representation.render_blocks(header=header, body=body, footer=footer, target=data.target,
                                            project_id=ctx.project_id, field_types=data.field_types,
-                                           snapshot=_photo(ctx, data.target, data.record_id), file_path=file_path)
+                                           snapshot=Photos(ctx, data.target).of(data.record_id), file_path=file_path)
     return title, regions
 
 

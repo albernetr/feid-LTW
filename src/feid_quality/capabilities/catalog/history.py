@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
-import json
 import re
 import uuid
 from pathlib import Path
@@ -128,64 +127,9 @@ def _get(ctx: CapabilityContext, data: RecordRef) -> RecordOut:
 
 # --------------------------------------------------------------------------- its evidence, as a document (ltw.evidence/1)
 
-STATUS_ES = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
-STATUS_COLOR = {'passed': '#16a34a', 'failed': '#dc2626', 'error': '#d97706', 'cancelled': '#9ca3af',
-                'skipped': '#9ca3af'}
 MEDIA = {'html': 'text/html', 'pdf': 'application/pdf', 'md': 'text/markdown',
          'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
 TEAM_FOLDER_SETTING = 'evidence_folder'   # chosen in Configuraciones → Base de datos
-
-
-def _step_blocks(step: dict, depth: int = 0) -> dict:
-    rd = representation.blocks
-    status = step.get('status')
-    children = [rd.heading(step.get('name') or 'Paso', level=2 + depth),
-                rd.badge(STATUS_ES.get(status, status or ''), STATUS_COLOR.get(status, '#6b7280'))]
-    if step.get('duration_ms') is not None:
-        children.append(rd.text(f'{step["duration_ms"]} ms'))
-    if step.get('error'):
-        children.append(rd.text(f'Error: {step["error"]}'))
-    if 'request' in step:
-        sent = step['request']
-        children.append(rd.text(f'{sent.get("method") or ""} {sent.get("url") or ""}'
-                                + (f' · HTTP {step["http_status"]}' if step.get('http_status') else '')))
-        if sent.get('query'):
-            children += [rd.text('Query:'), rd.code(json.dumps(sent['query'], indent=2, ensure_ascii=False), 'json')]
-        if sent.get('body') is not None:
-            body = sent['body'] if isinstance(sent['body'], str) else json.dumps(sent['body'], indent=2, ensure_ascii=False)
-            children += [rd.text('Body enviado:'), rd.code(body, 'json')]
-        if (step.get('response') or {}).get('body'):
-            children += [rd.text('Respuesta:'), rd.code(str(step['response']['body'])[:4000], 'json')]
-        if step.get('assertions'):
-            children.append(rd.checks([{'label': a['label'], 'ok': a['passed'], 'detail': a.get('actual')}
-                                       for a in step['assertions']]))
-    if step.get('ui_steps'):
-        children.append(rd.checks([{'label': u['label'], 'ok': u['passed']} for u in step['ui_steps']]))
-    if step.get('screenshot'):
-        children.append(rd.text(f'Captura: {step["screenshot"]}'))
-    if step.get('substeps'):
-        children.append(rd.group([_step_blocks(s, depth + 1) for s in step['substeps']], indent=True))
-    return rd.group(children)
-
-
-def evidence_blocks(data: dict) -> list:
-    """Verdict (if any), status, summary and steps: the order of the default evidence template."""
-    rd = representation.blocks
-    blocks = []
-    verdict = data.get('llm_verdict')
-    if verdict:
-        title = '✅ El modelo considera que pasa' if verdict['pass'] else '❌ El modelo considera que no pasa'
-        blocks += [rd.heading('Veredicto del modelo', level=2),
-                   rd.banner('#16a34a' if verdict['pass'] else '#dc2626', title, [verdict['reasoning']])]
-    status = data['status']
-    blocks += [rd.heading('Estado', level=2), rd.badge(STATUS_ES.get(status, status or ''), STATUS_COLOR.get(status, '#6b7280'))]
-    s = data['summary']
-    blocks += [rd.heading('Resumen', level=2),
-               rd.cards([{'value': s['total'], 'label': 'Pasos'}, {'value': s['passed'], 'label': 'Pasaron'},
-                         {'value': s['failed'], 'label': 'Fallaron'}, {'value': s['skipped'], 'label': 'Omitidos'}])]
-    if data['steps']:
-        blocks += [rd.heading('Pasos', level=2)] + [_step_blocks(step) for step in data['steps']]
-    return blocks
 
 
 class VerdictIn(BaseModel):
@@ -205,20 +149,29 @@ class EvidenceOutput(BaseModel):
     content_base64: str
 
 
-def _evidence(ctx: CapabilityContext, data: EvidenceInput) -> tuple[str, bytes]:
-    view = source_view(ctx, data)
-
-    def lookup(record_id: str):
+def entries(ctx: CapabilityContext):
+    """Finds the view of an entry a flow or a suite ran; None when it is not there any more."""
+    def lookup(record_id: str) -> dict | None:
         try:
             return record_view(ctx.connection, ctx.project_id, record_id)
         except NotFound:
             return None
+    return lookup
+
+
+def evidence_meta(report: dict) -> str:
+    started = f' · inicio {representation.local_time(report["started_at"])}' if report.get('started_at') else ''
+    return f'Corrida {report["run_id"]} · generada {representation.local_time(report["generated_at"])}{started}'
+
+
+def _evidence(ctx: CapabilityContext, data: EvidenceInput) -> tuple[str, bytes]:
+    view = source_view(ctx, data)
+
     verdict = {'pass': data.verdict.passed, 'reasoning': data.verdict.reasoning} if data.verdict else None
     generated = utc_now().isoformat()
-    report = execution.evidence_report(view, lookup, generated, verdict)
-    meta = f'Corrida {report["run_id"]} · generada {generated}' + \
-        (f' · inicio {report["started_at"]}' if report.get('started_at') else '')
-    content = representation.export_document(report['title'], {'body': evidence_blocks(report)}, data.format, meta=meta)
+    report = execution.evidence_report(view, entries(ctx), generated, verdict)
+    meta = evidence_meta(report)
+    content = representation.export_document(report['title'], {'body': representation.evidence_document.blocks(report)}, data.format, meta=meta)
     stem = re.sub(r'[\\/:*?"<>|]+', '_', report['title'] or view['id']).replace(' ', '_')
     return f'{stem}.{data.format}', content
 
@@ -272,8 +225,8 @@ def _conversation_evidence(ctx: CapabilityContext, data: ConversationEvidenceInp
     verdict = {'pass': data.verdict.passed, 'reasoning': data.verdict.reasoning} if data.verdict else None
     generated = utc_now().isoformat()
     report = execution.evidence_report_of_many(data.title.strip() or 'Conversación', views, generated, verdict)
-    content = representation.export_document(report['title'], {'body': evidence_blocks(report)}, fmt,
-                                             meta=f'Conversación · generada {generated}')
+    content = representation.export_document(report['title'], {'body': representation.evidence_document.blocks(report)}, fmt,
+                                             meta=f'Conversación · generada {representation.local_time(generated)}')
     filename = f'{re.sub(r"[\\/:*?<>|]+", "_", report["title"]).replace(" ", "_")}.{fmt}'
     out = ConversationEvidenceOutput(filename=filename, media_type=MEDIA[fmt])
     if data.action == 'export':

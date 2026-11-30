@@ -2,8 +2,6 @@
 It receives the figures (`execution.health_report`) and never learns where they came from."""
 from __future__ import annotations
 
-import datetime as dt
-
 from ..domain import charts, document_blocks as rd
 from . import rendering
 
@@ -17,12 +15,11 @@ DEFAULT_BODIES = {
              {'field': 'case_recent_runs', 'label': 'Corridas recientes'}]}
 
 
+FIELDS = {kind: frozenset(n['field'] for n in body) for kind, body in DEFAULT_BODIES.items()}
+
+
 def _arrow(delta) -> str:
     return '—' if delta is None else (f'▲ +{delta}' if delta > 0 else (f'▼ {delta}' if delta < 0 else '= 0'))
-
-
-def _when(iso: str) -> str:
-    return dt.datetime.fromisoformat(iso).astimezone().strftime('%Y-%m-%d %H:%M')
 
 
 def _ms(value) -> str:
@@ -55,7 +52,7 @@ def _resolve(field: str, data: dict):
         return data.get('request') or None
     if what == 'recent_runs' and data.get('recent'):
         return {'kind': 'table', 'columns': ['Inicio', 'Estado', 'Duración', 'Detalle'],
-                'rows': [[_when(r['started_at']), _status(r['status']), _ms(r['duration_ms']), r['detail'][:160]]
+                'rows': [[rendering.local_time(r['started_at']), _status(r['status']), _ms(r['duration_ms']), r['detail'][:160]]
                          for r in data['recent']]}
     return None
 
@@ -69,4 +66,4 @@ def report(data: dict, body=None, name: str = '') -> dict:
 
 def document(data: dict, file_path=lambda ref: None) -> dict:
     return rd.doc(data['title'], rendering.sections_to_blocks(data['sections'], file_path=file_path),
-                  meta=f'Últimos {data["period"]["days"]} días · generado {_when(data["generated_at"])}')
+                  meta=f'Últimos {data["period"]["days"]} días · generado {rendering.local_time(data["generated_at"])}')

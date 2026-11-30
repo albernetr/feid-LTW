@@ -15,6 +15,7 @@ data supplies (today the v1, through `app/domain_resolve.py`)."""
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import json
 from typing import Any, Callable, Protocol
 
@@ -82,6 +83,11 @@ def pack_grid_rows(nodes, columns: int = 12) -> list[list]:
 
 def file_url(value: dict) -> str:
     return f'/evidence/{value["id"]}/{value["id"]}-{value["filename"]}'
+
+
+def local_time(iso: str) -> str:
+    """A moment as whoever reads the document keeps it."""
+    return dt.datetime.fromisoformat(iso).astimezone().strftime('%Y-%m-%d %H:%M')
 
 
 def content_to_blocks(content, field_type=None, file_path: Callable[[dict], str | None] = lambda ref: None) -> list:
@@ -164,10 +170,20 @@ def _is_empty(content) -> bool:
     return content is None or content == '' or content == []
 
 
-def build_sections(nodes, resolve_known: Callable[[str], Any], custom_fields: dict | None) -> list:
-    """The section tree of a report: a field without a widget resolves a known report field (`resolve_known`),
-    one with a widget reads `custom_fields`. Empty sections, and groups left without any, are omitted. Accepts
-    `Element` dicts or v1 nodes (`{'kind': 'group'|'field', …}`)."""
+_STATIC = ('text', 'line', 'table', 'image', 'list', 'checklist')   # what says the same for every record
+
+
+def is_own_field(attributes: dict) -> bool:
+    """A field of the record's schema, not one the report knows: the Designer says it, or it declares its widget."""
+    source = attributes.get('source')
+    return source in ('template', 'manual') if source else attributes.get('field_type') is not None
+
+
+def build_sections(nodes, resolve_known: Callable[[str], Any], custom_fields: dict | None,
+                   field_types: dict | None = None) -> list:
+    """The section tree of a report: a field the report knows is resolved (`resolve_known`), one of the record's schema
+    reads `custom_fields` (`field_types`: the widgets its schemas declare). Empty sections, and groups left without
+    any, are omitted. Accepts `Element` dicts or v1 nodes (`{'kind': 'group'|'field', …}`)."""
     sections = []
     for node in nodes or []:
         if not isinstance(node, dict):
@@ -175,16 +191,24 @@ def build_sections(nodes, resolve_known: Callable[[str], Any], custom_fields: di
         attributes = node.get('attributes', node)
         kind = (node.get('kind') or '').lower()
         if kind in ('group', 'container'):
-            children = build_sections(node.get('children') or [], resolve_known, custom_fields)
+            children = build_sections(node.get('children') or [], resolve_known, custom_fields, field_types)
             if children:
                 sections.append({'kind': 'group', 'label': attributes.get('label') or '',
                                  'width': attributes.get('width', 'full'), 'col_span': attributes.get('col_span'),
-                                 'as_tab': bool(attributes.get('as_tab')), 'children': children})
+                                 'as_tab': bool(attributes.get('as_tab')), 'direction': attributes.get('direction'),
+                                 'background': attributes.get('background'), 'border': bool(attributes.get('border')),
+                                 'gap': attributes.get('gap'), 'children': children})
             continue
+        if kind in _STATIC and not (kind == 'table' and attributes.get('mode') in ('field', 'listing')):
+            sections.append({'kind': 'static', 'col_span': attributes.get('col_span'), 'element': node})
+            continue
+        if kind in ('repeat', 'related') or (kind == 'table'):
+            continue                      # they need one record of their own: only a visual design has it
         field_key = attributes.get('field_key') or attributes.get('field') or ''
-        field_type = attributes.get('field_type')
-        content = resolve_known(field_key) if field_type is None else \
-            validate_custom_value((custom_fields or {}).get(field_key), field_type)
+        own = is_own_field(attributes)
+        field_type = ((field_types or {}).get(field_key) if attributes.get('source') == 'template' else None) \
+            or attributes.get('field_type') or 'text' if own else None
+        content = validate_custom_value((custom_fields or {}).get(field_key), field_type) if own else resolve_known(field_key)
         if _is_empty(content):
             continue
         sections.append({'kind': 'field', 'field': field_key, 'label': attributes.get('label') or field_key or '',
@@ -203,10 +227,23 @@ def sections_to_blocks(sections, level: int = 2, file_path=lambda ref: None) -> 
     return blocks
 
 
+class _Files(NoData):
+    def __init__(self, file_path) -> None:
+        self.file_path = file_path
+
+
 def _section_to_blocks(section, level, file_path) -> list:
+    if section['kind'] == 'static':
+        return [_element_block(section['element'], RenderContext(resolver=_Files(file_path)))]
     if section['kind'] == 'group':
         blocks = [rd.heading(section['label'], level=level)] if section['label'] else []
-        return blocks + sections_to_blocks(section['children'], level + 1, file_path)
+        look = {'background': section.get('background'), 'border': section.get('border')}
+        if section.get('direction') == 'row':
+            cells = [{'span': col_span(s), 'children': _section_to_blocks(s, level + 1, file_path)} for s in section['children']]
+            gap = section.get('gap')
+            return blocks + [rd.row(cells, **look, gap=16 if gap is None else gap)]
+        inner = sections_to_blocks(section['children'], level + 1, file_path)
+        return blocks + ([rd.group(inner, **look)] if any(look.values()) else inner)
     return [rd.heading(section['label'], level=level)] + content_to_blocks(section['content'], section['field_type'], file_path)
 
 

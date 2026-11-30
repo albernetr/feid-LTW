@@ -45,6 +45,14 @@ PLACEHOLDER_CASES = [
 ]
 
 
+STORY_FIELDS = frozenset({
+    'as_a', 'i_want', 'so_that', 'story', 'criteria', 'test_cases', 'traceability', 'matrix', 'coverage', 'summary', 'risks',
+    'business_rules', 'assumptions', 'out_of_scope', 'business_risks', 'definition_of_ready', 'definition_of_done',
+    'story_points', 'dependencies', 'assigned_to', 'content'})
+FIELDS = {'story': STORY_FIELDS, 'test_case': frozenset({'preconditions', 'priority', 'type', 'steps', 'test_cases'}),
+          'matrix': frozenset({'criteria', 'test_cases', 'traceability', 'matrix', 'coverage', 'summary', 'risks'})}
+
+
 def _matrix_rows(ctx):
     rows = []
     for row in ctx['rows']:
@@ -143,36 +151,49 @@ def _resolve_test_case_report_field(field, spec):
     return None
 
 
+def _judged(story: dict, rows: list[dict]) -> dict:
+    """The story with each criterion met or not: it is when what verifies it ran and all of it passed."""
+    def met(criterion_id) -> bool:
+        covering = [r for r in rows if criterion_id in (r['spec'].get('criteria_ids') or ())]
+        return bool(covering) and all((r.get('last_run') or {}).get('status') == 'passed' for r in covering)
+    return {**story, 'criteria': [{**c, 'status': 'met' if met(c.get('id')) else 'pending'}
+                                  for c in story.get('criteria') or []]}
+
+
 def _example_rows() -> list[dict]:
     return [{'spec': case, 'last_run': None} for case in PLACEHOLDER_CASES]
 
 
-def _report(kind: str, title: str, body, resolve, custom_fields, name: str, generated_at: str, sample: bool = False) -> dict:
+def _report(kind: str, title: str, body, resolve, custom_fields, name: str, generated_at: str, sample: bool = False,
+            field_types: dict | None = None) -> dict:
     return {'format': FORMAT, 'kind': kind, 'title': title, 'generated_at': generated_at, 'sample': sample,
-            'template_name': name, 'sections': rendering.build_sections(body, resolve, custom_fields)}
+            'template_name': name, 'sections': rendering.build_sections(body, resolve, custom_fields, field_types)}
 
 
-def of_story(story: dict | None, rows: list[dict], body=None, name: str = '', *, generated_at: str) -> dict:
+def of_story(story: dict | None, rows: list[dict], body=None, name: str = '', *, generated_at: str,
+             field_types: dict | None = None) -> dict:
     sample = story is None
-    source = PLACEHOLDER_STORY if sample else story
+    source = PLACEHOLDER_STORY if sample else _judged(story, rows)
     found = {'story': source, 'stories': [source], 'rows': _example_rows() if sample else rows}
     return _report('story', source['title'], body or DEFAULT_BODIES['story'], lambda f: _resolve_field(f, found),
-                   source.get('custom_fields'), name or DEFAULT_NAMES['story'], generated_at, sample)
+                   source.get('custom_fields'), name or DEFAULT_NAMES['story'], generated_at, sample, field_types)
 
 
 def of_matrix(stories: list[dict], rows: list[dict], body=None, name: str = '', *, generated_at: str) -> dict:
     """Every requirement of the project: a schema's own field has no single record to be read from, so it stays out."""
-    found = {'story': None, 'stories': stories, 'rows': rows}
+    judged = [_judged(s, [r for r in rows if (r.get('story') or {}).get('id') == s['id']]) for s in stories]
+    found = {'story': None, 'stories': judged, 'rows': rows}
     return _report('matrix', 'Matriz de trazabilidad', body or DEFAULT_BODIES['matrix'],
                    lambda f: _resolve_field(f, found), None, name or DEFAULT_NAMES['matrix'], generated_at)
 
 
-def of_test_case(spec: dict | None, body=None, name: str = '', *, generated_at: str) -> dict:
+def of_test_case(spec: dict | None, body=None, name: str = '', *, generated_at: str,
+                 field_types: dict | None = None) -> dict:
     sample = spec is None
     source = PLACEHOLDER_CASES[0] if sample else spec
     return _report('test_case', source['title'], body or DEFAULT_BODIES['test_case'],
                    lambda f: _resolve_test_case_report_field(f, source), source.get('custom_fields'),
-                   name or DEFAULT_NAMES['test_case'], generated_at, sample)
+                   name or DEFAULT_NAMES['test_case'], generated_at, sample, field_types)
 
 
 def _example_values(body) -> dict:
@@ -224,8 +245,18 @@ def preview(applies_to: str, body, name: str, *, generated_at: str) -> dict:
     return of_story(None, [], body, name, generated_at=generated_at)
 
 
+def pages(data: dict, file_path=lambda ref: None) -> list[dict]:
+    """The report to be read on a screen: {label, blocks}, the document first and then each of the sections its
+    template shows apart (`as_tab`)."""
+    apart = [s for s in data['sections'] if s['kind'] == 'group' and s.get('as_tab')]
+    rest = [s for s in data['sections'] if s not in apart]
+    return [{'label': 'Documento', 'blocks': rendering.sections_to_blocks(rest, file_path=file_path)}] + \
+        [{'label': s['label'] or f'Sección {n}', 'blocks': rendering.sections_to_blocks(s['children'], file_path=file_path)}
+         for n, s in enumerate(apart, 1)]
+
+
 def document(data: dict, file_path=lambda ref: None) -> dict:
     """The report as a document of blocks, for any renderer."""
     blocks = [rd.text('Vista previa con datos de ejemplo — no corresponde a un registro real.')] if data.get('sample') else []
     return rd.doc(data['title'], blocks + rendering.sections_to_blocks(data['sections'], file_path=file_path),
-                  meta=f'Plantilla: {data["template_name"]} · generado {data["generated_at"]}')
+                  meta=f'Plantilla: {data["template_name"]} · generado {rendering.local_time(data["generated_at"])}')

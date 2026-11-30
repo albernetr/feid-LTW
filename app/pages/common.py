@@ -1,21 +1,15 @@
 """Shared layout and widgets for every page."""
-import json
-from nicegui import app, ui
+from nicegui import ui
 from .. import core, v2_bridge
-from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
-from feid_quality.entrypoints.web.design_system.components.documents import (  # moved (E5.4)
-    DOC_FONT_LABELS, DOC_FONT_STACKS, DOC_SIZE_LABELS, DOC_SIZE_PX, DOC_SPACING_LABELS, DOC_SPACING_PX,
-    DOC_TYPOGRAPHY_DEFAULT, doc_typography, live_doc_html, typography_button)
-from feid_quality.entrypoints.web.design_system.components.preferences import remembered  # moved (E5.4)
+from feid_quality.entrypoints.web.design_system.components import confirm, guard
+from feid_quality.entrypoints.web.design_system.components.editors import read_upload
 
 # The frame, the route guard and the session moved to the v2 web (CR-4/CR-30): the v1 screens that still live
 # here use the same ones.
 from feid_quality.entrypoints.web import session  # noqa: E402
 
 session.configure(v2_bridge.invoke, data_folder=lambda: core.ROOT, background=v2_bridge.background_invoke)   # the v2 web uses the runtime and folder the v1 opened
-from feid_quality.entrypoints.web.shell.frame import (  # noqa: E402,F401
-    ARIA_SCRIPT, DOC_CSS, HTML2CANVAS_SCRIPT, ICON_LABELS, NAV, NAV_GROUPS, frame, protected_page, require_project)
-from feid_quality.entrypoints.web.shell.frame import sign_out as logout  # noqa: E402,F401
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page  # noqa: E402,F401
 
 
 def current_user():
@@ -28,7 +22,6 @@ def current_user_id():
 
 def login(user):
     session.sign_in(user['id'])
-
 
 
 def confirm_with_phrase(message, phrase, on_yes, confirm_label='Confirmar'):
@@ -93,84 +86,3 @@ def team_config_card():
                     ui.notify('Importado: ' + (', '.join(parts) if parts else 'nada nuevo') + '. Nada se activó solo.',
                              type='positive', multi_line=True)
                 ui.button('Importar', icon='upload', on_click=guard(do_import)).props('outline').mark('team-config-import-submit')
-
-
-def tabbed_split_view(panels, mode='tabs', max_open=3, compact=False):
-    """Visor de pestañas/vista dividida reutilizable — mismo recipe que Historias de usuario (Fase 6:
-    center_area/nested_split), factorizado para que lo use también el visor interactivo de reportes.
-    `panels`: lista de (key, label, icon, render) ya en el orden deseado; `render()` dibuja el contenido
-    completo de ese panel (esta función ya le pone su propia tarjeta con encabezado). `mode='tabs'` oculta la
-    barra si queda un solo panel; `mode='split'` los reparte en splitters anidados (hasta `max_open`, 2 o 3)."""
-    keys = [p[0] for p in panels][:max_open]
-    by_key = {p[0]: p for p in panels}
-
-    def panel_card(key):
-        _, label, icon, render = by_key[key]
-        with ui.card().classes('w-full').style('height:100%;overflow:auto' if compact else ''):
-            with ui.row().classes('items-center gap-1'):
-                ui.icon(icon, size='xs', color='grey')
-                ui.label(label).classes('text-xs text-gray-500')
-            render()
-
-    def nested_split(ks):
-        if len(ks) == 1:
-            panel_card(ks[0])
-            return
-        with ui.splitter(value=round(100 / len(ks))).classes('w-full').style('height:100%' if compact else '') as sp:
-            with sp.before:
-                panel_card(ks[0])
-            with sp.after:
-                nested_split(ks[1:])
-
-    if not keys:
-        ui.label('Nada para mostrar todavía.').classes('text-sm text-gray-400')
-    elif mode == 'split' and len(keys) >= 2:
-        nested_split(keys)
-    elif len(keys) == 1:
-        panel_card(keys[0])
-    else:
-        with ui.tabs().props('dense no-caps').classes('w-full') as tabs:
-            for key in keys:
-                _, label, icon, _ = by_key[key]
-                ui.tab(key, label=label, icon=icon)
-        with ui.tab_panels(tabs, value=keys[0]).classes('w-full').style('height:100%' if compact else ''):
-            for key in keys:
-                with ui.tab_panel(key).classes('p-0').style('height:100%' if compact else ''):
-                    panel_card(key)
-
-
-# --------------------------------------------------------------------------- run details
-
-
-CONTENT_TYPES = {'html': 'text/html', 'pdf': 'application/pdf', 'md': 'text/markdown',
-                 'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
-
-
-def open_evidence_in_new_tab(view_id, filename, client=None):
-    """`ui.navigate.to(..., new_tab=True)` igual pasa por `Client.open`, que en el navegador real manda un mensaje
-    al cliente para que abra la pestaña — pero bajo pruebas (NiceGUI testing) `new_tab` se ignora y el harness
-    simula una navegación COMPLETA de página, que falla para una ruta como /evidence/ que no devuelve una página
-    NiceGUI sino un archivo (FileResponse). `window.open` por JS logra lo mismo en el navegador real sin pasar
-    por ese camino — fire-and-forget, no se espera respuesta, así que tampoco bloquea bajo pruebas. `client`
-    (opcional, ver _run_js) evita la resolución de context.client cuando quien llama viene de «Hablale al
-    Asistente», con un refresh previo en el mismo turno de por medio."""
-    _run_js(client, f'window.open({json.dumps(f"/evidence/{view_id}/{filename}")}, "_blank")', 5.0)
-
-
-# --------------------------------------------------------------------------- capturas y video (Fase D): Chat y
-# Espacio de trabajo no tienen un navegador de prueba propio del lado del servidor para grabar (son la UI misma
-# de LTW) — se hace del lado del CLIENTE con html2canvas sobre el panel pedido. El video es un «slideshow»
-# (fotos sucesivas sobre un <canvas> oculto, grabadas con MediaRecorder vía canvas.captureStream()) — nunca
-# getDisplayMedia, así que no pide permiso de pantalla al navegador. Limitación real, no oculta: no es un video
-# fluido, es una sucesión de capturas — se documenta así en el manual.
-
-def _run_js(client, code, timeout):
-    """`ui.run_javascript` resuelve el cliente «actual» a partir del slot activo de la tarea — si quien llama
-    viene de «Hablale al Asistente», un refresh anterior en ese mismo turno (assistant_chat_view) ya dejó ese
-    slot apuntando a un elemento borrado, y la resolución puede quedarse esperando para siempre (no es un error
-    inmediato — `await client.connected()` nunca se cumple, y el timeout no lo cubre). `client`, si se pasa, es
-    una referencia capturada ANTES de ese refresh (ver handle_assistant_message) y evita tener que resolverla
-    de nuevo acá; sin ella (botón directo, sin refresh de por medio), se resuelve como siempre."""
-    if client is not None:
-        return client.run_javascript(code, timeout=timeout)
-    return ui.run_javascript(code, timeout=timeout)

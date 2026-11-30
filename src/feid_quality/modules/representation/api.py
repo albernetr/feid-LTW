@@ -162,9 +162,11 @@ from .domain import charts, document_blocks as blocks  # noqa: E402,F401
 
 
 # --------------------------------------------------------------------------- the reports of a specification (CR-8)
-from .application import health_report, specification_report  # noqa: E402,F401
+from .application import evidence_document, health_report, report_documents, specification_report  # noqa: E402,F401
 
-__all__ += ['specification_report', 'health_report', 'export_report']
+from .application.rendering import local_time  # noqa: E402,F401
+
+__all__ += ['specification_report', 'health_report', 'evidence_document', 'report_documents', 'export_report', 'local_time']
 
 
 def export_report(doc: dict, kind: str) -> bytes:

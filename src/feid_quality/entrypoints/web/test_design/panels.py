@@ -7,7 +7,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import guard, local_time
 from feid_quality.entrypoints.web.design_system.components.assistant import AssistantIntent, AssistantProfile, assistant_panel
-from feid_quality.entrypoints.web.shared import assistant_memory, spec_assistant, spec_export
+from feid_quality.entrypoints.web.shared import assistant_memory, report_export, spec_assistant
 from feid_quality.entrypoints.web.shared.execution_detail import status_badge
 
 TYPE_LABELS = {'functional': 'Funcional', 'regression': 'Regresión', 'smoke': 'Smoke', 'exploratory': 'Exploratorio'}
@@ -44,8 +44,8 @@ def automation_panel(context):
 
 
 def export_panel(context):
-    spec_export.panel(context.project_id, 'test_case', context.specification, 'spec-export',
-                      'Guarda el caso de prueba primero para exportarlo.')
+    report_export.panel(context.project_id, 'test_case', context.specification, 'spec-export',
+                      'Guarda el caso de prueba primero para exportarlo.', viewer='/test-specs/view')
 
 
 def assistant_panel_of(context):
