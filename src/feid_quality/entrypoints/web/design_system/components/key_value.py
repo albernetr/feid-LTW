@@ -80,14 +80,17 @@ def dict_editor(state: dict, key_label: str = 'Nombre', value_label: str = 'Valo
                 name = ui.input(key_label, value=key).props('outlined dense').classes('w-48')
                 value = ui.input(value_label, value=str(state[key])).props('outlined dense').classes('grow')
 
-                def rename(_, old=key, widget=name):
+                held = {'key': key}   # the row's key in `state` now: a rename does not redraw the row
+
+                def rename(_, held=held, widget=name):
                     new = (widget.value or '').strip()
-                    if new and new != old and new not in state:
-                        state[new] = state.pop(old)
+                    if new and new != held['key'] and new not in state:
+                        state[new] = state.pop(held['key'])
+                        held['key'] = new
 
                 name.on('blur', rename)
-                value.on_value_change(lambda e, w=name: state.__setitem__((w.value or '').strip(), e.value) if (w.value or '').strip() else None)
-                ui.button(icon='delete', on_click=lambda _, k=key: (state.pop(k, None), rows.refresh())).props('flat round dense color=negative').tooltip('Quitar')
+                value.on_value_change(lambda e, held=held: state.__setitem__(held['key'], e.value))
+                ui.button(icon='delete', on_click=lambda _, held=held: (state.pop(held['key'], None), rows.refresh())).props('flat round dense color=negative').tooltip('Quitar')
         ui.button('Agregar', icon='add', on_click=lambda: (state.setdefault(f'nuevo_{len(state) + 1}', ''), rows.refresh())).props('flat dense color=primary')
     rows()
     return rows

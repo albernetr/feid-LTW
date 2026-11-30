@@ -126,6 +126,13 @@ Decisiones:
 
 Corregido: «Cerrar navegador» solo se desconectaba y la ventana seguía abierta; ahora le pide el cierre al navegador (CDP `Browser.close`, dependencia directa `websockets`).
 
+Corregido al probar todo (fallaba también en la v1):
+
+- El navegador en vivo no cargaba ninguna página y una prueba UI se quedaba esperando: se lanza con `--disable-field-trial-config`, como lo hace Playwright.
+- «Abrir puente» no funcionaba en Windows (`npx` es un script) y cerrarlo dejaba vivo a Node.
+- El almacén de Windows no acepta valores de más de 1 280 caracteres: una sesión real no se podía guardar. `SecretStore` parte los valores largos en varias entradas.
+- El editor clave/valor fallaba al renombrar dos veces la misma clave.
+
 ## Cierre de CR-8 (2026-11-30)
 
 Decisiones:

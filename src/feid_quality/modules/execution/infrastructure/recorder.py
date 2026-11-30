@@ -163,7 +163,9 @@ def launch_live_browser(environment_id, url, port=DEFAULT_LIVE_PORT, timeout=20)
     else:
         popen_kwargs['start_new_session'] = True
     subprocess.Popen([executable, f'--remote-debugging-port={port}', f'--user-data-dir={profile_dir}',
-                       '--no-first-run', '--no-default-browser-check', url], **popen_kwargs)
+                       '--no-first-run', '--no-default-browser-check',
+                       '--disable-field-trial-config',   # as Playwright launches it: its experiments can leave every page loading forever
+                       url], **popen_kwargs)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if live_browser_running(port):

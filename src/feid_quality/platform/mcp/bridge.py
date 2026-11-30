@@ -6,7 +6,9 @@ el navegador de siempre, no uno automatizado. Lanza `npx @playwright/mcp@latest 
 aparte; mcp_client.py habla el protocolo con él y mcp_steps.py traduce los pasos de un Caso UI a sus
 herramientas.
 """
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -35,12 +37,12 @@ def launch_mcp_bridge(port, profile_dir_name=None, timeout=30):
         raise ValueError('Esto necesita Node.js instalado (https://nodejs.org) — no se encontró "npx" en el PATH.')
     if mcp_server_running(port):
         raise ValueError(f'Ya hay un puente MCP abierto en el puerto {port} — cerralo primero si querés reiniciarlo.')
-    args = ['npx', '-y', '@playwright/mcp@latest', '--extension', '--host', '127.0.0.1', '--port', str(port)]
+    args = [shutil.which('npx'), '-y', '@playwright/mcp@latest', '--extension', '--host', '127.0.0.1', '--port', str(port)]
     if profile_dir_name:
         args += ['--profile-dir-name', profile_dir_name]
     popen_kwargs = {'close_fds': True}
     if sys.platform == 'win32':
-        popen_kwargs['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, 'DETACHED_PROCESS', 0)
+        popen_kwargs['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:
         popen_kwargs['start_new_session'] = True
     process = subprocess.Popen(args, **popen_kwargs)
@@ -52,8 +54,20 @@ def launch_mcp_bridge(port, profile_dir_name=None, timeout=30):
         if process.poll() is not None:
             raise ValueError(f'El puente MCP no arrancó (terminó solo con código {process.returncode}).')
         time.sleep(0.3)
-    process.terminate()
+    _end(process)
     raise ValueError('El puente MCP no terminó de abrir a tiempo (¿el puerto ya estaba ocupado por otra cosa?).')
+
+
+def _end(process):
+    """The launcher and the Node process it started (on Windows `npx` is a script: ending it alone leaves Node alive)."""
+    if sys.platform == 'win32':
+        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True, check=False)
+    else:
+        os.killpg(process.pid, signal.SIGTERM)   # it was started in its own session
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
 
 
 def close_mcp_bridge(port):
@@ -65,8 +79,4 @@ def close_mcp_bridge(port):
     if process is None:
         raise ValueError(f'No hay un puente MCP en el puerto {port} que esta sesión haya abierto — '
                           'cerralo a mano (Administrador de tareas) si sigue corriendo.')
-    process.terminate()
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill()
+    _end(process)
