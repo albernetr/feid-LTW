@@ -1,8 +1,9 @@
 """The web application with a simulated browser: who may enter, that every page opens and the pieces of the design system."""
 import asyncio
+import json
 
 import pytest
-from nicegui import app
+from nicegui import app, ui
 from nicegui.testing import User
 
 PASSWORD = 'una-clave-larga'
@@ -93,6 +94,52 @@ async def test_a_story_is_written_and_found(signed_in: User, account, project, i
     assert found['title'] == 'Recuperar el acceso' and found['created_by'] == account['id']
     await signed_in.open('/stories')
     await signed_in.should_see('Requisitos')
+
+
+async def test_a_story_is_seen_as_it_is_written_with_the_assistant_where_one_wants(signed_in: User, account, project, installation):
+    installation.as_(installation.person(account['id']))('projects.active.set', {'project_id': project.id})
+    story = project('requirements.create', title='Cobrar', schema_ref='user_story', attributes={'as_a': 'cajera'})
+    await signed_in.open(f'/stories/edit?id={story["id"]}')
+    await signed_in.should_see(marker='requirement-center-document')
+    await signed_in.should_see(marker='requirement-assistant-bottom')
+    written = lambda: 'cajera de turno' in ''.join(e.content for e in signed_in.find(kind=ui.html).elements)      # noqa: E731
+    signed_in.find(marker='schema-field-as_a').type(' de turno')
+    await eventually(written)                                          # the document, after the pause
+    signed_in.find(marker='requirement-assistant-place').click()
+    signed_in.find(marker='requirement-assistant-place-center').click()
+    await signed_in.should_see(marker='requirement-center-assistant')
+    await signed_in.should_not_see(marker='requirement-assistant-bottom')
+    signed_in.find(marker='requirement-center-close-assistant').click()
+    await signed_in.should_see(marker='requirement-assistant-bottom')
+
+
+async def test_a_panel_taken_to_the_centre_is_not_drawn_twice(signed_in: User, account, project, installation):
+    installation.as_(installation.person(account['id']))('projects.active.set', {'project_id': project.id})
+    story = project('requirements.create', title='Cobrar', criteria=[{'text': 'uno'}])
+    await signed_in.open(f'/test-specs/edit?story_id={story["id"]}')
+    signed_in.find(marker='spec-rail-criteria').click()
+    signed_in.find(marker='spec-to-center-criteria').click()
+    await signed_in.should_see(marker='spec-center-criteria')
+    criterion = story['criteria'][0]['id']
+    assert len(signed_in.find(marker=f'spec-criterion-check-{criterion}').elements) == 1
+    signed_in.find(marker=f'spec-criterion-detail-{criterion}').click()
+    await signed_in.should_see('Pendiente: todavía no lo verifica')
+    signed_in.find(marker='spec-bring-back-criteria').click()
+    await signed_in.should_not_see(marker='spec-center-criteria')
+    await signed_in.should_see(marker='spec-to-center-criteria')
+
+
+async def test_what_the_assistant_proposes_goes_to_the_form_and_is_not_saved(signed_in: User, account, project, installation, model):
+    installation.as_(installation.person(account['id']))('projects.active.set', {'project_id': project.id})
+    spec = project('test_design.specifications.create', title='Cobro')
+    model.server.replies = [json.dumps({'title': 'Cobro refinado', 'preconditions': 'caja abierta', 'priority': 'high', 'type': 'smoke',
+                                        'steps': [{'action': 'pagar', 'expected': 'recibo'}]})]
+    await signed_in.open(f'/test-specs/edit?id={spec["id"]}')
+    signed_in.find(marker='spec-assistant-input').type('refina el caso')
+    signed_in.find(marker='spec-assistant-send').click()
+    await signed_in.should_see('Refiné el caso de prueba', retries=20)
+    await eventually(lambda: {e.value for e in signed_in.find(marker='spec-title').elements} == {'Cobro refinado'})
+    assert project('test_design.specifications.get', specification_id=spec['id'])['title'] == 'Cobro'
 
 
 # --------------------------------------------------------------------------- the design system

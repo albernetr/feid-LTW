@@ -73,3 +73,63 @@ def test_the_chromium_prints_a_pdf(project, furnished):
     pytest.importorskip('playwright')
     raw = FILE(project('execution.evidence_report.export', record_id=furnished['record'], format='pdf'))
     assert raw.startswith(b'%PDF')
+
+
+# --------------------------------------------------------------------------- what is being written
+
+def layout(*fields, **more):
+    return {'body': [{'id': 'g', 'kind': 'CONTAINER', 'attributes': {'label': 'General'}, 'children': [
+        {'id': f'f-{key}', 'kind': 'FIELD', 'children': [], 'attributes': {'field_key': key, 'label': key, **attributes}}
+        for key, attributes in fields]}], **more}
+
+
+def draft(project, **fields):
+    return project('representation.specification_reports.draft', **fields)['html']
+
+
+def test_what_is_being_written_is_drawn_whatever_its_fields_are_and_is_never_markup(project):
+    key = project('representation.schemas.create', artifact_type='REQUIREMENT', name='Todo', capture_layout=layout(
+        ('title', {}), ('content', {}), ('priority', {}), ('criteria', {}), ('points', {}), ('done', {}), ('empty', {}),
+        ('list', {'field_type': 'bullet_list'}), ('checks', {'field_type': 'checklist'}), ('free', {}), ('rows', {'field_type': 'table'})),
+        fields=[{'key': 'points', 'label': 'p', 'type': 'INTEGER'}, {'key': 'done', 'label': 'd', 'type': 'BOOLEAN'},
+                {'key': 'empty', 'label': 'e'}, {'key': 'list', 'label': 'l', 'type': 'LIST'},
+                {'key': 'checks', 'label': 'c', 'type': 'LIST'}, {'key': 'free', 'label': 'f', 'type': 'ARRAY', 'item_type': 'INTEGER'},
+                {'key': 'rows', 'label': 'r', 'type': 'DICTIONARY', 'properties': [{'key': 'headers', 'label': 'h', 'type': 'LIST'}]}])['key']
+    written = draft(project, kind='story', schema_ref=key, description='<b>libre</b>', priority='HIGH', attributes={
+        'points': 5, 'done': True, 'empty': '', 'list': [{'text': 'viñeta', 'done': False}], 'checks': [{'text': 'casilla', 'done': True}],
+        'free': [1, 2], 'rows': {'headers': ['col'], 'rows': [['celda']]}},
+        criteria=[{'code': 'CA-1', 'text': 'válido', 'given': 'una cuenta', 'when': 'entra', 'then': 've'}])
+    for said in ('&lt;b&gt;libre', 'Alta', '>5<', 'Sí', 'viñeta', 'casilla', 'celda', 'CA-1', 'Dado una cuenta, cuando entra, entonces ve'):
+        assert said in written, said
+    assert '<b>libre' not in written and 'empty' not in written
+    assert draft(project, kind='story', schema_ref=key, priority=None) == ''
+
+
+def test_a_test_case_shows_of_its_story_what_its_schema_asks_for(project, new_project, refused):
+    story = project('requirements.create', title='Historia', schema_ref='user_story', attributes={'as_a': 'cajera', 'i_want': 'cobrar'},
+                    criteria=[{'text': 'uno'}, {'text': 'dos'}])
+    key = project('representation.schemas.create', artifact_type='TEST_SPECIFICATION', name='Con historia', fields=[],
+                  capture_layout=layout(('preconditions', {}), ('steps', {}), linked_story_fields={'user_story': ['as_a']}))['key']
+    written = draft(project, kind='test_case', schema_ref=key, requirement_id=story['id'], preconditions='abierta',
+                    criterion_ids=[story['criteria'][1]['id']], steps=[{'action': 'pagar', 'expected': 'recibo'}, {'action': ''}])
+    for said in ('Historia', 'cajera', 'dos', 'abierta', 'pagar', 'recibo'):
+        assert said in written, said
+    assert 'uno' not in written and 'cobrar' not in written
+    other = new_project('Otro')('requirements.create', title='Ajena')
+    assert 'Ajena' not in draft(project, kind='test_case', schema_ref=key, requirement_id=other['id'])
+    with refused('VALIDATION_ERROR'):
+        draft(project, kind='story', schema_ref='nada')
+
+
+def test_a_criterion_is_met_when_what_verifies_it_ran_and_passed(project, furnished, sample_app):
+    story = project('requirements.get', requirement_id=furnished['story'])
+    covered = lambda: project('test_design.specifications.coverage', requirement_id=story['id'])['met_criteria']      # noqa: E731
+    assert covered() == []
+    env = project.environment(sample_app.url, name='otro')
+    good = project.http('bien', 'GET', '/health', OK, environment=env)
+    spec = project('test_design.specifications.get', specification_id=furnished['case'])
+    project('test_design.specifications.save', specification_id=spec['id'], specification={
+        'title': spec['title'], 'verifies': {'requirement_id': story['id'], 'criterion_ids': spec['criterion_ids']}},
+        automation={'linked_implementation_id': good, 'steps': []})
+    project.run(good)
+    assert covered() == [story['criteria'][0]['id']]

@@ -155,9 +155,23 @@ Antes de ejecutar nada, LTW tiene una sección propia para lo que normalmente se
 - **Casos de prueba** (`/test-specs`): el plan de un caso — precondición, pasos y resultado esperado — como documento propio, **separado** de un Caso API/UI ejecutable. Se liga opcionalmente a una Historia de usuario, a una Funcionalidad, y a un Caso API/UI ya automatizado (campo «Caso API/UI automatizado»); sin ese enlace sigue siendo un caso 100% manual, con su propio estado (Borrador/Listo/Automatizado).
 - **Plantillas de entrada y de salida**: una **biblioteca global** (compartida entre proyectos, con 4 plantillas de entrada — Historia de usuario INVEST, Criterios Gherkin, Caso de prueba ISTQB, y **Formato libre** para cuando la HU ya viene en un formato propio de la organización — y varias de salida ya incluidas por defecto) más las **propias de cada proyecto**. Cada proyecto nuevo adopta automáticamente las globales por defecto al crearse. Las nuevas plantillas de entrada se crean y editan desde el **Diseñador de plantillas** (pestañas «Secciones y campos»/«Historias relacionadas», ver más abajo); las heredadas de versiones anteriores siguen funcionando igual, ya de solo lectura.
 
-### El editor: documento al centro, Campos a la derecha, con paneles ajustables
+### El editor: documento al centro, campos a la derecha, con paneles ajustables
 
-`/stories/edit` y `/test-specs/edit` muestran al **centro** la Historia o el Caso de prueba **redactado como se leería** — mismo renderer que el documento exportado, no un volcado de los campos — actualizado **en vivo** a medida que se escribe; a la **derecha**, los **Campos** del formulario, en pestañas (General, Criterios, Listo/Hecho, Negocio, Casos de prueba). En `/stories/edit`, un separador ajustable reparte el ancho entre los dos, se puede **colapsar/expandir** el panel de Campos haciendo clic en el ícono ya activo del riel (estilo VS Code, para recuperarle espacio al centro), y el botón de la esquina alterna entre modo **compacto** (sin scroll de página, cada panel con el suyo propio) y modo con scroll completo. El Asistente de IA puede vivir abajo a lo ancho, en el panel derecho, o como una pestaña más del centro (menú junto al título). Las pestañas **Criterios** y **Casos de prueba** del riel derecho se pueden **arrastrar al panel central** para verlas junto al Documento (hasta 3 paneles a la vez, en pestañas o en vista dividida lado a lado) — sin dejar de vivir también en el panel derecho. La pestaña **Casos de prueba** de una Historia es la Matriz de pruebas: sus Casos ligados, el estado de la última corrida de los que ya están automatizados, y el botón para crear uno nuevo desde ahí.
+`/stories/edit` y `/test-specs/edit` muestran en el **centro** la Historia o el Caso de prueba **redactado como se leería**, con el mismo motor del documento exportado: se actualiza cuando dejas de escribir, antes de guardar. A la **derecha** están los **campos**, en un riel de paneles:
+
+- Uno por cada sección del esquema de captura (General, Resumen, Criterios de aceptación, Negocio…).
+- Los de la pantalla: **Casos de prueba** (los ligados, con su última corrida) en una Historia; **Criterios** y **Automatización** en un Caso de prueba; y **Ficha**, **Versiones** y **Exportar** en los dos.
+
+Al final del riel están **Guardar**, **Archivar** y **Eliminar**.
+
+Cómo acomodarlo:
+
+- El separador reparte el ancho. Un clic en el ícono ya activo del riel cierra o abre los campos.
+- Arrastra un panel al centro, o usa su botón **«**, para verlo junto al documento: hasta 3 a la vez, en pestañas o lado a lado. En su lugar queda un botón para traerlo de vuelta.
+- El **Asistente de IA** puede estar abajo, a la derecha o en el centro. Puedes moverlo mientras responde.
+- El botón de la esquina alterna entre ajustar a la ventana y ver la página completa. El de **tT** cambia el tamaño, el tipo de letra y el espaciado del documento.
+
+Todo se recuerda para ti. En **Criterios** de un Caso de prueba, **Ver más** muestra el criterio completo y si ya se cumple: lo que lo verifica corrió y todo pasó. Si el esquema del Caso pide campos de su Historia (pestaña «Historias relacionadas» del Diseñador), el documento empieza por ellos.
 
 ### Historias de usuario de nivel profesional
 
@@ -168,18 +182,21 @@ Una Historia no es solo título + Como/Quiero/Para. Cada una tiene:
 - **Story points**, **Asignado a**, y **Depende de** (otras Historias del mismo proyecto que deben resolverse antes) — para trazabilidad y planificación.
 - **Contexto de negocio**: Reglas de negocio, Supuestos, Riesgos y Fuera de alcance — una por campo, texto libre.
 
-### La plantilla de entrada cambia el formulario de verdad
+### El esquema de captura cambia el formulario
 
-En la pestaña **General**, el selector **Plantilla de entrada** no es solo documentación: elegir una plantilla distinta **reshapea el formulario**. Con «Historia de usuario (INVEST)» o «Criterios de aceptación (Gherkin)» ves el formulario estructurado de siempre (Como/Quiero/Para + criterios Gherkin — los criterios ya son Gherkin con cualquiera de las dos, porque esa estructura es parte del modelo, no de la plantilla). Con **Formato libre**, Como/Quiero/Para desaparece y en su lugar aparece un único campo **Contenido (formato libre)** — para cuando la Historia ya viene redactada en el formato propio de otra herramienta u organización y no tiene sentido forzarla a la estructura. Al reabrir una Historia, LTW infiere sola qué modo mostrar según los datos que tiene guardados (si tiene `content`, abre en Formato libre; si no, en modo estructurado) — no hace falta volver a elegir la plantilla cada vez.
+Al crear una Historia o un Caso de prueba eliges arriba su **Esquema de captura**, y los paneles del riel cambian con él. Con **Requisito (formato libre)** hay un único campo de contenido, para cuando la Historia ya viene redactada en otra herramienta. Después de guardar, cada registro conserva el esquema, y la versión del esquema, con los que se capturó.
 
 ### Asistente de IA (generar, refinar, encadenar)
 
-Tanto el editor de una Historia (`/stories/edit`) como el de un Caso de prueba (`/test-specs/edit`) tienen su propia tarjeta **Asistente de IA** — un mini-chat igual en espíritu al del Chat, pero que actúa sobre el documento que tenés abierto:
+El editor de una Historia y el de un Caso de prueba tienen su **Asistente de IA**, que trabaja sobre lo que tienes abierto. Lo que propone queda en los campos y en el documento para que lo revises: nada se guarda solo.
 
-- **Generar**: describí lo que querés («Generá una historia para que el cliente pueda…») y el Asistente propone la Historia completa — título, Como/Quiero/Para, criterios en Gherkin (con al menos un escenario negativo), Definición de Listo/Hecho y contexto de negocio — se cargan en los campos de la derecha, listos para revisar en el documento del centro y **Guardar**; nada se persiste solo.
-- **Generar Casos de prueba**: desde una Historia ya guardada, pedile «Generá los casos de prueba para esta historia» — propone varios candidatos (con pasos, prioridad y tipo) con casilla para elegir cuáles crear; «Crear seleccionados» los guarda ya enlazados a la Historia. Desde el propio editor de un Caso de prueba, el mismo pedido genera candidatos a partir de la Historia ligada (o de tu descripción, si no hay ninguna) — «Usar este» carga uno en el formulario, sin crear nada todavía.
-- **Refinar/enriquecer**: con un documento abierto, pedile «Enriquecé los criterios», «Hacé los pasos más específicos», «Optimizá la redacción», etc. — devuelve el mismo documento mejorado, cargado en el formulario para revisar y guardar.
-- Cualquier otro mensaje (una pregunta, un comentario) lo contesta en texto libre, sin disparar ninguna acción.
+- **Generar una Historia**: describe lo que quieres («Genera una historia para que el cliente pueda…»).
+- **Generar Casos de prueba**: en una Historia guardada, pide «Genera los casos de prueba»; marca los que quieres y **Crear seleccionados** los crea ya ligados. En un Caso de prueba, los propone a partir de su Historia (o de tu descripción) y **Usar este** carga uno en los campos.
+- **Refinar**: «Enriquece los criterios», «Haz los pasos más específicos»…
+- **Validar la coherencia** de un Caso de prueba con los criterios que marcaste.
+- Cualquier otro mensaje lo contesta en texto libre.
+
+Su menú (⋮) permite recordar, compactar o borrar la conversación.
 
 ### Matriz de pruebas
 

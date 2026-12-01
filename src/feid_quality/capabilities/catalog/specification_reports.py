@@ -15,6 +15,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
+from .history import user_name
 from .representation import file_path
 from .specification_records import Specifications, requirement_record
 
@@ -110,6 +111,73 @@ def _preview(ctx: CapabilityContext, data: PreviewInput) -> PreviewOutput:
     return PreviewOutput(html=representation.export_report(reports.document(report, file_path), 'html').decode('utf-8'))
 
 
+class DraftInput(_Input):
+    """What a person is writing, saved or not."""
+    kind: Literal['story', 'test_case']
+    schema_ref: str = Field(..., max_length=128)
+    schema_version: int | None = Field(None, ge=1)
+    attributes: dict = {}
+    priority: str | None = None
+    description: str = ''
+    criteria: list[dict] = Field([], description='{code?, text, given, when, then}')
+    depends_on: list[str] = []
+    preconditions: str = ''
+    test_type: str | None = None
+    steps: list[dict] = []
+    requirement_id: str | None = Field(None, max_length=36, description='La historia que verifica un caso de prueba')
+    criterion_ids: list[str] = []
+
+
+class DraftOutput(BaseModel):
+    html: str = Field(description='Vacío: todavía no hay nada escrito')
+
+
+def _criteria(found) -> list[dict]:
+    return [{'code': c.code, 'text': c.text, **{k: (c.attributes or {}).get(k) for k in ('given', 'when', 'then')}} for c in found]
+
+
+def _about(ctx: CapabilityContext, data: DraftInput, layout: dict) -> tuple[str, list] | None:
+    """The story a test case verifies: its title, the fields of it the test case's schema asks for, and the criteria it
+    covers."""
+    story = requirements.get_requirement(ctx.connection, data.requirement_id) if data.requirement_id else None
+    if story is None or story.project_id != ctx.project_id:
+        return None
+    keys = set((layout.get('linked_story_fields') or {}).get(story.schema_ref) or ())
+    sections: list = []
+    if keys:
+        schema = representation.resolve_schema(ctx.connection, ctx.project_id, story.schema_ref, story.schema_version)
+        sections = reports.sections_of(reports.fields_placed((schema.capture_layout or {}).get('body'), keys), story.attributes or {}, {
+            'content': story.description or None, 'criteria': reports.criteria_list(_criteria(story.criteria)),
+            'priority': reports.PRIORITY_ES.get(story.priority.value.lower()), **dict.fromkeys(
+                ('title', 'status', 'feature_id', 'depends_on', 'linked_test_cases', 'assigned_to'))})
+    covered = reports.criteria_list(_criteria(c for c in story.criteria if c.id in data.criterion_ids))
+    if covered:
+        sections.append({'kind': 'field', 'field': 'criteria', 'label': 'Criterios que verifica', 'width': 'full', 'field_type': None,
+                         'content': covered})
+    return f'Historia: {" ".join(filter(None, (story.code, story.title)))}', sections
+
+
+def _draft(ctx: CapabilityContext, data: DraftInput) -> DraftOutput:
+    schema = representation.resolve_schema(ctx.connection, ctx.project_id, data.schema_ref, data.schema_version)
+    layout = schema.capture_layout or {}
+    priority = reports.PRIORITY_ES.get((data.priority or '').lower())
+    if data.kind == 'story':
+        others = [requirements.get_requirement(ctx.connection, i) for i in data.depends_on]
+        criteria = reports.criteria_list(data.criteria)
+        known = {'content': data.description or None, 'priority': priority, 'criteria': criteria, 'given': criteria,
+                 'depends_on': [r.title for r in others if r and r.project_id == ctx.project_id] or None,
+                 'assigned_to': user_name(ctx.connection, data.attributes.get('assigned_to')) or None,
+                 **dict.fromkeys(('title', 'status', 'feature_id', 'linked_test_cases', 'when', 'then'))}
+        about = None
+    else:
+        known = {'preconditions': data.preconditions or None, 'priority': priority,
+                 'type': reports.TYPE_ES.get((data.test_type or '').lower()), 'steps': reports.step_table(data.steps),
+                 **dict.fromkeys(('title', 'story_id', 'feature_id', 'linked_case_id', 'status'))}
+        about = _about(ctx, data, layout)
+    blocks = reports.drafted(reports.sections_of(layout.get('body') or reports.essentials(data.kind), data.attributes, known), about, file_path)
+    return DraftOutput(html=representation.html_fragment(blocks) if blocks else '')
+
+
 _REF = dict(requires_project=True)
 _R = 'representation.specification_reports'
 CAPABILITIES = [
@@ -117,6 +185,8 @@ CAPABILITIES = [
                EffectClass.READ, ReportInput, ReportOutput, _get, **_REF),
     Capability(f'{_R}.pages', 'El mismo reporte para leerlo en pantalla, por páginas.', EffectClass.READ, ReportInput,
                PagesOutput, _pages, **_REF),
+    Capability(f'{_R}.draft', 'Un requisito o un caso de prueba como documento, mientras se escribe.', EffectClass.READ,
+               DraftInput, DraftOutput, _draft, **_REF),
     Capability(f'{_R}.preview', 'Una plantilla (de captura o de salida) dibujada con datos de ejemplo.', EffectClass.READ,
                PreviewInput, PreviewOutput, _preview),
 ]

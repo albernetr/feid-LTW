@@ -6,8 +6,7 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import guard, local_time
-from feid_quality.entrypoints.web.design_system.components.assistant import (
-    AssistantIntent, AssistantProfile, assistant_memory_button, assistant_panel)
+from feid_quality.entrypoints.web.design_system.components.assistant import AssistantChat, AssistantIntent, AssistantProfile
 from feid_quality.entrypoints.web.shared import assistant_memory, report_export, spec_assistant
 from feid_quality.entrypoints.web.shared.execution_detail import status_badge
 
@@ -49,7 +48,7 @@ def export_panel(context):
                       'Guarda el caso de prueba primero para exportarlo.', viewer='/test-specs/view')
 
 
-def assistant_panel_of(context):
+def assistant_of(context) -> AssistantChat:
     """The assistant: refine the specification, propose candidates (from the verified requirement or a
     description) or check its coherence with the verified criteria. Proposals go into the form; nothing saves."""
     pid, form = context.project_id, context.form
@@ -81,7 +80,7 @@ def assistant_panel_of(context):
         result = await ask('test_design.drafts.generate', {
             'requirement_id': form.values()['verifies']['requirement_id'] or None, 'description': text})
         candidates['items'] = result['test_cases']
-        candidates_view.refresh()
+        assistant.refresh_candidates()
         return f'Generé {len(result["test_cases"])} candidato(s): elige uno abajo para cargarlo en el formulario.'
 
     async def chat(text, history):
@@ -113,7 +112,6 @@ def assistant_panel_of(context):
         catch=(ValueError,),
     )
 
-    @ui.refreshable
     def candidates_view():
         if not candidates['items']:
             return
@@ -127,13 +125,9 @@ def assistant_panel_of(context):
                     def use(tc=tc):
                         apply_draft(tc)
                         candidates['items'] = None
-                        candidates_view.refresh()
+                        assistant.refresh_candidates()
                     ui.button('Usar este', on_click=guard(use)).props('flat dense size=sm color=primary').mark('spec-use-candidate')
-            ui.button('Descartar todos', on_click=lambda: (candidates.__setitem__('items', None), candidates_view.refresh())).props('flat dense')
+            ui.button('Descartar todos', on_click=lambda: (candidates.__setitem__('items', None), assistant.refresh_candidates())).props('flat dense')
 
-    @ui.refreshable
-    def panel():
-        assistant_panel(profile, thread=thread, memory=memory, candidates=candidates_view)
-    with ui.row().classes('w-full justify-end'):
-        assistant_memory_button(memory, thread, panel.refresh, mark='spec-assistant-menu')
-    panel()
+    assistant = AssistantChat(profile, thread=thread, memory=memory, candidates=candidates_view)
+    return assistant

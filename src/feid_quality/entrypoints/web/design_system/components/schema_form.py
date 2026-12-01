@@ -45,47 +45,46 @@ def _span(attributes: dict) -> int:
 
 
 class SchemaForm:
-    def __init__(self, layout: dict, fields: list[dict], values: dict, slots: dict[str, Callable[[dict], None]],
-                 on_change: Callable[[], None] | None):
+    """`draw` the whole form, or `grid` the elements of one of its `sections`, wherever the caller puts each one."""
+
+    def __init__(self, layout: dict, fields: list[dict], values: dict, slots: dict[str, Callable[[dict], None]] | None = None,
+                 on_change: Callable[[], None] | None = None):
         self.layout = layout or {}
         self.fields = {f['key']: f for f in fields}
         self.values = values
-        self.slots = slots
+        self.slots = slots or {}
         self.on_change = on_change or (lambda: None)
-        self._view = ui.refreshable(self._render)
-        self._view()
 
-    def refresh(self):
-        self._view.refresh()
-
-    def _render(self):
+    def sections(self) -> list[dict]:
+        """{id, label, icon, children} of each one; what is not in any goes together in the first."""
         body = self.layout.get('body') or []
-        if not body:
+        loose = [e for e in body if e.get('kind') != 'CONTAINER']
+        found = [{'id': 'general', 'label': 'General', 'icon': 'edit_note', 'children': loose}] if loose else []
+        for n, element in enumerate(e for e in body if e.get('kind') == 'CONTAINER'):
+            attributes = element.get('attributes') or {}
+            found.append({'id': element.get('id') or f'section-{n}', 'label': attributes.get('label') or f'Sección {n + 1}',
+                          'icon': attributes.get('icon') or 'folder', 'children': element.get('children') or []})
+        return found
+
+    def draw(self) -> None:
+        sections = self.sections()
+        if not sections:
             ui.label('Este esquema no tiene secciones todavía.').classes('text-sm text-gray-400')
-        for element in body:
-            if element.get('kind') == 'CONTAINER':
-                self._section(element)
-            else:
-                with ui.card().classes('w-full'):
-                    self._grid([element])
+        for section in sections:
+            with ui.card().classes('w-full gap-2').mark(f'schema-form-section-{section["id"]}'):
+                with ui.row().classes('items-center gap-2'):
+                    ui.icon(section['icon']).classes('text-gray-500')
+                    ui.label(section['label']).classes('font-semibold')
+                self.grid(section['children'])
 
-    def _section(self, element: dict):
-        attributes = element.get('attributes') or {}
-        with ui.card().classes('w-full gap-2').mark(f'schema-form-section-{element.get("id")}'):
-            with ui.row().classes('items-center gap-2'):
-                if attributes.get('icon'):
-                    ui.icon(attributes['icon']).classes('text-gray-500')
-                ui.label(attributes.get('label') or '').classes('font-semibold')
-            self._grid(element.get('children') or [])
-
-    def _grid(self, children: list):
+    def grid(self, children: list):
         with ui.element('div').classes('grid grid-cols-12 gap-3 w-full'):
             for child in children:
                 attributes = child.get('attributes') or {}
                 with ui.element('div').style(f'grid-column: span {_span(attributes)} / span {_span(attributes)}'):
                     if child.get('kind') == 'CONTAINER':
                         ui.label(attributes.get('label') or '').classes('text-sm font-medium text-gray-600')
-                        self._grid(child.get('children') or [])
+                        self.grid(child.get('children') or [])
                     elif child.get('kind') == 'FIELD':
                         self._field(attributes)
 
@@ -156,12 +155,6 @@ class SchemaForm:
             ui.textarea(label, value=json.dumps(values.get(key), ensure_ascii=False, indent=2)
                         if values.get(key) is not None else '').props('outlined dense autogrow').classes('w-full font-mono') \
                 .mark(mark).on_value_change(lambda e: parse(e.value))
-
-
-def schema_form(layout: dict, fields: list[dict], values: dict, *, slots: dict[str, Callable[[dict], None]] | None = None,
-                on_change: Callable[[], None] | None = None) -> SchemaForm:
-    """Draws the form and answers its handle (`refresh()` re-reads `values`)."""
-    return SchemaForm(layout, fields, values, slots or {}, on_change)
 
 
 def declared_values(fields: list[dict], values: dict) -> dict:

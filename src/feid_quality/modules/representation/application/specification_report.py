@@ -4,13 +4,15 @@ learns where they came from — and answers data any renderer or screen draws th
 example."""
 from __future__ import annotations
 
+import json
+
 from ..domain import document_blocks as rd
 from . import rendering
 
 FORMAT = 'ltw.spec_report/1'
 PRIORITY_ES = rendering._PRIORITY_ES
 RUN_STATUS_ES = {'passed': 'Pasó', 'failed': 'Falló', 'error': 'Error', 'cancelled': 'Cancelada', 'skipped': 'Omitido'}
-_TYPE_ES = {'functional': 'Funcional', 'regression': 'Regresión', 'smoke': 'Smoke', 'exploratory': 'Exploratorio'}
+TYPE_ES = {'functional': 'Funcional', 'regression': 'Regresión', 'smoke': 'Smoke', 'exploratory': 'Exploratorio'}
 _SPEC_STATUS_ES = {'draft': 'Borrador', 'ready': 'Listo', 'automated': 'Automatizado'}
 _STORY_STATUS_ES = {'draft': 'Borrador', 'ready': 'Lista', 'done': 'Terminada'}
 
@@ -60,7 +62,7 @@ def _matrix_rows(ctx):
         story = row.get('story') or ctx['story']
         status = RUN_STATUS_ES.get(last_run['status'], last_run['status']) if last_run else _SPEC_STATUS_ES.get(spec.get('status'), spec.get('status', ''))
         rows.append({'story': story['title'] if story else '', 'case': spec['title'],
-                     'type': _TYPE_ES.get(spec.get('type'), spec.get('type', '')),
+                     'type': TYPE_ES.get(spec.get('type'), spec.get('type', '')),
                      'priority': PRIORITY_ES.get(spec.get('priority'), spec.get('priority', '')), 'status': status})
     return rows
 
@@ -129,7 +131,7 @@ def _resolve_test_case_field(field, record):
     if field == 'priority':
         return PRIORITY_ES.get(record.get('priority'), record.get('priority', ''))
     if field == 'type':
-        return _TYPE_ES.get(record.get('type'), record.get('type', ''))
+        return TYPE_ES.get(record.get('type'), record.get('type', ''))
     if field == 'steps':
         return [s.get('action', '') for s in (record.get('steps') or [])]
     if field == 'expected':
@@ -145,7 +147,7 @@ def _resolve_test_case_report_field(field, spec):
     if field == 'priority':
         return PRIORITY_ES.get(spec.get('priority'), spec.get('priority', ''))
     if field == 'type':
-        return _TYPE_ES.get(spec.get('type'), spec.get('type', ''))
+        return TYPE_ES.get(spec.get('type'), spec.get('type', ''))
     if field in ('steps', 'test_cases'):
         return [spec] if (spec.get('steps') or spec.get('preconditions')) else []
     return None
@@ -244,6 +246,69 @@ def preview(applies_to: str, body, name: str, *, generated_at: str) -> dict:
                        generated_at, True)
     return of_story(None, [], body, name, generated_at=generated_at)
 
+
+# --------------------------------------------------------------------------- what is being written (CR-31)
+
+def criteria_list(criteria) -> dict | None:
+    """Acceptance criteria as a list, without saying whether they are met."""
+    def said(c: dict) -> str:
+        gherkin = ', '.join(f'{word} {c[k]}' for word, k in (('Dado', 'given'), ('cuando', 'when'), ('entonces', 'then')) if c.get(k))
+        return ' — '.join(part for part in (c.get('code'), c.get('text'), gherkin) if part)
+    items = [text for text in map(said, criteria or []) if text]
+    return {'kind': 'blocks', 'items': [rd.bullet_list(items)]} if items else None
+
+
+def step_table(steps) -> dict | None:
+    rows = [[str(n), s.get('action') or '', s.get('expected') or ''] for n, s in enumerate(steps or [], 1)
+            if s.get('action') or s.get('expected')]
+    return {'kind': 'table', 'columns': ['#', 'Paso', 'Resultado esperado'], 'rows': rows} if rows else None
+
+
+def _written(value):
+    """The value of a field of the schema, in a shape the report draws."""
+    if isinstance(value, bool):
+        return 'Sí' if value else 'No'
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, list) and value and all(isinstance(v, dict) and 'text' in v for v in value):
+        return [{'text': v['text'], 'status': 'met' if v.get('done') else 'pending'} for v in value]
+    if isinstance(value, dict) and value.get('filename'):
+        return value['filename']
+    if isinstance(value, dict) or (isinstance(value, list) and not all(isinstance(v, str) for v in value)):
+        return {'kind': 'blocks', 'items': [rd.code(json.dumps(value, ensure_ascii=False, indent=2), 'json')]} if value else None
+    return value or None
+
+
+def sections_of(body, values: dict, known: dict) -> list:
+    """The sections of a capture layout with what is written: `known`, what its core fields say; `values`, the schema's."""
+    def resolve(key):
+        return known[key] if key in known else _written(values.get(key))
+    return rendering.build_sections(body, resolve, values)
+
+
+def essentials(kind: str) -> list:
+    """What is drawn of something whose schema has no layout."""
+    return [{'id': key, 'kind': 'FIELD', 'children': [], 'attributes': {'field_key': key}}
+            for key in (('content', 'criteria') if kind == 'story' else ('preconditions', 'steps'))]
+
+
+def fields_placed(elements, keys) -> list:
+    """The elements of those fields in a capture layout, wherever they are."""
+    found = []
+    for element in elements or []:
+        if element.get('kind') == 'FIELD' and (element.get('attributes') or {}).get('field_key') in keys:
+            found.append(element)
+        found += fields_placed(element.get('children'), keys)
+    return found
+
+
+def drafted(sections: list, about: tuple[str, list] | None, file_path=lambda ref: None) -> list:
+    """The blocks of what is being written. `about`: (label, sections) of what it refers to, before it."""
+    first = [{'kind': 'group', 'label': about[0], 'width': 'full', 'children': about[1]}] if about else []
+    return rendering.sections_to_blocks([*first, *sections], file_path=file_path)
+
+
+# --------------------------------------------------------------------------- reading them
 
 def pages(data: dict, file_path=lambda ref: None) -> list[dict]:
     """The report to be read on a screen: {label, blocks}, the document first and then each of the sections its

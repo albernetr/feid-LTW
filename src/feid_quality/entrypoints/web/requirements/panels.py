@@ -6,8 +6,7 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import guard, local_time
-from feid_quality.entrypoints.web.design_system.components.assistant import (
-    AssistantIntent, AssistantProfile, assistant_memory_button, assistant_panel)
+from feid_quality.entrypoints.web.design_system.components.assistant import AssistantChat, AssistantIntent, AssistantProfile
 from feid_quality.entrypoints.web.shared import assistant_memory, report_export, spec_assistant
 from feid_quality.entrypoints.web.shared.execution_detail import status_badge
 
@@ -50,7 +49,7 @@ def export_panel(context):
                       'Guarda el requisito primero para exportarlo.', 'detallada', viewer='/stories/view')
 
 
-def assistant_panel_of(context):
+def assistant_of(context) -> AssistantChat:
     """The assistant: generate a requirement from a description, refine it, or (once saved) propose its test
     cases. What it proposes goes into the form for review; nothing is saved on its own."""
     pid, requirement, form = context.project_id, context.requirement, context.form
@@ -84,8 +83,8 @@ def assistant_panel_of(context):
             raise ValueError('Guarda el requisito primero para poder generar sus casos de prueba.')
         result = await ask('test_design.drafts.generate', {'requirement_id': requirement['id']})
         draft_cases['items'] = result['test_cases']
-        draft_cases_view.refresh()
-        return f'Generé {len(result["test_cases"])} caso(s) de prueba candidatos: elige cuáles crear, arriba.'
+        assistant.refresh_candidates()
+        return f'Generé {len(result["test_cases"])} caso(s) de prueba candidatos: elige cuáles crear.'
 
     async def refine(text):
         apply_draft((await ask('test_design.drafts.refine', {'kind': 'requirement', 'item': current_item(),
@@ -120,7 +119,6 @@ def assistant_panel_of(context):
         catch=(ValueError,),
     )
 
-    @ui.refreshable
     def draft_cases_view():
         if not draft_cases['items']:
             return
@@ -134,7 +132,7 @@ def assistant_panel_of(context):
                         checks.append((check, tc))
                         ui.input(value=tc['title']).props('outlined dense').classes('grow').mark('story-draft-case-title') \
                             .on_value_change(lambda e, tc=tc: tc.__setitem__('title', e.value))
-                    with ui.row().classes('gap-2 w-full ml-8'):
+                    with ui.row().classes('gap-2 ml-8'):
                         ui.select(TYPE_LABELS, value=tc['type']).props('outlined dense').classes('w-40') \
                             .on_value_change(lambda e, tc=tc: tc.__setitem__('type', e.value))
                         ui.select(PRIORITY_LABELS, value=tc['priority']).props('outlined dense').classes('w-32') \
@@ -157,11 +155,7 @@ def assistant_panel_of(context):
                 ui.navigate.to(f'/stories/edit?id={requirement["id"]}')
             with ui.row().classes('gap-2'):
                 ui.button('Crear seleccionados', icon='add', on_click=guard(create_selected)).props('dense color=primary').mark('story-create-draft-cases')
-                ui.button('Descartar', on_click=lambda: (draft_cases.__setitem__('items', None), draft_cases_view.refresh())).props('flat dense')
+                ui.button('Descartar', on_click=lambda: (draft_cases.__setitem__('items', None), assistant.refresh_candidates())).props('flat dense')
 
-    @ui.refreshable
-    def panel():
-        assistant_panel(profile, thread=thread, memory=memory, candidates=draft_cases_view)
-    with ui.row().classes('w-full justify-end'):
-        assistant_memory_button(memory, thread, panel.refresh, mark='story-assistant-menu')
-    panel()
+    assistant = AssistantChat(profile, thread=thread, memory=memory, candidates=draft_cases_view)
+    return assistant

@@ -81,6 +81,8 @@ body{background:#f3f4f6}
   margin:calc(var(--ltw-doc-gap,20px) * 0.5) 0 4px 20px;text-transform:uppercase;letter-spacing:.03em}
 .ltw-live-doc h1:first-child,.ltw-live-doc h2:first-child,.ltw-live-doc h3:first-child{margin-top:0}
 .ltw-live-doc p,.ltw-live-doc ul,.ltw-live-doc ol{margin:6px 0}
+.ltw-live-doc ul{list-style:disc;padding-left:22px}
+.ltw-live-doc ol{list-style:decimal;padding-left:22px}
 .ltw-live-doc table{width:100%;border-collapse:collapse;font-size:var(--ltw-doc-size,15px)}
 .ltw-live-doc th,.ltw-live-doc td{text-align:left;padding:4px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top}
 .ltw-live-doc th{background:#f9fafb;color:#374151}

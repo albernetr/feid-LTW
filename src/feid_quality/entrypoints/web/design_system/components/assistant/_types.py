@@ -7,7 +7,7 @@ from typing import Awaitable, Callable, List, Optional, Tuple
 
 @dataclasses.dataclass(frozen=True)
 class AssistantIntent:
-    """One of the things the assistant knows how to do on a page. `assistant_panel` walks the intents in order
+    """One of the things the assistant knows how to do on a page. `AssistantChat` walks the intents in order
     and uses the first whose `keywords` appear in the (lower-cased) text or whose `also_match(text)` is true;
     `handler(text)` does the work and returns the reply."""
     keywords: Tuple[str, ...]
@@ -17,7 +17,7 @@ class AssistantIntent:
 
 @dataclasses.dataclass
 class AssistantProfile:
-    """What a page declares so `assistant_panel` knows how to behave.
+    """What a page declares so `AssistantChat` knows how to behave.
 
     - `catch`: exception types shown as a "No pude: {exc}" turn instead of propagating.
     - `fallback`: called with `(text, history)` (the thread BEFORE the turn being answered) when no intent

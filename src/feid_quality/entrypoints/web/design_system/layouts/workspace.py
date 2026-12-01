@@ -9,6 +9,8 @@ from nicegui import app, ui
 from ..tokens import BORDER
 from ._types import Panel, RailAction
 
+FILLING = 'flex:1 1 0;min-height:0'
+
 
 @dataclasses.dataclass
 class WorkspaceHandle:
@@ -17,6 +19,7 @@ class WorkspaceHandle:
     add_to_center: Callable[[str], bool]
     remove_from_center: Callable[[str], None]
     toggle_center_mode: Callable[[], None]
+    in_center: Callable[[str], bool]
 
 
 def _default_get_pref(key, default):
@@ -43,6 +46,7 @@ def workspace_layout(
     get_pref: Optional[Callable[[str, object], object]] = None,
     set_pref: Optional[Callable[[str, object], None]] = None,
     rail_width: int = 56,
+    center_share: int = 75,
     split_limits: tuple = (40, 96),
     max_center_panels: int = 3,
     collapsible: bool = True,
@@ -54,6 +58,7 @@ def workspace_layout(
     center_footer: Optional[Callable[[], None]] = None,
     rail_actions: Optional[List[RailAction]] = None,
     fill_height: bool = True,
+    single_mount: bool = False,
 ) -> WorkspaceHandle:
     """Draws the whole layout (call it directly inside the page, not as a context manager: all content comes
     from each panel's `Panel.render`).
@@ -66,6 +71,7 @@ def workspace_layout(
     - `get_pref`/`set_pref`: both or neither; signatures `(key, default) -> value` / `(key, value) -> None`.
       Without them, `nicegui.app.storage.user` is used. Only the splitter position and the center mode are
       persisted, on purpose: open center panels and the active rail tab are not.
+    - `center_share`: percent of the width the center has until the person drags the splitter.
     - `rail_actions`: ACTION icons at the bottom of the rail column, which never hides, so they stay usable
       with the side panel collapsed. The page owns their logic.
     - `side_extra`: fixed content, ALWAYS visible, between the side panel title and the rail tabs.
@@ -73,7 +79,9 @@ def workspace_layout(
     - `center_footer`: fixed content at the end of the center column (needs `fill_height=True`).
     - `fill_height`: True assumes the surroundings give a definite height and makes splitter and panels fill
       it, each with its own scroll. Use False when there is no definite height (the whole page scrolls);
-      forcing height:100% there collapses everything to 0px."""
+      forcing height:100% there collapses everything to 0px.
+    - `single_mount`: a panel taken to the center leaves its place in the rail (which says where it is) instead of
+      being drawn twice: for panels with fields, where two copies would not know what the other one says."""
     if (get_pref is None) != (set_pref is None):
         raise ValueError('get_pref y set_pref deben darse juntos, o ninguno de los dos')
     if get_pref is None:
@@ -83,7 +91,7 @@ def workspace_layout(
     effective_fallback = fallback_key or (center_anchors[0].key if center_anchors else
                                           (side_panels[0].key if side_panels else ''))
 
-    split_value = get_pref(f'{prefix}_split_value', 75)
+    split_value = get_pref(f'{prefix}_split_value', center_share)
 
     S = {
         'center_mode': get_pref(f'{prefix}_center_mode', 'tabs'),
@@ -129,7 +137,12 @@ def workspace_layout(
             return False
         S['center_open'].append(key)
         center_area.refresh()
+        moved(key)
         return True
+
+    def moved(key):
+        if single_mount and any(panel.key == key for panel in side_panels):
+            fields_section.refresh()
 
     def remove_from_center(key):
         if key == effective_fallback or key not in S['center_open']:
@@ -137,6 +150,7 @@ def workspace_layout(
         panel = all_panels.get(key)
         S['center_open'].remove(key)
         center_area.refresh()
+        moved(key)
         if panel and panel.on_remove:
             panel.on_remove()
 
@@ -170,24 +184,26 @@ def workspace_layout(
     @ui.refreshable
     def center_area():
         open_keys = [k for k in S['center_open'] if k in all_panels] or ([effective_fallback] if effective_fallback else [])
-        with ui.column().classes('w-full gap-0').style('flex:1 1 0;min-height:0;overflow:hidden' if fill_height else '') \
+        with ui.column().classes('w-full gap-0').style(f'{FILLING};overflow:hidden' if fill_height else '') \
                 .on('dragover.prevent', lambda: None) \
                 .on('drop', lambda: add_to_center(drag_state['key'])):
             if not open_keys:
                 return
-            if S['center_mode'] == 'split' and len(open_keys) >= 2:
-                nested_split(open_keys[:max_center_panels])
-            elif len(open_keys) == 1:
-                panel_card(open_keys[0])
-            else:
-                with ui.tabs().props('dense no-caps').classes('w-full') as center_tabs:
-                    for key in open_keys:
-                        panel = all_panels[key]
-                        ui.tab(key, label=panel.label, icon=panel.icon)
-                with ui.tab_panels(center_tabs, value=open_keys[0]).classes('w-full').style('height:100%'):
-                    for key in open_keys:
-                        with ui.tab_panel(key).classes('p-0').style('height:100%'):
-                            panel_card(key)
+            # what is open takes the height the footer leaves, never more: the footer must stay in sight
+            with ui.element('div').classes('w-full').style(f'{FILLING};display:flex;flex-direction:column' if fill_height else ''):
+                if S['center_mode'] == 'split' and len(open_keys) >= 2:
+                    nested_split(open_keys[:max_center_panels])
+                elif len(open_keys) == 1:
+                    panel_card(open_keys[0])
+                else:
+                    with ui.tabs().props('dense no-caps').classes('w-full') as center_tabs:
+                        for key in open_keys:
+                            panel = all_panels[key]
+                            ui.tab(key, label=panel.label, icon=panel.icon)
+                    with ui.tab_panels(center_tabs, value=open_keys[0]).classes('w-full').style(FILLING if fill_height else ''):
+                        for key in open_keys:
+                            with ui.tab_panel(key).classes('p-0').style('height:100%'):
+                                panel_card(key)
             if center_footer and fill_height:
                 center_footer()
 
@@ -200,7 +216,13 @@ def workspace_layout(
             with ui.tab_panels(None, value=S['active_tab']).props('vertical').style('flex:1 1 0;min-width:0;padding:16px') as field_panels:
                 for panel in side_panels:
                     with ui.tab_panel(panel.key).classes('gap-3 p-0'):
-                        panel.render()
+                        if single_mount and panel.key in S['center_open']:
+                            ui.label(f'«{panel.label}» está en el centro.').classes('text-sm text-gray-500')
+                            ui.button('Traerlo aquí', icon='keyboard_double_arrow_right',
+                                      on_click=lambda k=panel.key: remove_from_center(k)) \
+                                .props('outline dense no-caps').mark(f'{prefix}-bring-back-{panel.key}')
+                        else:
+                            panel.render()
             # The whole column (tabs + rail_actions) is a SIBLING of `field_panels` and never hides on collapse,
             # which is why an action icon placed here stays reachable with the panel collapsed.
             with ui.column().classes('shrink-0 gap-0').style(f'width:{rail_width}px;border-left:1px solid {BORDER}'):
@@ -224,6 +246,7 @@ def workspace_layout(
                                 .tooltip(action.tooltip).mark(action.mark or f'{prefix}-rail-action-{action.icon}')
             field_panels.bind_value_from(field_rail, 'value')
             field_rail.set_value(S['active_tab'])
+            field_panels.set_visibility(not S['collapsed'])
 
     def on_split_change(e):
         # Never persist the 95 forced by collapsing (nor anything while collapsed): otherwise the next visit
@@ -251,4 +274,5 @@ def workspace_layout(
             with ui.column().classes('w-full gap-4 min-w-0').style('height:100%' if fill_height else ''):
                 center_area()
 
-    return WorkspaceHandle(add_to_center=add_to_center, remove_from_center=remove_from_center, toggle_center_mode=toggle_center_mode)
+    return WorkspaceHandle(add_to_center=add_to_center, remove_from_center=remove_from_center, toggle_center_mode=toggle_center_mode,
+                           in_center=lambda key: key in S['center_open'])

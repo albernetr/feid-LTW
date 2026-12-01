@@ -16,19 +16,19 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 |---|---|---|---|---|
 | CR-1 | — | Inicio | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-1»); pasa `tools/architecture/check_v2_entries.py` |
 | CR-2 | — | Resumen | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-2»); pasa `tools/architecture/check_v2_entries.py` |
-| CR-3 | — | Banco de trabajo | 🟡 | Pantalla v2; su anfitrión (852 líneas) sigue en la v1: ejecuta, dibuja el chat y la IA |
+| CR-3 | — | Banco de trabajo | ✅ | Cerrado con `80a5a0c` y `a25f1b7`: sin anfitrión ni código de la v1 |
 | CR-4 | Proyecto | Proyectos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-4») |
 | CR-5 | Proyecto | Módulos | ✅ | Cerrado el 2026-11-29 (ver «Cierre de CR-5») |
 | CR-6 | Proyecto | Componentes (contratos OpenAPI) | ✅ | Cerrado el 2026-11-30: pasa `tools/architecture/check_v2_entries.py`; `explorer` y su anfitrión borrados |
 | CR-7 | Proyecto | Ambientes | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-7») |
-| CR-8 | Especificación | Historias de usuario | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-8»); los paneles perdidos siguen en CR-31 |
-| CR-9 | Especificación | Casos de prueba | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-9»); los paneles perdidos siguen en CR-31 |
+| CR-8 | Especificación | Historias de usuario | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-8»); los paneles perdidos, en «Cierre de CR-31» |
+| CR-9 | Especificación | Casos de prueba | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-9»); los paneles perdidos, en «Cierre de CR-31» |
 | CR-10 | Especificación | Diseñador de plantillas | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-10») |
-| CR-11 | Pruebas | Casos API / Casos UI | 🟡 | Son el banco enfocado en su tipo; mismo estado que el banco (CR-3) |
+| CR-11 | Pruebas | Casos API / Casos UI | ✅ | Son el banco enfocado en su tipo: cerrado con CR-3 |
 | CR-12 | Pruebas | Funcionalidades | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-12») |
 | CR-13 | Pruebas | Flujos | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-13») |
 | CR-14 | Pruebas | Suites | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-14») |
-| CR-15 | Pruebas | Conversaciones | 🟡 | 2026-11-29: la pantalla de conversaciones pasa a `entrypoints/web/exploration/chat.py` y sus árboles son registros `ConversationExploration` de `exploration`; el motor del chat y la IA siguen en la v1 (anfitrión: 45 nombres: `llm`, `workspace`, `core`) |
+| CR-15 | Pruebas | Conversaciones | ✅ | Cerrado con `5842335` (pantalla) y CR-3 (motor): `entrypoints/web/exploration/chat.py`, sin anfitrión ni código de la v1 |
 | CR-16 | Automatización | Observador | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-16») |
 | CR-17 | Automatización | Programaciones | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-17») |
 | CR-18 | Automatización | Variables y secuencias | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-18») |
@@ -445,10 +445,22 @@ Corregido: `scheduler.py` importaba un módulo que ya no existía; el ejecutable
 
 Borrado: `app/` (1.900 líneas), lo que solo usaba la migración, lo que nadie usaba en `src` y `check_v2_entries` (28 de 28).
 
-## Ajustes después del cierre
+## Cierre de CR-31 (2026-12-01)
 
-Se hacen comparando con `main`, una vez que `app/` ya no existe.
+Ajuste hecho después de cerrar el refactor, comparando con `main`: lo que Historias de usuario y Casos de prueba perdieron en E5.5 y E6.1.
 
-| ID | Ajuste |
-|---|---|
-| CR-31 | Recuperar en Historias de usuario y Casos de prueba la versatilidad de `workspace_layout` que se perdió en E5.5 y E6.1: los grupos del formulario y «Criterios» como paneles del riel, el «Documento» en vivo junto al formulario, el asistente de IA ubicable en el centro, a la derecha o abajo, y Guardar/Eliminar como acciones del riel |
+Decisiones:
+
+- **Un layout para «un documento que se escribe»** (`design_system/layouts/document_workspace.py`), que usan las dos pantallas: los campos en el riel, el documento en el centro, el asistente donde la persona quiera (abajo, a la derecha o en el centro) y Guardar, Archivar y Eliminar como acciones del riel. Dónde está cada cosa se recuerda por persona.
+- **Cada sección del esquema es un panel del riel** (`SchemaForm.sections`): lo que el Diseñador agrupa es lo que se ve. Después van los de la pantalla: Casos de prueba, Criterios, Automatización, Ficha, Versiones y Exportar.
+- **Un panel llevado al centro no se dibuja dos veces** (`workspace_layout(single_mount=True)`): en el riel queda dónde está y un botón para traerlo. Dos copias del mismo formulario no sabían lo que decía la otra. El Diseñador sigue con copias.
+- **Se lleva al centro arrastrándolo o con su botón.**
+- **El documento en vivo lo dibuja el motor de los reportes** (`representation.specification_reports.draft`) con lo escrito y sin guardar. Se redibuja al dejar de escribir (0,6 s), nunca por tecla.
+- **«Historias relacionadas» del Diseñador vuelve a servir**: el documento de un caso de prueba empieza por su historia, con los campos que pide su esquema y los criterios que verifica.
+- **Un solo chat por página** (`AssistantChat`): se dibuja donde esté, y una respuesta en camino llega aunque se lo mueva.
+- **Cuándo se cumple un criterio** se decide en un solo sitio (`specification_records.met_criteria`): lo usan la cobertura, «Ver más» en Criterios y el protocolo de agentes.
+- Lo que las dos pantallas muestran igual (estados, versiones, ficha, documento) está en `web/shared/document_page.py`.
+
+Corregido: con más de un panel en el centro se tapaba lo que va fijo debajo; las fechas de Ficha y Versiones salían en UTC; un esquema sin diseño no dejaba escribir el contenido ni los criterios de una historia; las listas del documento en pantalla salían sin viñetas.
+
+Pruebas: `tests/integration/test_documents.py` (lo que se escribe, la historia de un caso, cuándo se cumple un criterio) y `tests/e2e/test_web.py` (las dos pantallas).

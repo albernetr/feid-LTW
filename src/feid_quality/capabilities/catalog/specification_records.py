@@ -106,6 +106,16 @@ class Specifications:
         return [self.row(s) for s in sorted(self.found, key=lambda s: s.created_at, reverse=True) if s.id in sources]
 
 
+def met_criteria(rows: list[dict]) -> set[str]:
+    """The criteria that are met: what verifies each of them ran and all of it passed."""
+    passed: dict[str, bool] = {}
+    for row in rows:
+        ok = (row['last_run'] or {}).get('status') == 'passed'
+        for criterion_id in row['spec']['criteria_ids']:
+            passed[criterion_id] = passed.get(criterion_id, True) and ok
+    return {criterion_id for criterion_id, ok in passed.items() if ok}
+
+
 class _Input(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -126,6 +136,7 @@ class CoverageOutput(BaseModel):
     total: int
     automated: int
     passing: int
+    met_criteria: list[str] = Field(description='Los criterios que cumplen: lo que los verifica corrió y todo pasó')
 
 
 def _coverage(ctx: CapabilityContext, data: CoverageInput) -> CoverageOutput:
@@ -142,7 +153,8 @@ def _coverage(ctx: CapabilityContext, data: CoverageInput) -> CoverageOutput:
         if not rows:
             raise NotFound('Caso de prueba inexistente', specification_id=data.specification_id)
     return CoverageOutput(rows=rows, total=len(rows), automated=sum(1 for r in rows if r['automated']),
-                          passing=sum(1 for r in rows if r['last_run'] and r['last_run']['status'] == 'passed'))
+                          passing=sum(1 for r in rows if r['last_run'] and r['last_run']['status'] == 'passed'),
+                          met_criteria=sorted(met_criteria(rows)))
 
 
 CAPABILITIES = [

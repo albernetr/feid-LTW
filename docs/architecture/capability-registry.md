@@ -139,7 +139,7 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `requirements.drafts.save` | WRITE | Guarda lo aceptado: requisito y casos de prueba, en una transacción |
 | `test_design.specifications.save` | WRITE | El caso con su automatización y el flujo de sus pasos probados: todo o nada. CR-9 |
 | `test_design.steps.try` · `test_design.steps.proven` | EXECUTE · READ | Probar un paso sin dejarlo en el historial; qué pasos siguen probados |
-| `test_design.specifications.coverage` | READ | Casos de prueba, qué los automatiza y su última corrida |
+| `test_design.specifications.coverage` | READ | Casos de prueba, qué los automatiza, su última corrida y los criterios que cumplen |
 | `exploration.taps.list` · `exploration.interfaces.list` · `.get` · `.compare` | READ | Los taps y lo que el Observador aprendió, también contra el contrato |
 | `exploration.taps.create` · `.record` · `exploration.interfaces.set_baseline` · `.learn_history` · `.create_case` | WRITE | Observar, fijar lo conocido y convertirlo en una prueba |
 | `exploration.taps.delete` · `exploration.interfaces.forget` | DESTRUCTIVE | Quita un tap u olvida una interfaz |
@@ -179,6 +179,7 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `projects.features.delete` | DESTRUCTIVE | Elimina una que nada usa |
 | `representation.documents.render` · `.export` | READ | Un documento (o un borrador) con los datos del registro indicado |
 | `representation.files.store` | WRITE | Guarda una imagen o un adjunto y devuelve su referencia |
+| `representation.specification_reports.draft` | READ | Un requisito o un caso de prueba como documento, mientras se escribe |
 | `representation.specification_reports.get` · `.pages` · `.preview` | READ | El reporte de un requisito, de un caso o la matriz: como datos, para leerlo en pantalla, o una plantilla con datos de ejemplo |
 | `representation.reports.documents` · `.items` · `.export` | READ | Qué documentos le sirven a un reporte, de qué registros se saca y el archivo (uno, varios o la matriz) |
 | `representation.reports.view` | EXECUTE | Lo deja en HTML para abrirlo en una pestaña |

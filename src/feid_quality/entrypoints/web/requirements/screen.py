@@ -1,7 +1,7 @@
 """The requirements screen (E5.5): the list of a project's requirements and one requirement's page. The form is
-drawn from the requirement's `FieldSchema` (`schema_form`), so what the Designer shapes is what is captured; the
-lifecycle and the version history are visible; its test cases, export and assistant are in `panels`, importing and
-the matrix in `importing`. Talks only to capabilities (R4), through the web session."""
+drawn from the requirement's `FieldSchema` (`SchemaForm`), each section of it a panel beside the document as it reads
+(`DocumentWorkspace`), so what the Designer shapes is what is captured; its test cases, export and assistant are in
+`panels`, importing and the matrix in `importing`. Talks only to capabilities (R4), through the web session."""
 from __future__ import annotations
 
 import copy
@@ -9,25 +9,21 @@ import copy
 from nicegui import ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import badge, confirm, empty_state, guard
-from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, placed_keys, schema_form
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components.schema_form import SchemaForm, declared_values
+from feid_quality.entrypoints.web.design_system.layouts import DocumentWorkspace, Panel, RailAction
 
-from feid_quality.entrypoints.web.shared import assistant_memory, people
+from feid_quality.entrypoints.web.shared import assistant_memory, document_page, people
+from feid_quality.entrypoints.web.shared.document_page import FREE_STATUSES, PRIORITY_LABELS, STATUS_LABELS
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 from . import importing, panels
 from .context import FormHandle, PageContext
 
 ROUTE = '/stories'
-STATUS_LABELS = {'DRAFT': 'Borrador', 'IN_REVIEW': 'En revisión', 'APPROVED': 'Aprobado', 'ACTIVE': 'Activo',
-                 'DEPRECATED': 'Obsoleto', 'ARCHIVED': 'Archivado'}
-STATUS_TONES = {'DRAFT': 'neutral', 'IN_REVIEW': 'warning', 'APPROVED': 'positive', 'ACTIVE': 'primary',
-                'DEPRECATED': 'attention', 'ARCHIVED': 'neutral'}
-FREE_STATUSES = ('DRAFT', 'IN_REVIEW', 'ACTIVE', 'DEPRECATED')
 TYPE_LABELS = {'BUSINESS': 'Negocio', 'FUNCTIONAL': 'Funcional', 'NON_FUNCTIONAL': 'No funcional',
                'TECHNICAL': 'Técnico', 'REGULATORY': 'Regulatorio', 'CONSTRAINT': 'Restricción'}
-PRIORITY_LABELS = {'CRITICAL': 'Crítica', 'HIGH': 'Alta', 'MEDIUM': 'Media', 'LOW': 'Baja'}
-ORIGIN_LABELS = {'USER': 'persona', 'AGENT': 'agente', 'MIGRATION': 'migración'}
+ESSENTIALS = ('title', 'content', 'criteria')
 
 
 def _invoke(capability, payload=None, project_id=None):
@@ -36,14 +32,6 @@ def _invoke(capability, payload=None, project_id=None):
 
 def _features(project_id):
     return {f['id']: f['name'] for f in _invoke('projects.features.list', {}, project_id)['features']}
-
-
-def _summary(text):
-    """A version's change summary in words (a transition records the status code)."""
-    if text and text.startswith('Estado: '):
-        code = text[len('Estado: '):]
-        return f'Estado: {STATUS_LABELS.get(code, code)}'
-    return text or 'Cambio'
 
 
 def _notify_error(exc):
@@ -189,6 +177,7 @@ def _page(pid, current):
 
     def changed():
         state['dirty'] = True
+        workspace.document_changed()
 
     # ---------------------------------------------------------------- core fields (FIELDs the schema does not own)
 
@@ -210,7 +199,7 @@ def _page(pid, current):
     def slot_status(attributes):
         status = (current or {}).get('lifecycle_status', 'DRAFT')
         ui.label(attributes.get('label') or 'Estado').classes('text-sm text-gray-600')
-        badge(STATUS_LABELS.get(status, status), STATUS_TONES.get(status, 'neutral'))
+        document_page.status_badge(status)
 
     def slot_depends(attributes):
         options = {r['id']: f'{r.get("code") or ""} {r["title"]}'.strip() for r in others}
@@ -294,8 +283,8 @@ def _page(pid, current):
             state['criteria'] = _criteria_state([
                 {'text': c.get('text', ''), 'format': 'GHERKIN' if (c.get('given') or c.get('when') or c.get('then')) else 'FREE_TEXT',
                  'attributes': {k: c.get(k, '') for k in ('given', 'when', 'then')}} for c in draft['criteria']])
-        changed()
-        form_view.refresh()
+        state['dirty'] = True
+        workspace.refresh_fields()
 
     def set_attribute(key, value):
         state['attributes'][key] = value
@@ -351,18 +340,75 @@ def _page(pid, current):
                 _notify_error(exc)
         confirm(f'¿Archivar «{current["title"]}»? Deja de estar vigente, sin perder su historia.', really, 'Archivar')
 
-    # ---------------------------------------------------------------- header
+    # ---------------------------------------------------------------- the page
 
     status = (current or {}).get('lifecycle_status', 'DRAFT')
+
+    def layout():
+        return document_page.with_essentials(state['schema'].get('capture_layout'), ESSENTIALS)
+
+    def record():
+        ui.select(TYPE_LABELS, value=state['requirement_type'], label='Tipo de requisito') \
+            .props('outlined dense').classes('w-full').mark('requirement-type') \
+            .on_value_change(lambda e: (state.__setitem__('requirement_type', e.value), changed()))
+        document_page.schema_lines(state['schema'], current, latest, 'este requisito')
+        if current:
+            document_page.created_line(current)
+            document_page.lifecycle_line(status)
+
+    def side_panels():
+        form = SchemaForm(layout(), state['schema']['fields'], state['attributes'], slots=slots, on_change=changed)
+        titled = document_page.places(layout(), 'title')
+
+        def section(n, children):
+            if n == 0 and not titled:
+                slot_title({})   # every requirement has one, whatever its schema places
+            form.grid(children)
+        found = [Panel(s['id'], s['label'], s['icon'], lambda n=n, s=s: section(n, s['children']))
+                 for n, s in enumerate(form.sections())]
+        if not document_page.places(layout(), 'linked_test_cases'):
+            found.append(Panel('tests', 'Casos de prueba', 'science', lambda: panels.test_cases_panel(context)))
+        found.append(Panel('record', 'Ficha', 'badge', record))
+        if current:
+            found.append(Panel('versions', 'Versiones', 'history', lambda: document_page.versions(
+                _invoke('requirements.history', {'requirement_id': current['id']}, pid)['versions'])))
+        return [*found, Panel('export', 'Exportar', 'download', lambda: panels.export_panel(context))]
+
+    def document():
+        document_page.document(pid, state['title'], {
+            'kind': 'story', 'schema_ref': state['schema']['key'], 'schema_version': state['schema']['version'],
+            'attributes': state['attributes'], 'priority': state['priority'], 'description': state['description'],
+            'depends_on': state['depends_on'],
+            'criteria': [{k: c.get(k) for k in ('code', 'text', *(('given', 'when', 'then') if c['gherkin'] else ()))}
+                         for c in state['criteria']]}, 'requirement-document')
+
+    actions = [RailAction('save', 'Guardar' if current else 'Crear requisito', guard(save), mark='requirement-save')]
+    if current:
+        if status != 'ARCHIVED':
+            actions.append(RailAction('archive', 'Archivar', archive, color='grey-8', mark='requirement-archive'))
+        actions.append(RailAction('delete', 'Eliminar', guard(remove), color='negative', mark='requirement-delete'))
+    assistant = panels.assistant_of(context)
+    workspace = DocumentWorkspace('requirement', panels=side_panels, document=document, assistant=assistant.draw,
+                                  rail_actions=actions)
+
+    def pick_schema(e):
+        state['schema'] = next(s for s in schemas if s['key'] == e.value)
+        workspace.rebuild()
+
     with ui.row().classes('items-center gap-2 w-full no-wrap'):
         ui.link('← Requisitos', ROUTE).classes('text-sm')
         if current and current.get('code'):
             ui.label(current['code']).classes('font-mono text-gray-500').mark('requirement-code')
         ui.label(current['title'] if current else 'Nuevo requisito').classes('text-lg font-semibold truncate')
         if current:
-            badge(STATUS_LABELS.get(status, status), STATUS_TONES.get(status, 'neutral')).mark('requirement-status')
+            document_page.status_badge(status).mark('requirement-status')
             ui.label(f'v{current["version"]}').classes('text-xs text-gray-400').mark('requirement-version')
+            ui.button(icon='tab', on_click=lambda: ui.navigate.to(f'{ROUTE}/view?id={current["id"]}', new_tab=True)) \
+                .props('flat round dense').mark('requirement-open-viewer').tooltip('Abrir el visor del reporte')
         ui.space()
+        if not current and len(schemas) > 1:
+            ui.select({s['key']: s['name'] for s in schemas}, value=state['schema']['key'], label='Esquema de captura') \
+                .props('outlined dense').classes('w-80').on_value_change(pick_schema).mark('requirement-schema')
         if current and status != 'ARCHIVED':
             with ui.button('Mover a', icon='swap_horiz').props('outline dense no-caps').mark('requirement-move'):
                 with ui.menu():
@@ -375,91 +421,8 @@ def _page(pid, current):
                 ui.button('Aprobar', icon='verified', on_click=guard(
                     lambda: lifecycle('requirements.approve', {}, 'Requisito aprobado'))) \
                     .props('outline dense no-caps color=positive').mark('requirement-approve')
-        ui.button('Guardar' if current else 'Crear requisito', icon='save', on_click=guard(save)) \
-            .props('color=primary dense no-caps').mark('requirement-save')
-        if current:
-            with ui.button(icon='more_vert').props('flat round dense').mark('requirement-more'):
-                with ui.menu():
-                    if status != 'ARCHIVED':
-                        ui.menu_item('Archivar', on_click=archive).mark('requirement-archive')
-                    ui.menu_item('Eliminar', on_click=guard(remove)).mark('requirement-delete')
-
-    placed = placed_keys((state['schema'].get('capture_layout') or {}).get('body'))
-    side = [('tests', 'Casos de prueba', 'science', panels.test_cases_panel)] if 'linked_test_cases' not in placed else []
-    side.append(('export', 'Exportar', 'download', panels.export_panel))
-
-    def panel_card(mark, label, icon, render, classes=''):
-        with ui.card().classes(f'w-full {classes}').mark(f'requirement-extension-{mark}'):
-            with ui.row().classes('items-center gap-2'):
-                ui.icon(icon).classes('text-gray-500')
-                ui.label(label).classes('font-semibold')
-            render(context)
-
-    with ui.element('div').classes('grid grid-cols-12 gap-4 w-full items-start'):
-        with ui.column().classes('col-span-12 lg:col-span-8 gap-3'):
-            if not current and len(schemas) > 1:
-                def pick_schema(e):
-                    state['schema'] = next(s for s in schemas if s['key'] == e.value)
-                    form_view.refresh()
-                    schema_line.refresh()
-                ui.select({s['key']: s['name'] for s in schemas}, value=state['schema']['key'], label='Esquema de captura') \
-                    .props('outlined dense').classes('w-80').on_value_change(pick_schema).mark('requirement-schema')
-
-            @ui.refreshable
-            def form_view():
-                if 'title' not in placed_keys((state['schema'].get('capture_layout') or {}).get('body')):
-                    slot_title({})   # every requirement has one, whatever its schema places
-                schema_form(state['schema'].get('capture_layout') or {}, state['schema']['fields'], state['attributes'],
-                            slots=slots, on_change=changed)
-            form_view()
-            panel_card('assistant', 'Asistente de IA', 'smart_toy', panels.assistant_panel_of)
-
-        with ui.column().classes('col-span-12 lg:col-span-4 gap-3'):
-            with ui.card().classes('w-full gap-2').mark('requirement-card-record'):
-                ui.label('Ficha').classes('font-semibold')
-                ui.select(TYPE_LABELS, value=state['requirement_type'], label='Tipo de requisito') \
-                    .props('outlined dense').classes('w-full').mark('requirement-type') \
-                    .on_value_change(lambda e: (state.__setitem__('requirement_type', e.value), changed()))
-
-                @ui.refreshable
-                def schema_line():
-                    ui.label(f'Esquema: {state["schema"]["name"]} · v{state["schema"]["version"]}').classes('text-xs text-gray-500')
-                schema_line()
-                if current and latest > current['schema_version']:
-                    ui.label(f'El esquema ya va en la versión {latest}: este requisito conserva la versión con la '
-                             'que se capturó.').classes('text-xs text-amber-700')
-                if current:
-                    ui.label(f'Creado por {people.actor_name(current["created_by"])} · '
-                             f'{str(current["created_at"])[:16].replace("T", " ")}').classes('text-xs text-gray-500')
-            if current:
-                with ui.card().classes('w-full gap-1').mark('requirement-card-lifecycle'):
-                    ui.label('Ciclo de vida').classes('font-semibold')
-                    with ui.row().classes('items-center gap-1 flex-wrap'):
-                        for i, step in enumerate(('DRAFT', 'IN_REVIEW', 'APPROVED', 'ACTIVE', 'DEPRECATED')):
-                            if i:
-                                ui.icon('chevron_right').classes('text-gray-300')
-                            if step == status:
-                                badge(STATUS_LABELS[step], STATUS_TONES[step])
-                            else:
-                                ui.label(STATUS_LABELS[step]).classes('text-xs text-gray-400')
-                    if status == 'ARCHIVED':
-                        ui.label('Archivado: ya no está vigente.').classes('text-xs text-gray-500')
-                with ui.card().classes('w-full gap-1').mark('requirement-card-history'):
-                    ui.label('Versiones').classes('font-semibold')
-                    history = _invoke('requirements.history', {'requirement_id': current['id']}, pid)['versions']
-                    if not history:
-                        ui.label('Sin versiones registradas.').classes('text-xs text-gray-400')
-                    for v in history[:12]:
-                        with ui.row().classes('items-baseline gap-2 w-full no-wrap'):
-                            ui.label(f'v{v["version"]}').classes('text-xs font-mono w-8')
-                            with ui.column().classes('gap-0 grow min-w-0'):
-                                ui.label(_summary(v.get('change_summary'))).classes('text-xs')
-                                ui.label(f'{people.actor_name(v["created_by"])} · {ORIGIN_LABELS.get(v["origin"], v["origin"])} · '
-                                         f'{str(v["created_at"])[:16].replace("T", " ")}').classes('text-xs text-gray-400')
-                    if len(history) > 12:
-                        ui.label(f'… y {len(history) - 12} más').classes('text-xs text-gray-400')
-            for mark, label, icon, render in side:
-                panel_card(mark, label, icon, render, 'gap-2')
+        workspace.toolbar()
+    workspace.draw()
 
 
 def requirement_edit(id: str = ''):

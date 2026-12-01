@@ -18,7 +18,7 @@ from ..descriptor import Capability
 from . import requirements as _requirements
 from . import test_design as _test_design
 from .drafting import default_schema
-from .specification_records import REQUIREMENT, VERIFIES, Specifications, requirement_record
+from .specification_records import REQUIREMENT, VERIFIES, Specifications, met_criteria, requirement_record
 
 STORY_FIELDS = ('as_a', 'i_want', 'so_that')
 
@@ -179,14 +179,11 @@ def _export(ctx: CapabilityContext, data: _Input) -> ExportOutput:
     stories = []
     for found in requirements.list_requirements(ctx.connection, ctx.project_id):
         story, rows = requirement_record(ctx.connection, found), specifications.verifying(found.id)
-
-        def met(criterion_id: str) -> bool:
-            covering = [r for r in rows if criterion_id in r['spec']['criteria_ids']]
-            return bool(covering) and all((r['last_run'] or {}).get('status') == 'passed' for r in covering)
+        met = met_criteria(rows)
         stories.append({
             'title': story['title'], 'code': story.get('code', ''), **{k: story[k] for k in STORY_FIELDS},
             'priority': story['priority'],
-            'criteria': [{'text': c['text'], 'status': 'met' if met(c['id']) else 'pending'} for c in story['criteria'] if c['text']],
+            'criteria': [{'text': c['text'], 'status': 'met' if c['id'] in met else 'pending'} for c in story['criteria'] if c['text']],
             'test_cases': [{'title': s['title'], 'code': s.get('code', ''), 'preconditions': s['preconditions'],
                             'steps': [{'action': p['action'], 'expected': p['expected']} for p in s['steps']],
                             'priority': s['priority'], 'type': s['type']} for s in (r['spec'] for r in rows)]})

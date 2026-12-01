@@ -1,7 +1,7 @@
 """Assistant UI: history + input + optional extra content, and the menu of what the conversation remembers."""
 from typing import Callable
 
-from nicegui import ui
+from nicegui import context, ui
 
 from ..feedback import confirm, guard
 from ._types import AssistantMemory, AssistantProfile
@@ -15,51 +15,74 @@ def assistant_header(title: str, tooltip: str = '') -> None:
             ui.icon('info', size='xs', color='grey').classes('cursor-help').tooltip(tooltip)
 
 
-def assistant_panel(profile: AssistantProfile, *, thread: list, memory: AssistantMemory, candidates=None) -> None:
-    """Callable more than once on the same page (one per physical mount: side/center/bottom) as long as `thread` and
-    `memory` are the same objects on every mount, so they never diverge.
+class AssistantChat:
+    """What is talked about with the assistant of a page. It may be drawn again somewhere else on the page (even while an
+    answer is on its way): all of it is the same chat. `candidates`: page content between the history and the input."""
 
-    - `candidates`: optional callable rendering page content between the history and the input."""
+    def __init__(self, profile: AssistantProfile, *, thread: list, memory: AssistantMemory,
+                 candidates: Callable[[], None] | None = None) -> None:
+        self.profile, self.thread, self.memory = profile, thread, memory
+        self._history = ui.refreshable(self._draw_history)
+        self._candidates = ui.refreshable(candidates) if candidates else None
 
-    @ui.refreshable
-    def history_view():
-        if not thread:
-            ui.label(profile.empty_hint).classes('text-sm text-gray-400')
-        for turn in thread:
+    def refresh(self) -> None:
+        self._history.refresh()
+
+    def refresh_candidates(self) -> None:
+        if self._candidates:
+            self._candidates.refresh()
+
+    def draw(self, height: str = '') -> None:
+        """`height`: the most the conversation takes (CSS); beyond it, it scrolls and its end stays in sight."""
+        mark = f'{self.profile.name}-assistant'
+        with ui.row().classes('w-full items-center justify-between no-wrap'):
+            assistant_header('Asistente de IA', self.profile.tooltip)
+            assistant_memory_button(self.memory, self.thread, self.refresh, mark=f'{mark}-menu')
+        # column-reverse: a browser keeps that scroll at the end while it grows
+        with ui.element('div').classes('w-full').style(
+                f'max-height:{height};overflow:hidden auto;display:flex;flex-direction:column-reverse' if height else ''):
+            with ui.column().classes('w-full gap-2'):
+                self._history()
+                if self._candidates:
+                    self._candidates()
+        with ui.row().classes('w-full items-center gap-2 no-wrap'):
+            box = ui.input(placeholder=self.profile.placeholder).props('outlined dense').classes('grow').mark(f'{mark}-input')
+            box.on('keydown.enter', lambda: self._send(box))
+            ui.button(icon='send', on_click=lambda: self._send(box)).props('round dense color=primary').mark(f'{mark}-send')
+
+    def _draw_history(self) -> None:
+        if not self.thread:
+            ui.label(self.profile.empty_hint).classes('text-sm text-gray-400')
+        for turn in self.thread:
             with ui.chat_message(name='Tú' if turn['who'] == 'user' else 'Asistente', sent=turn['who'] == 'user').classes('w-full'):
                 ui.label(turn['text']).style('white-space:pre-wrap')
-    history_view()
-    if candidates:
-        candidates()
 
-    async def send(box):
+    def _say(self, who: str, text: str) -> None:
+        self.thread.append({'who': who, 'text': text})
+        self.memory.append(self.thread[-1])
+        self.refresh()
+
+    async def _send(self, box) -> None:
         text = (box.value or '').strip()
         if not text:
             return
         box.value = ''
-        thread.append({'who': 'user', 'text': text})
-        memory.append(thread[-1])
-        history_view.refresh()
-        lowered = text.lower()
-        try:
-            intent = next((i for i in profile.intents
-                           if any(k in lowered for k in i.keywords) or (i.also_match and i.also_match(text))), None)
-            if intent:
-                reply = await intent.handler(text)
-            elif profile.fallback:
-                reply = await profile.fallback(text, thread[:-1])
-            else:
-                reply = 'No tengo nada configurado para responder a esto todavía.'
-        except profile.catch as exc:
-            reply = f'No pude: {exc}'
-        thread.append({'who': 'assistant', 'text': reply})
-        memory.append(thread[-1])
-        history_view.refresh()
+        with context.client:      # the panel may be drawn elsewhere while it answers
+            self._say('user', text)
+            self._say('assistant', await self._answer(text))
 
-    with ui.row().classes('w-full items-center gap-2'):
-        box = ui.input(placeholder=profile.placeholder).props('outlined dense').classes('grow').mark(f'{profile.name}-assistant-input')
-        box.on('keydown.enter', lambda: send(box))
-        ui.button(icon='send', on_click=lambda: send(box)).props('round dense color=primary').mark(f'{profile.name}-assistant-send')
+    async def _answer(self, text: str) -> str:
+        profile, lowered = self.profile, text.lower()
+        intent = next((i for i in profile.intents
+                       if any(k in lowered for k in i.keywords) or (i.also_match and i.also_match(text))), None)
+        try:
+            if intent:
+                return await intent.handler(text)
+            if profile.fallback:
+                return await profile.fallback(text, self.thread[:-1])
+        except profile.catch as exc:
+            return f'No pude: {exc}'
+        return 'No tengo nada configurado para responder a esto todavía.'
 
 
 KEEP_LAST = 20

@@ -1,7 +1,7 @@
 """The test case screen (E6.1): the list of a project's test specifications and one specification's page. The form
-is drawn from the specification's `FieldSchema` (`schema_form`); steps are edited with their identity; what the
-specification verifies (a requirement and some of its criteria) is a trace link; the lifecycle and the version
-history are visible; how each step is carried out is in `step_editor`, its automation, export and assistant in `panels`. Talks
+is drawn from the specification's `FieldSchema` (`SchemaForm`), each section of it a panel beside the document as it
+reads (`DocumentWorkspace`); steps are edited with their identity; what the specification verifies (a requirement and
+some of its criteria) is a trace link; how each step is carried out is in `step_editor`, its automation, export and assistant in `panels`. Talks
 only to capabilities (R4), through the web session."""
 from __future__ import annotations
 
@@ -12,34 +12,23 @@ from nicegui import ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
-from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, placed_keys, schema_form
+from feid_quality.entrypoints.web.design_system.components.schema_form import SchemaForm, declared_values
+from feid_quality.entrypoints.web.design_system.layouts import DocumentWorkspace, Panel, RailAction
 
-from feid_quality.entrypoints.web.shared import assistant_memory, people
+from feid_quality.entrypoints.web.shared import assistant_memory, document_page
+from feid_quality.entrypoints.web.shared.document_page import FREE_STATUSES, PRIORITY_LABELS, STATUS_LABELS
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 from . import panels, step_editor
 from .context import FormHandle, SpecContext
 
 ROUTE = '/test-specs'
-STATUS_LABELS = {'DRAFT': 'Borrador', 'IN_REVIEW': 'En revisión', 'APPROVED': 'Aprobado', 'ACTIVE': 'Activo',
-                 'DEPRECATED': 'Obsoleto', 'ARCHIVED': 'Archivado'}
-STATUS_TONES = {'DRAFT': 'neutral', 'IN_REVIEW': 'warning', 'APPROVED': 'positive', 'ACTIVE': 'primary',
-                'DEPRECATED': 'attention', 'ARCHIVED': 'neutral'}
-FREE_STATUSES = ('DRAFT', 'IN_REVIEW', 'ACTIVE', 'DEPRECATED')
 TYPE_LABELS = {'FUNCTIONAL': 'Funcional', 'REGRESSION': 'Regresión', 'SMOKE': 'Smoke', 'EXPLORATORY': 'Exploratorio'}
-PRIORITY_LABELS = {'CRITICAL': 'Crítica', 'HIGH': 'Alta', 'MEDIUM': 'Media', 'LOW': 'Baja'}
-ORIGIN_LABELS = {'USER': 'persona', 'AGENT': 'agente', 'MIGRATION': 'migración'}
+ESSENTIALS = ('title', 'story_id', 'preconditions', 'steps')
 
 
 def _invoke(capability, payload=None, project_id=None):
     return session.invoke(capability, payload, project_id=project_id)
-
-
-def _summary(text):
-    if text and text.startswith('Estado: '):
-        code = text[len('Estado: '):]
-        return f'Estado: {STATUS_LABELS.get(code, code)}'
-    return text or 'Cambio'
 
 
 def _notify_error(exc):
@@ -170,6 +159,7 @@ def _page(pid, current, story_id):
 
     def changed():
         state['dirty'] = True
+        workspace.document_changed()
 
     # ---------------------------------------------------------------- core fields (FIELDs the schema does not own)
 
@@ -177,15 +167,33 @@ def _page(pid, current, story_id):
         ui.input(attributes.get('label') or 'Título', value=state['title']).props('outlined dense').classes('w-full') \
             .mark('spec-title').on_value_change(lambda e: (state.__setitem__('title', e.value), changed()))
 
+    def criterion_dialog(requirement, criterion):
+        """One criterion in full, to decide whether this test case verifies it."""
+        met = criterion['id'] in _invoke('test_design.specifications.coverage', {'requirement_id': requirement['id']},
+                                         pid)['met_criteria']
+        with ui.dialog() as dialog, ui.card().classes('w-[560px] max-w-full gap-2').mark('spec-criterion-dialog'):
+            ui.label(' '.join(filter(None, (criterion.get('code'), criterion['text']))) or 'Criterio de aceptación') \
+                .classes('text-lg font-semibold')
+            for label, key in (('Dado (contexto inicial)', 'given'), ('Cuando (acción)', 'when'),
+                               ('Entonces (resultado esperado)', 'then')):
+                if (criterion['attributes'] or {}).get(key):
+                    ui.label(label).classes('text-xs font-semibold text-gray-500')
+                    ui.label(criterion['attributes'][key]).classes('text-sm').style('white-space:pre-wrap')
+            ui.label('Cumplido: lo que lo verifica corrió y todo pasó.' if met else
+                     'Pendiente: todavía no lo verifica nada que haya corrido y pasado.').classes('text-xs text-gray-500')
+            with ui.row().classes('justify-end w-full'):
+                ui.button('Cerrar', on_click=dialog.close).props('flat')
+        dialog.open()
+
     @ui.refreshable
     def criteria_view():
         requirement = by_id.get(state['requirement_id'])
         if not requirement:
+            ui.label('Elige primero el requisito que verifica.').classes('text-sm text-gray-400')
             return
         if not requirement['criteria']:
-            ui.label('Ese requisito todavía no tiene criterios de aceptación.').classes('text-xs text-gray-400')
+            ui.label('Ese requisito todavía no tiene criterios de aceptación.').classes('text-sm text-gray-400')
             return
-        ui.label('Criterios que verifica').classes('text-sm text-gray-600')
 
         def toggle(value, criterion_id):
             if value and criterion_id not in state['criterion_ids']:
@@ -197,9 +205,19 @@ def _page(pid, current, story_id):
             gherkin = [f'{label} {v}' for label, v in zip(('Dado', 'cuando', 'entonces'),
                                                           ((c['attributes'] or {}).get(k) for k in ('given', 'when', 'then'))) if v]
             text = ' · '.join(part for part in (c['text'], ', '.join(gherkin)) if part)
-            ui.checkbox(f'{c.get("code") or "•"} {text}', value=c['id'] in state['criterion_ids']) \
-                .classes('text-sm').mark(f'spec-criterion-check-{c["id"]}') \
-                .on_value_change(lambda e, cid=c['id']: toggle(e.value, cid))
+            with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                ui.checkbox(f'{c.get("code") or "•"} {text}', value=c['id'] in state['criterion_ids']) \
+                    .classes('text-sm grow min-w-0').mark(f'spec-criterion-check-{c["id"]}') \
+                    .on_value_change(lambda e, cid=c['id']: toggle(e.value, cid))
+                ui.button('Ver más', on_click=guard(lambda c=c: criterion_dialog(requirement, c))) \
+                    .props('flat dense no-caps size=sm color=primary').classes('shrink-0').mark(f'spec-criterion-detail-{c["id"]}')
+
+    @ui.refreshable
+    def verifies_link():
+        requirement = by_id.get(state['requirement_id'])
+        if requirement:
+            ui.link(f'Verifica: {requirement.get("code") or ""} {requirement["title"]}'.strip(),
+                    f'/stories/edit?id={requirement["id"]}').classes('text-sm').mark('spec-verifies-link')
 
     def slot_requirement(attributes):
         def pick(value):
@@ -207,11 +225,11 @@ def _page(pid, current, story_id):
             state['criterion_ids'] = []   # criteria of the previous requirement no longer apply
             changed()
             criteria_view.refresh()
+            verifies_link.refresh()
         options = {r['id']: f'{r.get("code") or ""} {r["title"]}'.strip() for r in requirements}
         ui.select(options, value=state['requirement_id'], label=attributes.get('label') or 'Requisito que verifica',
                   clearable=True).props('outlined dense').classes('w-full').mark('spec-story') \
             .on_value_change(lambda e: pick(e.value))
-        criteria_view()
 
     def slot_feature(attributes):
         options = {None: '— Sin funcionalidad —', **{f['id']: f['name'] for f in _invoke('projects.features.list', {}, pid)['features']}}
@@ -329,8 +347,8 @@ def _page(pid, current, story_id):
         for key, value in (draft.get('attributes') or {}).items():
             if key in declared:
                 state['attributes'][key] = value
-        changed()
-        form_view.refresh()
+        state['dirty'] = True
+        workspace.refresh_fields()
 
     context.form = FormHandle(values=values, apply=apply)
 
@@ -387,18 +405,72 @@ def _page(pid, current, story_id):
                 _notify_error(exc)
         confirm(f'¿Archivar «{current["title"]}»? Deja de estar vigente, sin perder su historia.', really, 'Archivar')
 
-    # ---------------------------------------------------------------- header
+    # ---------------------------------------------------------------- the page
 
     status = (current or {}).get('lifecycle_status', 'DRAFT')
+
+    def layout():
+        return document_page.with_essentials(state['schema'].get('capture_layout'), ESSENTIALS)
+
+    def record():
+        document_page.schema_lines(state['schema'], current, latest, 'este caso')
+        verifies_link()
+        if current:
+            document_page.created_line(current)
+            document_page.lifecycle_line(status)
+
+    def side_panels():
+        form = SchemaForm(layout(), state['schema']['fields'], state['attributes'], slots=slots, on_change=changed)
+        titled = document_page.places(layout(), 'title')
+
+        def section(n, children):
+            if n == 0 and not titled:
+                slot_title({})   # every test case has one, whatever its schema places
+            form.grid(children)
+        found = [Panel(s['id'], s['label'], s['icon'], lambda n=n, s=s: section(n, s['children']))
+                 for n, s in enumerate(form.sections())]
+        found += [Panel('criteria', 'Criterios', 'checklist', criteria_view),
+                  Panel('automation', 'Automatización', 'smart_toy', lambda: panels.automation_panel(context)),
+                  Panel('record', 'Ficha', 'badge', record)]
+        if current:
+            found.append(Panel('versions', 'Versiones', 'history', lambda: document_page.versions(
+                _invoke('test_design.specifications.history', {'specification_id': current['id']}, pid)['versions'])))
+        return [*found, Panel('export', 'Exportar', 'download', lambda: panels.export_panel(context))]
+
+    def document():
+        document_page.document(pid, state['title'], {
+            'kind': 'test_case', 'schema_ref': state['schema']['key'], 'schema_version': state['schema']['version'],
+            'attributes': state['attributes'], 'priority': state['priority'], 'test_type': state['test_type'],
+            'preconditions': state['preconditions'], 'requirement_id': state['requirement_id'],
+            'criterion_ids': state['criterion_ids'],
+            'steps': [{k: s.get(k) for k in ('action', 'expected')} for s in state['steps']]}, 'spec-document')
+
+    actions = [RailAction('save', 'Guardar' if current else 'Crear caso de prueba', guard(save), mark='spec-save')]
+    if current:
+        if status != 'ARCHIVED':
+            actions.append(RailAction('archive', 'Archivar', archive, color='grey-8', mark='spec-archive'))
+        actions.append(RailAction('delete', 'Eliminar', remove, color='negative', mark='spec-delete'))
+    assistant = panels.assistant_of(context)
+    workspace = DocumentWorkspace('spec', panels=side_panels, document=document, assistant=assistant.draw, rail_actions=actions)
+
+    def pick_schema(e):
+        state['schema'] = next(s for s in schemas if s['key'] == e.value)
+        workspace.rebuild()
+
     with ui.row().classes('items-center gap-2 w-full no-wrap'):
         ui.link('← Casos de prueba', ROUTE).classes('text-sm')
         if current and current.get('code'):
             ui.label(current['code']).classes('font-mono text-gray-500').mark('spec-code')
         ui.label(current['title'] if current else 'Nuevo caso de prueba').classes('text-lg font-semibold truncate')
         if current:
-            badge(STATUS_LABELS.get(status, status), STATUS_TONES.get(status, 'neutral')).mark('spec-status')
+            document_page.status_badge(status).mark('spec-status')
             ui.label(f'v{current["version"]}').classes('text-xs text-gray-400').mark('spec-version')
+            ui.button(icon='tab', on_click=lambda: ui.navigate.to(f'{ROUTE}/view?id={current["id"]}', new_tab=True)) \
+                .props('flat round dense').mark('spec-open-viewer').tooltip('Abrir el visor del reporte')
         ui.space()
+        if not current and len(schemas) > 1:
+            ui.select({s['key']: s['name'] for s in schemas}, value=state['schema']['key'], label='Esquema de captura') \
+                .props('outlined dense').classes('w-80').on_value_change(pick_schema).mark('spec-schema')
         if current and status != 'ARCHIVED':
             with ui.button('Mover a', icon='swap_horiz').props('outline dense no-caps').mark('spec-move'):
                 with ui.menu():
@@ -411,91 +483,8 @@ def _page(pid, current, story_id):
                 ui.button('Aprobar', icon='verified', on_click=guard(
                     lambda: lifecycle('test_design.specifications.approve', {}, 'Caso de prueba aprobado'))) \
                     .props('outline dense no-caps color=positive').mark('spec-approve')
-        ui.button('Guardar' if current else 'Crear caso de prueba', icon='save', on_click=guard(save)) \
-            .props('color=primary dense no-caps').mark('spec-save')
-        if current:
-            with ui.button(icon='more_vert').props('flat round dense').mark('spec-more'):
-                with ui.menu():
-                    if status != 'ARCHIVED':
-                        ui.menu_item('Archivar', on_click=archive).mark('spec-archive')
-                    ui.menu_item('Eliminar', on_click=remove).mark('spec-delete')
-
-    def panel_card(mark, label, icon, render, classes=''):
-        with ui.card().classes(f'w-full {classes}').mark(f'spec-extension-{mark}'):
-            with ui.row().classes('items-center gap-2'):
-                ui.icon(icon).classes('text-gray-500')
-                ui.label(label).classes('font-semibold')
-            render(context)
-
-    with ui.element('div').classes('grid grid-cols-12 gap-4 w-full items-start'):
-        with ui.column().classes('col-span-12 lg:col-span-8 gap-3'):
-            if not current and len(schemas) > 1:
-                def pick_schema(e):
-                    state['schema'] = next(s for s in schemas if s['key'] == e.value)
-                    form_view.refresh()
-                    schema_line.refresh()
-                ui.select({s['key']: s['name'] for s in schemas}, value=state['schema']['key'], label='Esquema de captura') \
-                    .props('outlined dense').classes('w-80').on_value_change(pick_schema).mark('spec-schema')
-
-            @ui.refreshable
-            def form_view():
-                layout = state['schema'].get('capture_layout') or {}
-                if not (layout.get('body') or []):   # a schema without a layout still captures the essentials
-                    layout = {'body': [{'id': 'g', 'kind': 'CONTAINER', 'attributes': {'label': 'General', 'icon': 'edit_note'},
-                                        'children': [{'id': f'f-{k}', 'kind': 'FIELD', 'children': [],
-                                                      'attributes': {'field_key': k}}
-                                                     for k in ('title', 'story_id', 'preconditions', 'steps')]}]}
-                if 'title' not in placed_keys(layout['body']):
-                    slot_title({})   # every test case has one, whatever its schema places
-                schema_form(layout, state['schema']['fields'], state['attributes'], slots=slots, on_change=changed)
-            form_view()
-            panel_card('assistant', 'Asistente de IA', 'auto_awesome', panels.assistant_panel_of)
-
-        with ui.column().classes('col-span-12 lg:col-span-4 gap-3'):
-            with ui.card().classes('w-full gap-2').mark('spec-card-record'):
-                ui.label('Ficha').classes('font-semibold')
-
-                @ui.refreshable
-                def schema_line():
-                    ui.label(f'Esquema: {state["schema"]["name"]} · v{state["schema"]["version"]}').classes('text-xs text-gray-500')
-                schema_line()
-                if current and latest > current['schema_version']:
-                    ui.label(f'El esquema ya va en la versión {latest}: este caso conserva la versión con la que se '
-                             'capturó.').classes('text-xs text-amber-700')
-                requirement = by_id.get(state['requirement_id'])
-                if requirement:
-                    ui.link(f'Verifica: {requirement.get("code") or ""} {requirement["title"]}'.strip(),
-                            f'/stories/edit?id={requirement["id"]}').classes('text-sm').mark('spec-verifies-link')
-                if current:
-                    ui.label(f'Creado por {people.actor_name(current["created_by"])} · '
-                             f'{str(current["created_at"])[:16].replace("T", " ")}').classes('text-xs text-gray-500')
-            if current:
-                with ui.card().classes('w-full gap-1').mark('spec-card-lifecycle'):
-                    ui.label('Ciclo de vida').classes('font-semibold')
-                    with ui.row().classes('items-center gap-1 flex-wrap'):
-                        for i, step in enumerate(('DRAFT', 'IN_REVIEW', 'APPROVED', 'ACTIVE', 'DEPRECATED')):
-                            if i:
-                                ui.icon('chevron_right').classes('text-gray-300')
-                            if step == status:
-                                badge(STATUS_LABELS[step], STATUS_TONES[step])
-                            else:
-                                ui.label(STATUS_LABELS[step]).classes('text-xs text-gray-400')
-                    if status == 'ARCHIVED':
-                        ui.label('Archivado: ya no está vigente.').classes('text-xs text-gray-500')
-                with ui.card().classes('w-full gap-1').mark('spec-card-history'):
-                    ui.label('Versiones').classes('font-semibold')
-                    history = _invoke('test_design.specifications.history', {'specification_id': current['id']}, pid)['versions']
-                    for v in history[:12]:
-                        with ui.row().classes('items-baseline gap-2 w-full no-wrap'):
-                            ui.label(f'v{v["version"]}').classes('text-xs font-mono w-8')
-                            with ui.column().classes('gap-0 grow min-w-0'):
-                                ui.label(_summary(v.get('change_summary'))).classes('text-xs')
-                                ui.label(f'{people.actor_name(v["created_by"])} · {ORIGIN_LABELS.get(v["origin"], v["origin"])} · '
-                                         f'{str(v["created_at"])[:16].replace("T", " ")}').classes('text-xs text-gray-400')
-                    if len(history) > 12:
-                        ui.label(f'… y {len(history) - 12} más').classes('text-xs text-gray-400')
-            panel_card('automation', 'Automatización', 'smart_toy', panels.automation_panel, 'gap-2')
-            panel_card('export', 'Exportar', 'download', panels.export_panel, 'gap-2')
+        workspace.toolbar()
+    workspace.draw()
 
 
 def register() -> None:

@@ -13,7 +13,7 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, empty_state, guard, local_time
-from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, schema_form
+from feid_quality.entrypoints.web.design_system.components.schema_form import SchemaForm, declared_values
 from feid_quality.entrypoints.web.shared import execution_detail, people, run_follow
 from feid_quality.entrypoints.web.shared.defect_report import (
     PRIORITY_LABELS, SEVERITY_LABELS, STATUS_LABELS, report_dialog, status_badge)
@@ -296,9 +296,9 @@ class _Defect:
         def slot_description(attributes):
             ui.textarea(attributes.get('label') or 'Descripción', value=state['description']) \
                 .props('outlined dense autogrow').classes('w-full').on_value_change(keep('description'))
-        schema_form(schema.get('capture_layout') or {}, fields, state['attributes'],
-                    slots={'title': slot_title, 'severity': slot_severity, 'priority': slot_priority,
-                           'description': slot_description})
+        SchemaForm(schema.get('capture_layout') or {}, fields, state['attributes'],
+                   slots={'title': slot_title, 'severity': slot_severity, 'priority': slot_priority,
+                          'description': slot_description}).draw()
 
         def save():
             self._call('update', {**state, 'description': state['description'] or '',

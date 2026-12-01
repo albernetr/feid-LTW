@@ -2,7 +2,7 @@
 from nicegui import ui
 
 from feid_quality.entrypoints.web.design_system.components.assistant import (
-    AssistantIntent, AssistantProfile, PageMemory, assistant_header, assistant_memory_button, assistant_panel)
+    AssistantChat, AssistantIntent, AssistantProfile, PageMemory)
 
 _MEMORY = PageMemory()
 
@@ -27,19 +27,10 @@ _PROFILE = AssistantProfile(
 
 @ui.page('/assistant/demo')
 def assistant_demo():
-    thread = _MEMORY.load()
-
-    @ui.refreshable
-    def panel():
-        assistant_header('Asistente de IA', _PROFILE.tooltip)
-        assistant_panel(_PROFILE, thread=thread, memory=_MEMORY)
-
     with ui.column().classes('w-full p-4 gap-4').style('max-width:640px'):
-        with ui.row().classes('items-center justify-between w-full'):
-            ui.label('Demo de Asistente').classes('text-2xl font-semibold')
-            assistant_memory_button(_MEMORY, thread, panel.refresh, mark='demo-assistant-menu')
+        ui.label('Demo de Asistente').classes('text-2xl font-semibold')
         with ui.card().classes('w-full'):
-            panel()
+            AssistantChat(_PROFILE, thread=_MEMORY.load(), memory=_MEMORY).draw()
 
 
 @ui.page('/assistant/demo-reset')
