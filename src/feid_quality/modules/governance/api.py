@@ -100,61 +100,88 @@ def delete_connection(connection: Connection, connection_id: str) -> None:
     _connectors.delete_connection(SqlConnectorRepository(connection), connection_id)
 
 
-# --------------------------------------------------------------------------- records moved from the v1
+# --------------------------------------------------------------------------- the people who sign in (CR-27)
+from .application import accounts as _accounts  # noqa: E402
+from .domain.account import MIN_PASSWORD, Account, SignIn  # noqa: E402
+from .infrastructure import os_user as _os_user  # noqa: E402
+from .infrastructure.persistence.account_repository import SqlAccountRepository  # noqa: E402
+from .infrastructure.persistence.setting_repository import SqlSettings  # noqa: E402
 
-from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
-from .domain.records import UserAccount, Setting  # noqa: E402,F401
-from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
-
-
-def get_user(connection: Connection, record_id: str) -> UserAccount | None:
-    return _record_repos.users(connection).get(record_id)
-
-
-def list_users(connection: Connection, project_id: str | None = None) -> list[UserAccount]:
-    """Newest first; without a project, all of them."""
-    return _record_repos.users(connection).list(project_id)
+__all__ += ['Account', 'SignIn', 'MIN_PASSWORD', 'accounts', 'find_account', 'get_account', 'os_username', 'os_user_account',
+            'register_account', 'account_with_password', 'account_as_os_user', 'update_account', 'change_password',
+            'delete_account', 'put_account', 'get_setting', 'put_setting', 'forget_setting', 'settings_starting_with']
 
 
-def create_user(connection: Connection, **fields) -> UserAccount:
-    return _shared_records.create(_record_repos.users(connection), UserAccount, **fields)
+def accounts(connection: Connection) -> list[Account]:
+    """By name."""
+    return SqlAccountRepository(connection).list()
 
 
-def update_user(connection: Connection, record_id: str, **fields) -> UserAccount:
-    return _shared_records.change(_record_repos.users(connection), record_id, **fields)
+def find_account(connection: Connection, account_id: str | None) -> Account | None:
+    return SqlAccountRepository(connection).get(account_id) if account_id else None
 
 
-def delete_user(connection: Connection, record_id: str) -> UserAccount:
-    return _shared_records.remove(_record_repos.users(connection), record_id)
+def get_account(connection: Connection, account_id: str) -> Account:
+    return _accounts.get(SqlAccountRepository(connection), account_id)
 
 
-def delete_users_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.users(connection).delete_for_project(project_id)
+def os_username() -> str:
+    """Who is signed in to the operating system of this machine."""
+    return _os_user.current()
 
 
-def get_setting(connection: Connection, record_id: str) -> Setting | None:
-    return _record_repos.settings(connection).get(record_id)
+def os_user_account(connection: Connection) -> Account | None:
+    username = os_username()
+    return SqlAccountRepository(connection).by_windows(username.strip().casefold()) if username else None
 
 
-def list_settings(connection: Connection, project_id: str | None = None) -> list[Setting]:
-    """Newest first; without a project, all of them."""
-    return _record_repos.settings(connection).list(project_id)
+def register_account(connection: Connection, *, sign_in: SignIn, **fields) -> Account:
+    """One that signs in with Windows is always whoever is signed in to this machine."""
+    return _accounts.register(SqlAccountRepository(connection), sign_in=sign_in, windows_username=os_username(), **fields)
 
 
-def create_setting(connection: Connection, **fields) -> Setting:
-    return _shared_records.create(_record_repos.settings(connection), Setting, **fields)
+def account_with_password(connection: Connection, email: str, password: str) -> Account:
+    return _accounts.with_password(SqlAccountRepository(connection), email, password)
 
 
-def update_setting(connection: Connection, record_id: str, **fields) -> Setting:
-    return _shared_records.change(_record_repos.settings(connection), record_id, **fields)
+def account_as_os_user(connection: Connection) -> Account:
+    return _accounts.as_os_user(SqlAccountRepository(connection), os_username())
 
 
-def delete_setting(connection: Connection, record_id: str) -> Setting:
-    return _shared_records.remove(_record_repos.settings(connection), record_id)
+def update_account(connection: Connection, account_id: str, **fields) -> Account:
+    return _accounts.update(SqlAccountRepository(connection), account_id, **fields)
 
 
-def delete_settings_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.settings(connection).delete_for_project(project_id)
+def change_password(connection: Connection, account_id: str, **fields) -> Account:
+    return _accounts.change_password(SqlAccountRepository(connection), account_id, **fields)
+
+
+def delete_account(connection: Connection, account_id: str) -> Account:
+    return _accounts.delete(SqlAccountRepository(connection), account_id)
+
+
+def put_account(connection: Connection, account: Account) -> bool:
+    return _accounts.put(SqlAccountRepository(connection), account)
+
+
+# --------------------------------------------------------------------------- the settings of the installation
+
+def get_setting(connection: Connection, name: str):
+    """Its value, or None."""
+    return SqlSettings(connection).get(name)
+
+
+def put_setting(connection: Connection, name: str, value, *, by: str, at: dt.datetime) -> None:
+    SqlSettings(connection).put(name, value, by=by, at=at)
+
+
+def forget_setting(connection: Connection, name: str) -> None:
+    SqlSettings(connection).forget(name)
+
+
+def settings_starting_with(connection: Connection, prefix: str) -> dict:
+    """{name: value}"""
+    return SqlSettings(connection).starting_with(prefix)
 
 
 # --------------------------------------------------------------------------- secrets (CR-1, CR-7)
@@ -189,12 +216,7 @@ from .domain.actor import SYSTEM_ACTORS, ActorNames  # noqa: E402,F401
 
 def actor_names(connection: Connection) -> ActorNames:
     """The names of the accounts and of what acts without one."""
-    return ActorNames({u.id: _account_name(u) for u in list_users(connection)})
-
-
-def _account_name(user: UserAccount) -> str:
-    a = user.attributes
-    return f'{a.get("first_name", "")} {a.get("last_name", "")}'.strip() or a.get('email', '') or user.id
+    return ActorNames({a.id: a.name for a in accounts(connection)})
 
 
 # --------------------------------------------------------------------------- the AI models (CR-25)
@@ -211,7 +233,7 @@ _ACTIVE_MODEL = 'active_model'      # the setting that says which one is in use
 
 __all__ += ['Model', 'ModelUnavailable', 'MAX_OUTPUT_TOKENS', 'MODEL_AUTH_STYLES', 'MODEL_PRESETS', 'MODEL_PROTOCOLS', 'models',
             'get_model', 'find_model', 'save_model', 'delete_model', 'use_model', 'active_model_id', 'model_status', 'ask_model',
-            'ping_model', 'own_model_secret', 'redact_secrets', 'put_setting']
+            'ping_model', 'own_model_secret', 'redact_secrets']
 
 
 def models(connection: Connection) -> list[Model]:
@@ -236,7 +258,7 @@ def delete_model(connection: Connection, model_id: str, *, by: str, at: dt.datet
     if gone.connector.secret_ref == own_model_secret(gone.id):
         forget_secret(connection, gone.connector.secret_ref, by=by, at=at)
     if active_model_id(connection) == gone.id:
-        delete_setting(connection, _ACTIVE_MODEL)
+        forget_setting(connection, _ACTIVE_MODEL)
     return gone
 
 
@@ -245,8 +267,7 @@ def use_model(connection: Connection, model_id: str, *, by: str, at: dt.datetime
 
 
 def active_model_id(connection: Connection) -> str | None:
-    setting = get_setting(connection, _ACTIVE_MODEL)
-    return setting.attributes.get('value') if setting else None
+    return get_setting(connection, _ACTIVE_MODEL)
 
 
 def _active_model(connection: Connection) -> Model | None:
@@ -276,13 +297,6 @@ def ping_model(connection: Connection, *, model_id: str | None, key: str | None,
 def redact_secrets(connection: Connection, text: str) -> str:
     keys = [m.connector.secret_ref for m in models(connection)]
     return _models.redact(text, secret_names(connection) + keys, read_secret)
-
-
-def put_setting(connection: Connection, setting_id: str, value, *, by: str, at: dt.datetime) -> None:
-    if get_setting(connection, setting_id) is None:
-        create_setting(connection, id=setting_id, attributes={'value': value}, by=by, at=at)
-    else:
-        update_setting(connection, setting_id, attributes={'value': value}, by=by, at=at)
 
 
 # --------------------------------------------------------------------------- where the installation keeps its data

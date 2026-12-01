@@ -72,19 +72,14 @@ def signed_in_id() -> str | None:
 
 
 def current_user() -> dict | None:
-    """The person signed in on this browser, as their account fields (secrets come masked), or None."""
+    """The account signed in on this browser, or None."""
     user_id = signed_in_id()
     if not user_id:
         return None
     try:
-        record = invoke('governance.users.get', {'record_id': user_id})['record']
+        return invoke('governance.accounts.get', {'account_id': user_id})['account']
     except ValueError:   # the account was deleted while the session was open
         return None
-    return {**record['attributes'], 'id': record['id']}
-
-
-def display_name(user: dict) -> str:
-    return f'{user.get("first_name", "")} {user.get("last_name", "")}'.strip() or user.get('email', '') or user['id']
 
 
 def sign_in(user_id: str) -> None:

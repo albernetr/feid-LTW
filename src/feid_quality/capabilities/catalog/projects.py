@@ -322,10 +322,9 @@ def _contents_capability(ctx: CapabilityContext, data: _Input) -> ContentsOutput
 
 
 # --------------------------------------------------------------------------- the active project
-# The project a person works on. While the installation has a single shared choice it is a setting; it only
-# ever points to an existing project that is not archived.
+# The project a person works on: each one chooses theirs. It only ever points to an existing project that is not archived.
 
-ACTIVE_SETTING = 'active_project_id'
+ACTIVE_SETTING = 'active_project_id:'     # and whose it is
 
 
 class ActiveOutput(BaseModel):
@@ -336,23 +335,10 @@ class ActiveInput(_Input):
     project_id: str | None = Field(None, max_length=36, description='Ninguno: no queda proyecto activo')
 
 
-def _stored_active(connection) -> str | None:
-    setting = governance.get_setting(connection, ACTIVE_SETTING)
-    return (setting.attributes.get('value') if setting else None) or None
-
-
 def _active(ctx: CapabilityContext, data: _Input) -> ActiveOutput:
-    project_id = _stored_active(ctx.connection)
+    project_id = governance.get_setting(ctx.connection, ACTIVE_SETTING + ctx.actor.id)
     project = projects.get_project(ctx.connection, project_id) if project_id else None
     return ActiveOutput(project_id=project.id if project and project.is_active else None)
-
-
-def _store_active(ctx: CapabilityContext, project_id: str | None) -> None:
-    at, attributes = utc_now(), {'value': project_id}
-    if governance.get_setting(ctx.connection, ACTIVE_SETTING) is None:
-        governance.create_setting(ctx.connection, id=ACTIVE_SETTING, attributes=attributes, by=ctx.actor.id, at=at)
-    else:
-        governance.update_setting(ctx.connection, ACTIVE_SETTING, attributes=attributes, by=ctx.actor.id, at=at)
 
 
 def _activate(ctx: CapabilityContext, data: ActiveInput) -> ActiveOutput:
@@ -363,13 +349,15 @@ def _activate(ctx: CapabilityContext, data: ActiveInput) -> ActiveOutput:
         if not project.is_active:
             raise PreconditionFailed('Este proyecto está deshabilitado; habilítalo primero para seleccionarlo.')
         ctx.touch(PROJECT, project.id, project.version)
-    _store_active(ctx, data.project_id)
+    governance.put_setting(ctx.connection, ACTIVE_SETTING + ctx.actor.id, data.project_id, by=ctx.actor.id, at=utc_now())
     return ActiveOutput(project_id=data.project_id)
 
 
 def _forget_if_active(ctx: CapabilityContext, project_id: str) -> None:
-    if _stored_active(ctx.connection) == project_id:
-        _store_active(ctx, None)
+    """Whoever works on it."""
+    for name, chosen in governance.settings_starting_with(ctx.connection, ACTIVE_SETTING).items():
+        if chosen == project_id:
+            governance.forget_setting(ctx.connection, name)
 
 
 class CodesConfigureInput(_Input):

@@ -132,9 +132,9 @@ def _header_right() -> None:
                      on_manage=lambda: ui.navigate.to('/projects'))
     user = session.current_user()
     if user:
-        with ui.button(session.display_name(user), icon='account_circle').props('flat dense no-caps color=grey-8'):
+        with ui.button(user['name'], icon='account_circle').props('flat dense no-caps color=grey-8'):
             with ui.menu():
-                ui.menu_item('Gestionar usuarios', on_click=lambda: ui.navigate.to('/users'))
+                ui.menu_item('Usuarios', on_click=lambda: ui.navigate.to('/users'))
                 ui.menu_item('Cerrar sesión', on_click=sign_out)
 
 

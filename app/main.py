@@ -3,9 +3,9 @@ import os
 from nicegui import app, ui
 from . import core, logs, v2_bridge
 from feid_quality.entrypoints.web.design_system.demos import assistant as _assistant_demo, layouts as _layouts_demo  # noqa: F401
-from feid_quality.entrypoints.web import routes as _web_routes
-from .pages import login_host, users_host  # noqa: F401  (registers routes)
+from feid_quality.entrypoints.web import routes as _web_routes, session as _web_session
 
+_web_session.configure(v2_bridge.invoke, data_folder=lambda: core.ROOT, background=v2_bridge.background_invoke)
 _web_routes.register()
 
 if core.migrate_legacy_data():

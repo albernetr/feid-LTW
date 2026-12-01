@@ -1230,30 +1230,53 @@ def migrate_observer(current: Runtime, *, apply: bool, previous: dict | None = N
     return _migrate_config(current, apply=apply, context='observer', tables=('taps', 'interfaces'), insert=_insert_observed)
 
 
-def _insert_record(connection, table, item, created) -> str:
-    module, noun, one, prefix, scoped, has_name = core.V2_RECORDS[table]
-    facade = core._records_facade(module)
-    if getattr(facade, f'get_{one}')(connection, item['id']) is not None:
+def _insert_tree(connection, item, created) -> str:
+    if exploration.get_conversation(connection, item['id']) is not None:
         return 'unchanged'
-    if scoped and projects.get_project(connection, item.get('project_id') or '') is None:
+    if projects.get_project(connection, item.get('project_id') or '') is None:
         raise ValueError('Su proyecto no existe en la base nueva')
-    parts = core._record_parts(table, item)
-    at = max(_timestamp(item.get('updated_at')) or created, created)
-    getattr(facade, f'create_{one}')(connection, by=MIGRATION_ACTOR, at=at, id=item['id'],
-                                     project_id=item.get('project_id') if scoped else None, **parts)
+    rest = {k: v for k, v in item.items() if k not in ('id', 'project_id', 'updated_at', 'name')}
+    exploration.create_conversation(connection, by=MIGRATION_ACTOR, at=max(_timestamp(item.get('updated_at')) or created, created),
+                                    id=item['id'], project_id=item['project_id'], name=str(item.get('name') or '')[:255], attributes=rest)
     return 'new'
 
 
+def _insert_account(connection, item, created) -> str:
+    windows = item.get('auth_method') == 'windows'
+    at = _timestamp(item.get('created_at')) or created
+    return 'new' if governance.put_account(connection, governance.Account(
+        id=item['id'], first_name=item.get('first_name') or '', last_name=item.get('last_name') or '', email=item.get('email') or '',
+        sign_in=governance.SignIn.WINDOWS if windows else governance.SignIn.PASSWORD,
+        password_hash=None if windows else item.get('password_hash'), windows_username=item.get('windows_username') if windows else None,
+        created_by=MIGRATION_ACTOR, created_at=at, updated_by=MIGRATION_ACTOR, updated_at=at)) else 'unchanged'
+
+
+ACTIVE_PROJECT = 'active_project_id'     # the v1 shared one; now each person has theirs
+
+
+def _insert_setting(connection, item, created) -> str:
+    if item['id'] == ACTIVE_PROJECT:
+        for person in ('v1-local', *(a.id for a in governance.accounts(connection))):
+            governance.put_setting(connection, f'{ACTIVE_PROJECT}:{person}', item.get('value'), by=MIGRATION_ACTOR, at=created)
+        return 'new'
+    if governance.get_setting(connection, item['id']) is not None:
+        return 'unchanged'
+    governance.put_setting(connection, item['id'], item.get('value'), by=MIGRATION_ACTOR, at=created)
+    return 'new'
+
+
+_RECORDS = (('exploration_trees', _insert_tree), ('users', _insert_account), ('settings', _insert_setting))
+
+
 def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
-    """The v1 exploration trees, users and settings
-    (CR-15 to CR-27): each one a record of its v2 module with the same id; the v1 record in `attributes`."""
+    """The v1 exploration trees, accounts and settings (CR-15, CR-27), each one where it belongs in the v2, with the same id."""
     report = {'context': 'records', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0,
               'updated': 0, 'unchanged': 0, 'rejected': [], 'notes': [], 'sequences_apart': True,
               'datasets_apart': True, 'models_apart': True}
     with current.engine.connect() as connection:
         transaction = connection.begin()
         try:
-            for table in core.V2_RECORDS:
+            for table, insert in _RECORDS:
                 rows = [r for r in _v1_rows(table) if r.get('id') not in APART]   # {{seq}}: migrate_sequences; the model: migrate_models
                 report['total'] += len(rows)
                 for item, created in _created_in_order(rows):
@@ -1261,7 +1284,7 @@ def migrate_records(current: Runtime, *, apply: bool, previous: dict | None = No
                         with connection.begin_nested():
                             if not item.get('id'):
                                 raise ValueError('Sin identificador')
-                            outcome = _insert_record(connection, table, item, created)
+                            outcome = insert(connection, item, created)
                     except Exception as exc:
                         report['rejected'].append({'table': table, 'id': item.get('id'), 'reason': str(exc)})
                         continue

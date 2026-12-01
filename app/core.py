@@ -72,8 +72,6 @@ def uid():
 def list_items(table):
     if table == 'runs':
         return _list_runs()
-    if table in V2_RECORDS:
-        return _list_records(table)
     raise ValueError(f'«{table}» ya no se lee desde aquí')
 
 
@@ -96,23 +94,13 @@ def get(table, identifier):
         return _workflow_dict(found) if found else None
     if table in V2_CONFIG_TABLES:
         return _get_config(table, identifier)
-    if table in V2_RECORDS:
-        return _get_record(table, identifier)
     raise ValueError(f'«{table}» ya no se lee desde aquí')
 
 
 def save(table, item):
     if table == 'runs':
         return _save_run(item)
-    if table in V2_RECORDS:
-        return _save_record(table, item)
     raise ValueError(f'«{table}» ya no se guarda desde aquí')
-
-
-def delete(table, identifier):
-    if table in V2_RECORDS:
-        return _delete_record(table, identifier)
-    raise ValueError(f'«{table}» ya no se elimina desde aquí')
 
 
 # --------------------------------------------------------------------------- projects
@@ -271,8 +259,11 @@ def _story_attributes(schema, as_a, i_want, so_that, business_rules, assumptions
 def _check_story_refs(feature_id, assigned_to):
     if feature_id and get('features', feature_id) is None:
         raise ValueError('Funcionalidad inexistente')
-    if assigned_to and get('users', assigned_to) is None:
-        raise ValueError('Usuario inexistente')
+    if assigned_to:
+        from feid_quality.modules.governance import api as governance
+        with _v2().reading() as connection:
+            if governance.find_account(connection, assigned_to) is None:
+                raise ValueError('Usuario inexistente')
 
 
 def create_user_story(title, project_id, as_a='', i_want='', so_that='', feature_id=None, priority='medium', criteria=None, source='manual',
@@ -1054,104 +1045,7 @@ def _get_config(table, identifier):
     return {'environments': _environment_record, 'features': _feature_record}.get(table, _item_record)(found)
 
 
-# --------------------------------------------------------------------------- records moved as they were (CR-12 to CR-27)
-# exploration trees, users and settings: each one is a record of its v2 module with the same id; the v1 record travels in `attributes` (and its name in `name`).
-
-V2_RECORDS = {
-    'exploration_trees': ('exploration', 'conversations', 'conversation', 'exploration.conversations', True, True),
-    'users': ('governance', 'users', 'user', 'governance.users', False, False),
-    'settings': ('governance', 'settings', 'setting', 'governance.settings', False, False),
-}
-
-
-def _records_facade(module):
-    import importlib
-    return importlib.import_module(f'feid_quality.modules.{module}.api')
-
-
-def _record_dict(table, r):
-    has_name = V2_RECORDS[table][5]
-    if isinstance(r, dict):
-        attributes, rid, project_id, name, updated_at = r['attributes'], r['id'], r['project_id'], r['name'], r['updated_at']
-    else:
-        attributes, rid, project_id, name, updated_at = r.attributes, r.id, r.project_id, r.name, r.updated_at
-    record = copy.deepcopy(attributes or {})
-    record['id'] = rid
-    if project_id is not None:
-        record['project_id'] = project_id
-    if has_name:
-        record['name'] = name
-    record['updated_at'] = _iso(updated_at)
-    return record
-
-
-def _record_parts(table, item):
-    has_name = V2_RECORDS[table][5]
-    rest = {k: copy.deepcopy(v) for k, v in item.items() if k not in ('id', 'project_id', 'updated_at')}
-    name = ''
-    if has_name:
-        name = str(rest.pop('name', '') or '')[:255]
-    return {'name': name, 'attributes': rest}
-
-
-def _record_found(table, identifier):
-    if not identifier:
-        return None
-    module, noun, one, *_ = V2_RECORDS[table]
-    with _v2().reading() as connection:
-        return getattr(_records_facade(module), f'get_{one}')(connection, identifier)
-
-
-def _list_records(table, project_id=None):
-    module, noun, *_ = V2_RECORDS[table]
-    with _v2().reading() as connection:
-        found = getattr(_records_facade(module), f'list_{noun}')(connection, project_id)
-    return [_record_dict(table, r) for r in found]
-
-
-def _get_record(table, identifier):
-    found = _record_found(table, identifier)
-    return _record_dict(table, found) if found is not None else None
-
-
-def _save_record(table, item):
-    """Creates or replaces the record (as the v1 save did), through the capabilities of its module."""
-    item = copy.deepcopy(item)
-    module, noun, one, prefix, scoped, has_name = V2_RECORDS[table]
-    project_id = item.get('project_id') if scoped else None
-    if scoped and not project_id:
-        raise ValueError('Necesita un proyecto: elige el proyecto activo primero')
-    current = _record_found(table, item.get('id'))
-    if current is not None and scoped and current.project_id != project_id:
-        raise ValueError('No cambia de proyecto: créalo de nuevo en el otro proyecto')
-    parts = _record_parts(table, item)
-    if current is None:
-        item.setdefault('id', uid())
-        saved = _v2().invoke(f'{prefix}.create', dict(parts, id=item['id']), project_id=project_id)
-    else:
-        saved = _v2().invoke(f'{prefix}.update', dict(parts, record_id=current.id), project_id=project_id)
-    found = _record_found(table, saved['record']['id'])   # the facade's copy: a capability masks secrets
-    return _record_dict(table, found)
-
-
-def _delete_record(table, identifier):
-    found = _record_found(table, identifier)
-    if found is None:
-        return
-    module, noun, one, prefix, scoped, has_name = V2_RECORDS[table]
-    _v2().invoke(f'{prefix}.delete', {'record_id': found.id}, project_id=found.project_id if scoped else None)
-
-
 # --------------------------------------------------------------------------- OpenAPI
-
-from feid_quality.modules.test_items.application.openapi import (  # noqa: E402,F401  moved (CR-6)
-    MAX_REF_DEPTH, MAX_SPEC_BYTES, MAX_SPEC_FETCHES, SPEC_GUESSES, SWAGGER_DEMO_SPEC, _rank_links, contract_tags,
-    looks_like_openapi, normalize_spec_url, parse_openapi, spec_links_in_page)
-
-
-from feid_quality.modules.test_items.domain.component import (  # noqa: E402,F401  moved (CR-6)
-    component_flags, component_kind_label, component_module_group_ids, component_tags)
-
 
 from feid_quality.modules.test_items.application.openapi import operation_response_schema  # noqa: E402,F401  moved (CR-6)
 
@@ -1161,67 +1055,6 @@ from feid_quality.modules.test_items.application.openapi import operation_respon
 def secret_get(name):
     """OS credential store first; environment variable with the same name as fallback."""
     return _SECRETS.get(name)
-
-
-# --------------------------------------------------------------------------- users & auth
-
-EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-AUTH_METHODS = ('password', 'windows')
-from feid_quality.modules.governance.application.passwords import PBKDF2_ITERATIONS  # noqa: E402,F401  moved (CR-27)
-
-
-from feid_quality.modules.governance.application.passwords import (  # noqa: E402,F401  moved (CR-27)
-    hash_password, verify_password)
-
-
-def get_user_by_email(email):
-    email = (email or '').strip().lower()
-    return next((u for u in list_items('users') if (u.get('email') or '').strip().lower() == email), None)
-
-
-def get_user_by_windows_username(username):
-    username = (username or '').strip().lower()
-    return next((u for u in list_items('users') if (u.get('windows_username') or '').strip().lower() == username), None)
-
-
-def create_user(first_name, last_name, email, auth_method, password=None, windows_username=None):
-    """Una cuenta mínima: nombre, apellidos y correo, con uno de dos métodos de login — 'password' (hash
-    PBKDF2-HMAC-SHA256, sin dependencia nueva) o 'windows' (confía en el usuario del SO, sin contraseña)."""
-    first_name, last_name, email = (first_name or '').strip(), (last_name or '').strip(), (email or '').strip()
-    if not first_name or not last_name:
-        raise ValueError('Nombre y apellidos son obligatorios')
-    if not EMAIL_RE.match(email):
-        raise ValueError('Correo inválido')
-    if auth_method not in AUTH_METHODS:
-        raise ValueError('Método de autenticación inválido')
-    if get_user_by_email(email):
-        raise ValueError(f'Ya existe una cuenta con el correo «{email}»')
-    item = {'first_name': first_name, 'last_name': last_name, 'email': email, 'auth_method': auth_method, 'created_at': now()}
-    if auth_method == 'password':
-        if not password or len(password) < 8:
-            raise ValueError('La contraseña debe tener al menos 8 caracteres')
-        item['password_hash'] = hash_password(password)
-    else:
-        windows_username = (windows_username or '').strip()
-        if not windows_username:
-            raise ValueError('Falta el usuario de Windows')
-        if get_user_by_windows_username(windows_username):
-            raise ValueError(f'Ya existe una cuenta para el usuario de Windows «{windows_username}»')
-        item['windows_username'] = windows_username
-    return save('users', item)
-
-
-def authenticate_password(email, password):
-    user = get_user_by_email(email)
-    if user and user.get('auth_method') == 'password' and verify_password(password, user.get('password_hash', '')):
-        return user
-    return None
-
-
-def delete_user(user_id):
-    if len(list_items('users')) <= 1:
-        raise ValueError('No se puede eliminar el último usuario: nadie podría volver a entrar')
-    delete('users', user_id)
 
 
 # --------------------------------------------------------------------------- variables

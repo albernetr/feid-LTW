@@ -40,7 +40,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-24 | Reportes | Los 6 reportes | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-24») |
 | CR-25 | Configuraciones | Modelos de IA | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-25») |
 | CR-26 | Configuraciones | Base de datos (Azure SQL) | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-26») |
-| CR-27 | Fuera del menú | Inicio de sesión y usuarios | 🟡 | 2026-11-29: usuarios y ajustes son registros `UserAccount` y `Setting` de `governance` (las contraseñas y el token de agentes no salen en las capacidades); pantallas en `shell/login.py` y `governance/users.py` (anfitriones: 6 y 4 nombres) |
+| CR-27 | Fuera del menú | Inicio de sesión y usuarios | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-27») |
 | CR-28 | Fuera del menú | API y protocolo de agentes (`ltw.spec/1`) | ❌ | Todo v1 (828 líneas) |
 | CR-29 | Fuera del menú | Asistente, memoria y MCP | 🟡 | 2026-11-29: el cliente MCP y su puente pasan a `platform/mcp`, el conductor UI por MCP a `execution/infrastructure/mcp_driver`; el asistente y su memoria (`assistant_memory*`) siguen en la v1 |
 | CR-30 | Cierre | Marco y menú, `core.py`, borrar `app/` | 🟡 | El marco (menú, encabezado, `protected_page`, `require_project`) y la sesión web ya son v2 (`shell/frame.py`, `session.py`); `common.py` los reutiliza. Falta lo demás de `common.py` (detalle de una corrida, evidencias, plantillas), vaciar `core.py`, borrar `app/`, correr la batería completa y actualizar las pruebas que dependen de la v1 |
@@ -378,6 +378,22 @@ Corregido: `trigger` y `rule` son palabras reservadas en SQL Server; `ISJSON` re
 Límites: la evidencia (capturas, trazas, videos) sigue en la carpeta de cada equipo, y los secretos en el almacén de cada equipo. `ISJSON(…, VALUE)` pide Azure SQL o SQL Server 2022.
 
 Borrado de la v1: `azure_sql_backend`, `storage_config`, `storage_sync`, `storage_settings_host` y su Protocolo, la creación de tablas de `core` y su carpeta de evidencia.
+
+## Cierre de CR-27 (2026-12-01)
+
+Decisiones:
+
+- **Una cuenta es una entidad propia** (`Account`), con sus columnas y su unicidad en la base (correo y usuario de Windows, sin distinguir mayúsculas). Migración 0024, reversible: una cuenta antigua con el correo vacío o repetido se conserva con uno provisional.
+- **Entrar es una capacidad** (`governance.accounts.sign_in`), auditada también cuando falla; tarda lo mismo exista o no la cuenta. El usuario de Windows lo averigua el servidor: nadie lo dice por él.
+- **Crear, cambiar o eliminar una cuenta lo hace una persona**, nunca un agente.
+- **Se puede editar una cuenta y cambiar la contraseña propia** sabiendo la actual; antes solo se podía eliminar.
+- **Una cuenta eliminada deja de poder actuar** aunque tenga páginas abiertas.
+- **El proyecto activo es de cada persona**: era un ajuste común, y con una base compartida quien lo cambiaba se lo cambiaba a todos.
+- **Un ajuste es un nombre y su valor.** Se quitan las capacidades genéricas `governance.users.*` y `governance.settings.*`, que dejaban escribir cualquier ajuste (también el token de agentes).
+
+Borrado de la v1: `app/pages` entera, las cuentas y los registros genéricos de `core`, y las reexportaciones que ya nadie pedía; y de la v2, `login_host`, `users_host` y los registros genéricos de `governance`.
+
+Queda: `exploration.conversations` (las exploraciones de conversación) sigue como registro genérico; pasa a entidad propia en CR-29.
 
 ## Ajustes después del cierre
 

@@ -7,11 +7,9 @@ import datetime as dt
 from sqlalchemy import Connection
 
 from feid_quality.platform.secrets.store import DEFAULT_SERVICE, SecretStore
-from feid_quality.shared_kernel import records as shared_records
 from feid_quality.shared_kernel.errors import PreconditionFailed
 
-from ..domain.records import Setting
-from .persistence import record_repositories
+from .persistence.setting_repository import SqlSettings
 
 REGISTRY_SETTING = 'secret_names'
 
@@ -36,15 +34,10 @@ class KeyringVault:
 
 class SettingSecretRegistry:
     def __init__(self, connection: Connection) -> None:
-        self._repo = record_repositories.settings(connection)
+        self._settings = SqlSettings(connection)
 
     def names(self) -> list[str]:
-        setting = self._repo.get(REGISTRY_SETTING)
-        return list((setting.attributes.get('value') if setting else None) or [])
+        return list(self._settings.get(REGISTRY_SETTING) or [])
 
     def save(self, names: list[str], *, by: str, at: dt.datetime) -> None:
-        attributes = {'value': list(names)}
-        if self._repo.get(REGISTRY_SETTING) is None:
-            shared_records.create(self._repo, Setting, id=REGISTRY_SETTING, attributes=attributes, by=by, at=at)
-        else:
-            shared_records.change(self._repo, REGISTRY_SETTING, attributes=attributes, by=by, at=at)
+        self._settings.put(REGISTRY_SETTING, list(names), by=by, at=at)

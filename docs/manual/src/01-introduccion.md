@@ -111,7 +111,7 @@ La aplicación escucha **solo en tu equipo** (`127.0.0.1`). No la expongas a otr
 
 La primera vez que abres la aplicación (o cada vez que la base de datos no tiene ninguna cuenta todavía) ves una pantalla para **crear la primera cuenta**: nombre, apellidos, correo, y **o** una contraseña **o** usar directamente tu usuario de Windows (detectado solo, sin pedir su contraseña). Entrar con usuario de Windows es confiar en la sesión del sistema operativo, no una validación real contra Windows — pensado para el caso normal: cada quien abre LTW en su propio equipo.
 
-Con una cuenta ya creada, la pantalla de **Entrar** ofrece **Correo y contraseña**, **Usuario de Windows** (si es la primera vez con ese usuario, pide completar nombre/apellidos/correo una sola vez) y **Crear cuenta nueva**. El nombre con el que entraste aparece arriba a la derecha; desde ahí, **Gestionar usuarios** lista las cuentas (para eliminar una, salvo que sea la última) y **Cerrar sesión** vuelve a la pantalla de login.
+Con una cuenta ya creada, la pantalla de **Entrar** ofrece **Correo y contraseña**, **Usuario de Windows** (si es la primera vez con ese usuario, pide completar nombre/apellidos/correo una sola vez) y **Crear cuenta nueva**. El nombre con el que entraste aparece arriba a la derecha; desde ahí, **Usuarios** lista las cuentas: puedes editar sus datos, cambiar tu contraseña (con la llave, si entras con correo) y eliminar una, salvo que sea la última. **Cerrar sesión** vuelve a la pantalla de entrada. El **proyecto activo** es de cada persona.
 
 ## 2.5 Dónde se guardan los datos
 

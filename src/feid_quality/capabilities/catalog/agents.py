@@ -237,16 +237,11 @@ class TokenOutput(BaseModel):
 
 
 def _stored_token(ctx: CapabilityContext) -> str | None:
-    setting = governance.get_setting(ctx.connection, TOKEN_SETTING)
-    return (setting.attributes.get('value') if setting else None) or None
+    return governance.get_setting(ctx.connection, TOKEN_SETTING) or None
 
 
 def _store_token(ctx: CapabilityContext, token: str) -> None:
-    conn, at = ctx.connection, utc_now()
-    if governance.get_setting(conn, TOKEN_SETTING) is None:
-        governance.create_setting(conn, id=TOKEN_SETTING, attributes={'value': token}, by=ctx.actor.id, at=at)
-    else:
-        governance.update_setting(conn, TOKEN_SETTING, attributes={'value': token}, by=ctx.actor.id, at=at)
+    governance.put_setting(ctx.connection, TOKEN_SETTING, token, by=ctx.actor.id, at=utc_now())
 
 
 def _token(ctx: CapabilityContext, data: _NoInput) -> TokenOutput:

@@ -1,6 +1,6 @@
-"""A record moved from the v1 as it was (CR-25, CR-27): its identity, its project (when
+"""A record moved from the v1 as it was (CR-15): its identity, its project (when
 it belongs to one), its name and everything else the v1 record carried in `attributes`, with audit. Each module
-names its own records (a `Setting`…) as subclasses, so each one has its table and its
+names its own records as subclasses, so each one has its table and its
 capabilities; the model of each one is redesigned later without changing who owns it."""
 from __future__ import annotations
 

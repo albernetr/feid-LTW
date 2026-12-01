@@ -13,7 +13,7 @@ from feid_quality.entrypoints.web.execution import datasets, history, schedules
 from feid_quality.entrypoints.web.execution.environments import screen as environments
 from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.exploration import observer
-from feid_quality.entrypoints.web.governance import connectors, models, portable, storage
+from feid_quality.entrypoints.web.governance import connectors, models, portable, storage, users
 from feid_quality.entrypoints.web.materialization import workflows
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import features, screen as projects, sequences
@@ -21,6 +21,7 @@ from feid_quality.entrypoints.web.representation.designer import editor as desig
 from feid_quality.entrypoints.web.representation import reports, spec_viewer
 from feid_quality.entrypoints.web.requirements import screen as requirements
 from feid_quality.entrypoints.web.shared import files
+from feid_quality.entrypoints.web.shell import login
 from feid_quality.entrypoints.web.shell.home import screen as home
 from feid_quality.entrypoints.web.test_design import screen as specifications, suites
 from feid_quality.entrypoints.web.test_items import components, module_groups
@@ -43,6 +44,7 @@ def evidence_file(record_id: str, filename: str) -> FileResponse:
 def register() -> None:
     set_file_saver(files.store)
     app.get(EVIDENCE_ROUTE)(evidence_file)
+    login.register()
     home.register()
     summary.register()
     projects.register()
@@ -65,6 +67,7 @@ def register() -> None:
     portable.register()
     models.register()
     storage.register()
+    users.register()
     reports.register()
     spec_viewer.register()
     workbench.register()

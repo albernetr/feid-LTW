@@ -31,7 +31,6 @@ class ArtifactType(str, enum.Enum):
     OBSERVED_INTERFACE = 'OBSERVED_INTERFACE'
     CONVERSATION_EXPLORATION = 'CONVERSATION_EXPLORATION'
     USER_ACCOUNT = 'USER_ACCOUNT'
-    SETTING = 'SETTING'
 
 
 class LifecycleStatus(str, enum.Enum):

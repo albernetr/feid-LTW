@@ -1,9 +1,10 @@
 """Governance tables, registered on the common MetaData."""
-from sqlalchemy import Boolean, Column, ForeignKey, Index, Table, Unicode
+from sqlalchemy import Boolean, Column, ForeignKey, Index, Table, Unicode, text
 
 from feid_quality.platform.persistence.schema import (
-    METADATA, UUID, Json, Key, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
+    METADATA, UUID, Json, Key, Name, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 
+from ...domain.account import SignIn
 from ...domain.audit import AuditOutcome
 from ...domain.connectivity import ConnectorKind, PolicyScope
 
@@ -72,8 +73,37 @@ CONNECTIVITY_POLICIES = Table(
 )
 
 
-# Records moved from the v1 as they were (shared_kernel/records.py)
-from feid_quality.platform.persistence.records import record_table  # noqa: E402
+# The people who sign in (CR-27)
+_SIGN_IN = [s.value for s in SignIn]
 
-USER_ACCOUNTS = record_table('user_accounts')
-SETTINGS = record_table('settings')
+USER_ACCOUNTS = Table(
+    'user_accounts', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('first_name', Unicode(100), nullable=False),
+    Column('last_name', Unicode(100), nullable=False),
+    Column('email', Name, nullable=False),
+    Column('email_key', Name, nullable=False, unique=True),       # case-insensitive uniqueness, same on every dialect
+    Column('sign_in', enum_column_type(_SIGN_IN), nullable=False),
+    Column('password_hash', Unicode(255)),
+    Column('windows_username', Name),
+    Column('windows_key', Name),
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    enum_check('sign_in', _SIGN_IN),
+    Index(None, 'windows_key', unique=True, sqlite_where=text('windows_key IS NOT NULL'),
+          mssql_where=text('windows_key IS NOT NULL')),
+)
+
+
+# The settings of the installation: each one is a name and its value
+SETTINGS = Table(
+    'settings', METADATA,
+    Column('id', Name, primary_key=True),
+    Column('value', Json),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    *json_checks('value'),
+)

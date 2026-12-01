@@ -73,9 +73,11 @@ def current_actor() -> Actor:
         user_id = None
     if not user_id:
         return LOCAL_ACTOR
-    user = core.get('users', user_id) or {}
-    name = f'{user.get("first_name", "")} {user.get("last_name", "")}'.strip() or user.get('email') or user_id
-    return Actor(user_id, ActorKind.HUMAN, name)
+    with reading() as connection:
+        account = governance.find_account(connection, user_id)
+    if account is None:
+        raise ValueError('Tu cuenta ya no existe en esta instalación: vuelve a entrar')
+    return Actor(account.id, ActorKind.HUMAN, account.name)
 
 
 def invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None,

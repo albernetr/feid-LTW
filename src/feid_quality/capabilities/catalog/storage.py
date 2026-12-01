@@ -187,8 +187,7 @@ class FolderInput(_Input):
 
 
 def _folder(ctx: CapabilityContext, data: _Input) -> FolderOutput:
-    setting = governance.get_setting(ctx.connection, TEAM_FOLDER_SETTING)
-    return FolderOutput(path=(setting.attributes.get('value') if setting else None) or None)
+    return FolderOutput(path=governance.get_setting(ctx.connection, TEAM_FOLDER_SETTING) or None)
 
 
 def _set_folder(ctx: CapabilityContext, data: FolderInput) -> FolderOutput:

@@ -245,8 +245,7 @@ def _conversation_evidence(ctx: CapabilityContext, data: ConversationEvidenceInp
 
 
 def team_folder(connection) -> Path:
-    setting = governance.get_setting(connection, TEAM_FOLDER_SETTING)
-    folder = (setting.attributes.get('value') if setting else None) or ''
+    folder = governance.get_setting(connection, TEAM_FOLDER_SETTING) or ''
     if not folder:
         raise PreconditionFailed('Todavía no configuraste una carpeta de evidencia (Configuraciones → Base de datos)')
     return Path(folder)

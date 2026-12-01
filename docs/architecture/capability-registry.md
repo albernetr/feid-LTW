@@ -148,6 +148,9 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `execution.history.list` · `.purge_preview` | READ | El historial por páginas y lo que la retención eliminaría |
 | `execution.history.purge` | DESTRUCTIVE | Eliminar lo viejo del historial con su evidencia |
 | `governance.actors.names` | READ | Cómo se llama quien hizo algo |
+| `governance.accounts.list` · `.get` · `.entry` | READ | Las cuentas, y cómo se puede entrar en este equipo |
+| `governance.accounts.sign_in` | EXECUTE | Comprueba quién entra; solo personas |
+| `governance.accounts.register` · `.update` · `.change_password` · `.delete` | APPROVE · APPROVE · APPROVE · DESTRUCTIVE | Crear, editar y eliminar cuentas; la contraseña, solo la propia |
 | `governance.connectors.list` · `.create` · `.update` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | Los gestores de la instalación |
 | `governance.connections.list` · `.save` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | A qué gestores se conecta un proyecto y cuál recibe sus defectos |
 | `governance.tickets.get` · `.update` | EXECUTE | Leer, asignar y cambiar de estado un ticket o work item |
