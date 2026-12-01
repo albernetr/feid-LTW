@@ -325,14 +325,14 @@ def designer_list():
         with ui.card().classes('w-full'):
             ui.label(f'Esquemas de captura ({len(schemas)})').classes('font-semibold')
             if not schemas:
-                empty_state('Nada acá todavía.')
+                empty_state('Nada aquí todavía.')
             for item in schemas:
                 applies_to = APPLIES_TO_OF_SCHEMA.get(item['artifact_type'])
                 row(APPLIES_TO_LABELS[applies_to], 'schema', item['key'], item, applies_to)
         with ui.card().classes('w-full'):
             ui.label(f'Documentos ({len(documents)})').classes('font-semibold')
             if not documents:
-                empty_state('Nada acá todavía.')
+                empty_state('Nada aquí todavía.')
             for item in documents:
                 applies_to = APPLIES_TO_OF.get(item['target'])
                 row(APPLIES_TO_LABELS.get(applies_to, item['target']), 'doc', item['key'], item, applies_to)
@@ -474,7 +474,7 @@ def designer_edit(doc: str = '', schema: str = ''):
             records = _preview_records(applies_to.value, pid)
             if not records and applies_to.value not in WITH_RECORDS:
                 ui.label('Vista previa con dato real: no disponible para este «Aplica a» en esta fase -- '
-                         'elegí Historia de usuario o Caso de prueba.').classes('text-xs text-gray-400')
+                         'elige Historia de usuario o Caso de prueba.').classes('text-xs text-gray-400')
                 return
             options = {'': 'Ninguno (usar el valor de ejemplo / lorem ipsum)'}
             options.update({r['id']: (r.get('title') or r['id'][:8]) for r in records})
@@ -563,14 +563,13 @@ def designer_edit(doc: str = '', schema: str = ''):
 
         def _render_sections_body():
             if kind.value not in ('input', 'mixed'):
-                ui.label('Esto solo aplica a una plantilla de ENTRADA o MIXTA.').classes('text-sm text-gray-400')
+                ui.label('Esto solo aplica a un diseño de Entrada.').classes('text-sm text-gray-400')
                 return
             nonlocal attrs_body_rows, attrs_canvas_rows
             with ui.row().classes('items-center justify-between w-full'):
                 ui.label('Secciones y campos').classes('font-semibold')
                 ui.icon('info', size='xs', color='grey').classes('cursor-help').tooltip(
-                    'Campos propios de ESTA plantilla (se guardan en Template.list_attributes, no en '
-                    'spec_templates.body) -- mismo editor que Plantillas, lista o lienzo arrastrable.')
+                    'Las secciones y los campos de este esquema, en lista o en un lienzo donde se arrastran.')
             ui.toggle({'list': 'Vista de lista', 'canvas': 'Vista de lienzo'}, value=attrs_view_mode['value']) \
                 .props('dense no-caps').mark('layout-attrs-view-mode') \
                 .on_value_change(lambda e: (attrs_view_mode.__setitem__('value', e.value), _attrs_refresh()))
@@ -697,7 +696,7 @@ def designer_edit(doc: str = '', schema: str = ''):
             def _attrs_inspector():
                 node = attrs_selected['node']
                 if not node:
-                    ui.label('Hacé clic en una tarjeta para editarla.').classes('text-sm text-gray-400')
+                    ui.label('Haz clic en una tarjeta para editarla.').classes('text-sm text-gray-400')
                     return
                 with ui.row().classes('items-center gap-2 w-full no-wrap'):
                     ui.input('Etiqueta', value=node.get('label', '')).props('outlined dense').classes('grow') \
@@ -718,7 +717,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                     known, labels = _field_catalog()
                     bound = labels.get(node.get('field_key'), node.get('field_key')) if node.get('field_type') is None \
                         else f'Campo propio ({CUSTOM_FIELD_TYPE_LABELS.get(node.get("field_type"), node.get("field_type"))})'
-                    ui.label(f'Campo: {bound} — para cambiarlo, usá la Vista de lista').classes('text-xs text-gray-400')
+                    ui.label(f'Campo: {bound} — para cambiarlo, usa la Vista de lista').classes('text-xs text-gray-400')
 
             def _attrs_sibling_lists():
                 def _siblings_in(nodes):
@@ -751,12 +750,12 @@ def designer_edit(doc: str = '', schema: str = ''):
                         _attrs_card(node, nodes, index)
                     with ui.element('div').style('grid-column:span 12;min-height:30px;border:1px dashed #d1d5db;border-radius:6px;display:flex;align-items:center;justify-content:center') \
                             .on('dragover.prevent', lambda: None).on('drop', lambda s=nodes: _attrs_drop(s, len(s))):
-                        ui.label('Soltar acá para agregar al final').classes('text-xs text-gray-400')
+                        ui.label('Soltar aquí para agregar al final').classes('text-xs text-gray-400')
 
             def _attrs_palette():
                 known, labels = _field_catalog()
                 with ui.row().classes('gap-1').style('flex:0 1 220px'):
-                    ui.label('Campos (arrastrá al lienzo)').classes('w-full text-xs text-gray-500 font-semibold')
+                    ui.label('Campos (arrastra al lienzo)').classes('w-full text-xs text-gray-500 font-semibold')
                     for key in known:
                         chip = ui.chip(labels.get(key, key), icon='drag_indicator').props('outline dense square')
                         chip.props(f'draggable=true ondragstart="event.dataTransfer.setData(\'text/plain\',\'{key}\')"') \
@@ -772,7 +771,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                 with ui.row().classes('w-full gap-4 items-start'):   # the palette goes below when the panel is narrow
                     with ui.column().classes('gap-2').style('flex:1 1 260px;min-width:0'):
                         if not d['attrs']:
-                            ui.label('Ninguno todavía — arrastrá un campo de la derecha.').classes('text-sm text-gray-400')
+                            ui.label('Ninguno todavía — arrastra un campo de la derecha.').classes('text-sm text-gray-400')
                         _attrs_grid(d['attrs'])
                     _attrs_palette()
                 ui.separator()
@@ -791,9 +790,9 @@ def designer_edit(doc: str = '', schema: str = ''):
             @ui.refreshable
             def _panel():
                 if not (applies_to.value == 'test_case' and kind.value in ('input', 'mixed')):
-                    ui.label('Esto solo aplica a una plantilla de ENTRADA/MIXTA de Caso de prueba.').classes('text-sm text-gray-400')
+                    ui.label('Esto solo aplica a un diseño de Entrada de Caso de prueba.').classes('text-sm text-gray-400')
                     return
-                ui.label('Por cada plantilla de Historia de usuario del proyecto, elegí qué campos suyos se '
+                ui.label('Por cada plantilla de Historia de usuario del proyecto, elige qué campos suyos se '
                          'muestran en el previsualizador del Caso de prueba cuando está ligado a una Historia que la usa — '
                          'sin elegir ninguno, no se muestra nada de la Historia más allá de su título.').classes('text-sm text-gray-500')
                 parents = _schema_templates('user_story', pid)
@@ -918,7 +917,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                 with ui.element('div').style('grid-column:span 12;min-height:28px;border:1px dashed #d1d5db;border-radius:6px;'
                                               'display:flex;align-items:center;justify-content:center') \
                         .on('dragover.prevent', lambda: None).on('drop', lambda s=nodes: _drop(s, len(s))):
-                    ui.label('Soltar acá').classes('text-xs text-gray-400')
+                    ui.label('Soltar aquí').classes('text-xs text-gray-400')
 
         def _draggable_palette_item(new_kind, label, icon, tooltip_only=False):
             """UN elemento arrastrable de la paleta -- `tooltip_only=True` (estilo 'solo íconos') muestra nada
@@ -953,7 +952,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                 ui.button(icon='apps' if style == 'compact' else 'view_comfy', on_click=toggle_style) \
                     .props('flat round dense').mark('palette-style-toggle') \
                     .tooltip('Ver solo íconos' if style == 'compact' else 'Ver íconos con etiqueta')
-            ui.label('(arrastrá a una región)').classes('text-xs text-gray-400 -mt-1')
+            ui.label('(arrastra a una región)').classes('text-xs text-gray-400 -mt-1')
             cols = 2 if style == 'compact' else 4
             with ui.element('div').classes('w-full').style(f'display:grid;grid-template-columns:repeat({cols},1fr);gap:6px'):
                 for new_kind, label, icon in PALETTE_ITEMS:
@@ -978,7 +977,7 @@ def designer_edit(doc: str = '', schema: str = ''):
         def _inspector_panel():
             node = selected['node']
             if not node:
-                ui.label('Hacé clic en un elemento del árbol para editarlo.').classes('text-sm text-gray-400')
+                ui.label('Haz clic en un elemento del árbol para editarlo.').classes('text-sm text-gray-400')
                 return
             with ui.row().classes('items-center gap-2 w-full no-wrap'):
                 ui.select(_width_options(node), value=node_col_span(node), label='Ancho (dentro de una fila)').props('outlined dense').classes('w-56') \
@@ -1045,7 +1044,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                     _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
                 elif node.get('mode') == 'listing':
                     if applies_to.value not in WITH_RECORDS:
-                        ui.label('Listado: no disponible para "Aplica a: Reporte" en esta fase -- elegí Historia de usuario o Caso de prueba.') \
+                        ui.label('Listado: no disponible para "Aplica a: Reporte": elige Historia de usuario o Caso de prueba.') \
                             .classes('text-xs text-amber-700 mt-2')
                     else:
                         catalog = _field_catalog(applies_to.value, input_templates)
@@ -1080,7 +1079,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                         _listing_columns_rows()
 
                         if not catalog:
-                            ui.label('No hay campos para elegir todavía: usá "Agregar columna manual" abajo.') \
+                            ui.label('No hay campos para elegir todavía: usa "Agregar columna manual" abajo.') \
                                 .classes('text-xs text-amber-700 mt-2')
                         else:
                             def on_add_column(e, node=node, catalog=catalog, template_only=template_only):
@@ -1112,7 +1111,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                             ui.button('Agregar columna manual', icon='add', on_click=on_add_manual_column).props('outline dense')
                         node['field_type'] = 'table'
                         ui.label('Filas de ejemplo (se usan directo como filas de la tabla en la vista previa cuando '
-                                 'no hay registros reales todavía -- usá como encabezado el mismo texto de las '
+                                 'no hay registros reales todavía: usa como encabezado el mismo texto de las '
                                  'columnas de arriba):').classes('text-xs text-gray-500 mt-2')
                         _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
                 else:
@@ -1191,7 +1190,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                         _refresh(tree=True, document=True)
                     ui.select(table_catalog, value=current_key, label='Campo (tipo Tabla) a repetir por fila').props('outlined dense').classes('w-80 mt-2') \
                         .on_value_change(on_repeat_field_change)
-                ui.label('Arrastrá elementos acá adentro: se clonan una vez por cada fila real de ese campo. '
+                ui.label('Arrastra elementos aquí adentro: se clonan una vez por cada fila real de ese campo. '
                          'Un Campo hijo con origen "Columna de la fila" saca su valor de esa fila.').classes('text-xs text-gray-500 mt-2')
                 node['field_type'] = 'table'
                 ui.label('Filas de ejemplo (simulan las repeticiones en la vista previa cuando no hay dato real -- '
@@ -1202,13 +1201,13 @@ def designer_edit(doc: str = '', schema: str = ''):
                 if applies_to.value != 'user_story':
                     ui.label('Solo disponible con "Aplica a: Historia de usuario".').classes('text-xs text-amber-700 mt-2')
                 else:
-                    ui.label('Arrastrá elementos acá adentro: se clonan una vez por cada Caso de prueba real asociado '
+                    ui.label('Arrastra elementos aquí adentro: se clonan una vez por cada Caso de prueba real asociado '
                              'a la Historia de usuario del registro de previsualización. Un Campo hijo con origen '
                              '"Dato del Caso de prueba relacionado" saca Título/Pasos/etc. de ese Caso de prueba, o '
                              'el estado/fecha de su última corrida real.').classes('text-xs text-gray-500 mt-2')
                     node['field_type'] = 'table'
                     ui.label('Casos de ejemplo (simulan los Casos de prueba relacionados en la vista previa cuando no '
-                             'hay dato real -- usá como encabezado la MISMA "Clave del campo" que elegiste en los '
+                             'hay dato real: usa como encabezado la MISMA "Clave del campo" que elegiste en los '
                              'Campos hijos con origen "Dato del Caso de prueba relacionado"):') \
                         .classes('text-xs text-gray-500 mt-2')
                     _manual_example_editor(node, lambda: _refresh(document=True), key='element_data')
@@ -1317,7 +1316,7 @@ def designer_edit(doc: str = '', schema: str = ''):
         def document_view():
             rendered = _render()
             if not (rendered['header'] or rendered['body'] or rendered['footer']):
-                ui.label('Arrastrá elementos al árbol (riel de la derecha) para ver la vista previa acá.').classes('text-sm text-gray-400')
+                ui.label('Arrastra elementos al árbol (riel de la derecha) para ver la vista previa aquí.').classes('text-sm text-gray-400')
                 return
             parts = []
             if rendered['header']:

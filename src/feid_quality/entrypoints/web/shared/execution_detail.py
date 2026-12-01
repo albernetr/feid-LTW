@@ -10,7 +10,7 @@ import json
 from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import badge, guard, local_time
+from feid_quality.entrypoints.web.design_system.components import badge, guard, local_time, source_text
 from feid_quality.platform.files import evidence_folder
 
 from .defect_report import report_dialog
@@ -155,7 +155,7 @@ def _agent_brief(project_id: str, source: dict) -> None:
         ui.label('Brief para agente').classes('text-lg font-semibold')
         ui.label(f'{failure["title"]} · diagnóstico (heurístico): {failure["diagnosis"]["category"]}') \
             .classes('text-sm text-gray-600')
-        ui.code(failure['brief_markdown'], language='markdown').classes('w-full').style('max-height:58vh;overflow:auto')
+        source_text(failure['brief_markdown'], '58vh')
         with ui.row().classes('gap-2'):
             ui.button('Copiar Markdown', icon='content_copy',
                       on_click=lambda: (ui.clipboard.write(failure['brief_markdown']),

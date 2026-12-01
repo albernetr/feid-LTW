@@ -66,7 +66,7 @@ def home_page() -> None:
              counts['modules'] > 0, '/modules'),
             ('Registrar un ambiente', counts['environments'] > 0, '/environments'),
             ('Crear un caso de prueba', counts['cases'] > 0, '/cases'),
-            ('Agrupar casos en una suite', counts['workflows'] > 0, '/suites'),
+            ('Encadenar casos en un flujo', counts['workflows'] > 0, '/suites'),
         ]
         if not all(done for _, done, _ in steps):
             with ui.card().classes('w-full').mark('home-first-steps'):

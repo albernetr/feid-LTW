@@ -3,7 +3,7 @@ against something real, more than once, with failures found and fixed". Shown on
 README.md/the manual so nobody forms an expectation the product hasn't earned yet. One source, several places."""
 
 DISCLAIMER = ('LTW se entrega tal cual, sin garantía (ver LICENSE, MIT). Pruébalo solo contra sistemas propios o '
-             'autorizados, revisa siempre lo que una suite o un agente va a hacer antes de confiar en el resultado, '
+             'autorizados, revisa siempre lo que un flujo, una suite o un agente va a hacer antes de confiar en el resultado, '
              'y úsalo bajo tu propia responsabilidad.')
 
 LEVELS = (
@@ -15,15 +15,15 @@ LEVELS = (
     {'key': 'beta', 'label': 'Beta', 'color': 'warning', 'icon': 'science',
      'summary': 'Funciona y tiene pruebas, pero con menos uso real sostenido o un límite conocido que conviene vigilar.',
      'items': ['Suites y flujos con enriquecimiento entre componentes', 'Observador de interfaces (el tap/proxy en vivo, más que aprender del historial)',
-               'Resumen ejecutivo y reporte de estatus', 'Casos UI y el espacio de trabajo unificado (API y UI)',
+               'Resumen ejecutivo y reporte de estatus', 'Banco de trabajo con API, UI y conversaciones en la misma pantalla',
                'Actualización automática de token por petición HTTP (proactiva por expiración y reactiva ante 401)',
                'Componentes creados manualmente sin contrato (frontends, backends sin OpenAPI publicado)',
-               'Módulos (agrupación por dominio) y Funcionalidades (trazabilidad de negocio sobre Suites)',
+               'Módulos (agrupación por dominio) y Funcionalidades (trazabilidad de negocio sobre Flujos)',
                'Componentes con múltiples ambientes y backend+frontend a la vez',
-               'Chat multi-turno (conversar con un bot paso a paso, retomar, plantillas, congelar como suite)',
-               'Consecutivos con nombre ({{seq:nombre}}) y consecutivo propio de una suite (seq_start)',
+               'Conversaciones con un bot paso a paso (retomar, plantillas, guardar como flujo)',
+               'Consecutivos con nombre ({{seq:nombre}}) y consecutivo propio de un flujo (seq_start)',
                'Conjuntos de datos (subidos o armados a mano) y {{random:conjunto.columna}}',
-               'Sorteos en una Suite (misma fila de datos para todos los pasos) y ejecutar/generar N conversaciones']},
+               'Sorteos en un Flujo (misma fila de datos para todos los pasos) y ejecutar/generar N conversaciones']},
     {'key': 'experimental', 'label': 'Experimental', 'color': 'grey-7', 'icon': 'biotech',
      'summary': 'Usable, pero la calidad depende de algo fuera de LTW (el modelo que conectes) o de un uso que casi no se ha probado.',
      'items': ['Asistente con modelo de lenguaje (la calidad depende del modelo que conectes)',

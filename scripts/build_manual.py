@@ -12,6 +12,7 @@ import datetime as dt
 import html
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import markdown2
@@ -19,7 +20,7 @@ import markdown2
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / 'docs' / 'manual' / 'src'
 IMG = ROOT / 'docs' / 'manual' / 'img'
-VERSION = '1.0.0'
+VERSION = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
 TITLE = 'Manual de usuario'
 SUBTITLE = 'Local Test Workspace'
 
@@ -90,7 +91,7 @@ def clean(label):
 
 def prepare(text):
     """Adds stable anchors (chapters: cap-N, sections: s-N-M), fixes descriptive links, and returns (text, toc entries)."""
-    text = re.sub(r'\(#(\d+)-[^)]*\)', r'(#cap-\1)', text)
+    text = re.sub(r'\(#(\d+)-[^)]*\)', r'(#cap-\1)', text).replace('](../../', '](')      # links are from the root
     out, toc, chapter, section = [], [], 0, 0
     for line in text.splitlines():
         m1 = re.match(r'^# (\d+)\. (.+)$', line)

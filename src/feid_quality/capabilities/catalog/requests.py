@@ -548,7 +548,7 @@ class Turn(BaseModel):
 class JudgeInput(_Model):
     messages: list[Turn]
     criterion: str = Field('', max_length=20000, description='Contra qué evaluarla (vacío: se infiere)')
-    mode: str = Field('final', pattern='^(final|ongoing)$', description='final: de punta a punta; ongoing: hasta acá')
+    mode: str = Field('final', pattern='^(final|ongoing)$', description='final: de punta a punta; ongoing: hasta aquí')
 
 
 class JudgeOutput(BaseModel):
@@ -815,7 +815,7 @@ CAPABILITIES = [
                'en orden, para volver a enviarlos.', EffectClass.READ, MessagesInput, MessagesOutput, _messages,
                requires_project=True),
     Capability('execution.conversations.judge', 'El veredicto razonado del modelo de IA sobre una conversación con un '
-               'chatbot (al final, o cómo va hasta acá). No guarda nada.', EffectClass.SUGGEST, JudgeInput, JudgeOutput,
+               'chatbot (al final, o cómo va hasta aquí). No guarda nada.', EffectClass.SUGGEST, JudgeInput, JudgeOutput,
                _judge),
     Capability('execution.conversations.suggest_turn', 'El próximo turno que escribiría la persona usuaria, sugerido '
                'por el modelo de IA según un objetivo (no se envía solo).', EffectClass.SUGGEST, SuggestInput,

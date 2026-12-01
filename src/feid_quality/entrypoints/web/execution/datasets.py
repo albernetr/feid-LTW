@@ -106,7 +106,7 @@ class Grid:
 
     def _remove_column(self, index: int) -> None:
         if len(self.columns) <= 1:
-            ui.notify('Necesitás al menos una columna', type='negative')
+            ui.notify('Necesitas al menos una columna', type='negative')
             return
         del self.columns[index]
         for row in self.rows:
@@ -130,7 +130,7 @@ class _Datasets:
         self.project_id = project_id
         with ui.card().classes('w-full'):
             ui.label('Nuevo conjunto de datos').classes('text-lg font-semibold')
-            ui.label('Subí un archivo, o armalo a mano abajo.').classes('text-sm text-gray-500')
+            ui.label('Sube un archivo, o ármalo a mano abajo.').classes('text-sm text-gray-500')
             self._from_file()
             ui.separator().classes('my-2')
             self._by_hand()
@@ -189,7 +189,7 @@ class _Datasets:
             ui.button('Descartar', on_click=done).props('flat')
 
     def _by_hand(self) -> None:
-        ui.label('O creá uno a mano').classes('font-medium text-sm')
+        ui.label('O crea uno a mano').classes('font-medium text-sm')
         empty = (['valor'], [{'values': {}}])
         name = ui.input('Nombre del conjunto').props('outlined dense maxlength=255').classes('w-72 max-w-full') \
             .mark('dataset-name')
@@ -206,7 +206,7 @@ class _Datasets:
     def _cards(self) -> None:
         found = _invoke('list', None, self.project_id)['datasets']
         if not found:
-            empty_state('No hay conjuntos de datos todavía. Subí uno o creá uno a mano, arriba.')
+            empty_state('No hay conjuntos de datos todavía. Sube uno o crea uno a mano, arriba.')
             return
         usage = {u['dataset_id']: u for u in _invoke('usage', None, self.project_id)['datasets']}
         for dataset in found:

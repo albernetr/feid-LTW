@@ -12,7 +12,7 @@ import json
 from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import badge, empty_state, guard, local_time
+from feid_quality.entrypoints.web.design_system.components import badge, empty_state, guard, local_time, source_text
 from feid_quality.entrypoints.web.design_system.components.schema_form import SchemaForm, declared_values
 from feid_quality.entrypoints.web.shared import execution_detail, people, run_follow
 from feid_quality.entrypoints.web.shared.defect_report import (
@@ -435,7 +435,7 @@ class _Defect:
             existing.bind_visibility_from(mode, 'value', backward=lambda v: v == 'link')
             ui.label('Lo que sale').classes('text-sm font-medium mt-2')
             ui.label(preview['title']).classes('text-sm font-medium')
-            ui.code(preview['text'], language='markdown').classes('w-full').style('max-height:240px;overflow:auto') \
+            source_text(preview['text'], '240px') \
                 .mark('dispatch-preview')
             evidence = ui.checkbox('Adjuntar la evidencia (PDF y ltw.failure/1)',
                                    value=preview['evidence_allowed'] and preview['has_evidence']).mark('dispatch-evidence')

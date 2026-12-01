@@ -42,7 +42,7 @@ def open_import(pid):
 
     with ui.dialog() as dialog, ui.card().classes('w-full').style('max-width:640px'):
         ui.label('Importar desde texto, archivo, imagen o URL').classes('text-lg font-semibold')
-        ui.label('Arma un borrador de requisito y sus casos de prueba; lo revisas acá antes de que se guarde algo.').classes('text-sm text-gray-500')
+        ui.label('Arma un borrador de requisito y sus casos de prueba; lo revisas aquí antes de que se guarde algo.').classes('text-sm text-gray-500')
 
         text_area = ui.textarea('Texto fuente (pégalo, o cárgalo con el archivo o la URL de abajo)').props('outlined autogrow').classes('w-full').mark('story-import-text')
 

@@ -31,7 +31,7 @@ class _Sequences:
         with ui.card().classes('w-full mt-3'):
             ui.label('Consecutivos con nombre {{seq:nombre}}').classes('text-lg font-semibold')
             ui.label('Del proyecto activo: cada nombre retoma donde quedó, sea en una prueba suelta, dentro de un flujo o en '
-                     'una conversación. Aparece acá la primera vez que se usa; créalo antes para elegir dónde empieza, de a '
+                     'una conversación. Aparece aquí la primera vez que se usa; créalo antes para elegir dónde empieza, de a '
                      'cuánto avanza y cómo se escribe.').classes('text-sm text-gray-500')
             if not project_id:
                 ui.label('Elige el proyecto activo para ver sus consecutivos.').classes('text-amber-700 text-sm mt-1')

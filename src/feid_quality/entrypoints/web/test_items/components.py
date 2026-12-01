@@ -5,7 +5,7 @@ from urllib.parse import quote
 from nicegui import ui, run
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard
+from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard, source_text
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
@@ -148,7 +148,7 @@ def _operations_catalog_table(module, pid, detail, operations, marked=True, refr
             ui.notify(f'{len(selected)} operación(es) eliminada(s)', type='positive')
             refresh_catalog()
         confirm(f'¿Eliminar {len(selected)} operación(es) seleccionada(s) del catálogo? '
-                'Las que vienen del contrato reaparecen si lo reimportás.', do_delete)
+                'Las que vienen del contrato reaparecen si lo reimportas.', do_delete)
     top_delete.on_click(guard(bulk_delete))
     bottom_delete.on_click(guard(bulk_delete))
     op_table.add_slot('body-cell-method', '''<q-td :props="props"><q-badge color="primary">{{ props.value }}</q-badge></q-td>''')
@@ -180,7 +180,7 @@ def _operations_catalog_table(module, pid, detail, operations, marked=True, refr
         with ui.dialog() as edit_dialog, ui.card().classes('w-96'):
             ui.label('Editar operación').classes('font-semibold')
             if not current_op.get('manual'):
-                ui.label('Viene del contrato: el cambio se pierde si reimportás el mismo contrato.').classes('text-xs text-amber-700')
+                ui.label('Viene del contrato: el cambio se pierde si reimportas el mismo contrato.').classes('text-xs text-amber-700')
             e_method = ui.select(_words()['http_methods'], value=current_op['method'], label='Método').props('outlined dense').classes('w-32')
             e_path = ui.input('Ruta', value=current_op['path']).props('outlined dense').classes('w-full')
             e_summary = ui.input('Resumen (opcional)', value=current_op.get('summary', '')).props('outlined dense').classes('w-full')
@@ -858,7 +858,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                         ui.button('Detectar vistas automáticamente', icon='travel_explore', on_click=guard(detect_views)) \
                                             .props('outline no-caps').mark('component-detect-views')
                                     ui.label('Recorre el sitio desde el ambiente ligado siguiendo sus enlaces; no reemplaza una revisión manual, '
-                                             'pero ahorra tipearlas una por una. Un escaneo completo puede tardar según el tamaño del sitio.').classes('text-xs text-gray-500')
+                                             'pero ahorra escribirlas una por una. Un escaneo completo puede tardar según el tamaño del sitio.').classes('text-xs text-gray-500')
 
                         if not is_backend:
                             pass
@@ -1029,7 +1029,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                                     'results': [{key: r[key] for key in ('operation', 'classification', 'http_status', 'error')} for r in results]}, pid)
                                                 result_box.clear()
                                                 with result_box:
-                                                    ui.code(report['markdown'], language='markdown').classes('w-full').style('max-height:50vh;overflow:auto')
+                                                    source_text(report['markdown'], '50vh')
                                                     if results:
                                                         ui.button('Guardar como casos', icon='save', on_click=guard(save_results)).props('dense size=sm no-caps color=primary') \
                                                             .mark('module-explore-save')

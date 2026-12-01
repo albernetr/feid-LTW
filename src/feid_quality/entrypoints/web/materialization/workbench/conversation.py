@@ -302,7 +302,7 @@ def build(tab, bench):
                          'Vacío si el bot no los manda.')
             ui.separator().classes('my-1')
             ui.label('Criterio para el veredicto del modelo (opcional)').classes('font-medium text-sm')
-            ui.label('El asistente de IA (pestaña «Asistente IA» →) evalúa la conversación contra esto. Si dejas los '
+            ui.label('El asistente de IA (panel «Asistente de IA») evalúa la conversación contra esto. Si dejas los '
                      'dos vacíos, infiere el objetivo del nombre/notas del caso y de la propia conversación.').classes('text-xs text-gray-500')
             hu_text = ui.textarea('Historia de usuario / criterios de aceptación', value=d.get('hu_text') or '') \
                 .props('outlined dense').classes('w-full').mark('chat-hu-text')
@@ -641,7 +641,7 @@ def build(tab, bench):
                                 ui.button(option_label, on_click=guard(lambda o=option_label: send_chat_message(box, o))) \
                                     .props('unelevated rounded no-caps color=primary').classes('px-4 text-sm') \
                                     .mark(f'chat-option-{index}-{opt_index}') \
-                                    .tooltip('Opción de respuesta rápida del bot — tocala para mandarla como tu próximo mensaje')
+                                    .tooltip('Opción de respuesta rápida del bot — tócala para mandarla como tu próximo mensaje')
                     prev = S['messages'][index - 1] if index > 0 else None
                     save_callback = None
                     saved_turn_number = None
@@ -1223,7 +1223,7 @@ def build(tab, bench):
             suite_name.set_value(f'{base_name} — rama: {option}')
             await run_ai_conversation(preset_texts, True, True, max_turns, instruction, data_goals, unattended=True)   # new_thread=True ya resetea suite_id
         suite_name.set_value(base_name)
-        ui.notify(f'Ejecutadas {len(pending)} rama(s) pendiente(s) — revisa «Flujos» en el panel izquierdo.', type='positive')
+        ui.notify(f'Ejecutadas {len(pending)} rama(s) pendiente(s): están en Flujos.', type='positive')
 
     def exploration_tree_dialog():
         source = d.get('source') or {}
@@ -1515,7 +1515,7 @@ def build(tab, bench):
             with ui.row().classes('items-center justify-between w-full no-wrap'):
                 section_header('Háblale al Asistente',
                                 'Charla libre con el Asistente — responde preguntas, anota instrucciones o datos para '
-                                'después, y puede seguir él mismo la conversación actual con el bot si se lo pedís '
+                                'después, y puede seguir él mismo la conversación actual con el bot si se lo pides '
                                 '(un turno puntual para revisar, o varios de corrido). También puedes subir un archivo '
                                 'de contexto en cualquier momento, incluso con una Conversación conducida por IA ya en curso.',
                                 marker='chat-assistant-info')

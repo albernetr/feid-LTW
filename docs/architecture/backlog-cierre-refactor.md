@@ -464,3 +464,11 @@ Decisiones:
 Corregido: con más de un panel en el centro se tapaba lo que va fijo debajo; las fechas de Ficha y Versiones salían en UTC; un esquema sin diseño no dejaba escribir el contenido ni los criterios de una historia; las listas del documento en pantalla salían sin viñetas.
 
 Pruebas: `tests/integration/test_documents.py` (lo que se escribe, la historia de un caso, cuándo se cumple un criterio) y `tests/e2e/test_web.py` (las dos pantallas).
+
+## Ajustes después del cierre
+
+Encontrados el 2026-12-01 al contrastar el manual con el producto y comprobados contra la última v1 (`f001e29`): funciones que la v1 tenía y el banco no ofrece, aunque el motor las soporta.
+
+| ID | Ajuste |
+|---|---|
+| CR-32 | Editor de peticiones API: tiempo de espera por petición; extraer de un header, del código HTTP o con una expresión regular (hoy solo JSONPath); «Agregar validación del contrato»; ejecutar una prueba guardada en otro ambiente sin cambiarla |

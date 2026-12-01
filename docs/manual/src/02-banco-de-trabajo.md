@@ -1,0 +1,286 @@
+---
+
+# 6. Banco de trabajo
+
+El **Banco de trabajo** es la pantalla donde pruebas, guardas y ejecutas. Todo se abre en pestañas: peticiones API, pruebas de navegador, conversaciones, flujos y suites.
+
+![Banco de trabajo: pruebas a la izquierda, pestañas al centro, inspector a la derecha](img/10-espacio-vacio.png)
+
+| Zona | Qué contiene |
+|---|---|
+| **Izquierda** | **Pruebas**, **Colecciones** e **Historial**, con un buscador. |
+| **Centro** | Las pestañas abiertas. Cada una tiene su editor arriba y su resultado abajo. |
+| **Derecha** | El inspector: **Detalles**, **Vínculos** y los paneles propios del tipo de pestaña. |
+
+Arrastra los separadores para cambiar el tamaño de las zonas. LTW recuerda tu disposición, el panel elegido y las pestañas abiertas (lo escrito, no los resultados).
+
+> **Puedes explorar sin proyecto.** Enviar peticiones no necesita proyecto ni ambiente. El proyecto activo (arriba a la derecha) hace falta para guardar pruebas, ver el detalle y la evidencia, capturar la pantalla y reportar defectos.
+
+## 6.1 Banco completo o de un solo tipo
+
+| Menú | Qué muestra |
+|---|---|
+| **Banco de trabajo** | Todos los tipos. Es donde se arman los flujos y las suites. |
+| **Casos API** | Solo peticiones API (capítulo [8](#cap-8)). |
+| **Casos UI** | Solo pruebas de navegador (capítulo [9](#cap-9)). |
+| **Conversaciones** | Solo conversaciones (capítulo [10](#cap-10)). |
+
+En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peticiones API**) y ofrece **Banco completo**: abre el banco con todos los tipos y conserva lo que tienes abierto. Cada entrada recuerda sus propias pestañas.
+
+## 6.2 Las pestañas
+
+- El botón **+** abre una pestaña nueva. En el banco completo eliges el tipo: **Petición API**, **Prueba UI**, **Conversación**, **Flujo** o **Suite**.
+- Si abres algo guardado que ya está abierto, LTW te lleva a su pestaña.
+- El punto **●** indica cambios sin guardar en algo guardado. El marcador indica que viene de una colección.
+- La **✕** cierra la pestaña. Si lo guardado tiene cambios, pide confirmación; un borrador nunca guardado se cierra sin preguntar.
+
+Junto al nombre, un distintivo dice de dónde viene lo que ves:
+
+| Distintivo | Significado |
+|---|---|
+| **Sin guardar** | Borrador nuevo. |
+| **Del historial** | Lo abriste desde tu historial. |
+| **Guardado · vN** | Prueba, flujo o suite del proyecto. **Guardar** la actualiza. |
+| **En una colección** | Elemento de una colección. Ejecutarlo nunca cuenta. |
+
+## 6.3 El panel izquierdo
+
+### Pruebas
+
+![Pruebas del proyecto agrupadas por componente](img/14-izquierda-guardados.png)
+
+Muestra lo guardado en el proyecto activo, agrupado por **componente** (o **Sin componente**). En el banco completo aparecen además los grupos **Flujos** y **Suites**. Un clic abre el elemento en una pestaña.
+
+- El icono de enlace indica que la prueba implementa un caso de prueba.
+- Mientras tienes abierto un flujo o una suite, cada elemento que se le puede agregar muestra un **+**.
+
+### Historial
+
+Guarda lo que pruebas sin que cuente: cada petición, prueba UI o mensaje de una conversación. **Solo lo ves tú.**
+
+- Está agrupado por día (**Hoy**, **Ayer**, fechas). Lo enviado sin proyecto dice **suelta**.
+- Un clic abre lo enviado en una pestaña, con el resultado que obtuvo.
+- **Agregar a una colección** (marcador) lo conserva en una colección.
+- La **estrella** lo protege: no se borra al limpiar ni por antigüedad.
+- **Limpiar historial** borra lo no marcado de este proyecto y lo suelto (pide confirmación).
+- Se conservan los últimos **300** registros de cada tipo por proyecto; la lista muestra hasta 200. De cada respuesta se guardan hasta 50 000 caracteres.
+
+El buscador filtra por nombre y, en el historial, también por método y URL.
+
+## 6.4 Enviar una petición
+
+![Petición enviada con su respuesta](img/11-espacio-respuesta.png)
+
+| Control | Función |
+|---|---|
+| **Petición sin nombre** | El nombre de la petición. Opcional para enviar. |
+| **Ambiente** | **URL completa** o un ambiente de cualquiera de tus proyectos. Con ambiente escribes solo la ruta; su URL base, sus variables y su autenticación se aplican solas. |
+| **Método** | GET, POST, PUT, PATCH, DELETE, HEAD u OPTIONS. |
+| **Proto.** | **https** o **http**. Solo sin ambiente. Si pegas una URL con protocolo, el selector la sigue. |
+| Dirección | Dirección completa o ruta. Admite `{{variables}}`. |
+| **Enviar** | Envía. También **Ctrl+Enter**. |
+| **Conectividad** | Comprueba la dirección paso a paso. |
+| **Copiar como curl** | Copia el comando equivalente, con las variables y los nombres de secretos sin resolver. |
+| **Capturar la pantalla del banco (como evidencia)** y **Capturar video** | Evidencia de la pantalla. |
+| **Reportar un defecto con la evidencia de esta pestaña** | Abre el reporte de defecto. |
+| **Guardar** | Guarda la petición. |
+
+Con un ambiente elegido, una URL completa solo se acepta si es de ese ambiente.
+
+Bajo la barra, **Variables:** lista las `{{variables}}` que usa la petición: en verde las que tienen valor, en gris las que se calculan solas y en ámbar las que están **sin valor**. Si falta alguna, la petición **no se envía** y el error dice cuáles.
+
+Debajo están las pestañas **Params**, **Headers**, **Body**, **Pruebas** y **Variables**. **Pruebas** define lo que debe cumplir la respuesta y se explica en el capítulo [8](#cap-8).
+
+### Params y Headers
+
+![Headers con la fila de autorización](img/16-inspector-headers.png)
+
+- Cada fila tiene una casilla, un nombre, un valor y una **✕**. Sin la casilla, la fila se conserva pero no se envía.
+- **Agregar** crea una fila. En **Headers** hay atajos: **+ Content-Type**, **+ Accept** y **+ Bearer** (agrega `Authorization: Bearer {{secret:TOKEN}}`).
+- **Texto** cambia a edición masiva: una línea por elemento, `Nombre: valor` o `nombre=valor`. Con `#` al inicio queda desactivada. Se aplica al salir del cuadro.
+- Los parámetros escritos en la URL se combinan con los de **Params**.
+- La autenticación del ambiente se agrega sola.
+
+### Body
+
+![Editor de body JSON](img/17-inspector-body.png)
+
+Solo JSON. El distintivo dice **vacío**, **JSON válido** o **JSON inválido** (pasa el ratón para ver el error). Botones: **Formatear**, **Minificar** y **Usar la última respuesta** (copia lo recibido como body).
+
+## 6.5 Variables y secretos
+
+![Variables de la petición y extracciones](img/20-inspector-variables.png)
+
+Escribe `{{nombre}}` en la URL, los headers, la query o el body.
+
+| Forma | De dónde sale |
+|---|---|
+| `{{nombre}}` | De la pestaña **Variables**, del ambiente o del flujo. |
+| `{{secret:NOMBRE}}` | Del almacén seguro. El valor no se guarda con la petición y se oculta en los resultados. |
+| `{{now_date}}` `{{now_time}}` `{{now_iso}}` `{{now_epoch}}` | Fecha y hora del envío. |
+| `{{uuid}}` | Identificador único. |
+| `{{seq}}` | Consecutivo global; avanza con cada envío que lo usa. |
+| `{{seq:nombre}}` | Consecutivo con nombre del proyecto. |
+| `{{random:conjunto.columna}}` | Una fila al azar de un conjunto de datos. Sin columna, si el conjunto tiene una sola. |
+
+Si un nombre se repite, gana el último de esta lista: los que se calculan solos → ambiente → petición → flujo.
+
+En la misma pestaña, **Extraer de la respuesta (para encadenar en un flujo)** guarda un valor para los pasos siguientes de un flujo: **Guardar como** (nombre) y **Ruta ($.token)**. **Agregar extracción** crea una fila.
+
+## 6.6 La respuesta
+
+Al enviar ves el código HTTP, el tiempo, el tamaño y, si hay pruebas, cuántas pasaron (`n/m pruebas`). Si no hubo respuesta, el motivo aparece en rojo. **Ver detalle y evidencia** abre el detalle completo; solo está para lo recién enviado.
+
+| Pestaña | Contenido |
+|---|---|
+| **Cuerpo** | Como **Texto** o **Árbol** (plegable). Debajo, los **campos que suelen cambiar** (fechas, identificadores). |
+| **Headers** | Los headers recibidos. |
+| **Pruebas** | Cada prueba con ✓ o ✗ y, si falló, el valor obtenido. |
+| **Diff** | Las diferencias con tu respuesta anterior al mismo método y URL que esté en tu historial. |
+| **Conectividad** | Solo si la comprobaste. |
+
+![Respuesta como árbol plegable](img/12-respuesta-arbol.png)
+
+![Diferencias con la respuesta anterior](img/28-respuesta-diff.png)
+
+## 6.7 Conectividad
+
+![Resultado de conectividad](img/23-conectividad.png)
+
+| Paso | Qué comprueba |
+|---|---|
+| **DNS** | Que el nombre se resuelva. |
+| **TCP** | Que se abra la conexión al puerto. |
+| **TLS** | Solo https: versión y vencimiento del certificado. |
+| **HTTP** | Que un `GET` obtenga respuesta: código, tamaño y servidor. |
+
+Cada paso muestra su tiempo. Si uno falla, los siguientes no se ejecutan. No guarda nada.
+
+## 6.8 Guardar
+
+**Guardar** actualiza lo que la pestaña tiene abierto. Si nunca se guardó, pregunta **¿Dónde la guardas?**
+
+![Dónde guardar lo que probaste](img/21-inspector-guardar.png)
+
+| Destino | Para qué |
+|---|---|
+| **Como prueba del proyecto** | Tiene versiones, entra en flujos y suites e implementa casos de prueba. Sus ejecuciones cuentan. |
+| **En una colección** | Para tenerla a mano, personal o compartida. Nunca cuenta; luego puedes convertirla en prueba. |
+
+Los flujos y las suites se guardan siempre en el proyecto activo, sin preguntar.
+
+- Si la petición usa **URL completa** o un ambiente de otro proyecto, se usa el ambiente del proyecto con esa misma URL base. Si no existe, se crea (con la autenticación y las variables del original, si lo hay).
+- Una petición sin nombre toma su método y su ruta. Las demás pestañas necesitan un nombre.
+- Si otra persona cambió lo mismo mientras lo editabas, LTW **no sobrescribe**: te pide abrirlo de nuevo.
+
+### Qué ejecución cuenta
+
+| Lo que ejecutas | Resultado |
+|---|---|
+| Una prueba guardada **sin cambios** | **Ejecución de la prueba · cuenta**: queda en el historial de ejecuciones (capítulo [13](#cap-13)) y cuenta para cobertura, reportes y defectos. |
+| Un borrador, una prueba con cambios, algo del historial o de una colección | **Exploración · no cuenta**: queda solo en tu historial. |
+| Un flujo o una suite | Siempre cuenta, por eso hay que guardarlo antes. |
+
+## 6.9 El inspector
+
+| Panel | Aparece en | Contenido |
+|---|---|---|
+| **Detalles** | Todas | Dónde está guardado y las acciones de guardar. |
+| **Vínculos** | Todas | Caso de prueba que implementa y dónde se usa. |
+| **Lote** | Petición API | La misma petición con varias entradas (capítulo [8](#cap-8)). |
+| **Agente** y **Asistente IA** | Petición API | Trabajo con agentes y con un modelo de IA (más abajo). |
+| **Parámetros**, **Asistente de IA** y **Háblale al Asistente** | Conversación | Capítulo [10](#cap-10). |
+
+**Detalles**
+
+| Control | Función |
+|---|---|
+| **Componente** | Agrupa la prueba en el árbol. Se aplica al guardar. No está en flujos ni suites. |
+| **Guardar** | Guarda la pestaña. Una conversación se guarda aquí o con **Guardar configuración**. |
+| **Guardar como nueva** | Crea otra y deja la original como estaba. |
+| **Eliminar del proyecto** | Pide confirmación. El historial de ejecuciones se conserva y la pestaña queda abierta sin guardar. Un flujo no se elimina si lo usa una programación o una suite. |
+| **Reporte: cómo le ha ido** | En pruebas y suites: **Vista previa**, **HTML**, **PDF**, **Word** o **Markdown**. |
+| **Agregar a una colección** | Una copia para tenerla a mano. La pestaña queda como está. No está en flujos ni suites. |
+
+Antes de eliminar una prueba, revisa en **Vínculos** qué flujos la usan: el flujo conserva el paso como **(prueba eliminada)** y ese paso termina en error.
+
+**Vínculos** de una prueba: **Caso de prueba** (el que implementa; se guarda al elegirlo) y **Flujos que la usan**. Si el caso de prueba cambió después, avisa que implementas una versión anterior: revisa y guarda para ponerla al día. En un flujo: el caso de prueba que implementa y **Suites que lo usan**. En un elemento de colección: la prueba en que se convirtió, con **Abrir la prueba**.
+
+## 6.10 Colecciones
+
+![Colecciones con una respuesta fijada y una nota](img/29-colecciones.png)
+
+Una colección guarda lo que quieres tener a mano sin que sea una prueba. Puedes ejecutar sus elementos cuantas veces quieras y **nunca cuentan**.
+
+- **Nueva colección** (botón de carpeta): **Nombre** y **Compartida con el proyecto**. Sin proyecto activo queda personal y **suelta**.
+- Al agregar un elemento indicas **Nombre**, **Colección** (o **… o una colección nueva**, que puede ser **La nueva, compartida con el proyecto**), **Fijar la respuesta** y **Nota (opcional)**.
+- En la lista, la chincheta indica respuesta fijada, la hoja una nota y la marca verde que ya se convirtió en prueba.
+
+| Menú de la colección (⋮) | Función |
+|---|---|
+| **Exportar a Markdown**, **HTML**, **PDF** o **Word** | Descarga toda la colección como documento. |
+| **Copiar como brief para un agente** | La copia en Markdown para pegarla en otro agente. |
+| **Renombrar** | Solo quien la creó. |
+| **Compartir con el proyecto** / **Dejar de compartir** | Solo quien la creó y si es de un proyecto. |
+| **Eliminar** | Solo quien la creó. Las pruebas en que se convirtieron sus elementos se conservan. |
+
+Con un elemento abierto, **Detalles** ofrece:
+
+| Control | Función |
+|---|---|
+| **Nota** y **Guardar la nota** | La anotación del elemento. |
+| **Fijar la respuesta actual** / **Quitar la respuesta fijada** | Guarda o quita la respuesta con el elemento. |
+| **Guardar** | Actualiza lo que ejecuta. |
+| **Convertir en prueba** | Crea una prueba del proyecto. El elemento sigue en su colección. |
+| **Quitar de la colección** | Pide confirmación. |
+| **Exportar esta página** | **Markdown**, **HTML**, **PDF** o **Word**. |
+
+## 6.11 El detalle de una ejecución
+
+**Ver detalle y evidencia** abre el mismo detalle que el historial de ejecuciones:
+
+- Estado, nombre, fecha y quién la ejecutó. En un flujo, las filas sorteadas.
+- **API**: código, tiempo, **Petición enviada (lo que salió)** con los secretos ocultos, reglas de enriquecimiento aplicadas (✎), cada prueba con su resultado, **Variables extraídas** y **Respuesta**. Si falló y está en el historial de ejecuciones, **Brief para agente**.
+- **UI**: cada paso, la captura, el video y la traza, con **Descargar captura**, **Descargar video**, **Guardar video en mi carpeta** y **Descargar traza (Playwright)**.
+- **Flujo o suite**: cada paso o miembro, con **Ver detalle**.
+- **Pedir veredicto al modelo** (API y UI): el modelo de IA argumenta si la ejecución cumple su objetivo. Va en la evidencia que descargues después; no se guarda.
+- **Descargar evidencia**: **Ver en pestaña nueva**, **Guardar en mi carpeta**, **HTML**, **PDF**, **Word**, **Markdown** y **Enviar a Jira/Azure DevOps**.
+- **Reportar defecto**, si falló.
+
+## 6.12 Capturas y defectos
+
+**Capturar la pantalla del banco** guarda una foto de la zona central. **Capturar video** toma una foto por segundo hasta que pulsas **Detener grabación**. Cada captura queda en el historial de ejecuciones con su propio detalle. Necesita conexión a internet.
+
+**Reportar un defecto** pide **Qué está mal**, **Severidad**, **Prioridad** (Crítica, Alta, Media o Baja) y una descripción opcional. Incluye como evidencia lo último que ejecutó la pestaña. Si la prueba ya tiene defectos abiertos, te los muestra antes. Lo encuentras después en **Defectos**.
+
+## 6.13 Panel Agente
+
+![Panel Agente con el brief del último fallo](img/26-inspector-agente.png)
+
+Intercambia casos y fallos con otros agentes (capítulo [17](#cap-17)).
+
+| Sección | Qué hace |
+|---|---|
+| **Brief del último fallo** | Cuando una petición con pruebas falla: qué se envió, qué se esperaba, qué llegó y dónde mirar. **Copiar brief (Markdown)** y **Descargar failure.json**. |
+| **Esta petición como especificación** | La petición como `ltw.spec/1`. **Copiar** y **Descargar**. |
+| **Importar una especificación** | Pega un `ltw.spec/1`. **Validar y cargar el primer caso** lo abre en una pestaña; **Importar todo al proyecto** lo guarda en el proyecto activo. Los errores y avisos salen con su ruta. |
+| **API local y línea de comandos** | El token (mostrar, copiar, **Regenerar**) y ejemplos. Al regenerarlo, el anterior deja de valer. |
+
+## 6.14 Panel Asistente IA
+
+Necesita un modelo conectado. Si no lo hay, **Ir a Modelos de IA** te lleva a conectarlo. **Modelo activo** cambia entre los modelos registrados.
+
+- **Explicar el último fallo**: **Ver exactamente lo que se enviará** muestra el texto antes de mandarlo; **Explicar con el modelo** lo envía y muestra la respuesta.
+- **Generar casos con el modelo**: escribe **Qué quieres probar**, elige si quieres un **Contrato OpenAPI como contexto** y pulsa **Generar especificación**. Si es válida, puedes **Cargar el primer caso** o **Importar todo al proyecto**. No se guarda nada hasta que lo importas.
+
+## 6.15 Atajos y trucos
+
+| Acción | Cómo |
+|---|---|
+| Enviar o ejecutar la pestaña | **Ctrl+Enter** (en una conversación, **Enter** en la caja de escribir) |
+| Repetir algo anterior | Clic en el historial → **Enviar** |
+| Comparar con la respuesta anterior | Pestaña **Diff** |
+| Reenviar lo recibido con cambios | **Body → Usar la última respuesta** |
+| Desactivar un header sin borrarlo | Quita su casilla (o `#` en modo **Texto**) |
+| Duplicar una prueba | **Detalles → Guardar como nueva** |
+| Expandir el menú | Pasa el ratón por el borde izquierdo |

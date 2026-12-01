@@ -10,7 +10,7 @@ import os
 from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import confirm, guard
+from feid_quality.entrypoints.web.design_system.components import confirm, guard, source_text
 from feid_quality.entrypoints.web.shared.widgets import status_chip
 from feid_quality.entrypoints.web.shared import execution_detail, screen_capture
 from feid_quality.entrypoints.web.shared.defect_report import report_dialog
@@ -319,7 +319,7 @@ def _render_agent(context: WorkbenchContext) -> None:
                 ui.button('Descargar failure.json', icon='download', on_click=lambda: ui.download(
                     json.dumps(brief, indent=2, ensure_ascii=False).encode('utf-8'), 'failure.ltw.json')) \
                     .props('flat dense size=sm no-caps')
-            ui.code(brief['brief_markdown'], language='markdown').classes('w-full').style('max-height:260px;overflow:auto')
+            source_text(brief['brief_markdown'], '260px')
     with ui.expansion('Esta petición como especificación', icon='description').classes('w-full border rounded'):
         try:
             spec_text = json.dumps(session.invoke('agents.specs.from_request', {'request': drafts.request_of(context.draft())})
@@ -414,7 +414,7 @@ def _render_ai(context: WorkbenchContext) -> None:
                                          project_id=context.project_id or session.active_project_id())
                 with ui.expansion('Ver exactamente lo que se enviará', icon='visibility') \
                         .classes('w-full border rounded').props('dense'):
-                    ui.code(preview['user'], language='markdown').classes('w-full').style('max-height:200px;overflow:auto')
+                    source_text(preview['user'], '200px')
                 ui.button('Explicar con el modelo', icon='auto_awesome', on_click=guard(explain)) \
                     .props('dense size=sm no-caps').set_enabled(not state['busy'])
                 if state['answer']:

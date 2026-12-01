@@ -57,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
         state = threads[conversation_id]
         turn = TURNS[min(state['turn'], len(TURNS) - 1)]
         if state['turn'] > 0:
-            previous_field = TURNS[state['turn'] - 1]['field']
+            previous_field = TURNS[min(state['turn'], len(TURNS)) - 1]['field']
             if previous_field:
                 state['answered'].append({'field': previous_field, 'value': data['message'][:120], 'confidence': 'high', 'source': 'provided'})
         state['turn'] += 1

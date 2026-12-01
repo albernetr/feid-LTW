@@ -2,7 +2,7 @@
 
 # 11. Observador de interfaces
 
-El **Observador** responde a una pregunta difícil cuando hay varios componentes desarrollados por equipos o empresas distintas: **¿qué entra y qué sale realmente de cada uno?** Aprende, **solo de JSON**, la forma real de las llamadas y te avisa cuando alguien la cambia **sin avisar**.
+El **Observador** responde a una pregunta difícil cuando hay varios componentes de equipos o empresas distintas: **¿qué entra y qué sale realmente de cada uno?** Aprende, **solo de JSON**, la forma real de las llamadas y te avisa cuando alguien la cambia **sin avisar**. Está en **Automatización → Observador** y trabaja con el proyecto activo.
 
 ![Catálogo del observador con un componente y sus interfaces](img/51-observador-catalogo.png)
 
@@ -10,10 +10,10 @@ El **Observador** responde a una pregunta difícil cuando hay varios componentes
 
 | Fuente | Cómo funciona | Cuándo usarla |
 |---|---|---|
-| **Tap** (proxy ligero) | Un pequeño proxy que escucha en tu equipo y **reenvía todo** al componente destino **sin modificarlo**, registrando el JSON. Apuntas al tap el componente que llama, en lugar de apuntarlo al destino. | Quieres ver el tráfico **real** entre componentes (en pruebas o preproducción). |
-| **Historial** | **Aprender del historial** usa las peticiones y respuestas de tus **ejecuciones ya registradas**. Cada ejecución cuenta una sola vez. | No puedes (o no quieres) poner un proxy. |
+| **Tap** (proxy ligero) | Escucha en tu equipo y **reenvía todo** al componente destino, registrando el JSON. Apunta al tap el componente que llama, en lugar de apuntarlo al destino. | Quieres ver el tráfico **real** entre componentes (en pruebas o preproducción). |
+| **Historial** | **Aprender del historial** usa las peticiones y respuestas de tus **ejecuciones API registradas**. Cada ejecución cuenta una sola vez. | No puedes (o no quieres) poner un proxy. |
 
-Las interfaces se agrupan por el **nombre del componente**: tap e historial solo se unifican si usan el mismo nombre (en el historial, el nombre del **ambiente**).
+Las interfaces se agrupan por el **nombre del componente**. El del tap es el que escribes; el del historial es el nombre del **ambiente** (o el servidor, si no tiene ambiente). Para verlas juntas, usa el mismo nombre.
 
 ## 11.2 Crear y usar un tap
 
@@ -24,216 +24,339 @@ En **Nuevo tap (proxy de observación)** completa:
 | Campo | Descripción |
 |---|---|
 | **Componente (nombre)** | Nombre del servicio observado. Obligatorio. |
-| **Empresa / equipo** y **Responsable** | Opcionales; se muestran en la tarjeta del componente (útil con componentes de distintos equipos). |
-| **Puerto local** | Entre 1024 y 65535; no puede repetirse ni estar ocupado por otro programa. Sugiere `9101` más el número de taps ya creados. |
-| **Protocolo** y **Dirección del componente destino** | `https` por defecto. Puede incluir un prefijo de ruta. |
-| **Contrato OpenAPI del componente** (opcional) | Si lo eliges, las rutas se **normalizan con sus plantillas** (`/users/{userId}`) y puedes comparar lo observado con lo declarado. |
+| **Empresa / equipo** y **Responsable** | Opcionales; se muestran en la tarjeta del componente. |
+| **Puerto local** | Entre 1024 y 65535; no puede ser el de otro tap. Sugiere el primero libre desde `9101`. |
+| **Protocolo** y **Dirección del componente destino** | `https` por defecto. La dirección puede llevar puerto y un prefijo de ruta. |
+| **Contrato OpenAPI del componente** (opcional) | Normaliza las rutas con las del contrato (`/users/{userId}`). |
 
-Pulsa **Crear tap** y luego **Iniciar**. El tap queda activo con su dirección `http://127.0.0.1:PUERTO → destino` y un contador de llamadas. **Detener** lo para; el 🗑 lo elimina (el catálogo aprendido se conserva).
+Pulsa **Crear tap** y luego **Iniciar**. El tap muestra su dirección `http://127.0.0.1:PUERTO → destino` y cuántas llamadas pasaron. **Detener** lo para; el 🗑 lo elimina y conserva el catálogo aprendido. Si otro programa ocupa el puerto, **Iniciar** lo dice.
 
-**Para observar:** cambia la URL del componente consumidor para que apunte a `http://127.0.0.1:PUERTO` en lugar del destino. Todo lo que pase se reenvía sin cambios y se registra.
+**Para observar:** cambia la URL del componente que llama para que apunte a `http://127.0.0.1:PUERTO`.
 
-> Un tap **solo escucha en tu equipo** (`127.0.0.1`), habla HTTP simple con quien lo llama (hacia el destino sí puede usar https), reenvía una petición por conexión y rechaza cuerpos `chunked` o mayores de 5 MB. Se detiene al cerrar la aplicación.
+> Un tap **solo escucha en tu equipo**. Habla HTTP con quien lo llama (hacia el destino puede usar https), atiende una petición por conexión, rechaza cuerpos de más de 5 MB y espera al destino hasta 30 segundos. Se detiene al cerrar la aplicación.
 
 ## 11.3 El catálogo
 
-Arriba, una **tarjeta por componente** con su empresa/responsable, número de interfaces y llamadas, y una insignia: *«n cambio(s) sin aprobar»* (rojo), *«n sin línea base»* (gris) o *«sin cambios»* (verde). Un clic en la tarjeta filtra el catálogo por ese componente.
+Arriba, una **tarjeta por componente** con su empresa y responsable, cuántas interfaces y llamadas, y una insignia: *«n cambio(s) sin aprobar»* (rojo), *«n sin línea base»* (gris) o *«sin cambios»* (verde). Un clic en la tarjeta filtra el catálogo.
 
-La tabla lista cada **interfaz** (componente + método + ruta normalizada: `/api/users/42` → `/api/users/{id}`; los UUID se normalizan a `{uuid}` y las cadenas hexadecimales largas a `{hash}`) con **llamadas**, **códigos** (`200×4, 404×1`), **última vez** y **estado**. Puedes filtrar por componente y buscar por ruta; un clic en una fila abre su detalle.
+La tabla lista cada **interfaz** (componente, método y ruta) con **llamadas**, **códigos** (`200×4, 404×1`), **última vez** y **estado**. Las rutas se normalizan: `/api/users/42` → `/api/users/{id}`; los UUID, a `{uuid}`; las cadenas hexadecimales largas, a `{hash}`. Filtra por **Componente** o con **Buscar ruta**. Un clic en una fila abre su detalle.
 
 ## 11.4 Detalle de una interfaz
 
 ![Campos aprendidos de una interfaz](img/52-interfaz-campos.png)
 
-Resumen: llamadas, tiempo promedio, códigos, desde/hasta cuándo, parámetros de query y respuestas **no JSON** (se cuentan pero no se analizan). Botones:
+Arriba: llamadas, tiempo promedio, códigos, desde y hasta cuándo, parámetros de query y respuestas **no JSON** (se cuentan pero no se analizan). Botones:
 
 | Botón | Acción |
 |---|---|
 | **Fijar línea base** / **Aceptar cambios y fijar línea base** | Congela la forma actual como «lo conocido y aceptado». |
-| **Crear caso de regresión desde la última muestra** | Genera un caso API con esa petición y aserciones de **estructura** (JSON Schema). Los valores sensibles enmascarados se vuelven variables `{{password}}` que **debes completar**: el caso no se ejecuta hasta entonces. |
-| **Olvidar esta interfaz** | Borra lo aprendido (no afecta tus casos). |
+| **Crear caso de regresión desde la última muestra** | Crea un caso API con esa petición, que comprueba el código y la **estructura** de la respuesta. Queda en el ambiente de ese servidor, que se crea si no existe. Los valores ocultos se vuelven variables (`{{password}}`) que **debes completar**. |
+| **Olvidar esta interfaz** | Borra lo aprendido. No afecta tus casos. |
 
-**Pestaña Campos.** Por cada solicitud y cada código de respuesta: una tabla con **Campo** (`$.id`, `$.items[*].name`), **Tipos**, **Presencia** (cuántas veces viene, p. ej. `4/4 (100%)`), **Obligatorio** (✓) y **Ejemplos**, más el **JSON Schema observado** (desplegable). Un campo se considera **obligatorio** si apareció en **todas** las ocurrencias de su objeto, y **solo con 2 o más observaciones** (con una sola, el aviso lo recuerda).
+Pestañas:
 
-**Pestaña Muestras.** Las últimas 5 llamadas (solicitud y respuesta) con los valores sensibles como `***`.
+- **Campos.** Por la solicitud y por cada código de respuesta: **Campo** (`$.id`, `$.items[*].name`), **Tipos**, **Presencia** (`4/4 (100%)`), **Obligatorio** (✓) y **Ejemplos**, más el **JSON Schema observado**. Un campo es obligatorio si apareció **siempre**, con 2 o más observaciones.
+- **Cambios.** Lo que se apartó de la línea base (ver [11.5](#s-11-5)).
+- **Muestras.** Las últimas 5 llamadas, con los valores sensibles como `***`.
+- **Contrato.** La comparación con el contrato (ver [11.6](#s-11-6)).
 
 ## 11.5 Detectar cambios sin aviso
 
 1. Cuando la interfaz tenga suficientes observaciones, pulsa **Fijar línea base**.
-2. Desde entonces, cada llamada nueva se compara con esa base. El observador registra, con el número de veces que ocurrió:
+2. Desde entonces, cada llamada nueva se compara con esa base. En la pestaña **Cambios** queda cada diferencia, cuántas veces ocurrió y la última:
 
 | Cambio | Significa |
 |---|---|
-| **Campo nuevo** | Apareció un campo que no estaba en la línea base. |
+| **Campo nuevo** | Apareció un campo que no estaba. |
 | **Tipo distinto** | Un campo cambió de tipo (por ejemplo, `integer` → `string`). |
-| **Campo requerido ausente** | Un campo obligatorio en la base ya no viene siempre. |
+| **Campo requerido ausente** | Un campo obligatorio ya no viene siempre. |
 | **Código HTTP nuevo** | Apareció un código de estado que no se había visto. |
 
 ![Cambios detectados respecto a la línea base](img/53-interfaz-cambios.png)
 
-El estado de la interfaz pasa a **«n cambio(s)»** (rojo) en el catálogo, la tarjeta del componente y el detalle. Si el cambio es **legítimo**, pulsa **Aceptar cambios y fijar línea base**: lo nuevo pasa a ser lo conocido y la lista se vacía (queda registrado cuántos cambios se aceptaron).
+La interfaz pasa a **«n cambio(s)»** (rojo). Si el cambio es **legítimo**, pulsa **Aceptar cambios y fijar línea base**: lo nuevo pasa a ser lo conocido y la lista se vacía.
 
-> **Límite.** El observador detecta cambios de **forma** del JSON. Un cambio de **comportamiento** que no altera la forma (otro valor, otra regla de negocio) no se detecta: para eso usa los **casos de regresión**.
+> **Límite.** Se detectan cambios de **forma** del JSON. Otro valor u otra regla de negocio con la misma forma no se detecta: para eso usa **casos de regresión**.
 
-## 11.6 Comparar con el contrato (contrato vs realidad)
+## 11.6 Comparar con el contrato
 
 ![Comparación con el contrato OpenAPI](img/54-interfaz-contrato.png)
 
-En la pestaña **Contrato** elige un componente OpenAPI del proyecto y pulsa **Comparar con lo observado**. Se listan las diferencias: campos que se observan pero el contrato **no declara**, tipos que llegan **distintos**, campos requeridos por el contrato que **no siempre vienen** o nunca se observaron, y códigos de respuesta no declarados. Si el contrato no declara esa operación, se indica.
+En la pestaña **Contrato** elige un componente con contrato OpenAPI y pulsa **Comparar con lo observado**. Se listan los campos que el contrato **no declara**, los tipos **distintos**, los campos requeridos que **no siempre vienen** o nunca se observaron y los códigos de respuesta no declarados. Si el contrato no declara esa operación, lo dice.
 
 ## 11.7 Privacidad
 
-Los valores de campos con nombres sensibles (`password`, `pass`, `secret`, `token`, `authorization`, `api_key`, `cookie`, `credential`, `session`…) se guardan como `***`; los **headers no se guardan**. Aun así, el catálogo y las muestras contienen el JSON que pasó por el tap: **úsalo en preproducción** y con datos de prueba.
+Los valores de campos con nombres sensibles (`password`, `secret`, `token`, `authorization`, `api_key`, `cookie`, `credential`, `session`…) se guardan como `***`; los **headers no se guardan**. Aun así, el catálogo contiene el JSON que pasó: **úsalo en preproducción** y con datos de prueba.
 
 ---
 
-# 12. Programaciones
+# 12. Programaciones, secuencias y conjuntos de datos
 
-Una **programación** ejecuta una suite automáticamente en los momentos que definas.
-
-![Programaciones](img/44-programaciones.png)
+Lo que hace que las pruebas corran solas y con datos distintos cada vez. Está en el menú **Automatización**.
 
 ## 12.1 El scheduler
 
-Las programaciones **solo se ejecutan mientras el scheduler esté abierto** y el equipo encendido. El recuadro superior indica si está **activo** (verde) o **detenido** (ámbar).
+Una **programación** ejecuta un **flujo** del proyecto activo en los momentos que definas.
+
+![Programaciones](img/44-programaciones.png)
+
+Las programaciones **solo se ejecutan mientras el scheduler esté abierto** y el equipo encendido. El recuadro superior dice **Scheduler activo** (verde) o **Scheduler detenido** (ámbar).
 
 - Para activarlo: **`scripts\scheduler.bat`** (o `python run.py --scheduler`) y **deja esa ventana abierta**.
-- **Solo puede haber un scheduler por workspace**. Un segundo se rechaza con «Ya hay otro scheduler activo». Si un scheduler se cierra de golpe, su bloqueo se **recupera solo a los 120 s**.
-- No es un servicio de Windows. Si lo quieres permanente, crea una **tarea programada** de Windows que ejecute `scripts\scheduler.bat` al iniciar sesión.
+- **Solo puede haber un scheduler por workspace**: un segundo se rechaza. Si uno se cierra de golpe, su bloqueo se recupera solo a los 120 segundos.
+- No es un servicio de Windows. Si lo quieres permanente, crea una **tarea programada** que ejecute `scripts\scheduler.bat` al iniciar sesión.
+- Busca lo que toca cada 30 segundos y ejecuta una programación tras otra. Las de un proyecto deshabilitado se omiten.
 
 ## 12.2 Crear una programación
 
-En **Nueva programación** elige la **Suite** y la **Frecuencia**:
+En **Nueva programación** elige el **Flujo** y la **Frecuencia**:
 
 | Frecuencia | Campos | Ejemplo |
 |---|---|---|
-| **Diario** | Hora, zona horaria | Todos los días a las 02:00 |
+| **Diario** | Hora (`02:00` por defecto), zona horaria | Todos los días a las 02:00 |
 | **Lunes a viernes** | Hora, zona horaria | L–V a las 07:30 |
 | **Semanal** | Día, hora, zona horaria | Los miércoles a las 18:00 |
-| **Una sola vez** | Fecha y hora (`AAAA-MM-DDTHH:MM`), zona | `2026-12-01T09:30` |
-| **Cada N minutos** | Cada (1 a 10 080 minutos) | Cada 30 minutos |
+| **Una sola vez** | Fecha y hora (`AAAA-MM-DDTHH:MM`), zona horaria | `2026-12-01T09:30` |
+| **Cada N minutos** | Cada (1 a 10 080 minutos; 60 por defecto) | Cada 30 minutos |
 
-- **Zona horaria IANA** (por ejemplo `America/Mexico_City`, `Europe/Madrid`, `UTC`): la hora se interpreta en esa zona.
-- **Si el equipo estuvo apagado:** **Ejecutar una vez al reiniciar** (si el scheduler arranca y la ejecución está vencida, se ejecuta **una vez**) u **Omitir ejecuciones perdidas** (se salta y se calcula la siguiente). Una ejecución se considera «perdida» si el scheduler la encuentra con **más de 2 minutos de retraso**.
+- **Zona horaria IANA** (por ejemplo `America/Mexico_City` o `Europe/Madrid`): llega con la de tu navegador.
+- **Si el equipo estuvo apagado:** **Ejecutar una vez al reiniciar** u **Omitir ejecuciones perdidas**. Una ejecución es «perdida» si el scheduler la encuentra con **más de 2 minutos de retraso**.
 
-Pulsa **Programar**. Si algún dato no es válido (hora, fecha pasada, zona desconocida…) se te explica el motivo.
+Pulsa **Programar**. Si un dato no es válido (hora, fecha pasada, zona desconocida…), se te dice cuál.
 
-## 12.3 La lista
+## 12.3 La lista de programaciones
 
-Cada programación muestra la suite, su frecuencia, la **próxima** ejecución, la **última** y su resultado («ejecutada» u «omitida (perdida)»), y estos botones:
+Cada una muestra su flujo y su regla, si está **Activa** o **Pausada**, la **Próxima** ejecución y la **Última** con lo que pasó: «ejecutada» con su resultado, «omitida (perdida)», «omitida (proyecto deshabilitado)» o por qué no se pudo ejecutar.
 
 | Botón | Acción |
 |---|---|
-| **Pausar / Activar** | Detiene o reanuda (al activar recalcula la próxima ejecución). |
-| ▶ | **Ejecutar ahora**, sin esperar. |
-| 🗑 | Eliminar. |
+| **Pausar / Activar** | La detiene o la reanuda; al activarla se recalcula la próxima ejecución. |
+| ▶ **Ejecutar ahora** | Corre el flujo sin esperar. Un cuadro muestra cada paso al terminar, con **Cancelar tras el paso en curso**; al final se abre el detalle. |
+| 🗑 **Eliminar** | La quita. No afecta al flujo. |
 
-Una programación **«Una sola vez»** se **desactiva sola** tras ejecutarse. Los resultados quedan en el **Historial**.
+Una programación no se edita: elimínala y crea otra. La de **Una sola vez** se desactiva al ejecutarse. Los resultados quedan en el **Historial**, ejecutados por «Programación automática».
+
+## 12.4 Variables y secuencias
+
+En **Automatización → Variables y secuencias** ves los valores que nadie escribe a mano.
+
+![Variables integradas y consecutivos](img/80-secuencias.png)
+
+**Variables integradas.** Se calculan solas en cada envío. La pantalla muestra lo que serían ahora mismo y las copia con un clic:
+
+| Variable | Valor |
+|---|---|
+| `{{now_date}}` | Fecha (`AAAA-MM-DD`), en UTC |
+| `{{now_time}}` | Hora (`HH:MM:SS`), en UTC |
+| `{{now_iso}}` | Fecha y hora ISO 8601 |
+| `{{now_epoch}}` | Segundos desde 1970 |
+| `{{uuid}}` | Identificador único |
+| `{{seq}}` | Consecutivo global |
+
+**Consecutivo global `{{seq}}`.** Es uno para todos los proyectos. Cada envío que lo usa lo avanza en uno, salvo en un flujo con su **Consecutivo propio**. Cambia su **Próximo valor** y pulsa **Guardar**.
+
+**Consecutivos con nombre `{{seq:nombre}}`.** Son del proyecto activo. Cada uno aparece solo, empezando en 1, la primera vez que se usa. Para elegir cómo empieza, créalo antes con **Crear**:
+
+| Campo | Descripción |
+|---|---|
+| **Nombre** | Hasta 100 letras, números, `_`, `-`, `.` o `:`, sin espacios. Único en el proyecto, sin distinguir mayúsculas. |
+| **Empieza en** y **Avanza de a** | 1 y 1 por defecto. |
+| **Formato** (opcional) | Lleva `{n}` una vez; `{n:04}` completa con ceros: `FAC-{n:04}` da `FAC-0001`. |
+
+En la lista puedes copiar cada uno, ver el próximo, cambiar sus valores (💾) o eliminarlo (🗑). Si un caso vuelve a usar uno eliminado, arranca de nuevo en 1.
+
+## 12.5 Conjuntos de datos
+
+Un **conjunto de datos** guarda valores de referencia del proyecto (nombres, cuentas, rangos…) en filas y columnas. Está en **Automatización → Conjuntos de datos**.
+
+![Conjuntos de datos del proyecto](img/81-conjuntos-datos.png)
+
+**Desde un archivo.** Elige o arrastra uno de hasta 10 MB, en UTF-8. Se muestran sus columnas y primeras filas; ponle nombre y pulsa **Guardar conjunto** (o **Descartar**).
+
+| Archivo | Cómo se lee |
+|---|---|
+| `.txt` | Un valor por línea, en una columna `valor`. |
+| `.csv` | La primera fila da las columnas. Separado por comas, punto y coma, tabuladores o barras. |
+| `.json` | Una lista de objetos, o de valores sueltos. |
+
+**A mano.** Escribe el nombre, agrega o quita columnas y filas (**Agregar fila**) y pulsa **Guardar conjunto**.
+
+Admite hasta 20 000 filas y 200 columnas, y necesita al menos una fila y una columna. Las filas vacías se descartan. El nombre es único en el proyecto.
+
+**Cómo se usa**
+
+- `{{random:nombre.columna}}` en una petición toma un valor al azar en cada envío. Con una sola columna basta `{{random:nombre}}`.
+- Un **sorteo** de un flujo toma una fila por corrida, y todos sus pasos la comparten con `{{draw:alias.columna}}` (ver [capítulo 10](#cap-10)). El detalle de la corrida dice qué fila salió.
+
+**En la lista**, cada conjunto muestra sus filas y columnas, quién **sortea de él**, quién **lo nombra** y su **Uso** (clic para copiar). **Ver muestra** enseña una fila al azar (**Otra fila** para repetir), ✎ lo edita y 🗑 lo elimina. No se elimina mientras un flujo sortee de él. Si cambias su nombre o el de una columna, cámbialo también en las pruebas que lo nombran: el editor las lista.
 
 ---
 
-# 13. Historial de ejecuciones y evidencias
+# 13. Historial, evidencias y defectos
 
-El menú **Historial** reúne los resultados de **casos y suites ejecutados** (manualmente o por programación). Es distinto del historial de peticiones del Espacio de trabajo (ver [3.2](#cap-3)).
+Lo que se ejecutó, la evidencia que dejó y lo que hay que corregir. Está en el menú **Resultados**; el **Resumen**, en el menú principal.
 
 ![Historial de ejecuciones](img/45-historial-ejecuciones.png)
 
-## 13.1 Buscar y filtrar
+## 13.1 Buscar en el Historial
 
-- **Estado** (Pasó, Falló, Error, Cancelada, Omitido), **Tipo** (API, UI, Flujo, Suite, Captura) y **Buscar por nombre**.
-- La tabla muestra **Inicio**, **Tipo**, **Nombre**, **Estado** y **Detalle** (código y tiempo, o número de casos). Ordena por fecha y pagina de 15 en 15.
-- Se muestran las ejecuciones del proyecto activo; sin proyecto activo, las de todos.
+El **Historial** reúne lo ejecutado de **casos, flujos y suites guardados** (a mano, por programación o por un agente) y las capturas. Los envíos sueltos del Banco de trabajo tienen su propio historial (ver [capítulo 3](#cap-3)).
 
-## 13.2 Ver el detalle
+- Filtra por **Estado** (Pasó, Falló, Error, Cancelada, Omitido), **Tipo** (API, UI, Flujo, Suite, Captura) y **Buscar por nombre**.
+- La tabla muestra **Inicio**, **Tipo**, **Nombre**, **Estado**, **Detalle** (código y tiempo, cuántos pasos o miembros, o el error) y **Ejecutado por**. Ordena por **Inicio** y pagina de 15, 50 o 100.
+- **Ejecutado por** es una cuenta, «Programación automática» o «Agente (CLI / API)».
+- Sin proyecto activo se muestran las de todos, con su **Proyecto**.
+
+## 13.2 El detalle de una ejecución
 
 ![Detalle de una ejecución fallida](img/46-detalle-ejecucion.png)
 
 Un clic en una fila abre su detalle:
 
-- **Flujo:** la lista de pasos con su estado, alias, ambiente e intentos, y **Ver detalle** de cada uno.
-- **Suite** (grupo): cada Flujo o Caso suelto miembro, con su propio estado y **Ver detalle**.
-- **Caso API:** petición, **reglas de enriquecimiento aplicadas**, **petición enviada**, aserciones ✓/✗ con lo obtenido, variables extraídas y la respuesta.
-- **Caso UI:** cada paso con ✓/✗ (y, si el caso tiene «Capturar pantalla en cada paso» activado — ver [9.5](#s-9-5) —, un ícono 📷 propio junto al paso que abre esa captura en una pestaña nueva), la **captura de pantalla** del final de la corrida (visible en el cuadro y descargable con **Descargar captura**) y la **traza de Playwright** (si falló; **Descargar traza**). Para abrirla: `python -m playwright show-trace archivo.zip`.
-- Si falló: **Brief para agente** (ver [capítulo 17](#cap-17)).
+- **Flujo:** sus pasos con estado, alias, ambiente e intentos, y **Ver detalle** de cada uno.
+- **Suite:** cada flujo o caso miembro, con su estado y **Ver detalle**.
+- **Caso API:** petición, enriquecimientos aplicados, **Petición enviada**, aserciones ✓/✗ con lo obtenido, variables extraídas y **Respuesta**. Si falló, **Brief para agente** da el fallo con todo su contexto, para **Copiar Markdown** o **Descargar failure.json** (ver [capítulo 17](#cap-17)).
+- **Caso UI:** cada paso con ✓/✗ (y su captura, si el caso captura cada paso), la captura final, la **traza** si falló y el **video** si el caso lo graba. Cada archivo se descarga con su botón; el video, también con **Guardar video en mi carpeta**. Para abrir una traza: `python -m playwright show-trace archivo.zip`.
+- **Captura:** la imagen o el video, para descargar.
 
 ![Brief para agente de una ejecución fallida](img/47-brief-agente.png)
 
-Las evidencias se sirven **solo desde el directorio de evidencias** de LTW; no es posible pedir otros archivos del equipo.
+En un caso API o UI que falló, **Reportar defecto** abre el reporte con su evidencia (ver [13.5](#s-13-5)).
 
-## 13.3 Evidencia descargable y envío a Jira/Azure DevOps
+En un caso API o UI, **Pedir veredicto al modelo** le pregunta al modelo de IA en uso (ver [15.8](#s-15-8)) si la corrida **cumple su objetivo y por qué**. Lo evalúa contra la funcionalidad del flujo del que era un paso; si no la hay, lo infiere del caso y sus aserciones. El veredicto no se guarda, pero sale en las evidencias que descargues mientras el detalle siga abierto.
 
-El detalle de cualquier ejecución (Caso API, Caso UI, Flujo o **Suite**) tiene, antes de las descargas, **«Ver en pestaña nueva»** y **«Guardar en mi carpeta»**. «Ver en pestaña nueva» abre el mismo HTML de la descarga en una pestaña aparte del navegador, sin bajar ningún archivo a propósito — queda igual en la carpeta interna de evidencias de la aplicación, sin la limpieza de retención (ver 13.4) porque no es una fila propia del Historial, así que no lo uses para datos que no debas conservar. «Guardar en mi carpeta» lo escribe, en cambio, en una carpeta propia tuya, configurada una sola vez en **Configuraciones → Base de datos** (validada ahí: tiene que existir y poder escribirse) — a demanda, nunca sola al terminar una corrida, y sin pisar un archivo existente (le suma un sufijo si hace falta). Si todavía no configuraste esa carpeta, el botón te dice dónde hacerlo.
+## 13.3 Llevarte la evidencia
 
-Después, **«Descargar evidencia»**, con cuatro formatos — mismo contenido en los cuatro (petición enviada, respuesta, aserciones ✓/✗, capturas de UI, paso a paso): **HTML**, **PDF**, **Word** y **Markdown**. En un Flujo o una Suite, cada paso o miembro se expande con su propio detalle; si un miembro de una Suite es a su vez un Flujo, sus pasos quedan anidados adentro (en Markdown, como encabezados más profundos). El Word y el Markdown usan un formato simple (sin buscar igualar el diseño del PDF), pensados para adjuntar a mano a un ticket o pegar en un comentario/wiki.
+El detalle de un caso, un flujo o una suite ofrece:
 
-Para adjuntarlo **automáticamente** sin descargar nada, ve a **Integraciones** (menú lateral): agrega el gestor de la instalación (**Jira**, Cloud en `atlassian.net`, o **Azure DevOps**) con su token/PAT como **secreto** del sistema (igual que la autenticación de un Ambiente) y, si corresponde, deja salir la evidencia hacia él; después **conecta** tu proyecto y pulsa **«Probar»** para confirmar que el secreto llega al proyecto de allá. Ahí mismo, **«Asignar/Estado»** asigna un ticket o cambia su estado. Luego, desde el detalle de cualquier ejecución, **«Enviar a Jira/Azure DevOps»** pide la integración, el ticket (Jira, p. ej. `PROJ-123`) o el work item (Azure DevOps, un número) y el formato, y adjunta el archivo con tus propias credenciales.
+| Botón | Acción |
+|---|---|
+| **Ver en pestaña nueva** | Abre la evidencia como página web. |
+| **Guardar en mi carpeta** | La escribe en HTML en la carpeta de evidencia (ver [15.7](#s-15-7)), sin pisar archivos. |
+| **HTML**, **PDF**, **Word**, **Markdown** | La descarga en ese formato, con el mismo contenido. |
+| **Enviar a Jira/Azure DevOps** | La adjunta a un ticket: elige la **Integración**, el **Ticket** o work item y el **Formato** (PDF por defecto). |
 
-En el detalle de un Caso API o Caso UI suelto (no en un Flujo ni una Suite, que son listas de sub-ejecuciones — cada una con su propio detalle y su propio botón), **«Pedir veredicto al modelo»** (necesita el asistente de IA configurado, ver [6.6](#s-6-6)) le pide al modelo que argumente si esa corrida **cumple su objetivo y por qué** — no el resultado mecánico de sus aserciones, sino si tiene sentido. Lo evalúa contra la Funcionalidad ligada a la suite de la que ese caso es un paso, si la hay; si no, lo infiere del nombre del caso, de la petición o los pasos, y de si las aserciones ya definidas pasaron. El veredicto (✅/❌ + el razonamiento) queda arriba de todo en las cuatro descargas si lo pediste antes de bajar el archivo — mismo mecanismo que ya usa el Chat para argumentar si una conversación completa cumple su criterio (ver [10.5](#s-10-5)).
+La evidencia lleva el veredicto (si lo pediste), el estado, un resumen y cada paso: petición, respuesta (hasta 4000 caracteres), aserciones y pasos de UI. De la captura lleva el nombre del archivo, no la imagen. Un flujo dentro de una suite anida sus pasos.
+
+Para enviarla, el proyecto debe estar conectado a un gestor, y tanto la instalación como el proyecto deben **dejar salir la evidencia** (ver [15.9](#s-15-9)).
 
 ## 13.4 Retención y limpieza
 
-En **Retención de evidencias** indica **Conservar (días)** (30 por defecto) y **Conservar como máximo** (1000) y pulsa **Purgar ahora**: antes de confirmar dice cuánto se elimina. Se eliminan, del proyecto activo (o de todos, si no hay uno), las corridas **más antiguas** que esos días y las que pasen del máximo, **con sus archivos** (capturas, trazas, videos). Las que un defecto abierto necesita se conservan. Las ejecuciones guardan el cuerpo enviado y la respuesta (hasta 50 000 caracteres): trátalas como información restringida y úsalas con datos de preproducción.
+En **Retención de evidencias**, al final del Historial, indica **Conservar (días)** (30) y **Conservar como máximo** (1000, por proyecto) y pulsa **Purgar ahora**. Antes de confirmar dice cuánto se elimina. Se van, del proyecto activo (o de todos, si no hay uno), las corridas más antiguas y las que pasen del máximo, **con sus archivos**. Las que un defecto **abierto** necesita se conservan. No se puede deshacer.
 
-## 13.5 Resumen ejecutivo y reporte de estatus
+Las ejecuciones guardan el cuerpo enviado y la respuesta (hasta 50 000 caracteres): trátalas como información restringida.
 
-Pensado para quien **no** quiere leer ejecuciones una por una —product owner, líder, dirección—: responde en una pantalla *¿cómo estamos?, ¿mejora o empeora?, ¿qué falla y desde cuándo?*. Está en **Resumen** (menú lateral).
+## 13.5 Reportar un defecto
+
+Un **defecto** guarda lo que falló con su evidencia, sigue su corrección y se **verifica ejecutando otra vez la prueba que lo detectó**. Se reporta desde:
+
+- el **detalle de una ejecución** fallida: **Reportar defecto**;
+- el **Banco de trabajo**: el icono 🐞 de la barra, con lo último que probó la pestaña;
+- **Resultados → Defectos**: **Reportar a mano**, sin evidencia.
+
+Indica **Qué está mal**, **Severidad** y **Prioridad** (Crítica, Alta, Media o Baja) y, si quieres, una **Descripción**. Si esa prueba ya tiene defectos abiertos, se listan primero: puede ser uno de ellos. Cada defecto recibe un código (`DEF-001`…).
+
+![Lista de defectos](img/82-defectos-lista.png)
+
+La lista se abre con los **Abiertos**. Filtra por **Estado** y **Severidad**, o **busca por código o título**. Cada fila dice cómo se detectó, con qué prueba y cuándo. Un clic lo abre.
+
+## 13.6 El ciclo de un defecto
+
+![Detalle de un defecto](img/83-defecto-detalle.png)
+
+| Estado | Qué puedes hacer |
+|---|---|
+| **Detectado** | **Confirmar**, **Marcar corregido**, **Rechazar** (con motivo), **Duplicado de…**, **Entregar**, **Verificar** |
+| **Confirmado** | **Marcar corregido**, **Rechazar**, **Duplicado de…**, **Entregar**, **Verificar** |
+| **Entregado** | **Marcar corregido**, **Verificar** |
+| **Corregido** | **Verificar**, **Reabrir**; **Cerrar a mano** solo si no hay prueba con que verificarlo |
+| **Cerrado**, **Rechazado**, **Duplicado** | **Reabrir** |
+
+Reabrir lo deja **Confirmado**. **Verificar** aparece mientras el defecto esté abierto y exista la prueba que lo detectó. **Exportar** lo baja como **Defecto (JSON)**, **Markdown**, **HTML**, **PDF** o **Word**.
+
+**Verificar** ejecuta la prueba otra vez, dentro de su flujo si era un paso de él. Esa ejecución cuenta en el Historial. Si pasa, el defecto queda **Cerrado**; si falla, vuelve a **Confirmado**. Si no se pudo ejecutar, no cambia nada.
+
+Pestañas:
+
+- **Detalle:** título, severidad, prioridad, descripción, pasos para reproducir, resultado esperado y obtenido, impacto y solución temporal. Se guardan con **Guardar**.
+- **Evidencia:** dónde y cuándo se detectó, con qué prueba, flujo y ambiente; **Abrir la prueba en el banco**, **Ver la ejecución**, y el fallo tal como era al reportarlo (diagnóstico, petición, respuesta, brief para un agente).
+- **Verificaciones:** cada intento, si pasó, quién y cuándo.
+- **Historial:** cada versión y cada entrega.
+
+## 13.7 Entregar un defecto a Jira o Azure DevOps
+
+Con una conexión que reciba los defectos del proyecto (ver [15.9](#s-15-9)), **Entregar** muestra **lo que sale** antes de enviarlo:
+
+1. Elige **Crear un work item nuevo** o **Vincular a uno que ya existe** (se le añade un comentario).
+2. Marca **Adjuntar la evidencia (PDF y ltw.failure/1)**, si la política lo permite y el defecto la tiene.
+3. Pulsa **Entregar**. Lo creado lleva la etiqueta `LTW`.
+
+![Entregar un defecto al gestor](img/84-defecto-entregar.png)
+
+El defecto queda **Entregado**, con el enlace al gestor y su estado allá. El estado se vuelve a leer al abrir el defecto (si pasó más de un minuto) o con **Actualizar estado**. Si el gestor lo da por corregido, aquí pasa a **Corregido** y espera la verificación.
+
+Después de verificar, se te pregunta si quieres actualizar el ticket con un comentario: **Cerrar allá** (pasó) o **Reactivar allá** (falló), o **No, solo en LTW**.
+
+## 13.8 Resumen ejecutivo y reporte de estatus
+
+Para quien **no** quiere leer ejecuciones una por una: *¿cómo estamos?, ¿mejora o empeora?, ¿qué falla y desde cuándo?*. Está en **Resumen**.
 
 ![Resumen ejecutivo del proyecto](img/56-resumen-ejecutivo.png)
 
-**Semáforo.** El banner superior da el estado general con las razones concretas:
+**Semáforo**, con sus razones:
 
 | Color | Cuándo |
 |---|---|
-| **VERDE** | La tasa de éxito del periodo es de **95 %** o más, ningún flujo falla en su última ejecución, no hay casos fallando ni cambios pendientes en las interfaces observadas. |
-| **ÁMBAR** | Hay casos fallando, la tasa está entre 80 % y 95 %, hay cambios sin aviso en interfaces observadas, o hay programaciones vencidas sin ejecutarse. |
-| **ROJO** | Algún **flujo** (suite) falla en su última ejecución, o la tasa de éxito baja de **80 %**. |
-| **SIN DATOS** | Todavía no hay ejecuciones: no se inventa un color. |
+| **VERDE** | Éxito del periodo de **95 %** o más, y nada de lo que sigue. |
+| **ÁMBAR** | Hay casos fallando, el éxito está entre 80 % y 95 %, hay cambios sin aviso en interfaces observadas o programaciones vencidas (más de 10 minutos). |
+| **ROJO** | Un **flujo** o una **suite** falla en su última ejecución, o el éxito baja de **80 %**. |
+| **SIN DATOS** | Todavía no hay ejecuciones. |
 
-Las ejecuciones **canceladas u omitidas** no cuentan: no dicen nada sobre la salud.
+Las ejecuciones **canceladas u omitidas** no cuentan.
 
-**Periodo.** Elige **7, 14, 30 o 90 días**. Todo se compara con el periodo anterior de la misma duración (por ejemplo, los 14 días previos), y verás flechas ▲/▼ con los puntos de diferencia.
+**Periodo.** **7, 14, 30 o 90 días** (14 por defecto), comparado con el anterior de la misma duración.
 
 **Qué muestra**
 
-- **Indicadores:** tasa de éxito (con su cambio), flujos sanos (*2 de 3*), casos fallando, casos que nunca se han ejecutado, ejecuciones y respuesta media.
-- **Ejecuciones por día:** barras verdes (pasaron) y rojas (fallaron). Pasa el ratón por una barra para ver el detalle del día.
-- **Flujos:** estado de la última ejecución de cada suite, sus últimas 12 ejecuciones como cuadritos de color, el porcentaje de éxito y el cambio frente al periodo anterior.
-- **Qué está fallando y desde cuándo:** cada caso cuya última ejecución no pasó, con la fecha de la **primera** falla de la racha, cuántas ejecuciones seguidas lleva fallando, el motivo y el responsable si el autor lo indicó en `code_hints`. **Detalle** abre la ejecución.
-- **Casos inestables:** pasan y fallan alternadamente (al menos dos cambios de estado) sin que nadie toque la prueba. Conviene revisarlos antes de confiar en ellos.
-- **Más lentos:** los 5 casos con mayor tiempo medio de respuesta.
-- **Interfaces observadas y programaciones:** componentes con cambios sin aviso (con su empresa y responsable, si se registraron en el tap) y estado del scheduler.
+- **Indicadores:** tasa de éxito, flujos sanos, casos fallando, casos sin ejecutar, ejecuciones y respuesta media.
+- **Ejecuciones por día:** verdes las que pasaron, rojas las que fallaron.
+- **Flujos:** último estado, sus últimas 12 ejecuciones, porcentaje de éxito, cambio y **Detalle**.
+- **Qué está fallando y desde cuándo:** cada caso cuya última ejecución no pasó, desde cuándo, cuántas seguidas, el motivo y el responsable (si un agente lo indicó en `code_hints`).
+- **Casos inestables:** cambiaron de estado al menos dos veces en el periodo.
+- **Más lentos:** los 5 de mayor tiempo medio.
+- **Interfaces observadas y programaciones:** cambios sin aviso y estado del scheduler.
 
-**Reporte de estatus.** Pulsa **Reporte de estatus** y elige el formato:
+**Reporte de estatus** baja el mismo contenido, con las suites incluidas:
 
 | Formato | Para qué |
 |---|---|
-| **Página web (.html)** | Un solo archivo autosuficiente (gráfico incluido): se abre en cualquier navegador y se adjunta a un correo. |
-| **PDF** | Para presentar o archivar (usa el Chromium que ya instaló la herramienta). |
-| **Markdown (.md)** | Para pegarlo en un wiki, Azure DevOps o un PR. |
+| **Página web (.html)** | Un solo archivo, para abrir o adjuntar a un correo. |
+| **PDF** | Para presentar o archivar. |
+| **Markdown (.md)** | Para un wiki o un PR. |
 | **Datos (.json)** | Formato `ltw.status/1`, para otras herramientas. |
 
 ![El reporte de estatus exportado](img/57-reporte-estatus.png)
 
-Escribe antes, en **Comentarios para el reporte**, el contexto que los números no dicen (riesgos, decisiones): se incluye en el archivo. **Copiar resumen** deja en el portapapeles un texto corto —estado, razones y los principales fallos— listo para un correo o un chat.
+Lo que escribas en **Comentarios para el reporte** se incluye en el archivo. **Copiar resumen** deja en el portapapeles un texto corto con el estado, las razones y los principales fallos.
 
-**Desde la línea de comandos** (por ejemplo, programado cada mañana):
+**Desde la línea de comandos:**
 
 ```
 python run.py --status-report reporte.html --project "Mi proyecto" --days 14 --notes "Texto opcional"
 ```
 
-La extensión elige el formato (`.html`, `.pdf`, `.md`, `.json`). Código de salida: `0` verde o sin datos, `1` ámbar o rojo, `2` error de uso.
+La extensión elige el formato (`.html`, `.pdf`, `.md`, `.json`); `--days` va de 1 a 365. Código de salida: `0` verde o sin datos, `1` ámbar o rojo, `2` error de uso.
 
-> **Qué no hace.** El resumen refleja lo que **se ejecutó**: si nadie ejecuta las pruebas (o el scheduler está detenido), el semáforo no sabe lo que pasa. Cuanto más regulares sean las ejecuciones programadas, más fiable es la tendencia.
+> **Qué no hace.** El resumen refleja lo que **se ejecutó**. Cuanto más regulares sean las ejecuciones, más fiable es la tendencia.
 
-## 13.6 Capturas y video del propio Chat o Espacio de trabajo
+## 13.9 Capturas y video del Banco de trabajo y de las conversaciones
 
-Chat y Espacio de trabajo no tienen un navegador de prueba propio del lado del servidor para grabar (son la UI misma de LTW, no un sitio que estés probando) — así que la captura se hace del lado del **navegador**, con el mismo panel que ves en pantalla. Dos íconos, siempre disponibles: en Chat, dentro de «Acciones de la conversación» (el **+**, arriba y abajo); en Espacio de trabajo, junto a «Conectividad».
+Dos iconos guardan lo que ves como evidencia. Están en la barra del Banco de trabajo (pestañas API y UI) y entre las acciones de una conversación (el **+**).
 
-- 📷 **Capturar pantalla**: una foto del panel (la conversación o la petición/respuesta), guardada al toque como una corrida suelta — queda en el Historial, con su propio detalle (imagen, descargar, y «Guardar en mi carpeta» si configuraste una — ver [13.3](#s-13-3)), sin pedirle un veredicto al modelo (no es un Caso API/UI).
-- 🎥 **Capturar video**: arranca una sucesión de capturas (una por segundo) que se van grabando como un **.webm** — tocá el mismo ícono de nuevo para detener y guardarlo, con el mismo tratamiento que la captura suelta (reproductor, descargar, guardar en tu carpeta). **Limitación real, no oculta: no es un video fluido** — es una sucesión de fotos, no una grabación continua de pantalla (no se pide permiso de «compartir pantalla» al navegador: nunca hace falta, porque nunca se graba la pantalla real, solo ese panel).
+- 📷 **Captura:** una foto del panel.
+- 🎥 **Video:** una foto por segundo, en `.webm`. Pulsa el mismo icono para detenerlo. No es un video fluido, y solo graba ese panel.
 
-Las dos acciones también se pueden pedir por texto, desde **«Hablale al Asistente»** (ver [10.5](#s-10-5)): un mensaje con «captura»/«screenshot» dispara la foto; uno con «video»/«grabar»/«grabación» arranca o detiene la grabación — la MISMA acción que el ícono, no una ruta aparte.
+Cada una queda en el Historial y al terminar se abre. En el asistente de una conversación, un mensaje con «captura» o «video» hace lo mismo. Necesitan conexión a internet.
 
 ---
 
@@ -241,7 +364,7 @@ Las dos acciones también se pueden pedir por texto, desde **«Hablale al Asiste
 
 ![Importar y exportar](img/55-importar-exportar.png)
 
-Los **paquetes ZIP** sirven para pasar trabajo entre personas o equipos (por ejemplo, del desarrollador al tester) o para respaldarlo.
+Los **paquetes ZIP** pasan trabajo entre personas o instalaciones, o lo respaldan. Están en **Resultados → Importar / Exportar**.
 
 ## 14.1 Exportar
 
@@ -249,15 +372,13 @@ Elige **Qué exportar**:
 
 | Opción | Contenido |
 |---|---|
-| **Todo el workspace** | Todos los proyectos y sus recursos, y las plantillas de la biblioteca global. |
-| **Solo el proyecto activo** | El proyecto y todo lo suyo: plantillas propias, componentes, ambientes, consecutivos, conjuntos de datos, historias, casos, flujos, suites, programaciones, integraciones y colecciones compartidas. |
-| **Flujos y casos seleccionados** | Los elegidos **con todo lo que necesitan**: casos, ambientes (también los de cada paso), componentes, conjuntos de datos, consecutivos y el caso de prueba que implementan. |
+| **Todo el workspace** | Todos los proyectos con lo suyo, y los esquemas y plantillas de la biblioteca global. |
+| **Solo el proyecto activo** | El proyecto con sus esquemas y plantillas, ambientes, módulos y componentes, funcionalidades, consecutivos, conjuntos de datos, historias, casos de prueba, casos ejecutables, flujos, suites, programaciones, integraciones y colecciones compartidas. |
+| **Flujos y casos seleccionados** | Los elegidos **con lo que necesitan**: casos, ambientes, componentes, conjuntos de datos, consecutivos y lo que especifican. |
 
-Con **Incluir el historial** viajan también las ejecuciones, **sin** lo que se envió ni lo que se recibió.
+Sin proyecto activo solo está la primera. Con **Incluir el historial** viajan también las ejecuciones, **sin** lo que se envió ni lo que se recibió. Pulsa **Exportar (.zip)**.
 
-Pulsa **Exportar (.zip)** y se descarga.
-
-**Qué NO viaja (a propósito):** los **secretos**; las variables cuyo nombre sea sensible (`token`, `password`, `secret`, `key`, `authorization`, `cookie`) y los headers de **autorización o cookies** con un valor fijo (los que usan `{{secret:NOMBRE}}` sí viajan); los cuerpos y evidencias de las ejecuciones; los defectos; lo aprendido por el Observador y las exploraciones; los usuarios y la configuración. Las **programaciones viajan desactivadas**.
+**Qué NO viaja (a propósito):** los **secretos**; las variables de nombre sensible (`token`, `password`, `secret`, `key`, `authorization`, `cookie`…) y los headers de credenciales con un valor fijo (los que usan `{{secret:NOMBRE}}` sí viajan); los archivos de evidencia; los defectos; lo aprendido por el Observador; los usuarios, los modelos de IA y la configuración. Las **programaciones viajan desactivadas**.
 
 ## 14.2 Importar
 
@@ -266,64 +387,75 @@ Pulsa **Exportar (.zip)** y se descarga.
 | Estrategia | Efecto |
 |---|---|
 | **Fusionar (deja como está lo que ya existe)** | Agrega lo nuevo y no toca lo existente. |
-| **Reemplazar lo que ya existe** | Además, deja lo existente como en el paquete (una versión nueva). Conserva tus credenciales y si tus programaciones están activas. |
-| **Importar como copia nueva** | Crea todo con **identificadores nuevos**, en un proyecto aparte; las relaciones entre elementos se conservan. |
+| **Reemplazar lo que ya existe** | Además, deja lo existente como en el paquete, en una versión nueva. Conserva tus credenciales. |
+| **Importar como copia nueva** | Crea todo con **identificadores nuevos**, en un proyecto aparte. |
 
 2. **Elige o arrastra** un `.zip` (hasta 50 MB).
-3. Aparece **lo que haría**: cuántos elementos de cada tipo son nuevos, se reemplazan o quedan sin cambios, y las **advertencias** (una prueba que llega sin su credencial, un código que ya tiene otro, un gestor que llega sin autorizar…). **Aún no se ha escrito nada**; puedes cambiar la estrategia y comparar.
-4. Pulsa **Confirmar importación**. Es **todo o nada**: si algo falla, no queda ningún cambio parcial.
+3. Aparece **lo que haría**: cuántos elementos de cada tipo son nuevos, se reemplazan, quedan sin cambios o se omiten, y las **advertencias** (una prueba que llega sin su credencial, un código que ya tiene otro, un gestor sin autorizar…). **Aún no se ha escrito nada**; puedes cambiar la estrategia y comparar.
+4. Pulsa **Confirmar importación**. Es **todo o nada**.
 
-Un elemento es el mismo si tiene el mismo identificador; los módulos, funcionalidades, consecutivos y conjuntos de datos de un proyecto, también si se llaman igual.
+Un elemento es el mismo si tiene el mismo identificador; los módulos, funcionalidades, consecutivos y conjuntos de datos de un proyecto, también si se llaman igual. Un consecutivo nunca retrocede.
 
-**Seguridad del paquete.** Antes de importar se valida todo: se rechazan rutas peligrosas (`..`, rutas absolutas), enlaces simbólicos, entradas duplicadas o que no son de un paquete, entradas de más de 10 MB, paquetes de más de 50 000 entradas o 200 MB descomprimidos, y registros con formato inválido. Un paquete nunca autoriza un servicio externo.
+**Seguridad del paquete.** Se rechaza si tiene entradas duplicadas, dañadas o que no son de un paquete, entradas de más de 10 MB, más de 50 000 entradas o más de 200 MB descomprimidos. Un paquete nunca autoriza un servicio externo.
 
 ## 14.3 Diagnóstico
 
-**Descargar diagnóstico** genera un ZIP con versiones, conteos, ambientes (sin secretos) y los registros recientes **ya sin secretos**, para reportar un problema.
+**Descargar diagnóstico** genera un ZIP con versiones, cuánto hay de cada cosa, los ambientes y el registro reciente, **sin secretos**, para reportar un problema.
 
 ## 14.4 Reiniciar el workspace
 
-**Reiniciar workspace** borra **todo**: proyectos, historial, usuarios, modelos de IA, la memoria del asistente y la configuración. Pide escribir `REINICIAR`, no se puede deshacer y al terminar se crea la primera cuenta de nuevo. Puedes conservar los archivos de evidencia; los secretos del Administrador de credenciales no se tocan.
+En la **Zona de peligro**, **Reiniciar workspace (borra todo)** borra **todo**: proyectos, historial, defectos, usuarios, modelos de IA, la memoria del asistente y la configuración. Pide escribir `REINICIAR` y no se puede deshacer; al terminar se crea la primera cuenta de nuevo. Con **Conservar evidencias** quedan las capturas, trazas y videos. Los secretos guardados no se tocan. Por línea de comandos: `python run.py --reset-workspace --yes [--keep-evidence]`.
+
+> **Atención.** Borra la base en uso. Si es compartida, la de todo el equipo.
 
 ---
 
-# 15. Trabajo en equipo y base de datos compartida
+# 15. Trabajo en equipo, base de datos e integraciones
 
-LTW es **local**; para trabajar con otras personas hay dos mecanismos que pueden combinarse.
+LTW es **local**. Para trabajar con otras personas puedes pasar paquetes o compartir la base de datos.
 
 ## 15.1 Paquetes (traspaso)
 
-El desarrollador exporta un **paquete** (suites o casos con sus dependencias) y el tester lo **importa** (con vista previa). Es el modo más simple y no requiere infraestructura compartida. Recuerda que los **secretos no viajan**: cada persona crea los suyos con el mismo nombre en **Ambientes → Secretos**.
+Una persona exporta un **paquete** y la otra lo **importa** con vista previa (ver [capítulo 14](#cap-14)). Es lo más simple y no requiere infraestructura. Los **secretos no viajan**: cada quien crea los suyos con el mismo nombre (ver [capítulo 7](#cap-7)).
 
-## 15.2 Base de datos compartida
+## 15.2 Una carpeta compartida
 
-Lo único que se comparte es la **base de datos** SQLite. Para usarla, apunta `FEID_QUALITY_HOME` de cada persona a la **misma carpeta compartida** antes de arrancar:
+Apunta `FEID_QUALITY_HOME` de cada persona a la **misma carpeta** antes de arrancar:
 
 ```bat
 set FEID_QUALITY_HOME=\\servidor\compartido\ltw
 scripts\run.bat
 ```
 
-Qué hace LTW para que sea seguro con pocas personas a la vez:
+- En un **recurso de red**, la base usa un modo de escritura seguro para red.
+- Cada operación **espera** hasta 5 segundos a que otra persona termine de escribir.
+- Si dos personas editan el **mismo caso, flujo, suite o elemento de una colección** en el Banco de trabajo, la segunda recibe un aviso al guardar y **no sobrescribe** el trabajo de la primera.
 
-- Si la carpeta está en un **recurso de red**, evita el modo WAL de SQLite (inseguro en red) y usa el modo clásico.
-- Cada operación **espera** a que otra persona termine de escribir en lugar de fallar con «base bloqueada».
-- **Detección de conflictos:** si dos personas editan el **mismo caso, caso UI o suite**, la segunda al guardar recibe un aviso y **no sobrescribe** el trabajo de la primera.
-- El historial del Espacio de trabajo guarda el **autor** (usuario de Windows); el interruptor «solo mías» filtra.
+**No se comparten** los **secretos**: están en el Administrador de credenciales de cada equipo.
 
-**Qué no se comparte:** los **secretos** (están en el Administrador de credenciales de cada equipo) y las posiciones de los paneles.
+> **Límites.** Está pensado para **pocas personas a la vez**. Algunos NAS no respetan bien los bloqueos de archivos; si ves comportamientos extraños, trabaja por paquetes o con Azure SQL. El token de la API para agentes vive en la base: quien la abra puede verlo. Haz **copias de seguridad** copiando la carpeta de datos con la aplicación cerrada.
 
-> **Límites.** Está pensado para **pocas personas simultáneas**, no para uso intensivo concurrente. Algunos NAS no respetan bien los bloqueos de archivos; si ves comportamientos extraños, trabajad por paquetes. El token de la API local para agentes también vive en la base: con una base compartida, quien tenga acceso a ella lo ve (puedes regenerarlo). Haz **copias de seguridad** copiando la carpeta `data\` con la aplicación cerrada.
+## 15.3 Cuentas
 
-## 15.3 Cuentas: quién creó y quién ejecutó cada cosa
+Cada persona entra con **su propia cuenta**, con correo y contraseña o con su usuario de Windows (ver [capítulo 2](#cap-2)). La cuenta dice quién **creó** y quién **ejecutó** cada cosa.
 
-Con una base compartida, **cada persona entra con su propia cuenta** (ver «Primer inicio de sesión» en el [capítulo 2](#2-instalación-y-puesta-en-marcha)) — correo/contraseña o su propio usuario de Windows. A partir de ahí, un Caso, un Flujo o una Suite recuerda quién lo **creó** (se muestra en el editor y, para Flujos/Suites, en la propia tarjeta de la lista), y cada corrida recuerda quién la **ejecutó** (columna «Ejecutado por» en el [Historial](#13-historial-de-ejecuciones-y-evidencias) y en el detalle de cualquier corrida). Una corrida disparada por una **Programación** automática aparece como «Programación automática»; una disparada por el CLI o la API de agente, como «Agente (CLI / API)» — ninguna de las dos tiene una sesión de navegador detrás. Las cuentas se guardan **en la base, pero no viajan** en un paquete exportado (ver «Paquetes (traspaso)», más arriba): cada base comparte su propia lista de cuentas, no se mezclan entre exportar e importar.
+En tu nombre, arriba a la derecha, **Usuarios** lista las cuentas: ✎ edita nombre, apellidos y correo; la llave cambia **tu** contraseña (8 caracteres o más); 🗑 elimina la cuenta, y lo que hizo queda. La última no se elimina. Una nueva se crea en la pantalla de entrada. **Todas las cuentas tienen el mismo acceso.**
 
-## 15.4 Azure SQL (alternativa a la base de datos compartida en red)
+## 15.4 Azure SQL
 
-En vez de apuntar `FEID_QUALITY_HOME` a una carpeta de red (15.2), los datos pueden vivir en **Azure SQL**, sin depender de que todas las personas tengan acceso al mismo recurso de red.
+Los datos pueden vivir en **Azure SQL** en vez de en un archivo. En **Configuraciones → Base de datos**, **Base en uso** dice cuál se usa y **Conexión a Azure SQL** pide servidor, base de datos, usuario, puerto (1433) y contraseña:
 
-Para activarlo, definí estas variables de entorno antes de arrancar (nunca escribas la contraseña en un archivo que se comparta o se suba a control de versiones):
+![Base de datos](img/85-base-de-datos.png)
+
+- **Probar conexión** comprueba que se puede entrar, sin tocar nada. Si no, dice por qué (firewall, contraseña, base inexistente, certificado).
+- **Guardar** la prueba y la guarda; la contraseña va al Administrador de credenciales de este equipo. No cambia la base en uso. Puedes dejar la contraseña vacía si no cambias a dónde va.
+- **Guardar y usar** además la elige para el próximo arranque. Si la base está vacía, la prepara.
+- **Preparar la base** crea o actualiza sus tablas para esta versión. Avisa al equipo: los demás tendrán que actualizar la aplicación.
+- **Usar Azure SQL** y **Volver a SQLite** cambian de una a otra. La conexión queda guardada.
+
+Los cambios piden escribir **CONFIRMAR** y valen al **reiniciar** la aplicación. Los datos no se mueven solos (ver [15.6](#s-15-6)).
+
+**Con variables de entorno** (mandan sobre la pantalla, que lo avisa):
 
 ```bat
 set LTW_BACKEND=azure_sql
@@ -334,42 +466,94 @@ set LTW_AZURE_SQL_PASSWORD=tu_contraseña
 scripts\run.bat
 ```
 
-`python run.py --check-storage` confirma qué backend está activo y, si es Azure SQL, prueba la conexión sin tocar ninguna tabla — útil antes de arrancar la aplicación completa. Usa **autenticación SQL** (usuario/contraseña, no Microsoft Entra ID) y el driver `python-tds` (sin instalar el driver ODBC de Microsoft). El servidor de Azure SQL debe permitir la conexión desde tu IP (**firewall** del servidor, en el Portal de Azure).
+**Por línea de comandos:** `python run.py --check-storage` dice qué base está en uso y si conecta; `python run.py --prepare-storage --yes` la prepara.
 
-En vez de variables de entorno, usa **Configuraciones → Base de datos**. Escribe servidor, base, usuario y contraseña:
+Si al arrancar la base no se puede abrir, la aplicación dice por qué. Para entrar mientras tanto con la base local, arranca con `LTW_BACKEND=sqlite`.
 
-- **Probar conexión** comprueba que se puede entrar, sin tocar nada. Si no se puede, dice por qué (firewall, contraseña, base inexistente, certificado).
-- **Guardar** la prueba y la guarda; la contraseña va al Administrador de credenciales de este equipo. No cambia la base en uso. Con una conexión guardada puedes dejar la contraseña vacía, salvo que cambies a dónde va.
-- **Guardar y usar** además la elige para el próximo arranque. Si la base está vacía, la prepara.
-- **Preparar la base** crea o actualiza sus tablas para esta versión. Por línea de comandos: `python run.py --prepare-storage --yes`. Avisa al equipo: los demás tendrán que actualizar la aplicación.
-- **Usar Azure SQL** y **Volver a SQLite** cambian de una a otra. La conexión queda guardada.
+**Límites.** La base debe estar vacía o ser de esta aplicación. Entra con usuario y contraseña de SQL. La conexión va siempre cifrada; si tu servidor usa un certificado propio, indícalo en `SSL_CERT_FILE`. Los secretos y los archivos de evidencia se quedan en cada equipo.
 
-Los cambios piden escribir **CONFIRMAR** y valen al **reiniciar** la aplicación, nunca mientras corre. Los datos no se mueven solos: ver 15.6. Si `LTW_BACKEND` está puesta, manda sobre la pantalla, que lo avisa.
+> **«El servidor tiene desactivado el acceso público»** o **«El firewall del servidor no deja entrar a este equipo»**: se corrige en el Portal de Azure, en el **Networking** del servidor, habilitando el acceso y agregando tu IP.
 
-Si al arrancar la base no se puede abrir (sin red, contraseña cambiada, versión distinta), la aplicación dice por qué. Para entrar mientras tanto con la base local, arranca con `LTW_BACKEND=sqlite`.
+## 15.5 Compartir la configuración con el equipo
 
-**Límites:** pensado para pocas personas a la vez. La base debe estar vacía o ser de esta aplicación: una con tablas de la versión 1 no se toca. Los secretos y los archivos de evidencia (capturas, trazas, videos) se quedan en cada equipo. Requiere Azure SQL o SQL Server 2022. La conexión va siempre cifrada; si tu servidor usa un certificado propio, indícalo con la variable `SSL_CERT_FILE`.
+**Modelos de IA** y **Base de datos** muestran la tarjeta **Exportar / importar configuración del equipo**:
 
-> **Si falla con «Deny Public Network Access is set to Yes».** El servidor tiene desactivado el acceso público — no importa qué regla de firewall agregues, va a rechazar cualquier conexión desde internet. Se corrige en el Portal de Azure: el servidor SQL → **Networking** → **Public network access** → **Selected networks** (o **All networks**, según tu política) → agregar tu IP a las reglas de firewall. No es algo que LTW pueda rodear: es una decisión de red del servidor.
-
-## 15.5 Compartir la configuración con el equipo (modelos de IA + base de datos)
-
-La conexión a Azure SQL y los modelos de IA registrados (cada uno con su clave de API) viven **fuera de git**, en el llavero del sistema y en un archivo local — pero todo el equipo necesita la misma configuración. **Configuraciones → Modelos de IA** y **Configuraciones → Base de datos** muestran, ambas, la misma tarjeta **«Exportar / importar configuración del equipo»**:
-
-- **Exportar**: elegí qué incluir (modelos de IA, base de datos, o ambas), escribí una **frase de cifrado** (8 caracteres o más) y descargá el archivo (`ltw-config-equipo.json`) — queda cifrado con esa frase (PBKDF2 + Fernet); ni la contraseña de Azure SQL ni las claves de API quedan en texto plano dentro del archivo. Compartí la frase por un **canal distinto** del archivo (nunca en el mismo correo o chat).
-- **Importar**: subí el archivo recibido y escribí la misma frase. Si traía una conexión de base de datos, queda guardada (igual que «Establecer», sin activar); si traía modelos, cada uno se registra con su clave — un modelo cuyo nombre choque con uno distinto ya registrado en esa máquina se **omite** (se avisa cuál y por qué) sin interrumpir el resto de la importación. Los modelos de la nube llegan **sin autorizar**: actívales «Permitir enviar datos fuera de esta máquina» si los vas a usar. **Importar nunca activa nada solo**: activar un modelo o el backend de base de datos sigue siendo un paso aparte, confirmado, en su propia pantalla.
+- **Exportar:** elige **Modelos de IA**, **Base de datos** o ambas, escribe una **frase de cifrado** (8 caracteres o más) y descarga `ltw-config-equipo.json`, cifrado con ella. Incluye las claves de los modelos y la contraseña de Azure SQL. Comparte la frase por un **canal distinto** del archivo.
+- **Importar:** sube el archivo y escribe la misma frase. **Nada se pone en uso solo.** Un modelo cuyo nombre choque con otro se **omite** y se avisa. Los de la nube llegan **sin autorizar**.
 
 ## 15.6 Llevar datos entre SQLite y Azure SQL
 
-Con una conexión guardada (15.4), **Configuraciones → Base de datos → Llevar datos de una base a la otra** hace lo mismo que exportar el workspace de una e importarlo en la otra. No cambia cuál se usa.
+Con una conexión guardada, **Llevar datos de una base a la otra** hace lo mismo que exportar de una e importar en la otra. No cambia cuál se usa.
 
-- **Sentido**: SQLite → Azure SQL, o Azure SQL → SQLite.
-- **Estrategia**: **Fusionar** agrega lo que falta y deja como está lo que ya existe; **Reemplazar** además lo cambia por lo del origen, y pide escribir **CONFIRMAR**.
-- **Con el historial**: también las ejecuciones, sin lo que se envió ni lo que se recibió.
-- **Vista previa** dice exactamente qué pasaría, sin escribir nada. **Llevar los datos** aparece después de verla. Es **todo o nada**. Contra un servidor lejano puede tardar algún minuto.
+- **Sentido:** SQLite → Azure SQL, o Azure SQL → SQLite.
+- **Estrategia:** **Fusionar** deja como está lo que ya existe; **Reemplazar** lo cambia por lo del origen y pide escribir **CONFIRMAR**.
+- **Con el historial:** también las ejecuciones, sin lo enviado ni lo recibido.
+- **Vista previa** dice qué pasaría, sin escribir nada. **Llevar los datos** aparece después. Es **todo o nada**.
 
-> **Qué no lleva:** lo mismo que un paquete: secretos y credenciales fijas, usuarios, modelos de IA, defectos, evidencias ni configuración. Las programaciones llegan desactivadas y los gestores nuevos, sin autorizar.
+No lleva lo que tampoco lleva un paquete (ver [14.1](#s-14-1)).
 
-## 15.7 Carpeta de evidencia propia
+## 15.7 Carpeta de evidencia y memoria del asistente
 
-**Configuraciones → Base de datos** también tiene una tarjeta **«Carpeta de evidencia»**: una ruta local, configurada una sola vez, que es donde termina «Guardar en mi carpeta» (ver [13.3](#s-13-3)) desde el detalle de cualquier corrida o desde «Evidencia de la conversación» del Chat. **Guardar** valida que la ruta exista y se pueda escribir antes de aceptarla; si no, avisa claro qué está mal. Guardar en esa carpeta es siempre **a demanda** — ningún botón escribe ahí solo, ni siquiera al terminar una corrida o una conversación larga — y nunca pisa un archivo existente (le suma un sufijo numérico si hace falta).
+También en **Configuraciones → Base de datos**:
+
+- **Carpeta de evidencia:** la ruta donde dejan archivos los botones **Guardar en mi carpeta**. Debe existir y poder escribirse. Vale para toda la instalación y nunca se usa sola ni pisa archivos.
+- **Memoria del asistente:** lo que has hablado con el asistente en historias, casos de prueba y conversaciones. Solo lo ves tú. Borra una con 🗑 o todas con **Borrar todas** (pide **CONFIRMAR**).
+
+## 15.8 Modelos de IA
+
+En **Configuraciones → Modelos de IA** registras los modelos, locales o en la nube, y eliges cuál está **en uso**: es el que consultan los asistentes de la aplicación.
+
+![Modelos de IA](img/86-modelos-ia.png)
+
+La tabla dice el proveedor, el modelo, si es **Local** o **Nube**, cuál está **En uso** y qué le falta al que no puede contestar. ⚡ lo pone en uso, ✎ lo edita y 🗑 lo elimina con su clave. También puedes elegirlo en el asistente del Banco de trabajo.
+
+**Nuevo modelo** pide:
+
+| Campo | Descripción |
+|---|---|
+| **Nombre** | Para reconocerlo; único. |
+| **Proveedor** | Ollama, Docker Model Runner, LM Studio, otro servidor local, Azure AI Foundry / Azure OpenAI, OpenAI, Anthropic o personalizado. Al elegirlo se rellenan los datos de conexión. |
+| **Protocolo** | Compatible con OpenAI o Anthropic. |
+| **URL base** y **Modelo (o nombre del despliegue)** | A dónde se llama y qué modelo. |
+| **Autenticación** | Sin clave, `Authorization: Bearer`, cabecera `api-key` o `x-api-key`. |
+| **Clave de API** | Va al almacén de credenciales; nunca se muestra. Vacía conserva la guardada. |
+| **Nombre de su secreto o variable de entorno** (opcional) | Para tomar la clave de otro secreto. |
+| **Permitir enviar datos fuera de esta máquina** | Necesario para un modelo que no es local. |
+| **Tiempo de espera (s)** | De 5 a 600; 120 por defecto. |
+
+**Probar conexión** comprueba que conteste, sin enviarle nada de tu trabajo. **Guardar modelo** lo registra. Una suscripción de chat (Claude Max, ChatGPT Plus) no incluye clave de API.
+
+## 15.9 Integraciones con Jira y Azure DevOps
+
+En **Automatización → Integraciones** dices a qué gestores se entregan los defectos y la evidencia.
+
+![Integraciones](img/87-integraciones.png)
+
+**Gestores de la instalación.** **Nuevo gestor** pide:
+
+| Campo | Descripción |
+|---|---|
+| **Gestor** y **Nombre** | Azure DevOps o Jira (Cloud). El tipo no cambia después. |
+| **Organización** (Azure DevOps), o **Sitio** y **Email de la cuenta** (Jira) | Cómo llegar a él. |
+| **URL base** (opcional) | Solo para Azure DevOps Server u otra URL. |
+| **Nombre del secreto** y **Valor** | El PAT de Azure DevOps o el token API de Jira. El valor va al almacén de credenciales; aquí solo queda el nombre. |
+| **La instalación autoriza este gestor** | Marcado por defecto. Sin él no sale nada. |
+| **La instalación deja salir la evidencia hacia él** | Sin marcar por defecto. |
+
+Cada gestor muestra quién lo usa, si su secreto está disponible y si deja salir la evidencia, con **Probar**, ✎ y 🗑 (desconecta los proyectos que lo usan).
+
+**Conexiones de este proyecto.** **Conectar** pide:
+
+| Campo | Descripción |
+|---|---|
+| **Gestor** | Uno de la instalación. |
+| **Proyecto de Azure DevOps** / **Clave del proyecto de Jira** | A dónde va. En Jira solo es obligatoria si recibe los defectos. |
+| **Los defectos de este proyecto van aquí** | Solo una conexión los recibe. |
+| **Tipo de work item de los defectos** | `Bug` por defecto. |
+| **Este proyecto deja salir la evidencia** | Solo puede restringir lo que la instalación permite. |
+
+En cada conexión:
+
+- **Probar** confirma que el secreto llega al proyecto de allá.
+- **Asignar/Estado** cambia un ticket: escribe su número o clave, pulsa **Leer** para ver cómo está, e indica a quién asignarlo, el nuevo estado, o ambos.
+- ✎ la edita y 🗑 desconecta el proyecto; el gestor queda en la instalación.

@@ -16,7 +16,7 @@ GENERATE_STORY_SYSTEM = (
     'repetir la palabra "Como"/"Quiero"/"Para" al principio (esa palabra ya la pone la pantalla al mostrarlo): '
     'as_a="cliente que olvidó su contraseña" (no "Como cliente..."), i_want="recuperarla por email" (no "Quiero '
     'recuperarla..."), so_that="pueda volver a acceder a su cuenta" (no "Para que pueda..."). criteria: 3 a 6 '
-    'escenarios en formato Gherkin (Dado/Cuando/Entonces), concretos y verificables — incluí AL MENOS un '
+    'escenarios en formato Gherkin (Dado/Cuando/Entonces), concretos y verificables — incluye AL MENOS un '
     'escenario negativo o de borde (datos inválidos, permisos, límites, etc.), no solo el camino feliz. '
     'definition_of_ready: 2 a 4 condiciones para poder empezar a trabajar la historia (p. ej. "Diseño aprobado", '
     '"Dependencias resueltas"). definition_of_done: 2 a 4 condiciones para considerarla realmente terminada '
