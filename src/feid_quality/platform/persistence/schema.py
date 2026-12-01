@@ -71,7 +71,7 @@ def enum_column_type(values: Iterable[str]) -> Unicode:
 
 def enum_check(column: str, values: Iterable[str]) -> CheckConstraint:
     allowed = ', '.join(f"'{v}'" for v in values)
-    return CheckConstraint(f'{column} IN ({allowed})', name=f'{column}_enum')
+    return CheckConstraint(f'"{column}" IN ({allowed})', name=f'{column}_enum')
 
 
 def json_checks(column: str, *, nullable: bool = True) -> list[CheckConstraint]:
@@ -79,7 +79,7 @@ def json_checks(column: str, *, nullable: bool = True) -> list[CheckConstraint]:
     null = f'{column} IS NULL OR ' if nullable else ''
     return [
         CheckConstraint(f'{null}json_valid({column})', name=f'{column}_json').ddl_if(dialect='sqlite'),
-        CheckConstraint(f'{null}ISJSON({column}) = 1', name=f'{column}_json').ddl_if(dialect='mssql'),
+        CheckConstraint(f'{null}ISJSON("{column}", VALUE) = 1', name=f'{column}_json').ddl_if(dialect='mssql'),
     ]
 
 

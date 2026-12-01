@@ -10,6 +10,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, guard
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
+from feid_quality.entrypoints.web.shared import package_outcome
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
 ROUTE = '/portable'
@@ -17,15 +18,10 @@ MAX_ZIP = 50_000_000   # portable.import says so too
 SCOPES = {'workspace': 'Todo el workspace', 'project': 'Solo el proyecto activo', 'selection': 'Flujos y casos seleccionados'}
 STRATEGIES = {'merge': 'Fusionar (deja como está lo que ya existe)', 'replace': 'Reemplazar lo que ya existe',
               'copy': 'Importar como copia nueva'}
-DONE = {'new': 'nuevo(s)', 'replaced': 'reemplazado(s)', 'kept': 'sin cambios', 'skipped': 'omitido(s)'}
 
 
 def _download(found: dict) -> None:
     ui.download.content(base64.b64decode(found['content_base64']), found['filename'], found['media_type'])
-
-
-def _counts(kind: dict) -> str:
-    return ', '.join(f'{kind[k]} {label}' for k, label in DONE.items() if kind[k])
 
 
 class _Export:
@@ -114,18 +110,8 @@ class _Import:
         made = f' · exportado el {dt.datetime.fromisoformat(found["created_at"]).astimezone():%Y-%m-%d %H:%M}' \
             if found['created_at'] else ''
         ui.label(f'{self.filename} · {SCOPES.get(found["scope"], "paquete")}{made}').classes('font-semibold')
-        if found['projects']:
-            ui.label('Proyectos: ' + ', '.join(found['projects'])).classes('text-sm')
-        with ui.element('div').classes('grid gap-x-6 gap-y-1 text-sm').style('grid-template-columns: auto auto 1fr'):
-            for kind in found['kinds']:
-                ui.label(kind['label'])
-                ui.label(str(kind['total'])).classes('text-right')
-                ui.label(_counts(kind)).classes('text-gray-600')
-        for warning in found['warnings']:
-            with ui.row().classes('items-center gap-2 no-wrap'):
-                ui.icon('warning', color='warning')
-                ui.label(warning[:1].upper() + warning[1:]).classes('text-sm')
-        if any(k['new'] or k['replaced'] for k in found['kinds']):
+        package_outcome.show(found)
+        if package_outcome.changes(found):
             self.accept = ui.button('Confirmar importación', icon='check', on_click=guard(self.apply)) \
                 .props('color=primary no-caps').mark('import-confirm')
         else:
@@ -139,8 +125,7 @@ class _Import:
             ui.notify(str(exc), type='negative', multi_line=True)
             await self.preview()
             return
-        totals = {k: sum(kind[k] for kind in found['kinds']) for k in DONE}
-        session.notify_next('Importación completada: ' + _counts(totals), type='positive')
+        session.notify_next('Importación completada: ' + package_outcome.totals(found), type='positive')
         ui.navigate.reload()
 
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from sqlalchemy import Connection, delete, insert, select, update
 
+from feid_quality.platform.persistence.engine import to_change
+
 from ...domain.schedule import Frequency, MissedPolicy, Schedule
 from .tables import SCHEDULES
 
@@ -17,8 +19,12 @@ class SqlScheduleRepository:
         self._connection = connection
 
     def get(self, schedule_id: str) -> Schedule | None:
-        row = self._connection.execute(select(SCHEDULES).where(S.id == schedule_id)).mappings().first()
+        row = self._connection.execute(to_change(select(SCHEDULES).where(S.id == schedule_id), SCHEDULES)).mappings().first()
         return _schedule(row) if row else None
+
+    def list_to_take(self) -> list[Schedule]:
+        """Two schedulers on the same database never take the same one."""
+        return [_schedule(row) for row in self._connection.execute(to_change(select(SCHEDULES).order_by(S.id), SCHEDULES)).mappings()]
 
     def list(self, project_id: str | None = None) -> list[Schedule]:
         query = select(SCHEDULES).order_by(S.created_at.desc(), S.id)

@@ -119,7 +119,7 @@ Por defecto, **dentro de la carpeta del paquete**, en `data\`:
 
 | Ruta | Contenido |
 |---|---|
-| `data\workspace.sqlite3` | Toda la información: proyectos, componentes, ambientes, casos, suites, programaciones, historial, observador. |
+| `data\feid_quality.sqlite3` | Toda la información: proyectos, componentes, ambientes, casos, suites, programaciones, historial, observador. |
 | `data\evidence\` | Capturas de pantalla y trazas de los casos UI. |
 | `data\logs\` | Registros de la aplicación en formato JSON (con secretos ocultos). |
 
@@ -229,7 +229,7 @@ Espacio de trabajo: historial propio de peticiones sueltas (no necesita proyecto
 | **Integraciones** | Configura Jira o Azure DevOps y conéctales tus proyectos: entregar defectos, adjuntar la evidencia de una corrida a un ticket/work item, asignarlo o cambiar su estado, con tus propias credenciales. |
 | **Historial** | Resultados de ejecuciones y evidencias. |
 | **Importar / Exportar** | Paquetes ZIP y diagnóstico. |
-| **Base de datos** | Qué backend de almacenamiento está activo (SQLite local o Azure SQL) y, si querés probarlo antes de activarlo, un formulario para validar credenciales de Azure SQL sin cambiar nada todavía. |
+| **Base de datos** | Dónde se guardan los datos (SQLite local o Azure SQL), llevarlos de una base a la otra, la carpeta de evidencia y la memoria del asistente. |
 
 - **Menú compacto.** En el **Espacio de trabajo** el menú se reduce a iconos para dejar espacio y **se expande al pasar el ratón** (imagen). En las demás pantallas se muestra completo.
 

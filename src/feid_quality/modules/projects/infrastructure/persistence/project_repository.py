@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy import Connection, delete, insert, select, update
 
+from feid_quality.platform.persistence.engine import to_change
 from feid_quality.shared_kernel.artifacts import ArtifactType, LifecycleStatus
 
 from ...domain.codes import CodeCounter
@@ -43,9 +44,10 @@ class SqlProjectRepository:
         return [_to_counter(row) for row in rows.mappings()]
 
     def counter(self, project_id: str, artifact_type: ArtifactType) -> CodeCounter | None:
-        row = self._connection.execute(select(ARTIFACT_CODE_COUNTERS).where(
+        """Read to hand out codes or change it: two can never be given the same."""
+        row = self._connection.execute(to_change(select(ARTIFACT_CODE_COUNTERS).where(
             ARTIFACT_CODE_COUNTERS.c.project_id == project_id,
-            ARTIFACT_CODE_COUNTERS.c.artifact_type == artifact_type.value)).mappings().first()
+            ARTIFACT_CODE_COUNTERS.c.artifact_type == artifact_type.value), ARTIFACT_CODE_COUNTERS)).mappings().first()
         return _to_counter(row) if row else None
 
     def save_counter(self, counter: CodeCounter) -> None:

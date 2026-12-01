@@ -185,6 +185,10 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `governance.models.list` · `.get` · `.options` · `.status` | READ | Los modelos de IA de la instalación, cuál está en uso y por qué no contesta, si es el caso |
 | `governance.models.save` · `.activate` · `.test` · `.delete` | WRITE · WRITE · EXECUTE · DESTRUCTIVE | Registrar, elegir, probar y borrar un modelo; autorizar la nube es de una persona |
 | `governance.team_config.export` · `.import` | APPROVE | La configuración del equipo en un archivo cifrado; no pone nada en uso |
+| `governance.storage.get` · `.test` | READ · EXECUTE | Dónde guarda sus datos la instalación y si se puede entrar a su Azure SQL |
+| `governance.storage.save` · `.activate` · `.prepare` | APPROVE | Guardar la conexión, elegir la base del próximo arranque y dejarla como la necesita esta versión |
+| `governance.storage.sync_preview` · `.sync` | READ · APPROVE | Llevar los datos de una base a la otra |
+| `governance.evidence_folder.get` · `.set` | READ · APPROVE | La carpeta donde el equipo guarda la evidencia |
 | `execution.status_report.get` · `execution.status_report.export` | READ | El reporte de estatus del proyecto (semáforo, tendencia, qué falla y desde cuándo) y el mismo reporte como archivo. CR-2 |
 | `defects.get` · `defects.list` · `defects.history` | READ | |
 | `defects.dispatch_preview` · `defects.dispatches` | READ | Lo que saldría hacia el gestor del proyecto (y si la evidencia puede salir); las entregas de un defecto. E6.4b |

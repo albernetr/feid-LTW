@@ -13,7 +13,7 @@ from feid_quality.entrypoints.web.execution import datasets, history, schedules
 from feid_quality.entrypoints.web.execution.environments import screen as environments
 from feid_quality.entrypoints.web.execution.summary import screen as summary
 from feid_quality.entrypoints.web.exploration import observer
-from feid_quality.entrypoints.web.governance import connectors, models, portable
+from feid_quality.entrypoints.web.governance import connectors, models, portable, storage
 from feid_quality.entrypoints.web.materialization import workflows
 from feid_quality.entrypoints.web.materialization.workbench import screen as workbench
 from feid_quality.entrypoints.web.projects import features, screen as projects, sequences
@@ -64,6 +64,7 @@ def register() -> None:
     defects.register()
     portable.register()
     models.register()
+    storage.register()
     reports.register()
     spec_viewer.register()
     workbench.register()

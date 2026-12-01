@@ -3,6 +3,7 @@ relative to it; nothing outside the folder is ever touched."""
 from __future__ import annotations
 
 import logging
+import os
 import re
 import uuid
 from pathlib import Path
@@ -49,6 +50,18 @@ def resolve(folder: Path, record_id: str, filename: str) -> Path:
     if not target.is_file():
         raise FileNotFoundError('La evidencia ya no existe (puede haber sido purgada)')
     return target
+
+
+def usable(path: str) -> Path:
+    """The folder a person chose, if it can be written to. ValueError says why not."""
+    value = (path or '').strip()
+    if not value:
+        raise ValueError('Indica una carpeta')
+    if not Path(value).is_dir():
+        raise ValueError(f'«{value}» no es una carpeta existente')
+    if not os.access(value, os.W_OK):
+        raise ValueError(f'No se puede escribir en «{value}»')
+    return Path(value)
 
 
 def save_unique(folder: Path, filename: str, content: bytes | str) -> Path:

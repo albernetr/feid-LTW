@@ -22,13 +22,13 @@ EVIDENCE_KINDS = ['SCREENSHOT', 'TRACE', 'VIDEO', 'HTTP_EXCHANGE', 'LOG', 'FILE'
 
 def _json(table: str, column: str, nullable: bool = False) -> sa.CheckConstraint:
     null = f'{column} IS NULL OR ' if nullable else ''
-    function = 'ISJSON({}) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid({})'
+    function = 'ISJSON("{}", VALUE) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid({})'
     return sa.CheckConstraint(null + function.format(column), name=op.f(f'ck_{table}_{column}_json'))
 
 
 def _enum(table: str, column: str, values: list[str]) -> sa.CheckConstraint:
     allowed = ', '.join(f"'{v}'" for v in values)
-    return sa.CheckConstraint(f'{column} IN ({allowed})', name=op.f(f'ck_{table}_{column}_enum'))
+    return sa.CheckConstraint(f'"{column}" IN ({allowed})', name=op.f(f'ck_{table}_{column}_enum'))
 
 
 def _id() -> sa.Column:
@@ -57,7 +57,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id', name='pk_test_runs'),
         sa.ForeignKeyConstraint(['project_id'], ['projects.id'], name='fk_test_runs_project_id_projects'),
         sa.ForeignKeyConstraint(['parent_run_id'], ['test_runs.id'], name='fk_test_runs_parent_run_id_test_runs',
-                                ondelete='CASCADE'),
+                                ondelete=None if op.get_bind().dialect.name == 'mssql' else 'CASCADE'),   # SQL Server refuses it on itself
         _enum('test_runs', 'trigger', TRIGGERS), _enum('test_runs', 'target_type', TARGETS),
         _enum('test_runs', 'execution_status', STATUSES), _enum('test_runs', 'outcome', OUTCOMES),
         _json('test_runs', 'summary'), _json('test_runs', 'attributes'),

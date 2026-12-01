@@ -25,7 +25,7 @@
 | Q-017 | Verificación de R1–R8 | `import-linter` · `tach` · pruebas propias · revisión | `import-linter` | **Aprobada 2026-11-26** | ADR-0002 |
 | Q-018 | `Environment` y `Dataset`: ¿dentro de `execution` o módulo propio de recursos? | execution · módulo propio | `execution` hasta que crezcan | Abierta | source-structure.md |
 | Q-019 | Versión mínima de Python en los entornos destino | 3.10 · 3.11 · 3.12 | 3.11 | **Aprobada 2026-11-26**: mínimo 3.11, pruebas en 3.11–3.14 | ADR-0003 |
-| Q-020 | Prueba técnica: SQLAlchemy + `python-tds` contra Azure SQL | dialecto de terceros · adaptador propio | Prueba antes de decidir | Abierta | ADR-0003 |
+| Q-020 | Prueba técnica: SQLAlchemy + `python-tds` contra Azure SQL | dialecto de terceros · adaptador propio | Dialecto propio mínimo sobre `python-tds` (CR-26, 2026-12-01) | Resuelta | ADR-0003 |
 | Q-021 | Bloqueo de dependencias | `uv` · `pip-tools` | `uv` (solo en desarrollo) | Abierta | technology-stack.md |
 | Q-022 | Alcance de la política de conectividad | instalación · proyecto · ambos | Instalación + ajuste por proyecto que solo restringe | **Aprobada 2026-11-26** | technology-stack.md §4 |
 | Q-023 | Navegación web: páginas independientes o SPA con `ui.sub_pages` | páginas · SPA | SPA: el marco se dibuja una vez | **Aprobada 2026-11-26** (sujeta a prueba técnica) | source-structure.md §3.1 |

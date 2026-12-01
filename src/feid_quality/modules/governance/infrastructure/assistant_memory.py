@@ -123,6 +123,10 @@ class AssistantMemory:
     def _config_path(self) -> Path:
         return self._folder() / 'assistant_memory_config.json'
 
+    @property
+    def fixed_by_environment(self) -> bool:
+        return bool(os.environ.get(BACKEND_VARIABLE, '').strip())
+
     def backend(self) -> str:
         chosen = os.environ.get(BACKEND_VARIABLE, '').strip().lower()
         if chosen in BACKENDS:

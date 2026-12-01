@@ -73,7 +73,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     old = _rows('id', 'project_id', 'name', 'description', 'external_ref', *AUDIT)
     _drop()
-    check = 'ISJSON(attributes) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid(attributes)'
+    check = 'ISJSON(attributes, VALUE) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid(attributes)'
     table = op.create_table(
         'features',
         sa.Column('id', sa.Unicode(255), nullable=False),

@@ -39,7 +39,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-23 | Resultados | Importar / Exportar | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-23») |
 | CR-24 | Reportes | Los 6 reportes | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-24») |
 | CR-25 | Configuraciones | Modelos de IA | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-25») |
-| CR-26 | Configuraciones | Base de datos (Azure SQL) | 🟡 | 2026-11-29: pantalla en `entrypoints/web/governance/storage.py`; el backend Azure SQL y la sincronización (`azure_sql_backend`, `storage_sync`) siguen en la v1 (anfitrión: 16 nombres) |
+| CR-26 | Configuraciones | Base de datos (Azure SQL) | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-26») |
 | CR-27 | Fuera del menú | Inicio de sesión y usuarios | 🟡 | 2026-11-29: usuarios y ajustes son registros `UserAccount` y `Setting` de `governance` (las contraseñas y el token de agentes no salen en las capacidades); pantallas en `shell/login.py` y `governance/users.py` (anfitriones: 6 y 4 nombres) |
 | CR-28 | Fuera del menú | API y protocolo de agentes (`ltw.spec/1`) | ❌ | Todo v1 (828 líneas) |
 | CR-29 | Fuera del menú | Asistente, memoria y MCP | 🟡 | 2026-11-29: el cliente MCP y su puente pasan a `platform/mcp`, el conductor UI por MCP a `execution/infrastructure/mcp_driver`; el asistente y su memoria (`assistant_memory*`) siguen en la v1 |
@@ -357,6 +357,27 @@ Decisiones:
 Corregido: editar el modelo en uso no tenía efecto hasta volver a elegirlo; importar la configuración del equipo fallaba siempre; lo que generaba el asistente del Banco quedaba escondido en su panel plegado.
 
 Borrado de la v1: `llm`, `team_config`, `llm_models_host`, la tarjeta de `common`, `storage_config.load` y los perfiles de `core`; y de la v2, `model_access`, `models_host` y `model_profiles`.
+
+## Cierre de CR-26 (2026-12-01)
+
+Decisiones:
+
+- **La v2 funciona sobre Azure SQL** (Q-020 cerrada): dialecto propio de SQLAlchemy sobre `python-tds` (`platform/persistence/mssql_pytds.py`), sin dependencias nuevas. Desde E4.0, elegir Azure SQL no tenía efecto: la base nueva seguía en SQLite.
+- **La conexión va siempre cifrada** y el certificado se comprueba (`SSL_CERT_FILE` o las raíces de certifi).
+- **Una base compartida no se migra sola**: tiene que estar en la versión de la aplicación. «Preparar la base» o `run.py --prepare-storage --yes` la crean o la actualizan; «Guardar y usar» prepara solo una vacía. Una base con tablas ajenas (las de la v1 incluidas) no se toca.
+- **Cambiar de base vale desde el próximo arranque**: antes, algunas llamadas cambiaban en caliente.
+- **Llevar datos de una base a la otra es exportar e importar** (`portable.*`), en la dirección que se elija: todo o nada y con vista previa. La sincronización de la v1 copiaba tablas que ya nadie leía.
+- **La contraseña guardada solo va a la conexión guardada.** Guardar, activar, preparar y llevar datos lo decide una persona.
+- **Lo que se lee para cambiarlo se bloquea en la base compartida** (`to_change`): los códigos y las programaciones vencidas. Sin eso, seis personas a la vez recibían códigos repetidos.
+- **Lo que quedó de la v1 se migra solo a la base local.** A Azure SQL llega llevándolo.
+- **Una corrida suelta de la línea de comandos (`--run` sin `--persist`) nunca usa la base compartida**, aunque `LTW_BACKEND` diga Azure SQL.
+- Si la base no se puede abrir, la aplicación dice por qué y cómo arrancar con la local.
+
+Corregido: `trigger` y `rule` son palabras reservadas en SQL Server; `ISJSON` rechazaba un valor suelto (`VALUE`); `DATETIME` redondeaba a 3 ms (`DATETIME2`); una corrida dentro de otra no admite borrado en cascada en SQL Server. Las cuatro afectaban solo a esa base. Además, en la pantalla no había cómo volver a usar una conexión ya guardada sin escribir la contraseña, y «Limpiar este hilo» borraba sin preguntar.
+
+Límites: la evidencia (capturas, trazas, videos) sigue en la carpeta de cada equipo, y los secretos en el almacén de cada equipo. `ISJSON(…, VALUE)` pide Azure SQL o SQL Server 2022.
+
+Borrado de la v1: `azure_sql_backend`, `storage_config`, `storage_sync`, `storage_settings_host` y su Protocolo, la creación de tablas de `core` y su carpeta de evidencia.
 
 ## Ajustes después del cierre
 

@@ -17,7 +17,7 @@ MISSED_POLICIES = ['run_once', 'skip']
 
 
 def upgrade() -> None:
-    json_check = 'ISJSON(attributes) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid(attributes)'
+    json_check = 'ISJSON(attributes, VALUE) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid(attributes)'
     op.create_table(
         'schedules',
         sa.Column('id', sa.Unicode(36), nullable=False),

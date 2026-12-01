@@ -11,6 +11,7 @@ and the Workspace UI. Everything here is plain JSON and works without a browser.
 import copy
 import hmac
 import json
+import os
 import re
 import shutil
 import sys
@@ -676,10 +677,11 @@ def cli(argv):
         result = validate_spec(spec)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result['valid'] else 2
-    temp = None
+    temp, backend = None, os.environ.get('LTW_BACKEND')
     if not persist:
         temp = Path(tempfile.mkdtemp(prefix='ltw-'))
         core.ROOT, core.DB, core.ARTIFACTS = temp, temp / 'workspace.sqlite3', temp / 'evidence'
+        os.environ['LTW_BACKEND'] = 'sqlite'     # a throwaway run never touches a shared database
     try:
         only = [f['case']['name'] for f in _read_json(previous).get('failures', [])] if previous else None
         command = f'python run.py --run {run_path}' + (f' --base-url {base_url}' if base_url else '')
@@ -702,3 +704,6 @@ def cli(argv):
     finally:
         if temp is not None:
             shutil.rmtree(temp, ignore_errors=True)
+            os.environ.pop('LTW_BACKEND', None)
+            if backend is not None:
+                os.environ['LTW_BACKEND'] = backend

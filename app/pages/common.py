@@ -1,6 +1,5 @@
 """Shared layout and widgets for every page."""
 from .. import core, v2_bridge
-from feid_quality.entrypoints.web.design_system.components import confirm
 
 # The frame, the route guard and the session moved to the v2 web (CR-4/CR-30): the v1 screens that still live
 # here use the same ones.
@@ -22,5 +21,3 @@ def login(user):
     session.sign_in(user['id'])
 
 
-def confirm_with_phrase(message, phrase, on_yes, confirm_label='Confirmar'):
-    confirm(message, on_yes, confirm_label, phrase=phrase)

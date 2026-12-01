@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import dataclasses
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from feid_quality.modules.governance import api as governance
 from feid_quality.platform.persistence.schema import utc_now
+from feid_quality.platform.persistence.storage_config import DEFAULT_PORT, AzureSqlConnection
 from feid_quality.platform.secrets import envelope
 from feid_quality.shared_kernel.effects import EffectClass
 from feid_quality.shared_kernel.errors import DomainError, InvalidValue, PreconditionFailed
@@ -16,6 +18,7 @@ from feid_quality.shared_kernel.errors import DomainError, InvalidValue, Precond
 from ..context import CapabilityContext
 from ..descriptor import Capability
 from .models import ModelFields
+from .storage import keep_connection
 
 FORMAT = 'ltw.team-config/2'
 MIN_PHRASE = 8
@@ -53,9 +56,10 @@ def _export(ctx: CapabilityContext, data: ExportInput) -> FileOutput:
         raise InvalidValue(f'La frase de cifrado debe tener al menos {MIN_PHRASE} caracteres')
     payload: dict = {}
     if data.storage:
-        payload['storage'] = governance.storage_config(governance.read_secret).azure_sql_connection()
-        if payload['storage'] is None:
-            raise PreconditionFailed('Todavía no hay una conexión de Azure SQL con su contraseña para exportar')
+        config = governance.storage().config
+        if config.missing():
+            raise PreconditionFailed(f'{config.missing()}: no hay qué exportar')
+        payload['storage'] = dataclasses.asdict(config.connection())
     if data.models:
         payload['models'] = _models(ctx)
         if not payload['models']:
@@ -102,7 +106,7 @@ def _import(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
 
 
 def _complete(storage) -> bool:
-    return isinstance(storage, dict) and isinstance(storage.get('port', 1433), int) and \
+    return isinstance(storage, dict) and isinstance(storage.get('port', DEFAULT_PORT), int) and \
         all(isinstance(storage.get(k), str) and storage[k] for k in ('server', 'database', 'user', 'password'))
 
 
@@ -131,10 +135,8 @@ def _import_model(ctx: CapabilityContext, raw, out: ImportOutput) -> None:
 
 
 def _import_storage(ctx: CapabilityContext, raw: dict) -> None:
-    def keep(name: str, value: str) -> None:
-        governance.store_secret(ctx.connection, name, value, by=ctx.actor.id, at=utc_now())
-    governance.storage_config(governance.read_secret, keep).set_azure_sql(
-        raw['server'], raw['database'], raw['user'], raw['password'], port=raw.get('port', 1433), activate=False)
+    keep_connection(ctx, AzureSqlConnection(**{k: raw[k] for k in ('server', 'database', 'user', 'password')},
+                                            port=raw.get('port', DEFAULT_PORT)))
 
 
 CAPABILITIES = [

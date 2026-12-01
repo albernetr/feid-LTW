@@ -1,16 +1,16 @@
 """Local NiceGUI application. Run: python run.py"""
 import os
 from nicegui import app, ui
-from . import core, logs
+from . import core, logs, v2_bridge
 from feid_quality.entrypoints.web.design_system.demos import assistant as _assistant_demo, layouts as _layouts_demo  # noqa: F401
 from feid_quality.entrypoints.web import routes as _web_routes
-from .pages import login_host, users_host, storage_settings_host  # noqa: F401  (registers routes)
+from .pages import login_host, users_host  # noqa: F401  (registers routes)
 
 _web_routes.register()
 
 if core.migrate_legacy_data():
     logs.event('workspace.migrated', source=str(core.LEGACY_ROOT), target=str(core.ROOT))
-core.initialize()
+v2_bridge.runtime()     # the database is opened now: what is wrong with it is said at once
 from . import agent  # noqa: E402
 agent.register_api(app)
 

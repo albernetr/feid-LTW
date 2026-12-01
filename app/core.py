@@ -11,11 +11,9 @@ import uuid
 from pathlib import Path
 from feid_quality.platform.config.data_dir import resolve_data_dir
 from feid_quality.platform.http.client import http_client as _platform_http_client
-from feid_quality.platform.persistence.location import on_network_drive as _platform_on_network_drive
 from feid_quality.platform.secrets.store import SecretStore
 from feid_quality.modules.execution import api as _execution   # the engine and its rules (E6.3a)
 from feid_quality.modules.materialization.api import ASSERTION_TYPES
-from . import azure_sql_backend
 
 VERSION = '1.0.0'
 LEGACY_ROOT = Path.home() / '.local_test_workspace'
@@ -45,14 +43,6 @@ ARTIFACTS = ROOT / 'evidence'
 
 SECRET_SERVICE = 'local-test-workspace'
 _SECRETS = SecretStore(SECRET_SERVICE)  # moved to feid_quality.platform.secrets (ADR-0004, M3)
-# 'categories'/'templates'/'regions' NO están acá -- tienen su propio esquema tipado (columnas reales, no el
-# (id, payload) genérico), ver app/infrastructure/sqlite_repositories.py -- `initialize()` ya no las toca.
-# 'projects' (E4.1) and 'user_stories' (E4.2) moved to the new database: no longer v1 tables.
-TABLES = ('module_groups', 'modules', 'environments', 'features', 'datasets', 'integrations')
-# 'test_case_specs' moved too (E6.1); how its steps are carried out lives in materialization (E6.2a), and so do the
-# standalone executable cases, 'cases' (E6.2b): each one is a TestImplementation with the same id.
-# Flows ('suites') and suites ('suite_groups') moved too (E6.3c-1): TestWorkflow and TestSuite with the same ids.
-ALL_TABLES = TABLES + ('suites', 'suite_groups', 'schedules', 'settings', 'runs', 'taps', 'interfaces', 'lab_history', 'llm_profiles', 'sequences', 'users', 'exploration_trees')
 
 
 def migrate_legacy_data():
@@ -77,36 +67,7 @@ def uid():
     return str(uuid.uuid4())
 
 
-# --------------------------------------------------------------------------- storage
-
-on_network_drive = _platform_on_network_drive  # moved to feid_quality.platform.persistence (ADR-0004, M3); tests patch it here
-
-
-@contextlib.contextmanager
-def _open(**kwargs):
-    """Connection that waits for other writers (no 'database is locked') and is always closed:
-    sqlite3's own context manager only commits, and a lingering handle blocks other people sharing the file."""
-    con = sqlite3.connect(DB, timeout=30, **kwargs)
-    try:
-        with con:
-            yield con
-    finally:
-        con.close()
-
-
-def initialize():
-    ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    if azure_sql_backend.enabled():
-        azure_sql_backend.initialize(ALL_TABLES)
-        key = 'azure'
-    else:
-        ROOT.mkdir(parents=True, exist_ok=True)
-        with _open() as con:
-            con.execute('PRAGMA journal_mode=' + ('DELETE' if on_network_drive(DB) else 'WAL'))
-            for table in ALL_TABLES:
-                con.execute(f'CREATE TABLE IF NOT EXISTS {table} (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
-        key = str(DB)
-
+# --------------------------------------------------------------------------- records
 
 def list_items(table):
     if table == 'runs':
@@ -152,15 +113,6 @@ def delete(table, identifier):
     if table in V2_RECORDS:
         return _delete_record(table, identifier)
     raise ValueError(f'«{table}» ya no se elimina desde aquí')
-
-
-def get_setting(name, default=None):
-    setting = get('settings', name)
-    return setting.get('value', default) if setting else default
-
-
-def set_setting(name, value):
-    save('settings', {'id': name, 'value': value})
 
 
 # --------------------------------------------------------------------------- projects
@@ -1352,25 +1304,3 @@ def execute_api(case, environment, variables=None, persist=True, context=None, e
     return save('runs', run) if persist else run
 
 
-# --------------------------------------------------------------------------- evidence
-
-EVIDENCE_FOLDER_SETTING = 'evidence_folder'
-
-
-def evidence_folder():
-    return get_setting(EVIDENCE_FOLDER_SETTING)
-
-
-def set_evidence_folder(path):
-    """Valida que sea una carpeta existente y escribible antes de guardarla — se configura una sola vez,
-    desde Configuraciones → Base de datos; después, «Guardar en mi carpeta» solo la lee."""
-    value = (path or '').strip()
-    if not value:
-        raise ValueError('Indica una carpeta')
-    folder = Path(value)
-    if not folder.is_dir():
-        raise ValueError(f'«{value}» no es una carpeta existente')
-    if not os.access(folder, os.W_OK):
-        raise ValueError(f'No se puede escribir en «{value}»')
-    set_setting(EVIDENCE_FOLDER_SETTING, str(folder))
-    return str(folder)

@@ -176,10 +176,12 @@ def _delete_thread(ctx: CapabilityContext, data: ThreadRef) -> DoneOutput:
 class ThreadsOutput(BaseModel):
     threads: list[dict] = Field(description='[{id, enabled, turn_count, updated_at}]')
     backend: str = Field(description='json | sqlite: dónde se guardan')
+    fixed_by_environment: bool = Field(description='Lo fija LTW_ASSISTANT_MEMORY_BACKEND')
 
 
 def _threads(ctx: CapabilityContext, data: _NoInput) -> ThreadsOutput:
-    return ThreadsOutput(threads=governance.assistant_memory.threads(), backend=governance.assistant_memory.backend())
+    return ThreadsOutput(threads=governance.assistant_memory.threads(), backend=governance.assistant_memory.backend(),
+                         fixed_by_environment=governance.assistant_memory.fixed_by_environment)
 
 
 def _clear_threads(ctx: CapabilityContext, data: _NoInput) -> DoneOutput:

@@ -347,7 +347,7 @@ Una aserción mal formada **no rompe** la ejecución: simplemente falla y muestr
 
 | Elemento | Ubicación o comando |
 |---|---|
-| Base de datos | `data\workspace.sqlite3` |
+| Base de datos | `data\feid_quality.sqlite3` |
 | Evidencias | `data\evidence\` |
 | Registros | `data\logs\workspace.log` (rotativo) |
 | Instalar | `scripts\install.bat` |

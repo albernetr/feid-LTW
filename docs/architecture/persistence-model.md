@@ -84,15 +84,14 @@ Uno por agregado, en `modules/<contexto>/infrastructure/persistence/`, implement
 - Directorio de datos fuera del código (`platform/config`): por defecto, el de datos de usuario del sistema operativo (en Windows, `%LOCALAPPDATA%\FEID Quality\`); modo portable explícito para llevarlo junto al ejecutable.
 - Dentro: `feid_quality.sqlite3`, `evidence/<run_id>/`, `logs/`, `reports/`.
 - La base de la v1 (`workspace.sqlite3`, `ltwfeid/`) no se toca; la nueva es otro archivo (D2).
-- **Mientras conviven (2026-11-26, E4.0):** la base nueva vive **junto a la de la v1**, en la misma carpeta y sobre el mismo backend que eligió el usuario (`platform/persistence/storage_config`), para que lo que un equipo comparte (carpeta de red o Azure SQL) siga compartido al mover cada contexto (D7). Con Azure SQL activo, ningún contexto pasa a la base nueva antes de Q-020.
+- **Mientras conviven (2026-11-26, E4.0):** la base nueva vive **junto a la de la v1**, en la misma carpeta y sobre el mismo backend que eligió el usuario (`platform/persistence/storage_config`), para que lo que un equipo comparte (carpeta de red o Azure SQL) siga compartido al mover cada contexto (D7). Desde CR-26 (2026-12-01) la base nueva funciona sobre Azure SQL.
 - La evidencia vive en archivos; la base guarda ruta relativa, tamaño y `sha256`.
 - Los secretos nunca se guardan en la base: keyring o variables de entorno; la base solo guarda **nombres**.
 
 ## 9. Azure SQL / SQL Server
 
-Se mantiene `python-tds` (Python puro, sin ODBC). La integración con SQLAlchemy necesita la prueba técnica Q-020; si no supera la prueba, el plan B es un dialecto propio mínimo detrás del mismo puerto de persistencia, sin afectar a los módulos.
+Se mantiene `python-tds` (Python puro, sin ODBC). La integración con SQLAlchemy es un dialecto propio mínimo (`platform/persistence/mssql_pytds.py`), probado contra SQL Server 2022 (Q-020, CR-26). Lo que se lee para cambiarlo en la misma transacción usa `to_change`.
 
 ## 10. Preguntas abiertas
 
 - Retención de `step_executions.request/response`, evidencia y `audit_events` (tamaño en disco y políticas por proyecto).
-- Q-020 (prueba técnica de `python-tds` con SQLAlchemy).

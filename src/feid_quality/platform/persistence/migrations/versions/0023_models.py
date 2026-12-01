@@ -90,7 +90,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
-    check = 'ISJSON(attributes) = 1' if bind.dialect.name == 'mssql' else 'json_valid(attributes)'
+    check = 'ISJSON(attributes, VALUE) = 1' if bind.dialect.name == 'mssql' else 'json_valid(attributes)'
     profiles = op.create_table(
         'model_profiles',
         sa.Column('id', sa.Unicode(255), nullable=False),

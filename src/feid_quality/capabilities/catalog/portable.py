@@ -59,7 +59,7 @@ class ExportInput(_Input):
     history: bool = Field(False, description='Con las ejecuciones, sin lo que se envió ni lo que se recibió')
 
 
-def _export(ctx: CapabilityContext, data: ExportInput) -> FileOutput:
+def export(ctx: CapabilityContext, data: ExportInput) -> FileOutput:
     if data.scope == 'workspace':
         found = of_installation(ctx.connection, history=data.history)
     else:
@@ -126,11 +126,11 @@ def _imported(ctx: CapabilityContext, data: ImportInput) -> tuple[PackageImport,
                               projects=[p.name for p in done.projects.values()], kinds=kinds, warnings=done.warnings)
 
 
-def _preview(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
+def preview(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
     return _imported(ctx, data)[1]      # a READ is rolled back: it says exactly what importing would do
 
 
-def _import(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
+def bring_in(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
     done, output = _imported(ctx, data)
     for kind, artifact_id, version, snapshot in done.versions:
         ctx.record_version(kind, artifact_id, version, snapshot, 'Importado')
@@ -179,10 +179,10 @@ def _reset(ctx: CapabilityContext, data: ResetInput) -> ResetOutput:
 CAPABILITIES = [
     Capability('portable.export', 'Un paquete (.zip) para llevar a otra instalación: todo, el proyecto, o unos flujos y '
                'casos con lo que necesitan. Nunca lleva secretos ni lo que se recibió al ejecutar.', EffectClass.READ,
-               ExportInput, FileOutput, _export),
+               ExportInput, FileOutput, export),
     Capability('portable.preview', 'Lo que haría importar un paquete, sin cambiar nada.', EffectClass.READ, ImportInput,
-               ImportOutput, _preview),
-    Capability('portable.import', 'Importa un paquete: todo o nada.', EffectClass.WRITE, ImportInput, ImportOutput, _import,
+               ImportOutput, preview),
+    Capability('portable.import', 'Importa un paquete: todo o nada.', EffectClass.WRITE, ImportInput, ImportOutput, bring_in,
                events=(IMPORTED,)),
     Capability('workspace.diagnostics', 'Un .zip con versiones, cuánto hay, los ambientes y el registro reciente, sin '
                'secretos, para reportar un problema.', EffectClass.READ, _Input, FileOutput, _diagnostics),

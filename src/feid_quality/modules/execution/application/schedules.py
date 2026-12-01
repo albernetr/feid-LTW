@@ -105,7 +105,7 @@ def take_due(repository, *, at: dt.datetime, grace_seconds: int,
              project_disabled: Callable[[str], bool]) -> tuple[Schedule, bool, bool] | None:
     """The schedule that waited longest, moved on: (it, whether it runs now, whether it was missed). None when none is
     due. One at a time: if the scheduler dies, what it had not taken yet is still due."""
-    due = sorted((s for s in repository.list() if s.is_due(at)), key=lambda s: (s.next_run_at, s.id))
+    due = sorted((s for s in repository.list_to_take() if s.is_due(at)), key=lambda s: (s.next_run_at, s.id))
     if not due:
         return None
     updated, runs, missed = due[0].taken(at, grace_seconds=grace_seconds, project_disabled=project_disabled(due[0].project_id))

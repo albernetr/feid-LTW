@@ -97,6 +97,5 @@ Política (**aprobada 2026-11-26**, Q-022): **por instalación**, con ajuste **p
 ## 7. Preguntas abiertas
 
 - ~~Q-019~~ Resuelta: mínimo 3.11; matriz de pruebas 3.11–3.14.
-- Q-020 Prueba técnica: SQLAlchemy con `python-tds` contra Azure SQL.
 - Q-021 Herramienta de bloqueo de dependencias (`uv` o `pip-tools`).
 - ~~Q-022~~ Resuelta: instalación + ajuste por proyecto que solo restringe.

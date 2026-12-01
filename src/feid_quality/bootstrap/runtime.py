@@ -4,7 +4,7 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
-from sqlalchemy import Engine, MetaData
+from sqlalchemy import URL, Engine, MetaData
 
 from feid_quality.capabilities import CapabilityPipeline, CapabilityRegistry
 from feid_quality.capabilities import catalog
@@ -14,10 +14,9 @@ from feid_quality.platform.config.data_dir import feid_quality_data_dir
 from feid_quality.platform.files import evidence_folder
 from feid_quality.platform.messaging.outbox import EventBus
 from feid_quality.platform.persistence.engine import create_database_engine
-from feid_quality.platform.persistence.location import database_url
-from feid_quality.platform.persistence.migrate import upgrade_to_head
+from feid_quality.platform.persistence.location import local_url
+from feid_quality.platform.persistence.migrate import check_ready, upgrade_to_head
 from feid_quality.platform.persistence.schema import METADATA
-from feid_quality.platform.persistence.storage_config import SQLITE
 
 EVIDENCE = 'evidence'   # inside the data folder
 
@@ -48,12 +47,11 @@ class Runtime:
     events: EventBus
 
 
-def default_database_url(folder: Path | None = None, backend: str = SQLITE) -> str:
-    """While the v1 coexists it passes its own data folder and backend, so the new database sits next to the v1
-    one (E4.0); on its own, FEID Quality uses its data folder."""
+def default_database_url(folder: Path | None = None) -> str:
+    """The local database: the file of the data folder."""
     folder = Path(folder) if folder is not None else feid_quality_data_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    return database_url(folder, backend)
+    return local_url(folder)
 
 
 def seed_reference_data(engine: Engine) -> None:
@@ -72,10 +70,10 @@ def _forget_files(folder: Path, keep_evidence: bool) -> None:
         evidence_folder.clear(folder / EVIDENCE)
 
 
-def build_runtime(database_url: str | None = None, *, migrate: bool | None = None,
+def build_runtime(database_url: str | URL | None = None, *, migrate: bool | None = None,
                   data_dir: Path | None = None) -> Runtime:
     """`migrate`: defaults to True on SQLite (local, upgraded at startup) and False elsewhere (a shared database
-    is only migrated by an explicit command, persistence-model.md section 7). `data_dir`: the installation's folder
+    is only migrated on purpose, persistence-model.md section 7: without it, it has to be at this version). `data_dir`: the installation's folder
     of local files — the evidence of executions (`evidence/`, removed once their rows are gone), the scheduler's
     lock and the live browser profiles."""
     engine = create_database_engine(database_url or default_database_url())
@@ -83,6 +81,8 @@ def build_runtime(database_url: str | None = None, *, migrate: bool | None = Non
     if migrate if migrate is not None else engine.dialect.name == 'sqlite':
         upgrade_to_head(engine, metadata)
         seed_reference_data(engine)
+    else:
+        check_ready(engine)
     registry = CapabilityRegistry(catalog.ALL)
     events = EventBus()
     if data_dir is not None:

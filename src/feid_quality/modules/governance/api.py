@@ -286,15 +286,21 @@ def put_setting(connection: Connection, setting_id: str, value, *, by: str, at: 
 
 
 # --------------------------------------------------------------------------- where the installation keeps its data
-from feid_quality.platform.persistence.storage_config import StorageConfig as _StorageConfig  # noqa: E402
+from .application.storage import Storage  # noqa: E402
 
-__all__ += ['storage_config']
+__all__ += ['Storage', 'configure_storage', 'storage']
+_storage: list = [None]
 
 
-def storage_config(read, write=lambda name, value: None) -> _StorageConfig:
-    """Its storage backend and the Azure SQL connection (a file of its data folder); `read` and `write`, of secrets."""
-    return _StorageConfig(_folder, read_secret=read, write_secret=write, backend_env='LTW_BACKEND',
-                          export_format='ltw-storage-config/1')
+def configure_storage(value: Storage) -> None:
+    """The databases of the installation: which one it works on and how to reach the other."""
+    _storage[0] = value
+
+
+def storage() -> Storage:
+    if _storage[0] is None:
+        raise RuntimeError('Las bases de datos de la instalación no están configuradas (governance.configure_storage)')
+    return _storage[0]
 
 
 # --------------------------------------------------------------------------- the AI assistant's memory (CR-3)

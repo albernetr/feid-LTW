@@ -321,7 +321,7 @@ Con una base compartida, **cada persona entra con su propia cuenta** (ver «Prim
 
 ## 15.4 Azure SQL (alternativa a la base de datos compartida en red)
 
-En vez de apuntar `TEST_WORKSPACE_HOME` a una carpeta de red (15.2), la base de datos puede vivir directamente en **Azure SQL** — una base real en la nube, sin depender de que todas las personas tengan acceso al mismo recurso de red. Mismo esquema de datos, mismas funciones de `core.py`; solo cambia dónde vive el archivo.
+En vez de apuntar `TEST_WORKSPACE_HOME` a una carpeta de red (15.2), los datos pueden vivir en **Azure SQL**, sin depender de que todas las personas tengan acceso al mismo recurso de red.
 
 Para activarlo, definí estas variables de entorno antes de arrancar (nunca escribas la contraseña en un archivo que se comparta o se suba a control de versiones):
 
@@ -336,9 +336,19 @@ scripts\run.bat
 
 `python run.py --check-storage` confirma qué backend está activo y, si es Azure SQL, prueba la conexión sin tocar ninguna tabla — útil antes de arrancar la aplicación completa. Usa **autenticación SQL** (usuario/contraseña, no Microsoft Entra ID) y el driver `python-tds` (sin instalar el driver ODBC de Microsoft). El servidor de Azure SQL debe permitir la conexión desde tu IP (**firewall** del servidor, en el Portal de Azure).
 
-En vez de variables de entorno, **Configuraciones → Base de datos** deja establecer la conexión desde la pantalla: completá servidor/base/usuario/contraseña y elegí uno de dos botones — **«Establecer (sin activar)»** guarda esos datos (la contraseña va al Administrador de credenciales del sistema) y los deja listos para activarse más adelante sin volver a escribirlos («dual»: quedan guardados aunque SQLite siga siendo el backend en uso); **«Establecer y activar»** además marca Azure SQL como el backend activo. Los dos primero **prueban la conexión** (si falla, no guardan nada) y después piden **escribir «CONFIRMAR»** antes de aplicar el cambio — el mismo candado que ya usa «Reiniciar workspace». Ningún cambio de backend se aplica en caliente: hay que **cerrar la ventana y volver a ejecutar `scripts\run.bat` (o `python run.py`)** para que la aplicación arranque contra el backend recién guardado. Para volver a SQLite con Azure SQL activo, el botón **«Volver a SQLite»** (misma pantalla) pide la misma confirmación y conserva los datos de conexión de Azure SQL por si se vuelve a activar después. Si `LTW_BACKEND` (variable de entorno) está puesta, manda por encima de lo guardado en la pantalla — útil para contenedores o CI — y la pantalla lo avisa en vez de ofrecer «Volver a SQLite».
+En vez de variables de entorno, usa **Configuraciones → Base de datos**. Escribe servidor, base, usuario y contraseña:
 
-**Límites:** pensado igual que la base compartida en red, para pocas personas a la vez, no para uso intensivo concurrente; `--reset-workspace` no está disponible con este backend (hay que vaciar las tablas a mano en el servidor); los secretos siguen sin viajar (están en el Administrador de credenciales de cada equipo, nunca en Azure SQL).
+- **Probar conexión** comprueba que se puede entrar, sin tocar nada. Si no se puede, dice por qué (firewall, contraseña, base inexistente, certificado).
+- **Guardar** la prueba y la guarda; la contraseña va al Administrador de credenciales de este equipo. No cambia la base en uso. Con una conexión guardada puedes dejar la contraseña vacía, salvo que cambies a dónde va.
+- **Guardar y usar** además la elige para el próximo arranque. Si la base está vacía, la prepara.
+- **Preparar la base** crea o actualiza sus tablas para esta versión. Por línea de comandos: `python run.py --prepare-storage --yes`. Avisa al equipo: los demás tendrán que actualizar la aplicación.
+- **Usar Azure SQL** y **Volver a SQLite** cambian de una a otra. La conexión queda guardada.
+
+Los cambios piden escribir **CONFIRMAR** y valen al **reiniciar** la aplicación, nunca mientras corre. Los datos no se mueven solos: ver 15.6. Si `LTW_BACKEND` está puesta, manda sobre la pantalla, que lo avisa.
+
+Si al arrancar la base no se puede abrir (sin red, contraseña cambiada, versión distinta), la aplicación dice por qué. Para entrar mientras tanto con la base local, arranca con `LTW_BACKEND=sqlite`.
+
+**Límites:** pensado para pocas personas a la vez. La base debe estar vacía o ser de esta aplicación: una con tablas de la versión 1 no se toca. Los secretos y los archivos de evidencia (capturas, trazas, videos) se quedan en cada equipo. Requiere Azure SQL o SQL Server 2022. La conexión va siempre cifrada; si tu servidor usa un certificado propio, indícalo con la variable `SSL_CERT_FILE`.
 
 > **Si falla con «Deny Public Network Access is set to Yes».** El servidor tiene desactivado el acceso público — no importa qué regla de firewall agregues, va a rechazar cualquier conexión desde internet. Se corrige en el Portal de Azure: el servidor SQL → **Networking** → **Public network access** → **Selected networks** (o **All networks**, según tu política) → agregar tu IP a las reglas de firewall. No es algo que LTW pueda rodear: es una decisión de red del servidor.
 
@@ -349,16 +359,16 @@ La conexión a Azure SQL y los modelos de IA registrados (cada uno con su clave 
 - **Exportar**: elegí qué incluir (modelos de IA, base de datos, o ambas), escribí una **frase de cifrado** (8 caracteres o más) y descargá el archivo (`ltw-config-equipo.json`) — queda cifrado con esa frase (PBKDF2 + Fernet); ni la contraseña de Azure SQL ni las claves de API quedan en texto plano dentro del archivo. Compartí la frase por un **canal distinto** del archivo (nunca en el mismo correo o chat).
 - **Importar**: subí el archivo recibido y escribí la misma frase. Si traía una conexión de base de datos, queda guardada (igual que «Establecer», sin activar); si traía modelos, cada uno se registra con su clave — un modelo cuyo nombre choque con uno distinto ya registrado en esa máquina se **omite** (se avisa cuál y por qué) sin interrumpir el resto de la importación. Los modelos de la nube llegan **sin autorizar**: actívales «Permitir enviar datos fuera de esta máquina» si los vas a usar. **Importar nunca activa nada solo**: activar un modelo o el backend de base de datos sigue siendo un paso aparte, confirmado, en su propia pantalla.
 
-## 15.6 Sincronizar SQLite y Azure SQL a demanda
+## 15.6 Llevar datos entre SQLite y Azure SQL
 
-Con los dos backends configurados («dual»: ver 15.4), **Configuraciones → Base de datos** muestra una tarjeta **«Sincronizar bases de datos»** para copiar datos de uno al otro — sin cambiar cuál backend está **activo** (eso lo decide «Establecer/Activar», más arriba) y sin tocar la base que no es el destino. Útil cuando alguien trabajó un rato con un backend y después quiere juntar lo nuevo con el otro, o migrar de uno a otro sin perder nada.
+Con una conexión guardada (15.4), **Configuraciones → Base de datos → Llevar datos de una base a la otra** hace lo mismo que exportar el workspace de una e importarlo en la otra. No cambia cuál se usa.
 
 - **Sentido**: SQLite → Azure SQL, o Azure SQL → SQLite.
-- **Estrategia**: **Fusionar** agrega al destino lo que le falta y **nunca sobrescribe** lo que ya tiene (gana el destino); **Reemplazar** sobrescribe en el destino cualquier registro que también exista en el origen (gana el origen) — pide escribir **CONFIRMAR**, porque puede pisar datos reales.
-- **Incluir historial**: sin marcar, solo se sincronizan proyectos, componentes, ambientes, casos, flujos, suites, programaciones, conjuntos de datos e integraciones (lo mismo que ya exporta/importa un paquete); marcado, también el historial de ejecuciones.
-- **Vista previa** muestra, por tabla, cuántos registros hay en el origen, cuántos son nuevos para el destino y cuántos ya coinciden — sin escribir nada. **Sincronizar** hace el mismo recorrido pero escribiendo.
+- **Estrategia**: **Fusionar** agrega lo que falta y deja como está lo que ya existe; **Reemplazar** además lo cambia por lo del origen, y pide escribir **CONFIRMAR**.
+- **Con el historial**: también las ejecuciones, sin lo que se envió ni lo que se recibió.
+- **Vista previa** dice exactamente qué pasaría, sin escribir nada. **Llevar los datos** aparece después de verla. Es **todo o nada**. Contra un servidor lejano puede tardar algún minuto.
 
-> **Qué no hace:** no es una replicación continua ni resuelve conflictos campo por campo — es una copia explícita, a demanda, en el sentido y con la estrategia que elijas cada vez. Las cuentas de usuario no se sincronizan (igual que con los paquetes): cada base tiene su propia lista.
+> **Qué no lleva:** lo mismo que un paquete: secretos y credenciales fijas, usuarios, modelos de IA, defectos, evidencias ni configuración. Las programaciones llegan desactivadas y los gestores nuevos, sin autorizar.
 
 ## 15.7 Carpeta de evidencia propia
 

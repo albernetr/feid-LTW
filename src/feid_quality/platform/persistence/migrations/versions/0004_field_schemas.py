@@ -17,7 +17,7 @@ STATUSES = ['ACTIVE', 'SUPERSEDED', 'ARCHIVED']
 
 
 def _json_check(table: str, column: str, nullable: bool) -> sa.CheckConstraint:
-    function = 'ISJSON({}) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid({})'
+    function = 'ISJSON({}, VALUE) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid({})'
     condition = function.format(column)
     if nullable:
         condition = f'{column} IS NULL OR {condition}'

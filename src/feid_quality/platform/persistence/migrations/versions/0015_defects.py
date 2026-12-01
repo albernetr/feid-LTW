@@ -27,7 +27,7 @@ def _enum(table: str, column: str, values: list[str]) -> sa.CheckConstraint:
 
 
 def _json(table: str, column: str) -> sa.CheckConstraint:
-    check = f'ISJSON({column}) = 1' if op.get_bind().dialect.name == 'mssql' else f'json_valid({column})'
+    check = f'ISJSON({column}, VALUE) = 1' if op.get_bind().dialect.name == 'mssql' else f'json_valid({column})'
     return sa.CheckConstraint(check, name=op.f(f'ck_{table}_{column}_json'))
 
 

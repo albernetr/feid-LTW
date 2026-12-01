@@ -1,6 +1,6 @@
 """Bridge from the v1 to LTW 2.0 (ADR-0004, M3): the v1 uses the new runtime, never the other way round.
 
-- One runtime per v1 data folder, next to the v1 database and on its backend (persistence-model.md section 8).
+- One runtime per data folder, on the backend chosen for it (persistence-model.md section 8).
 - Writes go through capabilities (actor, policy, versions, audit). Reads go through module facades, like any
   module reading another one, so a page render does not write audit rows.
 - The first time a data folder is opened, the contexts already moved are migrated once from the v1 tables
@@ -16,11 +16,14 @@ import sqlite3
 import threading
 import uuid
 
-from feid_quality.bootstrap.runtime import Runtime, build_runtime, default_database_url
+from feid_quality.bootstrap.runtime import Runtime
+from feid_quality.bootstrap.storage import InstallationStorage
 from feid_quality.capabilities import CapabilityError
+from feid_quality.modules.governance import api as governance
+from feid_quality.platform.persistence.storage_config import AZURE_SQL
 from feid_quality.modules.governance.api import Actor, ActorKind, AutonomyLevel
 
-from . import core, storage_config
+from . import core
 
 LEDGER_FILE = 'feid_quality_migrations.json'
 # Calls made without a logged-in person (CLI, scheduler, tests) act as the person running this installation.
@@ -35,26 +38,23 @@ _lock = threading.RLock()
 _runtimes: dict[str, Runtime] = {}
 
 
-def _backend() -> str:
-    """The new database cannot run on Azure SQL yet (Q-020): while the v1 runs there, the new one stays in
-    SQLite in the same data folder instead of taking the whole application down."""
-    backend = storage_config.active_backend()
-    return 'sqlite' if backend == 'azure_sql' else backend
+def storage() -> InstallationStorage:
+    return InstallationStorage(lambda: core.ROOT)
 
 
 def runtime() -> Runtime:
-    backend = _backend()
-    key = f'{core.ROOT}|{backend}'
+    """The one of the data folder, on the database that was active when it was first opened."""
     with _lock:
-        current = _runtimes.get(key)
+        current = _runtimes.get(str(core.ROOT))
         if current is None:
-            if storage_config.active_backend() != backend:
-                import logging
-                logging.getLogger(__name__).warning('La base nueva sigue en SQLite local: Azure SQL espera la prueba Q-020')
-            current = build_runtime(default_database_url(core.ROOT, backend), data_dir=core.ROOT)
-            current.events.subscribe('workspace.reset', lambda event, root=core.ROOT: _forget_the_v1(root))
-            _runtimes[key] = current
-            _migrate_once(current)
+            found = storage()
+            backend = found.config.active_backend()
+            current = found.start(backend)
+            governance.configure_storage(found)
+            _runtimes[str(core.ROOT)] = current
+            if backend != AZURE_SQL:     # what the v1 left is in the local folder: it is brought to the local database
+                current.events.subscribe('workspace.reset', lambda event, root=core.ROOT: _forget_the_v1(root))
+                _migrate_once(current)
         return current
 
 

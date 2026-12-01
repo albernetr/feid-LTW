@@ -17,7 +17,7 @@ SOURCES = ['MANUAL', 'AI', 'IMPORT', 'AGENT']
 
 
 def _json_check(table: str, column: str) -> sa.CheckConstraint:
-    function = 'ISJSON({}) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid({})'
+    function = 'ISJSON({}, VALUE) = 1' if op.get_bind().dialect.name == 'mssql' else 'json_valid({})'
     return sa.CheckConstraint(function.format(column), name=op.f(f'ck_{table}_{column}_json'))
 
 

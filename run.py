@@ -4,29 +4,21 @@
                   python run.py --status-report reporte.html [--project N] [--days 14]   -> executive status report
                   python run.py --explore --project N --module N [--environment N] [--save]   -> auto-discover & run read-only cases
                   python run.py --reset-workspace --yes [--keep-evidence]   -> wipe the database (irreversible, "start from zero")
-                  python run.py --check-storage   -> which backend is active (SQLite/Azure SQL) and whether it connects"""
+                  python run.py --check-storage   -> which backend is active (SQLite/Azure SQL) and whether it connects
+                  python run.py --prepare-storage --yes   -> creates or upgrades the Azure SQL database for this version"""
 import sys
 
 AGENT_FLAGS = ('--run', '--validate', '--schema')
 REPORT_FLAG = '--status-report'
 EXPLORE_FLAG = '--explore'
 RESET_FLAG = '--reset-workspace'
-CHECK_STORAGE_FLAG = '--check-storage'
+STORAGE_FLAGS = ('--check-storage', '--prepare-storage')
 
-if __name__ in {'__main__', '__mp_main__'}:
-    if CHECK_STORAGE_FLAG in sys.argv:                           # which backend is active, and whether it connects: no web server
-        from app import azure_sql_backend
-        if not azure_sql_backend.enabled():
-            print('Backend: SQLite (local). LTW_BACKEND no está en "azure_sql".')
-            sys.exit(0)
-        print('Backend: Azure SQL. Probando conexión…')
-        try:
-            azure_sql_backend.test_connection()
-        except Exception as exc:
-            print(f'No se pudo conectar: {azure_sql_backend.describe_error(exc)}', file=sys.stderr)
-            sys.exit(1)
-        print('Conexión correcta.')
-        sys.exit(0)
+def main():
+    if any(flag in sys.argv for flag in STORAGE_FLAGS):          # the database, without opening the workspace: no web server
+        from app import v2_bridge
+        from feid_quality.entrypoints.cli import storage
+        sys.exit(storage.main(sys.argv[1:], v2_bridge.storage()))
     if REPORT_FLAG in sys.argv:                                 # executive status report from the shared workspace: file out, exit code 0 healthy / 1 attention
         from app import v2_bridge
         from feid_quality.entrypoints.cli import status_report
@@ -58,3 +50,15 @@ if __name__ in {'__main__', '__mp_main__'}:
     else:
         from app.main import start
         start()
+
+
+if __name__ in {'__main__', '__mp_main__'}:
+    import app  # noqa: F401  (puts src on the path)
+    from feid_quality.shared_kernel.errors import DomainError
+    try:
+        main()
+    except DomainError as exc:     # what is wrong with the database, before anything starts
+        print(f'No se pudo abrir la base de datos: {exc.message}\n'
+              'Comprueba la conexión con «python run.py --check-storage», o arranca con la base local poniendo la '
+              'variable de entorno LTW_BACKEND=sqlite.', file=sys.stderr)
+        sys.exit(1)

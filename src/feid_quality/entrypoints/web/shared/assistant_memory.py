@@ -43,9 +43,3 @@ def adapter() -> MemoryAdapter:
     return _adapter
 
 
-def active_backend() -> str:
-    return session.invoke('governance.assistant_memory.list')['backend']
-
-
-def set_active(backend: str) -> None:
-    session.invoke('governance.assistant_memory.backend', {'backend': backend})

@@ -1,222 +1,297 @@
-"""Moved from the v1 `app/pages/storage_settings.py` as it was (no redesign). Every name it takes from the v1 goes through the
-host (`storage_host.py`), whose Protocol is the exact inventory of what still lives there.
+"""Base de datos (CR-26): where the installation keeps its data, bringing one database to the other, the team's folder
+for evidence, the assistant's memory and the team's configuration. It talks only to capabilities, through the web session."""
+from __future__ import annotations
 
-Configuraciones → Base de datos: qué backend de almacenamiento está activo ahora mismo (SQLite local o
-Azure SQL), establecer una conexión de Azure SQL como activa (o volver a SQLite) con confirmación, y probar
-credenciales antes de comprometerse a nada. «Dual»: los datos de conexión de Azure SQL quedan guardados aunque
-SQLite esté activo, listos para reactivar sin volver a escribirlos. El cambio se guarda y pide reiniciar la
-aplicación — nunca se aplica en caliente (ver manual, capítulo 15.4).
-"""
-import os
 from nicegui import run, ui
-from feid_quality.entrypoints.web.design_system.components import confirm, guard
 
-from feid_quality.entrypoints.web.shared import assistant_memory, team_config
+from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.design_system.components import confirm, guard, local_time
+from feid_quality.entrypoints.web.shared import package_outcome, team_config
+from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
-from .storage_host import host
+ROUTE = '/storage'
+PHRASE = 'CONFIRMAR'
+SQLITE, AZURE_SQL = 'sqlite', 'azure_sql'
+LABELS = {SQLITE: 'SQLite (local)', AZURE_SQL: 'Azure SQL'}
+SOURCES = {SQLITE: 'SQLite → Azure SQL', AZURE_SQL: 'Azure SQL → SQLite'}
+STRATEGIES = {'merge': 'Fusionar (deja como está lo que ya existe)', 'replace': 'Reemplazar lo que ya existe'}
+MEMORY = {'json': 'Archivos JSON', 'sqlite': 'SQLite propio'}
+RESTART = 'Cierra la aplicación y vuelve a abrirla (scripts\\run.bat o python run.py) para que tome efecto.'
 
 
-SYNC_TABLE_LABELS = {'projects': 'Proyectos', 'module_groups': 'Grupos de módulos', 'modules': 'Componentes',
-                     'environments': 'Ambientes', 'cases': 'Casos', 'features': 'Funcionalidades', 'suites': 'Flujos',
-                     'schedules': 'Programaciones', 'datasets': 'Conjuntos de datos', 'suite_groups': 'Suites',
-                     'integrations': 'Integraciones', 'runs': 'Historial'}
-SYNC_DIRECTIONS = {'sqlite_to_azure': 'SQLite → Azure SQL', 'azure_to_sqlite': 'Azure SQL → SQLite'}
-
-ACTIVATE_PHRASE = 'CONFIRMAR'
+async def _call(capability: str, payload: dict | None = None) -> dict:
+    """Away from the page: it waits for a server."""
+    return await run.io_bound(session.in_background(capability, payload or {}))
 
 
-def storage_settings():
-    with host().frame('Base de datos', '/storage'):
-        env_driven = bool(os.environ.get('LTW_BACKEND', '').strip())
-        active = host().active_backend()
+def _title(text: str, hint: str = '') -> None:
+    ui.label(text).classes('text-lg font-semibold')
+    if hint:
+        ui.label(hint).classes('text-sm text-gray-500')
 
+
+class _Database:
+    """Which one is in use, the connection to Azure SQL and bringing data from one to the other."""
+
+    def __init__(self) -> None:
+        self.stage = ui.element('div')   # what opens before the page is drawn again lives here
+        self.view = ui.refreshable(self._draw)
+        self.view()
+
+    def _draw(self) -> None:
+        self.state = session.invoke('governance.storage.get')
+        for card in (self._active, self._connection, self._sync):
+            with ui.card().classes('w-full'):
+                card()
+
+    def _told(self, text: str, **options) -> None:
+        with self.stage:
+            ui.notify(text, multi_line=True, **options)
+
+    def _ask(self, text: str, then, label: str) -> None:
+        with self.stage:
+            confirm(text, then, label, phrase=PHRASE)
+
+    # ---- which one
+
+    def _active(self) -> None:
+        state, azure = self.state, self.state['azure_sql']
+        _title('Base en uso')
+        place = f' — servidor «{azure["server"]}», base «{azure["database"]}», usuario «{azure["user"]}»' \
+            if state['running'] == AZURE_SQL and azure else ' — un archivo de la carpeta de datos de la aplicación'
+        ui.label(LABELS[state['running']] + place).classes('text-sm')
+        if state['backend'] != state['running']:
+            ui.label(f'Elegida para el próximo arranque: {LABELS[state["backend"]]}. {RESTART}').classes('text-sm text-amber-700')
+        if state['fixed_by_environment']:
+            ui.label('La fija la variable de entorno LTW_BACKEND: para cambiarla, cambia esa variable y reinicia.') \
+                .classes('text-xs text-amber-700')
+            return
+        ui.label('Cambia al reiniciar la aplicación, nunca mientras corre.').classes('text-xs text-gray-500')
+        other = SQLITE if state['backend'] == AZURE_SQL else AZURE_SQL
+        if other == SQLITE:
+            ui.button('Volver a SQLite', icon='undo', on_click=lambda: self._ask(
+                'Desde el próximo arranque se usa la base local (SQLite). La conexión a Azure SQL queda guardada.',
+                lambda: self._activate(SQLITE), 'Cambiar')).props('outline color=warning no-caps').mark('storage-deactivate')
+        elif azure and not azure['problem']:
+            ui.button('Usar Azure SQL', icon='power_settings_new', on_click=lambda: self._ask(
+                f'Desde el próximo arranque se usa «{azure["database"]}» en «{azure["server"]}». Los datos de aquí no se '
+                'mueven solos: llévalos con «Llevar datos de una base a la otra».',
+                lambda: self._activate(AZURE_SQL), 'Cambiar')).props('outline color=positive no-caps').mark('storage-activate')
+
+    async def _activate(self, backend: str) -> None:
+        await _call('governance.storage.activate', {'backend': backend})
+        self._told(f'{LABELS[backend]} queda elegida. {RESTART}', type='positive')
+        self.view.refresh()
+
+    # ---- the connection to Azure SQL
+
+    def _connection(self) -> None:
+        azure = self.state['azure_sql'] or {}
+        _title('Conexión a Azure SQL', 'Se prueba antes de guardarse; la contraseña va al almacén de credenciales de este equipo.')
+        if azure.get('problem'):
+            ui.label(azure['problem'] + '.').classes('text-sm text-amber-700')
+        if azure.get('from_environment'):
+            ui.label('La dan las variables de entorno LTW_AZURE_SQL_*: se cambia ahí.').classes('text-sm text-amber-700')
+
+        def text(label: str, value: str = '', mark: str = '', **more) -> ui.input:
+            return ui.input(label, value=value, **more).props('outlined dense').classes('w-full').mark(mark)
+        self.server = text('Servidor', azure.get('server', ''), 'storage-server', placeholder='tu-servidor.database.windows.net')
+        self.database = text('Base de datos', azure.get('database', ''), 'storage-database')
+        with ui.row().classes('w-full gap-3 no-wrap'):
+            self.user = text('Usuario', azure.get('user', ''), 'storage-user')
+            self.port = ui.number('Puerto', value=azure.get('port', 1433), min=1, max=65535, precision=0) \
+                .props('outlined dense').classes('w-32').mark('storage-port')
+        kept = azure and not azure.get('problem')
+        self.password = text('Contraseña', '', 'storage-password', password=True, password_toggle_button=True,
+                             placeholder='(vacía = la guardada)' if kept else '')
+        with ui.row().classes('gap-2'):
+            ui.button('Probar conexión', icon='bolt', on_click=guard(self._test)).props('color=primary no-caps') \
+                .mark('storage-test')
+            if not azure.get('from_environment'):
+                ui.button('Guardar', icon='save', on_click=guard(lambda: self._save(False))).props('outline no-caps') \
+                    .mark('storage-save')
+                if not self.state['fixed_by_environment']:
+                    ui.button('Guardar y usar', icon='power_settings_new', on_click=guard(lambda: self._save(True))) \
+                        .props('outline color=positive no-caps').mark('storage-save-activate')
+            if kept:
+                ui.button('Preparar la base', icon='construction', on_click=lambda: self._ask(
+                    f'Crea o actualiza las tablas de «{azure["database"]}» para esta versión. Si ya la usa un equipo, los demás '
+                    'tendrán que actualizar la aplicación.', self._prepare, 'Preparar')) \
+                    .props('flat no-caps').mark('storage-prepare')
+
+    def _form(self) -> dict:
+        if self.port.value is None:
+            raise ValueError('Indica el puerto')
+        return {'server': self.server.value or '', 'database': self.database.value or '', 'user': self.user.value or '',
+                'port': int(self.port.value), 'secret_value': self.password.value or None}
+
+    async def _test(self) -> None:
+        await _call('governance.storage.test', {'connection': self._form()})
+        ui.notify('Conexión correcta', type='positive')
+
+    def _save(self, activate: bool) -> None:
+        form = {**self._form(), 'activate': activate}
+        self._ask('Guarda esta conexión de Azure SQL' + (
+            ' y la usa desde el próximo arranque. Los datos de aquí no se mueven solos.' if activate else
+            '. No cambia la base en uso.'), lambda: self._saved(form), 'Guardar')
+
+    async def _saved(self, form: dict) -> None:
+        await _call('governance.storage.save', form)
+        self._told('Conexión guardada. ' + (RESTART if form['activate'] else 'La base en uso no cambia.'), type='positive')
+        self.view.refresh()
+
+    async def _prepare(self) -> None:
+        out = await _call('governance.storage.prepare')
+        self._told('Base de datos preparada.' if out['changed'] else 'La base de datos ya estaba lista.', type='positive')
+
+    # ---- from one to the other
+
+    def _sync(self) -> None:
+        _title('Llevar datos de una base a la otra', 'Lo mismo que exportar de una e importar en la otra: proyectos con todo lo '
+               'suyo, sin secretos, usuarios, modelos de IA, defectos ni evidencias. No cambia cuál se usa. Es todo o nada.')
+        azure = self.state['azure_sql']
+        if not azure or azure['problem']:
+            ui.label('Primero guarda la conexión a Azure SQL.').classes('text-sm text-amber-700')
+            return
+        with ui.row().classes('w-full gap-3 items-center'):
+            self.source = ui.select(SOURCES, value=SQLITE, label='Sentido').props('outlined dense').classes('w-64') \
+                .mark('storage-sync-direction')
+            self.strategy = ui.select(STRATEGIES, value='merge', label='Estrategia').props('outlined dense').classes('w-80') \
+                .mark('storage-sync-strategy')
+            self.history = ui.checkbox('Con el historial').mark('storage-sync-history')
+        for field in (self.source, self.strategy, self.history):
+            field.on_value_change(lambda: self.box.clear())
+        with ui.row().classes('gap-2'):
+            self.look = ui.button('Vista previa', icon='visibility', on_click=guard(self._preview)) \
+                .props('outline no-caps').mark('storage-sync-preview')
+        self.box = ui.column().classes('w-full gap-2')
+
+    def _move(self) -> dict:
+        return {'source': self.source.value, 'strategy': self.strategy.value, 'history': bool(self.history.value)}
+
+    async def _preview(self) -> None:
+        """Nothing is brought without having seen what it does."""
+        move, box, look = self._move(), self.box, self.look
+        box.clear()
+        look.props('loading')
+        try:
+            found = await _call('governance.storage.sync_preview', move)
+        finally:
+            look.props(remove='loading')
+        if move != self._move():      # something else was chosen meanwhile
+            return
+        with box:
+            package_outcome.show(found)
+            if not package_outcome.changes(found):
+                ui.label('No hay nada que llevar: todo lo de una ya está en la otra.').classes('text-sm text-gray-500')
+                return
+            ui.button('Llevar los datos', icon='sync', on_click=lambda: self._confirm_sync(move)) \
+                .props('color=primary no-caps').mark('storage-sync-submit')
+
+    def _confirm_sync(self, move: dict) -> None:
+        if move['strategy'] == 'replace':
+            self._ask(f'Reemplaza en el destino ({SOURCES[move["source"]]}) lo que ya existe por lo del origen.',
+                      lambda: self._bring(move), 'Llevar')
+            return
+        with self.stage:
+            confirm(f'¿Llevar los datos {SOURCES[move["source"]]}? Lo que ya existe en el destino queda como está.',
+                    lambda: self._bring(move), 'Llevar')
+
+    async def _bring(self, move: dict) -> None:
+        box = self.box
+        found = await _call('governance.storage.sync', move)
+        self._told('Datos llevados: ' + package_outcome.totals(found), type='positive')
+        box.clear()
+
+
+# --------------------------------------------------------------------------- the team's folder for evidence
+
+def _evidence() -> None:
+    with ui.card().classes('w-full'):
+        _title('Carpeta de evidencia', 'Donde «Guardar en mi carpeta» deja la evidencia de una ejecución o de una conversación; '
+               'también la usa el asistente cuando se lo pides. Nunca se usa sola.')
+        path = ui.input('Ruta de la carpeta', value=session.invoke('governance.evidence_folder.get')['path'] or '') \
+            .props('outlined dense').classes('w-full').mark('evidence-folder-path')
+
+        def save() -> None:
+            path.set_value(session.invoke('governance.evidence_folder.set', {'path': path.value or ''})['path'])
+            ui.notify('Carpeta de evidencia guardada', type='positive')
+        ui.button('Guardar', icon='save', on_click=guard(save)).props('outline no-caps').mark('evidence-folder-save')
+
+
+# --------------------------------------------------------------------------- the assistant's memory
+
+class _Memory:
+    def __init__(self) -> None:
+        self.stage = ui.element('div')
         with ui.card().classes('w-full'):
-            ui.label('Backend activo').classes('text-lg font-semibold')
-            if active == 'azure_sql':
-                try:
-                    cfg = host()._config()
-                    ui.label(f'Azure SQL — servidor «{cfg["server"]}», base «{cfg["database"]}», usuario «{cfg["user"]}»').classes('text-sm')
-                except host().AzureSqlConfigError as exc:
-                    ui.label(f'Azure SQL, pero falta configuración: {exc}').classes('text-sm text-red-700')
+            _title('Memoria del asistente', 'Dónde se guardan los hilos del asistente (Historias, Casos de prueba, conversaciones) '
+                   'con «Recordar esta conversación». Es aparte de la base de datos y cambia al momento.')
+            self.view = ui.refreshable(self._draw)
+            self.view()
 
-                async def test_active():
-                    try:
-                        await run.io_bound(host().test_connection)
-                        ui.notify('Conexión correcta', type='positive')
-                    except Exception as exc:
-                        ui.notify(host().describe_error(exc), type='negative', multi_line=True)
-                with ui.row().classes('gap-2'):
-                    ui.button('Probar conexión activa', icon='bolt', on_click=guard(test_active)).props('outline').mark('storage-test-active')
-                    if not env_driven:
-                        def do_deactivate():
-                            host().set_active('sqlite')
-                            ui.notify('Guardado. Cerrá la ventana y volvé a ejecutar scripts\\run.bat (o python run.py) para que tome efecto.',
-                                     type='positive', multi_line=True)
-                        ui.button('Volver a SQLite', icon='undo', on_click=lambda: host().confirm_with_phrase(
-                            'Esto cambia el backend activo a SQLite (hace falta reiniciar para que tome efecto).',
-                            ACTIVATE_PHRASE, do_deactivate, 'Guardar y pedir reinicio')).props('outline color=warning').mark('storage-deactivate')
-            else:
-                ui.label('SQLite (local) — el archivo vive en la carpeta de datos de la aplicación.').classes('text-sm text-gray-600')
-            if env_driven:
-                ui.label('Fijado por la variable de entorno LTW_BACKEND: para cambiarlo, cambiá esa variable y reiniciá — '
-                          'esta pantalla no puede anularla.').classes('text-xs text-amber-700')
-            else:
-                ui.label('Se guarda en un archivo local (fuera de git) y pide reiniciar la aplicación para aplicarse; '
-                          'nunca cambia el backend en caliente.').classes('text-xs text-gray-500')
+    def _draw(self) -> None:
+        state = session.invoke('governance.assistant_memory.list')
+        if state['fixed_by_environment']:
+            ui.label(f'{MEMORY[state["backend"]]}. Lo fija la variable de entorno LTW_ASSISTANT_MEMORY_BACKEND: para cambiarlo, '
+                     'cambia esa variable y reinicia.').classes('text-sm text-amber-700')
+        else:
+            chosen = ui.select(MEMORY, value=state['backend'], label='Dónde').props('outlined dense').classes('w-64') \
+                .mark('assistant-memory-backend-select')
+            ui.button('Guardar', icon='save', on_click=guard(lambda: self._choose(chosen.value))).props('outline no-caps') \
+                .mark('assistant-memory-backend-save')
+        ui.separator().classes('my-2')
+        threads = sorted(state['threads'], key=lambda r: r.get('updated_at') or '', reverse=True)
+        if not threads:
+            ui.label('No hay hilos guardados todavía.').classes('text-sm text-gray-400')
+            return
+        for thread in threads:
+            self._row(thread)
+        ui.button('Borrar todos', icon='delete_forever', on_click=self._ask_all).props('outline color=negative no-caps') \
+            .mark('assistant-memory-clear-all')
 
-        with ui.card().classes('w-full'):
-            ui.label('Probar y establecer una conexión de Azure SQL').classes('text-lg font-semibold')
-            ui.label('Probá que el servidor, la base, el usuario y la contraseña funcionan antes de comprometerte a nada; '
-                      '«Establecer» la guarda (la contraseña va al llavero del sistema) y la deja lista para activarla.').classes('text-sm text-gray-500')
-            server = ui.input('Servidor', placeholder='tu-servidor.database.windows.net').props('outlined dense').classes('w-full').mark('storage-probe-server')
-            database = ui.input('Base de datos').props('outlined dense').classes('w-full').mark('storage-probe-database')
-            with ui.row().classes('w-full gap-3'):
-                user = ui.input('Usuario').props('outlined dense').classes('grow').mark('storage-probe-user')
-                port = ui.number('Puerto', value=1433, min=1, max=65535).props('outlined dense').classes('w-32').mark('storage-probe-port')
-            password = ui.input('Contraseña', password=True, password_toggle_button=True).props('outlined dense').classes('w-full').mark('storage-probe-password')
+    def _row(self, thread: dict) -> None:
+        with ui.row().classes('items-center gap-2 w-full no-wrap'):
+            ui.label(thread['id']).classes('text-sm grow font-mono break-all')
+            if thread.get('updated_at'):
+                ui.label(local_time(thread['updated_at'])).classes('text-xs text-gray-500 whitespace-nowrap')
+            ui.label(f'{thread["turn_count"]} turno(s)').classes('text-xs text-gray-500 whitespace-nowrap')
+            ui.badge('recuerda' if thread['enabled'] else 'apagado', color='primary' if thread['enabled'] else 'grey')
+            ui.button(icon='delete', on_click=lambda: self._ask_one(thread['id'])).props('flat dense round color=negative') \
+                .mark(f'assistant-memory-row-clear-{thread["id"]}').tooltip('Borrar este hilo')
 
-            def read_form():
-                missing = [label for label, value in (('Servidor', server.value), ('Base de datos', database.value),
-                                                       ('Usuario', user.value), ('Contraseña', password.value)) if not (value or '').strip()]
-                if missing:
-                    raise ValueError('Completa: ' + ', '.join(missing))
-                return {'server': server.value.strip(), 'database': database.value.strip(), 'user': user.value.strip(),
-                       'password': password.value, 'port': int(port.value or 1433)}
+    def _done(self, text: str) -> None:
+        with self.stage:
+            ui.notify(text, type='positive')
+        self.view.refresh()
 
-            async def probe():
-                config = read_form()
-                try:
-                    await run.io_bound(host().test_connection, config)
-                    ui.notify('Conexión correcta', type='positive')
-                except Exception as exc:
-                    ui.notify(host().describe_error(exc), type='negative', multi_line=True)
+    def _choose(self, backend: str) -> None:
+        session.invoke('governance.assistant_memory.backend', {'backend': backend})
+        self._done('Guardado: vale desde ahora')
 
-            async def establish(activate):
-                config = read_form()
-                try:
-                    await run.io_bound(host().test_connection, config)   # no guarda nada si la conexión falla
-                except Exception as exc:
-                    raise ValueError(host().describe_error(exc)) from exc
-                host().set_azure_sql(config['server'], config['database'], config['user'], config['password'],
-                                             port=config['port'], activate=activate)
-                msg = ('Guardado y activado. ' if activate else 'Guardado (SQLite sigue activo). ') + \
-                      'Cerrá la ventana y volvé a ejecutar scripts\\run.bat (o python run.py) para que tome efecto.'
-                ui.notify(msg, type='positive', multi_line=True)
+    def _ask_one(self, thread_id: str) -> None:
+        def accept() -> None:
+            session.invoke('governance.assistant_memory.delete', {'thread_key': thread_id})
+            self._done('Hilo borrado')
+        with self.stage:
+            confirm(f'¿Borrar el hilo «{thread_id}»?', accept)
 
-            def open_establish_dialog(activate):
-                host().confirm_with_phrase(
-                    'Esto guarda esta conexión de Azure SQL' + (' y la activa (hace falta reiniciar para que tome efecto).' if activate else ' (no la activa: SQLite sigue en uso hasta que la actives).'),
-                    ACTIVATE_PHRASE, lambda: establish(activate), 'Guardar')
+    def _ask_all(self) -> None:
+        def accept() -> None:
+            session.invoke('governance.assistant_memory.clear')
+            self._done('Memoria del asistente borrada')
+        with self.stage:
+            confirm('Borra TODO el historial de TODOS los hilos del asistente. No se puede deshacer.', accept, 'Borrar todo',
+                    phrase=PHRASE)
 
-            with ui.row().classes('gap-2'):
-                ui.button('Probar conexión', icon='bolt', on_click=guard(probe)).props('color=primary').mark('storage-probe-submit')
-                ui.button('Establecer (sin activar)', icon='save', on_click=lambda: open_establish_dialog(False)).props('outline').mark('storage-establish')
-                ui.button('Establecer y activar', icon='power_settings_new', on_click=lambda: open_establish_dialog(True)).props('outline color=positive').mark('storage-establish-activate')
 
-        with ui.card().classes('w-full'):
-            ui.label('Sincronizar bases de datos').classes('text-lg font-semibold')
-            ui.label('Copia datos de un backend al otro, a demanda — no cambia cuál backend está activo ni reemplaza «Establecer/Activar» de arriba. '
-                      '«Fusionar» nunca sobrescribe lo que ya existe en el destino, solo agrega lo que falta; «Reemplazar» sí sobrescribe las coincidencias.').classes('text-sm text-gray-500')
-            if host().azure_sql_connection_config() is None:
-                ui.label('Todavía no hay una conexión de Azure SQL guardada — establecela arriba primero.').classes('text-sm text-amber-700')
-            else:
-                with ui.row().classes('w-full gap-3 items-end flex-wrap'):
-                    direction = ui.select(SYNC_DIRECTIONS, value='sqlite_to_azure', label='Sentido').props('outlined dense').classes('w-64').mark('storage-sync-direction')
-                    strategy = ui.select({'merge': 'Fusionar (omite lo que ya existe)', 'replace': 'Reemplazar coincidencias'},
-                                         value='merge', label='Estrategia').props('outlined dense').classes('w-72').mark('storage-sync-strategy')
-                preview_box = ui.column().classes('w-full gap-1')
-
-                async def do_preview():
-                    preview_box.clear()
-                    summary = await run.io_bound(host().preview_sync, direction.value, strategy.value)
-                    with preview_box:
-                        rows = [(table, counts) for table, counts in summary.items() if counts['total']]
-                        if not rows:
-                            ui.label('No hay nada para sincronizar en ese sentido.').classes('text-gray-500')
-                        for table, counts in rows:
-                            ui.label(f'{SYNC_TABLE_LABELS.get(table, table)}: {counts["total"]} ({counts["new"]} nuevo(s), {counts["existing"]} coincidente(s))')
-
-                async def do_sync():
-                    summary = await run.io_bound(host().sync, direction.value, strategy.value)
-                    written = sum(summary.values())
-                    ui.notify(f'Sincronizado: {written} registro(s) escritos.' if written else 'No había nada para sincronizar.', type='positive')
-                    preview_box.clear()
-
-                def open_sync_dialog():
-                    label = SYNC_DIRECTIONS[direction.value]
-                    if strategy.value == 'replace':
-                        host().confirm_with_phrase(f'Esto puede sobrescribir datos reales en el destino ({label}, reemplazando coincidencias).',
-                                            ACTIVATE_PHRASE, do_sync, 'Sincronizar')
-                    else:
-                        confirm(f'¿Sincronizar {label}? «Fusionar» nunca sobrescribe lo que ya existe en el destino.', do_sync, 'Sincronizar')
-
-                with ui.row().classes('gap-2'):
-                    ui.button('Vista previa', icon='visibility', on_click=guard(do_preview)).props('outline').mark('storage-sync-preview')
-                    ui.button('Sincronizar', icon='sync', on_click=guard(open_sync_dialog)).props('color=primary').mark('storage-sync-submit')
-
-        with ui.card().classes('w-full'):
-            ui.label('Carpeta de evidencia').classes('text-lg font-semibold')
-            ui.label('Configurala una sola vez acá; después, «Guardar en mi carpeta» (en el detalle de una corrida o en '
-                      '«Evidencia de la conversación» del Chat) la usa a demanda, nunca sola. También la puede usar «Hablale '
-                      'al Asistente» cuando le pidas guardar algo ahí.').classes('text-sm text-gray-500')
-            current = host().evidence_folder()
-            if current:
-                ui.label(f'Carpeta actual: {current}').classes('text-sm')
-            folder_input = ui.input('Ruta de la carpeta', value=current or '').props('outlined dense').classes('w-full').mark('evidence-folder-path')
-
-            def save_folder():
-                saved = host().set_evidence_folder(folder_input.value)
-                folder_input.set_value(saved)
-                ui.notify('Carpeta de evidencia guardada', type='positive')
-            ui.button('Guardar', icon='save', on_click=guard(save_folder)).props('outline').mark('evidence-folder-save')
-
-        with ui.card().classes('w-full'):
-            ui.label('Memoria del Asistente de IA').classes('text-lg font-semibold')
-            ui.label('Dónde vive el historial de los hilos del Asistente (Historias de usuario, Casos de prueba, '
-                      'Chat) cuando «Recordar esta conversación» está activado — independiente del backend de '
-                      'datos de arriba.').classes('text-sm text-gray-500')
-            mem_env_driven = bool(os.environ.get('LTW_ASSISTANT_MEMORY_BACKEND', '').strip())
-            mem_active = assistant_memory.active_backend()
-            if mem_env_driven:
-                ui.label('Fijado por la variable de entorno LTW_ASSISTANT_MEMORY_BACKEND: para cambiarlo, cambiá '
-                          'esa variable y reiniciá — esta pantalla no puede anularla.').classes('text-xs text-amber-700')
-            else:
-                mem_backend_select = ui.select({'json': 'Archivos JSON', 'sqlite': 'SQLite propio'}, value=mem_active,
-                                               label='Backend de memoria').props('outlined dense').classes('w-64').mark('assistant-memory-backend-select')
-
-                def save_mem_backend():
-                    assistant_memory.set_active(mem_backend_select.value)
-                    ui.notify('Guardado y en efecto ya mismo — a diferencia del backend de datos, este no necesita reiniciar.',
-                             type='positive', multi_line=True)
-                    ui.navigate.reload()
-                ui.button('Guardar', icon='save', on_click=guard(save_mem_backend)).props('outline').mark('assistant-memory-backend-save')
-
-            ui.separator().classes('my-2')
-            memory_adapter = assistant_memory.adapter()
-            threads = sorted(memory_adapter.list_threads(), key=lambda r: r.get('updated_at') or '', reverse=True)
-            if not threads:
-                ui.label('No hay hilos guardados todavía.').classes('text-sm text-gray-400')
-            else:
-                for row in threads:
-                    with ui.row().classes('items-center gap-2 w-full no-wrap'):
-                        ui.label(row['id']).classes('text-sm grow font-mono')
-                        ui.label(f'{row["turn_count"]} turno(s)').classes('text-xs text-gray-500')
-                        ui.badge('recuerda' if row['enabled'] else 'apagado', color='primary' if row['enabled'] else 'grey')
-
-                        def clear_one(tid=row['id']):
-                            memory_adapter.clear(tid)
-                            ui.notify('Hilo limpiado', type='positive')
-                            ui.navigate.reload()
-                        ui.button(icon='delete_sweep', on_click=guard(clear_one)).props('flat dense round color=negative') \
-                            .mark(f'assistant-memory-row-clear-{row["id"]}').tooltip('Limpiar este hilo')
-
-                def clear_all_threads():
-                    memory_adapter.clear_all()
-                    ui.notify('Memoria del Asistente limpiada', type='positive')
-                    ui.navigate.reload()
-                ui.button('Limpiar todo', icon='delete_forever', on_click=lambda: host().confirm_with_phrase(
-                    'Esto borra TODO el historial de TODOS los hilos del Asistente (Historias de usuario, Casos '
-                    'de prueba, Chat) — no se puede deshacer.', ACTIVATE_PHRASE, clear_all_threads, 'Borrar todo')) \
-                    .props('outline color=negative').mark('assistant-memory-clear-all')
-
+def storage_settings() -> None:
+    with frame('Base de datos', ROUTE):
+        _Database()
+        _evidence()
+        _Memory()
         team_config.card()
+
+
+def register() -> None:
+    protected_page(ROUTE)(storage_settings)

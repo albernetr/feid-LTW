@@ -5,10 +5,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from sqlalchemy import Connection, Engine, create_engine, event
+from sqlalchemy import URL, Connection, Engine, Select, Table, create_engine, event, make_url
 from sqlalchemy.pool import StaticPool
 
 DATABASE_FILE = 'feid_quality.sqlite3'
+POOL_RECYCLE_S = 300
 
 
 def sqlite_url(path: Path) -> str:
@@ -20,8 +21,10 @@ def memory_url() -> str:
     return 'sqlite://'
 
 
-def create_database_engine(url: str, *, echo: bool = False) -> Engine:
+def create_database_engine(url: str | URL, *, echo: bool = False) -> Engine:
     kwargs: dict = {'echo': echo}
+    if make_url(url).get_backend_name() == 'mssql':     # idle connections are closed by the server
+        kwargs.update(pool_pre_ping=True, pool_recycle=POOL_RECYCLE_S)
     if url == memory_url():
         kwargs.update(poolclass=StaticPool, connect_args={'check_same_thread': False})
     engine = create_engine(url, **kwargs)
@@ -31,6 +34,12 @@ def create_database_engine(url: str, *, echo: bool = False) -> Engine:
         mode = journal_mode(database) if database else 'WAL'   # WAL is unsafe on a shared network folder
         event.listen(engine, 'connect', lambda connection, _record: _sqlite_pragmas(connection, mode))
     return engine
+
+
+def to_change(query: Select, table: Table) -> Select:
+    """What is read to be changed at once in the same transaction: on a shared database nobody else reads it to change
+    it meanwhile (SQLite has one writer at a time)."""
+    return query.with_hint(table, 'WITH (UPDLOCK, HOLDLOCK)', 'mssql')
 
 
 @contextmanager

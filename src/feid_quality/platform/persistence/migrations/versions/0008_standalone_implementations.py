@@ -18,7 +18,7 @@ STEP_COLUMNS = ('id', 'implementation_id', 'position', 'test_step_id', 'kind', '
 
 
 def _json(column: str) -> str:
-    return f'ISJSON({column}) = 1' if op.get_bind().dialect.name == 'mssql' else f'json_valid({column})'
+    return f'ISJSON({column}, VALUE) = 1' if op.get_bind().dialect.name == 'mssql' else f'json_valid({column})'
 
 
 def _stash_steps(bind) -> list[dict]:
