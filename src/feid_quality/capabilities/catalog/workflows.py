@@ -1,4 +1,4 @@
-"""Workflow capabilities (materialization, E6.3c-1): a v1 «Flujo», implementations run in order with data passed
+"""Workflow capabilities (materialization, E6.3c-1): a «Flujo», implementations run in order with data passed
 from step to step. A workflow may IMPLEMENT a test specification, at the version it was written against."""
 from __future__ import annotations
 

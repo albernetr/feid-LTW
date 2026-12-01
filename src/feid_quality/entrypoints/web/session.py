@@ -52,7 +52,10 @@ def in_background(capability_id: str, payload: dict | None = None, *, project_id
     payload, that one goes instead (something that calls it again and again, like a tap)."""
     if _background is None:
         raise RuntimeError('La web no está configurada: falta session.configure(...) al arrancar')
-    call = _background(capability_id, payload, project_id=project_id)
+    try:
+        call = _background(capability_id, payload, project_id=project_id)
+    except CapabilityError as exc:
+        raise ValueError(exc.message) from exc
 
     def run_it(later: dict | None = None) -> dict:
         try:

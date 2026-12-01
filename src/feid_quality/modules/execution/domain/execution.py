@@ -27,8 +27,8 @@ class RunTrigger(str, enum.Enum):
 
 class TargetType(str, enum.Enum):
     IMPLEMENTATION = 'IMPLEMENTATION'
-    WORKFLOW = 'WORKFLOW'        # a v1 «Flujo»
-    SUITE = 'SUITE'              # a v1 «Suite» (group of flows and cases)
+    WORKFLOW = 'WORKFLOW'        # a «Flujo»
+    SUITE = 'SUITE'              # a «Suite» (group of flows and cases)
     PLAN = 'PLAN'
     SELECTION = 'SELECTION'
     CAPTURE = 'CAPTURE'          # evidence a person captured by hand (screenshot, screen recording)
@@ -115,7 +115,7 @@ class TestExecution:
     specification_id: str | None = None
     specification_version: int | None = None
     environment_id: str | None = None
-    executed_by: str | None = None         # unknown for part of the v1 history
+    executed_by: str | None = None         # not known of everything that was imported
     position: int | None = None            # order inside its run
     effective_configuration: dict = dataclasses.field(default_factory=dict)
     error_message: str = ''

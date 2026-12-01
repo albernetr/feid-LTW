@@ -14,7 +14,6 @@ python-tds>=1.15,<2
 pyOpenSSL>=24,<25
 certifi>=2024.2.2
 tzdata>=2024.1; platform_system == "Windows"
-# LTW 2.0 (src/feid_quality), E3: capacidades y persistencia
 pydantic>=2.7,<3
 SQLAlchemy>=2.0,<3
 alembic>=1.13,<2

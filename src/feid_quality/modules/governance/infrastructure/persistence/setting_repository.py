@@ -27,4 +27,4 @@ class SqlSettings:
 
     def starting_with(self, prefix: str) -> dict:
         query = select(S.id, S.value).where(S.id.startswith(prefix, autoescape=True))
-        return dict(self._connection.execute(query).tuples().all())
+        return dict(self._connection.execute(query).all())

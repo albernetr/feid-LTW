@@ -1,4 +1,4 @@
-"""Suite capabilities (test_design, E6.3c-1): a v1 «Suite», workflows and implementations run together for one
+"""Suite capabilities (test_design, E6.3c-1): a «Suite», workflows and implementations run together for one
 combined result."""
 from __future__ import annotations
 

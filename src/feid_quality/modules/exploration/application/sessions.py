@@ -97,20 +97,3 @@ def delete_for_project(repository, project_id: str) -> int:
     for session in found:
         repository.delete_session(session.id)
     return len(found)
-
-
-def migrate(repository, session: ExplorationSession, records: list[ExplorationRecord]) -> str:
-    """One-time migration: the session (by id) with exactly these records."""
-    current = repository.get_session(session.id)
-    if current is None:
-        repository.add_session(session)
-        outcome = 'new'
-    else:
-        repository.update_session(session)
-        outcome = 'updated'
-    for item in records:
-        if repository.get_record(item.id) is None:
-            repository.add_record(item)
-        else:
-            repository.update_record(item)
-    return outcome

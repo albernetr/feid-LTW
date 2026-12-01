@@ -1,7 +1,7 @@
-"""The Designer's editing format (E5.4): the v1 template tree of 'group'/'field' nodes — how it is cleaned, which
+"""The Designer's editing format (E5.4): a tree of 'group'/'field' nodes — how it is cleaned, which
 fields it can place, and how it translates to a `FieldSchema` (typed fields + capture layout) and to a
-`DocumentTemplate` (Element trees). Moved here from `app/core.py`, `app/pages/common.py` and `app/v2_templates.py`;
-pure (no NiceGUI, no persistence), so the v1 can still import it while it exists."""
+`DocumentTemplate` (Element trees). Pure: no NiceGUI,
+no persistence."""
 from __future__ import annotations
 
 import re
@@ -15,7 +15,7 @@ def uid() -> str:
 
 
 # The requirement base and the user story fields, as the representation built-ins declare them. The Designer reads
-# them through `representation.schemas.get` (R4); the v1 registers the same definitions at import (see core).
+# them through `representation.schemas.get` (R4).
 BASE_FIELD_DEFS: list[dict] = []
 STORY_FIELD_DEFS: list[dict] = []
 DEFECT_FIELD_DEFS: list[dict] = []
@@ -27,14 +27,6 @@ def set_builtin_fields(base: list[dict], story: list[dict], defect: list[dict] =
     DEFECT_FIELD_DEFS[:] = defect
 
 
-# Eje PROPIO de `report_layouts` -- spec_templates.py (Plantillas) NO SE TOCA, así que no amplía
-# TEMPLATE_APPLIES_TO/TEMPLATE_KINDS (create_spec_template/update_spec_template los validan contra esos dos,
-# y Plantillas comparte este módulo -- ensancharlos le cambiaría la validación sin tocar su archivo). Los 7
-# son el mismo eje que las 7 Category del sistema (ver domain_bootstrap.CATEGORY_SEEDS/
-# LEGACY_APPLIES_TO_TO_CATEGORY); 'report' se mantiene por compatibilidad con datos ya guardados (antes de
-# que Suite/Caso ejecutable/Evidencia/Matriz de trazabilidad tuvieran su propio valor).
-REPORT_LAYOUT_APPLIES_TO = ('user_story', 'test_case', 'report', 'suite', 'executable_case', 'evidence', 'traceability_matrix')
-REPORT_LAYOUT_KINDS = ('input', 'output', 'mixed')
 CUSTOM_FIELD_TYPES = ('text', 'textarea', 'list', 'bullet_list', 'checklist', 'table', 'image', 'attachment', 'radio')
 
 
@@ -261,12 +253,8 @@ def new_group_node():
     return {'id': uid(), 'kind': 'group', 'label': 'Nueva sección', 'width': 'full', 'as_tab': False, 'children': []}
 
 
-# Keys a story layout may place that are core fields of the requirement, not schema fields.
-CORE_STORY_KEYS = ('title', 'feature_id', 'priority', 'status', 'content', 'criteria', 'given', 'when', 'then',
-                   'depends_on', 'linked_test_cases')
 STORY_KEYS = ('as_a', 'i_want', 'so_that')
-BASE_KEYS = ('business_rules', 'assumptions', 'risks', 'out_of_scope', 'source')
-# Team-process fields: not built in; a v1 template that showed them gets them as real fields of its schema.
+# Team-process fields: not built in; a design that shows them gets them as real fields of its schema.
 _CHECKLIST = {'type': 'ARRAY', 'item_type': 'DICTIONARY',
               'properties': [{'field_id': 'f0b1a000-0000-4000-8000-000000000291', 'key': 'text', 'label': 'Texto'},
                              {'field_id': 'f0b1a000-0000-4000-8000-000000000292', 'key': 'done', 'label': 'Hecho',
@@ -277,7 +265,7 @@ PROCESS_FIELDS = {
     'story_points': {'field_id': 'f0b1a000-0000-4000-8000-000000000203', 'label': 'Story points', 'type': 'INTEGER'},
     'assigned_to': {'field_id': 'f0b1a000-0000-4000-8000-000000000204', 'label': 'Responsable', 'type': 'STRING'},
 }
-# v1 widget (field_type) -> the primitive shape of its value
+# the widget (field_type) -> the primitive shape of its value
 _TYPE_OF_WIDGET = {'text': {'type': 'STRING'}, 'textarea': {'type': 'STRING'}, 'radio': {'type': 'STRING'},
                    'list': {'type': 'LIST'}, 'bullet_list': {'type': 'LIST'}, 'checklist': _CHECKLIST,
                    'table': {'type': 'JSON'}, 'image': {'type': 'FILE'}, 'attachment': {'type': 'FILE'}}
@@ -318,7 +306,7 @@ def nodes_from_layout(layout: dict | None) -> list:
 # --------------------------------------------------------------------------- fields
 
 def fields_from_nodes(nodes, applies_to: str = 'user_story') -> list[dict]:
-    """The schema fields a v1 input template implies. A story template: the requirement base always; Como/Quiero/
+    """The schema fields an input design implies. A story template: the requirement base always; Como/Quiero/
     Para if the layout shows them; process fields it shows; its own typed custom fields. A test case template: only
     its typed custom fields (everything else is a core field of the test specification). A defect template: the
     built-in fields it shows and its own."""
@@ -352,8 +340,8 @@ def _custom_field(n: dict) -> dict:
 
 
 def template_from_schema(schema, applies_to: str = 'user_story') -> dict:
-    """A FieldSchema (domain object or capability output) in the shape of a v1 input template; its id is the
-    schema key, which is what a story records as its `input_template_id` from E5.2 on."""
+    """A FieldSchema (domain object or capability output) in the Designer's editing format; its id is the
+    schema key."""
     get = (lambda k: schema[k]) if isinstance(schema, dict) else (lambda k: getattr(schema, k))
     return {'id': get('key'), 'name': get('name'), 'description': get('description'), 'kind': 'input',
             'applies_to': applies_to, 'body': nodes_from_layout(get('capture_layout')),
@@ -362,53 +350,10 @@ def template_from_schema(schema, applies_to: str = 'user_story') -> dict:
             'schema_version': get('version')}
 
 
-def signature(nodes) -> list:
-    """What makes two templates the same form (ids and cosmetic defaults aside)."""
-    return [(n.get('kind'), n.get('label'), n.get('field_key'), n.get('field_type'), n.get('options'),
-             n.get('width'), n.get('icon')) for n in walk(nodes)]
-
-
-# --------------------------------------------------------------------------- output templates (E5.3)
-
-def document_body_from_nodes(nodes) -> list:
-    """A classic v1 output body (groups and report fields) as `Element` dicts in section mode."""
-    def element(node):
-        attributes = {k: v for k, v in node.items() if k not in ('id', 'kind', 'children')}
-        if node.get('kind') != 'group' and 'field' in attributes and 'field_key' not in attributes:
-            attributes['field_key'] = attributes.pop('field')      # an old flat node
-        attributes['section'] = True
-        group = node.get('kind') == 'group'
-        return {'id': node.get('id') or attributes.get('field_key') or 'section', 'kind': 'CONTAINER' if group else 'FIELD',
-                'attributes': attributes, 'children': [element(c) for c in node.get('children') or []] if group else []}
-    return [element(n) for n in nodes or []]
-
-
-def nodes_from_document_body(elements) -> list:
-    def node(element):
-        data = {k: v for k, v in (element.get('attributes') or {}).items() if k != 'section'}
-        data['id'] = element['id']
-        if element.get('kind') == 'CONTAINER':
-            data['kind'] = 'group'
-            data['children'] = [node(c) for c in element.get('children') or []]
-        else:
-            data['kind'] = 'field'
-            data.setdefault('field_type', None)
-        return data
-    return [node(e) for e in elements or []]
-
-
-def template_from_document(document) -> dict:
-    """A DocumentTemplate in the shape of a v1 output template; its id is the document key."""
-    get = (lambda k: document[k]) if isinstance(document, dict) else (lambda k: getattr(document, k))
-    return {'id': get('key'), 'name': get('name'), 'description': get('description'), 'kind': 'output',
-            'applies_to': 'report', 'body': nodes_from_document_body(list(get('body') or [])),
-            'project_id': get('project_id'), 'is_builtin': get('is_builtin'), 'cloned_from': get('cloned_from')}
-
-
 # --------------------------------------------------------------------------- Designer nodes <-> Element dicts
 
 def element_from_node(node: dict) -> dict:
-    """A Designer v1 node as an `Element` dict, lossless: everything but id/kind/children is an attribute."""
+    """A Designer node as an `Element` dict, lossless: everything but id/kind/children is an attribute."""
     return {'id': node.get('id') or uid(), 'kind': (node.get('kind') or '').upper(),
             'attributes': {k: v for k, v in node.items() if k not in ('id', 'kind', 'children')},
             'children': [element_from_node(c) for c in node.get('children') or []]}
@@ -425,7 +370,7 @@ def node_from_element(element: dict) -> dict:
 
 
 
-# --------------------------------------------------------------------------- cleaning of a design tree (moved from app/core.py, E5.4)
+# --------------------------------------------------------------------------- cleaning of a design tree (E5.4)
 
 # --------------------------------------------------------------------------- report_layouts (Reportería,
 # diseñador visual tipo Dreamweaver/Webflow — pieza NUEVA y separada de spec_templates/`body`, que no se toca):
@@ -443,9 +388,6 @@ def node_from_element(element: dict) -> dict:
 # con source='related' saca un dato de ESE Caso de prueba (o de su última corrida real) en vez del registro.
 LAYOUT_NODE_KINDS = ('container', 'line', 'table', 'text', 'image', 'list', 'checklist', 'field', 'repeat', 'related')
 LAYOUT_CONTAINER_DIRECTIONS = ('row', 'column')
-LAYOUT_REGIONS = ('header', 'body', 'footer')
-
-
 def _clean_layout_node(entry):
     """Normaliza UN nodo del árbol de un diseño — recursivo para 'container'. Devuelve None si no es un nodo
     reconocido. `col_span` (1-12, mismo significado que node_col_span) solo tiene efecto real cuando el
@@ -606,8 +548,8 @@ def _clean_manual_example(value, field_type):
 
 def _clean_table_example(value):
     """`element_data` ("filas de ejemplo") de un REPEAT/RELATED/TABLE (modo field/listing) -- siempre
-    `{'headers': [str, ...], 'rows': [[str, ...], ...]}`, la misma forma que ya guarda `custom_table_editor`
-    (`app/pages/common.py`). `None` si no queda ni un encabezado (una tabla de ejemplo sin encabezados no
+    `{'headers': [str, ...], 'rows': [[str, ...], ...]}`, la misma forma que ya guarda `custom_table_editor`.
+    `None` si no queda ni un encabezado (una tabla de ejemplo sin encabezados no
     sirve de nada, aunque tenga filas)."""
     if not isinstance(value, dict):
         return None

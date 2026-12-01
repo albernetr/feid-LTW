@@ -1,4 +1,4 @@
-"""Helpers for writing a test from a real response (CR-3), moved from the v1 `core` as they were: the JSON paths of a
+"""Helpers for writing a test from a real response (CR-3): the JSON paths of a
 response, which ones look volatile, its inferred schema, assertions that freeze a response, and a sample request
 for a contract operation."""
 from __future__ import annotations

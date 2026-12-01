@@ -102,11 +102,3 @@ def delete(repository: AccountRepository, account_id: str) -> Account:
         raise PreconditionFailed('No se puede eliminar la última cuenta: nadie podría volver a entrar')
     repository.delete(account_id)
     return found
-
-
-def put(repository: AccountRepository, account: Account) -> bool:
-    """One that comes from a previous installation, as it was; False if it is already here."""
-    if repository.get(account.id) is not None:
-        return False
-    repository.add(_nobody_else(repository, account.checked()))
-    return True

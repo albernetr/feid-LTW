@@ -81,14 +81,6 @@ def delete_for_project(repository, project_id: str) -> list[Schedule]:
     return found
 
 
-def migrate(repository, schedule: Schedule) -> str:
-    if repository.get(schedule.id) is None:
-        repository.add(schedule)
-        return 'new'
-    repository.update(schedule)
-    return 'updated'
-
-
 OUTCOME_MAX = 255
 
 

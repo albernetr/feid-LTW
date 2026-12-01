@@ -16,7 +16,7 @@ TEST_IMPLEMENTATIONS = Table(
     Column('specification_id', UUID, ForeignKey('test_specifications.id')),   # none: it stands on its own
     Column('specification_version', Number),
     Column('version', Number, nullable=False),
-    Column('environment_id', UUID),        # `environments` still lives in the v1: no foreign key until it moves
+    Column('environment_id', UUID),        # it may be deleted later
     Column('tags', Json, nullable=False, server_default='[]'),
     Column('settings', Json, nullable=False, server_default='{}'),
     Column('attributes', Json, nullable=False, server_default='{}'),

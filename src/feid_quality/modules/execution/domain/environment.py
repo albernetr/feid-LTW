@@ -1,7 +1,6 @@
 """`Environment` (CR-7): where a test runs — its base URL (and the UI one), its variables and how it authenticates
-(`AuthProfile`, only NAMES of secrets). Moved from the v1 as it was: the variables and the auth keep their v1
-shape, and whatever else the v1 record carried (its component, token renewal state, a saved UI session) stays in
-`attributes`, so the v1 reads what it always did."""
+(`AuthProfile`, only NAMES of secrets). Whatever else it has (its component, token renewal state, a saved UI session)
+stays in `attributes`."""
 from __future__ import annotations
 
 import dataclasses

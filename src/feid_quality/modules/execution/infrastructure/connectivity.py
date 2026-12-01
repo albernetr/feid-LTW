@@ -1,4 +1,4 @@
-"""Is a base URL reachable (CR-7), moved from the v1 `core` as it was. Whoever calls it may pass a factory for its HTTP client."""
+"""Is a base URL reachable (CR-7). Whoever calls it may pass a factory for its HTTP client."""
 from __future__ import annotations
 
 from urllib.parse import urlparse

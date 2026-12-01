@@ -10,7 +10,6 @@ from feid_quality.entrypoints.web.design_system.components.editors import read_u
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 LIST_ROUTE, EDIT_ROUTE = '/modules', '/modules/edit'
-STATUS_COLORS = {'development': 'grey-6', 'qa': 'amber', 'ready': 'teal', 'production': 'positive'}
 RAG_BADGE_COLOR = {'green': 'positive', 'amber': 'warning', 'red': 'negative', 'grey': 'grey-6'}
 _VOCABULARY: dict = {}
 

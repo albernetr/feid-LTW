@@ -2,7 +2,7 @@
 the answer. It stores nothing: what to keep, and where, is decided by whoever asked for the run (ADR B of E6.3:
 one engine, two destinations).
 
-Everything outside the request goes through ports, so the engine runs the same from the v1 bridge, a capability
+Everything outside the request goes through ports, so the engine runs the same from a capability
 or a test: the HTTP transport, secrets, built-in and dynamic values ({{seq}}, {{seq:name}}, {{random:set.column}}) and the
 token renewal of the environment's authentication."""
 from __future__ import annotations

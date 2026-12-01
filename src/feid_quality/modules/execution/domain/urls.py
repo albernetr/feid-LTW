@@ -1,4 +1,4 @@
-"""Base URLs and hosts of an environment (CR-7), moved from the v1 `core` as they were: normalize, validate and split."""
+"""Base URLs and hosts of an environment (CR-7): normalize, validate and split."""
 from __future__ import annotations
 
 from urllib.parse import urlparse

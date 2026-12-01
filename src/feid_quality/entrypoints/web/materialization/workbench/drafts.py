@@ -18,7 +18,6 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
-HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
 FINGERPRINT_VERSION = 4       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')

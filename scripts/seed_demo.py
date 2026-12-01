@@ -1,12 +1,13 @@
 """Seeds a workspace with a demo project that targets sample_app (python -m sample_app.server).
 
-Usage: set TEST_WORKSPACE_HOME to an empty folder and run  python scripts/seed_demo.py
+Usage: set FEID_QUALITY_HOME to an empty folder and run  python scripts/seed_demo.py
 """
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import core, v2_bridge  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
+from feid_quality.bootstrap.installation import Installation  # noqa: E402
+from feid_quality.platform.config.data_dir import feid_quality_data_dir  # noqa: E402
 
 SPEC = '''openapi: 3.0.3
 info: {title: Sample API, version: "1.0"}
@@ -19,11 +20,11 @@ paths:
 '''
 
 
-def seed(base_url='http://127.0.0.1:8765'):
-    project = v2_bridge.invoke('projects.create', {'name': 'Demo Sample App', 'description': 'Proyecto de ejemplo contra sample_app'})
+def seed(invoke, base_url='http://127.0.0.1:8765'):
+    project = invoke('projects.create', {'name': 'Demo Sample App', 'description': 'Proyecto de ejemplo contra sample_app'})
 
     def call(capability, **payload):
-        return v2_bridge.invoke(capability, payload, project_id=project['id'])
+        return invoke(capability, payload, project_id=project['id'])
 
     env = call('execution.environments.create', name='Local', base_url=base_url)['environment']
     component = call('test_items.components.register', name='Sample API', environment_ids=[env['id']])['item']
@@ -55,5 +56,6 @@ def seed(base_url='http://127.0.0.1:8765'):
 
 
 if __name__ == '__main__':
-    seed()
-    print('Demo creada en', core.ROOT)
+    installation = Installation(feid_quality_data_dir())
+    seed(installation.local)
+    print('Demo creada en', installation.folder)

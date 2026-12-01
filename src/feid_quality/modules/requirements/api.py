@@ -6,16 +6,15 @@ from sqlalchemy import Connection
 
 from .application import requirements as _requirements
 from .application.requirements import NextCode
-from .domain.requirement import (
-    FREE_STATUSES, AcceptanceCriterion, CriterionFormat, Requirement, RequirementType)
+from .domain.requirement import FREE_STATUSES, Requirement, RequirementType
 from .infrastructure.persistence.requirement_repository import SqlRequirementRepository
 
 __all__ = [
     'put_requirement',
-    'Requirement', 'AcceptanceCriterion', 'CriterionFormat', 'RequirementType', 'FREE_STATUSES', 'NextCode',
+    'Requirement', 'RequirementType', 'FREE_STATUSES', 'NextCode',
     'get_requirement', 'list_requirements', 'code_owner', 'create_requirement', 'update_requirement',
     'transition_requirement', 'approve_requirement', 'archive_requirement', 'delete_requirement',
-    'number_uncoded', 'migrate_requirement', 'count_with_schema',
+    'number_uncoded', 'count_with_schema',
 ]
 
 
@@ -67,10 +66,6 @@ def number_uncoded(connection: Connection, project_id: str, artifact_type, next_
 
 def put_requirement(connection: Connection, requirement: Requirement) -> Requirement:
     return _requirements.put(SqlRequirementRepository(connection), requirement)
-
-
-def migrate_requirement(connection: Connection, requirement: Requirement) -> str:
-    return _requirements.migrate(SqlRequirementRepository(connection), requirement)
 
 
 # --------------------------------------------------------------------------- drafts and records (CR-8)

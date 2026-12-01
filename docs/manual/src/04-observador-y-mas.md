@@ -297,10 +297,10 @@ El desarrollador exporta un **paquete** (suites o casos con sus dependencias) y 
 
 ## 15.2 Base de datos compartida
 
-Lo único que se comparte es la **base de datos** SQLite. Para usarla, apunta `TEST_WORKSPACE_HOME` de cada persona a la **misma carpeta compartida** antes de arrancar:
+Lo único que se comparte es la **base de datos** SQLite. Para usarla, apunta `FEID_QUALITY_HOME` de cada persona a la **misma carpeta compartida** antes de arrancar:
 
 ```bat
-set TEST_WORKSPACE_HOME=\\servidor\compartido\ltw
+set FEID_QUALITY_HOME=\\servidor\compartido\ltw
 scripts\run.bat
 ```
 
@@ -321,7 +321,7 @@ Con una base compartida, **cada persona entra con su propia cuenta** (ver «Prim
 
 ## 15.4 Azure SQL (alternativa a la base de datos compartida en red)
 
-En vez de apuntar `TEST_WORKSPACE_HOME` a una carpeta de red (15.2), los datos pueden vivir en **Azure SQL**, sin depender de que todas las personas tengan acceso al mismo recurso de red.
+En vez de apuntar `FEID_QUALITY_HOME` a una carpeta de red (15.2), los datos pueden vivir en **Azure SQL**, sin depender de que todas las personas tengan acceso al mismo recurso de red.
 
 Para activarlo, definí estas variables de entorno antes de arrancar (nunca escribas la contraseña en un archivo que se comparta o se suba a control de versiones):
 

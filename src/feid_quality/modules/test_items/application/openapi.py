@@ -1,4 +1,4 @@
-"""OpenAPI / Swagger contracts of a component (CR-6), moved from the v1 `core` as they were: parsing a contract
+"""OpenAPI / Swagger contracts of a component (CR-6): parsing a contract
 (local `$ref` resolved, recursive models cut), its operations, servers and tags, and where a docs page says its
 contract lives. Pure: reading the contract from the network is `infrastructure/openapi_fetch.py`."""
 from __future__ import annotations

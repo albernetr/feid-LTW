@@ -1,6 +1,4 @@
-"""Demo de src/feid_quality/entrypoints/web/design_system/layouts/ (Nivel 0 + Nivel 1) — sin nada de app.core, solo para ejercitarlo y verlo en vivo, y
-para que tests/test_layouts.py tenga rutas fijas y reales contra las que probar. No están en NAV/NAV_GROUPS a
-propósito: son documentación viva, no pantallas reales de LTW."""
+"""Live demos of the layouts: fixed routes the tests exercise. The application does not register them."""
 from nicegui import ui
 from feid_quality.entrypoints.web.design_system.layouts import Panel, app_shell, workspace_layout
 

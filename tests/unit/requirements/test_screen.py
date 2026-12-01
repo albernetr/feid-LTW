@@ -1,10 +1,7 @@
 """E5.5: how the requirements screen draws a schema field and what it sends back."""
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, widget_of  # noqa: E402
-from feid_quality.entrypoints.web.requirements.screen import _criteria_payload, _criteria_state  # noqa: E402
+from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, widget_of
+from feid_quality.entrypoints.web.requirements.screen import _criteria_payload, _criteria_state
 
 
 def test_a_field_is_edited_with_the_layouts_widget_or_what_its_type_implies():

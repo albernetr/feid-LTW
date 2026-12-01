@@ -1,5 +1,5 @@
 """The JSONPath subset every engine speaks: `$.a.b[0]['k'][*]` (and the legacy `a.b.0`). Read, set and remove a
-value, and compare two JSON values for people. Moved from the v1 `core` (ADR-0004)."""
+value, and compare two JSON values for people."""
 from __future__ import annotations
 
 import json

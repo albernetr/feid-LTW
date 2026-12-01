@@ -13,8 +13,7 @@ from collections.abc import Callable
 
 from .execution_payload import OUTCOMES, when
 
-__all__ = ['WorkflowStepPlan', 'WorkflowPlan', 'SuiteMemberPlan', 'SuitePlan', 'OrchestratorPorts', 'run_workflow',
-           'run_suite', 'run_many', 'run_each', 'start_workflow', 'start_suite', 'advance', 'plan_state', 'run_fields',
+__all__ = ['WorkflowStepPlan', 'WorkflowPlan', 'SuiteMemberPlan', 'SuitePlan', 'OrchestratorPorts',            'start_workflow', 'start_suite', 'advance', 'plan_state', 'run_fields',
            'recorded_answer', 'RUNNING']
 
 RUNNING = 'running'   # the status of a summary still in course
@@ -315,29 +314,6 @@ def advance(state: dict, ports: OrchestratorPorts, *, cancel=None) -> dict:
     return (advance_workflow if state['type'] == 'workflow' else advance_suite)(state, ports, cancel=cancel)
 
 
-def run_workflow(plan: WorkflowPlan, ports: OrchestratorPorts, *, cancel=None, on_progress=None, only_aliases=None,
-                 executed_by=None, parent_run_id=None) -> dict:
-    """The whole workflow in one call (start, then advance until done)."""
-    state = start_workflow(plan, ports, only_aliases=only_aliases, executed_by=executed_by, parent_run_id=parent_run_id)
-    while not state['done']:
-        state = advance_workflow(state, ports, cancel=cancel)
-        for entry in state['progress'] if on_progress else ():
-            on_progress(entry)
-    return ports.record(state['summary'])
-
-
-def run_suite(plan: SuitePlan, ports: OrchestratorPorts, *, cancel=None, on_progress=None, executed_by=None) -> dict:
-    """The whole suite in one call. Workflows run whole (draws, variables, chaining); a loose implementation runs
-    once against the suite's environment."""
-    state = start_suite(plan, ports, executed_by=executed_by)
-    ports.record({**state['summary'], 'status': RUNNING})   # in course: its workflows' runs point to it
-    while not state['done']:
-        state = advance_suite(state, ports, cancel=cancel)
-        for entry in state['progress'] if on_progress else ():
-            on_progress(entry)
-    return ports.record(state['summary'])
-
-
 _SUMMARY_KEYS = {'id', 'project_id', 'started_at', 'finished_at', 'status', 'executed_by', 'case_runs', 'item_runs',
                  'suite_id', 'group_id', 'parent_run_id'}
 
@@ -359,35 +335,3 @@ def run_fields(summary: dict) -> dict:
             'correlation_id': summary.get('parent_run_id') or summary['id'],
             'summary': {k: summary[k] for k in ('case_runs', 'item_runs') if k in summary},
             'attributes': {k: v for k, v in summary.items() if k not in _SUMMARY_KEYS}}
-
-
-def run_many(run_one: Callable[[], dict], count: int, *, cancel=None, on_run=None) -> dict:
-    """The same workflow `count` times in a row; each run draws its data again."""
-    if count < 1:
-        raise ValueError('La cantidad debe ser al menos 1')
-    runs = []
-    for index in range(1, count + 1):
-        if cancel is not None and cancel.is_set():
-            break
-        result = run_one()
-        runs.append(result)
-        if on_run:
-            on_run(index, result)
-    passed = sum(1 for r in runs if r['status'] == 'passed')
-    return {'total': count, 'completed': len(runs), 'passed': passed, 'failed': len(runs) - passed, 'runs': runs}
-
-
-def run_each(ids: list[str], run_one: Callable[[str], dict | None], *, cancel=None, on_run=None) -> dict:
-    """Each of `ids` once, in order (a missing one is skipped): «run all» and «run selected» alike."""
-    runs = []
-    for index, identifier in enumerate(ids, 1):
-        if cancel is not None and cancel.is_set():
-            break
-        result = run_one(identifier)
-        if result is None:
-            continue
-        runs.append(result)
-        if on_run:
-            on_run(index, result)
-    passed = sum(1 for r in runs if r['status'] == 'passed')
-    return {'total': len(ids), 'completed': len(runs), 'passed': passed, 'failed': len(runs) - passed, 'runs': runs}

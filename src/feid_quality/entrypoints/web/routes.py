@@ -1,4 +1,4 @@
-"""The routes of the web that stand on their own (no v1 host): each screen registers its pages here, once, when the
+"""The routes of the web: each screen registers its pages here, once, when the
 application starts, and so do the files the web serves (the evidence of the history)."""
 from __future__ import annotations
 

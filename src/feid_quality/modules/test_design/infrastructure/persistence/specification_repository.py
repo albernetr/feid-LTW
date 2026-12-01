@@ -24,7 +24,7 @@ class SqlSpecificationRepository:
         return found[0] if found else None
 
     def list(self, project_id: str) -> list[TestSpecification]:
-        """Newest first, the order the v1 always showed."""
+        """Newest first."""
         rows = self._connection.execute(select(TEST_SPECIFICATIONS).where(S.project_id == project_id)
                                         .order_by(S.created_at.desc(), S.id)).mappings().all()
         return self._assemble(rows)

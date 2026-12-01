@@ -1,97 +1,14 @@
-import re
+import contextlib
+import os
+
 import keyring
 import keyring.backend
 import pytest
-from nicegui import app as nicegui_app
-from nicegui.testing import User
-from app import assistant_memory, core, v2_bridge
 
+from feid_quality.bootstrap.actors import AGENT
+from feid_quality.bootstrap.installation import Installation
 
-class FakeAzureCursor:
-    """Simula un cursor de pytds contra un dict compartido (table -> {id: payload}) — nunca toca la red.
-    Usado tanto por tests/test_azure_sql_backend.py (SQL exacto que arma cada operación) como por cualquier
-    pantalla que, en un test, deba creer que Azure SQL está activo (p. ej. storage_settings.py) sin conectarse
-    de verdad a nada que se parezca a un dominio real de *.database.windows.net."""
-
-    def __init__(self, store):
-        self.store = store
-        self.rowcount = 0
-        self.calls = []
-        self._result = None
-
-    def execute(self, sql, params=()):
-        self.calls.append((sql, params))
-        normalized = ' '.join(sql.split())
-        if 'sys.tables' in normalized or normalized.startswith('CREATE TABLE'):
-            return
-        table_rows = None
-        for table in self.store:
-            if f' {table} ' in f' {normalized} ' or normalized.endswith(table):
-                table_rows = self.store[table]
-                break
-        if table_rows is None:
-            m = re.search(r'(?:FROM|INTO|UPDATE)\s+(\w+)', normalized)
-            table_rows = self.store.setdefault(m.group(1), {}) if m else {}
-        if normalized.startswith('SELECT payload FROM'):
-            identifier = params[0] if params else None
-            if identifier is None:
-                self._result = [(v,) for v in table_rows.values()]
-            else:
-                self._result = (table_rows[identifier],) if identifier in table_rows else None
-        elif normalized.startswith('UPDATE'):
-            payload, identifier = params
-            if identifier in table_rows:
-                table_rows[identifier] = payload
-                self.rowcount = 1
-            else:
-                self.rowcount = 0
-        elif normalized.startswith('INSERT'):
-            identifier, payload = params
-            table_rows[identifier] = payload
-            self.rowcount = 1
-        elif normalized.startswith('DELETE'):
-            identifier = params[0]
-            table_rows.pop(identifier, None)
-
-    def fetchone(self):
-        return self._result if not isinstance(self._result, list) else (self._result[0] if self._result else None)
-
-    def fetchall(self):
-        return self._result if isinstance(self._result, list) else []
-
-
-class FakeAzureConnection:
-    def __init__(self, store):
-        self.store = store
-        self.autocommit = True
-        self.closed = False
-        self.committed = False
-        self.rolled_back = False
-
-    def cursor(self):
-        return FakeAzureCursor(self.store)
-
-    def commit(self):
-        self.committed = True
-
-    def rollback(self):
-        self.rolled_back = True
-
-    def close(self):
-        self.closed = True
-
-
-@pytest.fixture
-def fake_azure_sql(monkeypatch):
-    """Hace que azure_sql_backend hable contra un dict en memoria en vez de la red — para cualquier test que
-    necesite que el backend Azure SQL "funcione" (incluida la sola carga de una página protegida, que ya hace
-    core.initialize()) sin arriesgarse a tocar un servidor real."""
-    from app import azure_sql_backend
-    store = {}
-    azure_sql_backend.close()   # descarta cualquier conexión (falsa o real) cacheada por un test anterior
-    monkeypatch.setattr(azure_sql_backend, '_connect', lambda config=None: FakeAzureConnection(store))
-    yield store
-    azure_sql_backend.close()
+pytest_plugins = ['nicegui.testing.user_plugin']
 
 
 class MemoryKeyring(keyring.backend.KeyringBackend):
@@ -111,21 +28,84 @@ class MemoryKeyring(keyring.backend.KeyringBackend):
 
 
 @pytest.fixture(autouse=True)
-def isolated_workspace(tmp_path, monkeypatch):
-    """Every test gets its own workspace directory and an in-memory credential store."""
-    monkeypatch.setattr(core, 'ROOT', tmp_path / 'home')
-    monkeypatch.setattr(core, 'DB', tmp_path / 'home' / 'workspace.sqlite3')
-    monkeypatch.setattr(core, 'ARTIFACTS', tmp_path / 'home' / 'evidence')
-    # assistant_memory.get_adapter() cachea una instancia por backend a nivel de módulo — sin limpiarla acá,
-    # un test reusaría el adaptador JSON/SQLite de un test ANTERIOR, todavía apuntando al core.ROOT (ya
-    # borrado) de ese test, en vez de al tmp_path de este.
-    assistant_memory._cached.clear()
+def home(tmp_path, monkeypatch):
+    """Every test has its own data folder and credential store."""
+    folder = tmp_path / 'home'
+    monkeypatch.setenv('FEID_QUALITY_HOME', str(folder))
+    for name in [n for n in os.environ if n.startswith('LTW_')]:
+        monkeypatch.delenv(name)
     previous = keyring.get_keyring()
     keyring.set_keyring(MemoryKeyring())
-    core.initialize()
-    yield
-    v2_bridge.forget()   # each test's new database (projects…) is released with its folder
+    yield folder
     keyring.set_keyring(previous)
+
+
+@pytest.fixture
+def installation(home):
+    current = Installation(home)
+    yield current
+    current.close()
+
+
+@pytest.fixture
+def call(installation):
+    """call(capability, payload=None, pid=None, **fields), as the local user."""
+    def invoke(capability, payload=None, pid=None, **fields):
+        return installation.local(capability, {**(payload or {}), **fields}, project_id=pid)
+    return invoke
+
+
+@pytest.fixture
+def agent(installation):
+    return installation.as_(AGENT)
+
+
+class Project:
+    def __init__(self, call, name='Proyecto'):
+        self._call = call
+        self.id = call('projects.create', name=name)['id']
+
+    def __call__(self, capability, payload=None, **fields):
+        return self._call(capability, payload, self.id, **fields)
+
+    def environment(self, url, name='api', **fields):
+        return self('execution.environments.create', name=name, base_url=url, **fields)['environment']['id']
+
+    def http(self, title, method, path, *assertions, environment=None, **technical):
+        return self('materialization.implementations.create', title=title, environment_id=environment, steps=[{
+            'kind': 'HTTP', 'technical': {'method': method, 'path': path, 'assertions': list(assertions), **technical}}])[
+            'implementation']['id']
+
+    def ui(self, title, *steps, environment, **settings):
+        return self('materialization.implementations.create', title=title, environment_id=environment, settings=settings,
+                    steps=[{'kind': 'UI', 'technical': s} for s in steps])['implementation']['id']
+
+    def flow(self, title, *steps, environment, **fields):
+        return self('materialization.workflows.create', title=title, environment_id=environment, steps=list(steps), **fields)[
+            'workflow']['id']
+
+    def run(self, implementation_id, **fields):
+        """The record of a run of that test on its own."""
+        done = self('execution.tests.run', implementation_id=implementation_id, **fields)
+        return self('execution.records.get', record_id=done['execution_id'])
+
+    def run_target(self, kind, target_id, **fields):
+        """(its run, its executions in order), until it is done."""
+        state = self('execution.runs.start', target_type=kind, target_id=target_id, **fields)
+        while not state['done']:
+            state = self('execution.runs.advance', run_id=state['run']['id'])
+        found = self('execution.runs.get', run_id=state['run']['id'])
+        return found['run'], sorted(found['executions'], key=lambda e: e['position'])
+
+
+@pytest.fixture
+def project(call):
+    return Project(call)
+
+
+@pytest.fixture
+def new_project(call):
+    return lambda name: Project(call, name)
 
 
 @pytest.fixture
@@ -135,32 +115,9 @@ def sample_app():
         yield app
 
 
-pytest_plugins = ['nicegui.testing.user_plugin']
-
-
-def pytest_configure(config):
-    config.addinivalue_line('markers', 'no_auto_login: skip the automatic test-account login (used by '
-                             'tests/test_auth_pages.py, which tests the login flow itself from a logged-out state)')
-
-
-@pytest.fixture
-async def user(user: User, request: pytest.FixtureRequest) -> User:
-    """Toda pantalla requiere sesión (common.protected_page) — para que las pruebas existentes (que abren una
-    ruta directamente) no tengan que loguearse una por una, este fixture sobreescribe el `user` de NiceGUI
-    (mismo nombre: pytest resuelve el parámetro `user` al fixture original del plugin) y loguea una cuenta de
-    prueba apenas se abre la primera página. @pytest.mark.no_auto_login lo salta (tests/test_auth_pages.py)."""
-    if request.node.get_closest_marker('no_auto_login'):
-        return user
-    test_account = core.create_user('Test', 'User', 'test@ltw.local', 'password', password='test-password-123')
-    await user.open('/login')
-    with user:
-        nicegui_app.storage.user['user_id'] = test_account['id']
-    return user
-
-
 @pytest.fixture
 def second_app():
-    """A second, independent module (different host:port) to test flows that cross modules."""
+    """Another module, to cross from one to the other."""
     from sample_app.server import SampleApp
     with SampleApp() as app:
         yield app
@@ -168,26 +125,29 @@ def second_app():
 
 @pytest.fixture
 def chat_app():
-    """A fictitious multi-turn WhatsApp-style bot, for the Workspace Chat tab."""
     from sample_app.chat_server import ChatApp
     with ChatApp() as app:
         yield app
 
 
-CHECKLIST_FIELD = {'type': 'ARRAY', 'item_type': 'DICTIONARY', 'properties': [
-    {'key': 'text', 'label': 'Texto'}, {'key': 'done', 'label': 'Hecho', 'type': 'BOOLEAN'}]}
+@pytest.fixture
+def model(call):
+    """A model of this machine, in use: its `server.replies` are what it answers next."""
+    from sample_app.fake_llm import FakeLLM
+    with FakeLLM() as fake:
+        saved = call('governance.models.save', name='demo', provider='local', endpoint=fake.url + '/v1', model='modelo-demo')
+        call('governance.models.activate', model_id=saved['model']['id'])
+        yield fake
 
 
-def story_schema(project_id, key, extra_fields):
-    """A project schema for stories (E5.5): the built-in «Historia de usuario» fields plus `extra_fields`
-    ({key: type} or {key: full field dict}), so a test can capture team-process or custom fields, which the
-    built-in schema does not declare. Answers the schema key, to pass as `input_template_id`."""
-    from app import v2_bridge
-    base = v2_bridge.invoke('representation.schemas.get', {'key': 'user_story'}, project_id=project_id)['field_schema']['fields']
-    fields = [{k: v for k, v in f.items() if v is not None} for f in base]
-    for name, spec in extra_fields.items():
-        spec = {'type': spec} if isinstance(spec, str) else dict(spec)
-        fields.append({'key': name, 'label': spec.pop('label', name), **spec})
-    v2_bridge.invoke('representation.schemas.create', {'artifact_type': 'REQUIREMENT', 'name': key, 'key': key,
-                                                       'fields': fields}, project_id=project_id)
-    return key
+@pytest.fixture
+def refused():
+    """with refused('CODE') as why: …   — `why.value.message`."""
+    from feid_quality.capabilities import CapabilityError
+
+    @contextlib.contextmanager
+    def check(code, text=''):
+        with pytest.raises(CapabilityError) as info:
+            yield info
+        assert info.value.code.value == code and text.lower() in info.value.message.lower(), (info.value.code, info.value.message)
+    return check

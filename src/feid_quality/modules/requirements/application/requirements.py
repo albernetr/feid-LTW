@@ -211,15 +211,3 @@ def put(repository: RequirementRepository, requirement: Requirement) -> Requirem
         repository, requirement.project_id, requirement.parent_id, requirement.id))
     stored.put(repository, requirement)
     return requirement
-
-
-def migrate(repository: RequirementRepository, requirement: Requirement) -> str:
-    """One-time load from the v1: upsert by id, ids and codes kept (D1, D4). 'new', 'updated' or 'unchanged'."""
-    current = repository.get(requirement.id)
-    if current is None:
-        repository.add(requirement)
-        return 'new'
-    if current == requirement:
-        return 'unchanged'
-    repository.update(requirement)
-    return 'updated'

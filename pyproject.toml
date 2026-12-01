@@ -9,15 +9,23 @@ description = "Agentic quality engineering platform (LTW 2.0)"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
-# Runtime dependencies are added by stage as each piece moves to src/feid_quality
-# (docs/architecture/roadmap.md). The v1 keeps using requirements.txt until it is retired.
 dependencies = [
-    "httpx>=0.27,<1",       # E1: platform.http, platform.llm
-    "truststore>=0.9,<1",   # E1: system trust store (corporate TLS inspection)
-    "keyring>=25,<26",      # E1: platform.secrets
-    "pydantic>=2.7,<3",     # E3: capability contracts (JSON Schema for API, MCP and agents)
-    "sqlalchemy>=2.0,<3",   # E3: platform.persistence (Core, no ORM)
-    "alembic>=1.13,<2",     # E3: schema migrations
+    "nicegui>=3.0,<4",
+    "httpx>=0.27,<1",
+    "truststore>=0.9,<1",
+    "PyYAML>=6,<7",
+    "playwright>=1.50,<2",
+    "websockets>=13,<18",
+    "jsonschema>=4.20,<5",
+    "keyring>=25,<26",
+    "python-docx>=1.1,<2",
+    "python-tds>=1.15,<2",
+    "pyOpenSSL>=24,<25",
+    "certifi>=2024.2.2",
+    "tzdata>=2024.1; platform_system == 'Windows'",
+    "pydantic>=2.7,<3",
+    "SQLAlchemy>=2.0,<3",
+    "alembic>=1.13,<2",
 ]
 
 [project.optional-dependencies]
@@ -37,20 +45,18 @@ where = ["src"]
 [tool.importlinter]
 root_packages = [
     "feid_quality",
-    "app",
     "sample_app",
     "scripts",
 ]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "M1 - new code never imports the v1"
+name = "M1 - the product stands on its own"
 type = "forbidden"
 source_modules = [
     "feid_quality",
 ]
 forbidden_modules = [
-    "app",
     "sample_app",
     "scripts",
 ]
@@ -1038,6 +1044,7 @@ source_modules = [
 ]
 forbidden_modules = [
     "feid_quality.capabilities",
+    "feid_quality.entrypoints.web.shared",
     "feid_quality.entrypoints.web.defects",
     "feid_quality.entrypoints.web.execution",
     "feid_quality.entrypoints.web.exploration",

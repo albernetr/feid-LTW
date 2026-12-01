@@ -9,20 +9,18 @@ from .application import audit as _audit
 from .application import connectors as _connectors
 from .domain.actor import Actor, ActorKind, AutonomyLevel
 from .domain.audit import AuditEvent, AuditOutcome
-from .domain.autonomy import AutonomyDecision, Decision, decide as decide_autonomy
-from .domain.connectivity import (
-    EVIDENCE, PROVIDER_LABELS, TRACKER_PROVIDERS, Connector, ConnectorKind, ConnectivityPolicy, DataPolicy,
-    EffectiveAccess, PolicyScope, effective_access)
+from .domain.autonomy import Decision, decide as decide_autonomy
+from .domain.connectivity import EVIDENCE, PROVIDER_LABELS, Connector, ConnectorKind, ConnectivityPolicy, EffectiveAccess
 from .infrastructure.persistence.audit_repository import SqlAuditRepository
 from .infrastructure.persistence.connector_repository import SqlConnectorRepository
 
 __all__ = [
-    'Actor', 'ActorKind', 'AutonomyLevel', 'AuditEvent', 'AuditOutcome', 'AutonomyDecision', 'Decision',
-    'decide_autonomy', 'Connector', 'ConnectorKind', 'ConnectivityPolicy', 'DataPolicy', 'EffectiveAccess',
-    'PolicyScope', 'effective_access', 'record_audit_event', 'list_audit_events', 'EVIDENCE', 'PROVIDER_LABELS',
-    'TRACKER_PROVIDERS', 'get_connector', 'find_connector', 'connectors', 'create_connector', 'update_connector',
+    'Actor', 'ActorKind', 'AutonomyLevel', 'AuditEvent', 'AuditOutcome', 'Decision',
+    'decide_autonomy', 'Connector', 'ConnectorKind', 'ConnectivityPolicy', 'EffectiveAccess',
+    'record_audit_event', 'list_audit_events', 'EVIDENCE', 'PROVIDER_LABELS',
+    'get_connector', 'find_connector', 'connectors', 'create_connector', 'update_connector',
     'delete_connector', 'connector_access', 'defect_destination',
-    'delete_policies_for_project', 'migrate_connector', 'connections', 'connection', 'connection_access',
+    'delete_policies_for_project', 'connections', 'connection', 'connection_access',
     'save_connection', 'delete_connection',
 ]
 
@@ -75,10 +73,6 @@ def delete_policies_for_project(connection: Connection, project_id: str) -> int:
     return _connectors.delete_for_project(SqlConnectorRepository(connection), project_id)
 
 
-def migrate_connector(connection: Connection, connector: Connector, policies: list[ConnectivityPolicy]) -> str:
-    return _connectors.migrate(SqlConnectorRepository(connection), connector, policies)
-
-
 def connections(connection: Connection, project_id: str | None = None) -> list[tuple[Connector, ConnectivityPolicy]]:
     """The connections of a project to the installation's trackers (of every project when None)."""
     return _connectors.connections(SqlConnectorRepository(connection), project_id)
@@ -109,7 +103,7 @@ from .infrastructure.persistence.setting_repository import SqlSettings  # noqa: 
 
 __all__ += ['Account', 'SignIn', 'MIN_PASSWORD', 'accounts', 'find_account', 'get_account', 'os_username', 'os_user_account',
             'register_account', 'account_with_password', 'account_as_os_user', 'update_account', 'change_password',
-            'delete_account', 'put_account', 'get_setting', 'put_setting', 'forget_setting', 'settings_starting_with']
+            'delete_account', 'get_setting', 'put_setting', 'forget_setting', 'settings_starting_with']
 
 
 def accounts(connection: Connection) -> list[Account]:
@@ -158,10 +152,6 @@ def change_password(connection: Connection, account_id: str, **fields) -> Accoun
 
 def delete_account(connection: Connection, account_id: str) -> Account:
     return _accounts.delete(SqlAccountRepository(connection), account_id)
-
-
-def put_account(connection: Connection, account: Account) -> bool:
-    return _accounts.put(SqlAccountRepository(connection), account)
 
 
 # --------------------------------------------------------------------------- the settings of the installation

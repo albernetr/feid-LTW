@@ -22,9 +22,6 @@ class SqlSuiteRepository:
     def list(self, project_id: str) -> list[TestSuite]:
         return self._select(T.project_id == project_id)
 
-    def with_member(self, member_id: str) -> list[str]:
-        return [r[0] for r in self._connection.execute(select(M.suite_id).where(M.member_id == member_id).distinct())]
-
     def add(self, suite: TestSuite) -> None:
         self._connection.execute(insert(TEST_SUITES).values(**_row(suite)))
         self._write_members(suite)

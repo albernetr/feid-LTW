@@ -1,4 +1,4 @@
-"""Live document typography (size, font, spacing), remembered per person; moved from the v1 (E5.4)."""
+"""Live document typography (size, font, spacing), remembered per person (E5.4)."""
 from __future__ import annotations
 
 from nicegui import ui

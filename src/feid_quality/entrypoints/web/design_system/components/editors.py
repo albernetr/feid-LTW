@@ -1,5 +1,5 @@
-"""Value editors for typed custom fields (list, checklist, table, image/attachment, radio options), moved from
-the v1 `app/pages/common.py` (E5.4). File uploads go through the saver the application registers (`set_file_saver`):
+"""Value editors for typed custom fields (list, checklist, table, image/attachment, radio options; E5.4).
+File uploads go through the saver the application registers (`set_file_saver`):
 where files live is not the design system's business."""
 from __future__ import annotations
 

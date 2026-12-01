@@ -8,7 +8,7 @@ import re
 SECRET_NAME = re.compile(r'[\w.-]{1,64}')
 PART_SIZE = 600          # Windows Credential Manager takes 2560 bytes per entry: a longer value (a session) goes in parts
 PARTS = 'ltw-parts:'     # what the entry of a value in parts says, with how many; a part is `name#n` (never a valid name)
-DEFAULT_SERVICE = 'local-test-workspace'   # the credential store service the v1 also uses: one set of secrets
+DEFAULT_SERVICE = 'local-test-workspace'   # the service of the credential store
 
 
 def validate_secret_name(name: str) -> str:

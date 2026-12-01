@@ -1,11 +1,11 @@
-"""Small editors shared by the screens that build tests (moved from the v1 `app/pages/widgets.py`). They take
+"""Small editors shared by the screens that build tests. They take
 GETTERS so they keep working when the draft is replaced."""
 import json
 
 from nicegui import ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import badge, key_value_rows, parse_value, show_value
+from feid_quality.entrypoints.web.design_system.components import badge, parse_value, show_value
 
 _VOCABULARY: dict = {}
 
@@ -21,18 +21,11 @@ STRING_ONLY = ('contains', 'not_contains', 'regex', 'json_regex', 'header_equals
 METHOD_TONE = {'GET': 'positive', 'POST': 'primary', 'PUT': 'attention', 'PATCH': 'accent', 'DELETE': 'negative'}
 
 
-def method_badge(method):
-    return badge(method, METHOD_TONE.get(method, 'neutral'), classes='w-14 justify-center text-xs')
-
-
 def status_chip(http_status, error=False):
     if error or not http_status:
         return badge('error' if error else '—', 'negative' if error else 'neutral', classes='text-xs')
     tone = 'positive' if http_status < 300 else 'warning' if http_status < 400 else 'negative'
     return badge(str(http_status), tone, classes='text-xs')
-
-
-kv_rows = key_value_rows
 
 
 def json_box(value, on_set):

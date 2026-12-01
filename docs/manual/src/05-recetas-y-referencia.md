@@ -355,7 +355,7 @@ Una aserción mal formada **no rompe** la ejecución: simplemente falla y muestr
 | Scheduler | `scripts\scheduler.bat` · `python run.py --scheduler` |
 | Pruebas de la herramienta | `scripts\test.bat` |
 | Servicio de ejemplo | `python -m sample_app.server 8765` |
-| Datos de demostración | `python scripts/seed_demo.py` (con `TEST_WORKSPACE_HOME` apuntando a una carpeta vacía) |
+| Datos de demostración | `python scripts/seed_demo.py` (con `FEID_QUALITY_HOME` apuntando a una carpeta vacía) |
 | Paquete distribuible | `python scripts/make_release.py 1.0.0` |
 | Agentes | `python run.py --run / --validate / --schema` |
 | Reporte de estatus | `python run.py --status-report reporte.html [--project N] [--days 14] [--notes T]` |
@@ -401,4 +401,4 @@ Una aserción mal formada **no rompe** la ejecución: simplemente falla y muestr
 
 ## 20.8 Acerca de esta versión
 
-**Local Test Workspace 1.0.0** · Windows · Python 3.11+ · interfaz NiceGUI · navegador de pruebas Playwright/Chromium. Documentos relacionados: [AGENTS.md](AGENTS.md) (protocolo para agentes), [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) (límites conocidos), [ARCHITECTURE.md](ARCHITECTURE.md), [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md), [TEST_REPORT.md](TEST_REPORT.md) y [CHANGELOG.md](CHANGELOG.md).
+**Local Test Workspace 1.0.0** · Windows · Python 3.11+ · interfaz NiceGUI · navegador de pruebas Playwright/Chromium. Documentos relacionados: [AGENTS.md](AGENTS.md) (protocolo para agentes), [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) (límites conocidos), [ARCHITECTURE.md](ARCHITECTURE.md), [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md), [CHANGELOG.md](CHANGELOG.md).

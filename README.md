@@ -41,7 +41,7 @@ python run.py                # interfaz web
 python run.py --scheduler    # scheduler (un proceso por workspace)
 ```
 
-**La base SQLite vive dentro del paquete**: `data\workspace.sqlite3` junto a la aplicación (o junto al `.exe`), con `data\evidence\` (capturas/trazas) y `data\logs\`. Mover o copiar la carpeta del paquete mueve también todo el trabajo. Si ya usabas una versión anterior, su base de `~\.local_test_workspace` se copia una sola vez a `data\` (el original no se borra). Variables opcionales: `TEST_WORKSPACE_HOME` (otra carpeta de datos) y `LTW_PORT` (puerto, 8080 por defecto). Si la carpeta del paquete es de solo lectura (p. ej. `Program Files`) se usa el perfil del usuario. Los secretos no van en la base: están en el Administrador de credenciales de Windows.
+**Los datos** (base SQLite, `evidence\` y `logs\`) están en `%LOCALAPPDATA%\FEID Quality`. Si junto a la aplicación hay una carpeta `data`, se usa esa: copiar la carpeta de la aplicación copia también el trabajo (con `FEID_QUALITY_PORTABLE=1` se crea sola). Variables opcionales: `FEID_QUALITY_HOME` (otra carpeta de datos) y `LTW_PORT` (puerto, 8080 por defecto). Los secretos no van en la base: están en el Administrador de credenciales de Windows.
 
 ## Qué incluye
 
@@ -64,7 +64,7 @@ python run.py --scheduler    # scheduler (un proceso por workspace)
 
 El manual de usuario completo (20 capítulos) se genera a partir de [docs/manual/src/](docs/manual/src/) con `python scripts/build_manual.py`, que produce `MANUAL_DE_USUARIO.md` y, en `docs/manual/`, las versiones HTML y PDF — no están versionadas en el repositorio (son binarios reconstruibles); se publican como adjuntos en los [Releases](https://github.com/albernetr/feid-LTW/releases) de este repositorio.
 
-[USER_GUIDE.md](USER_GUIDE.md) · [AGENTS.md](AGENTS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) · [TEST_REPORT.md](TEST_REPORT.md) · [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) · [CHANGELOG.md](CHANGELOG.md) · [BACKLOG.md](BACKLOG.md)
+[USER_GUIDE.md](USER_GUIDE.md) · [AGENTS.md](AGENTS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) · [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) · [CHANGELOG.md](CHANGELOG.md) · [BACKLOG.md](BACKLOG.md)
 
 ## Uso responsable
 

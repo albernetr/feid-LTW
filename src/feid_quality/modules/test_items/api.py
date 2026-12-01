@@ -56,12 +56,12 @@ __all__ += ['operation_response_schema']
 from .application import components as _components  # noqa: E402
 from .application.openapi import MAX_SPEC_BYTES, contract_tags, module_base_url, parse_openapi  # noqa: E402
 from .domain.component import (  # noqa: E402
-    STATUS_LABELS as COMPONENT_STATUS_LABELS, component_flags, component_tags, with_contract, with_operation,
-    with_operation_changed, with_views, without_operations, without_view)
+    STATUS_LABELS as COMPONENT_STATUS_LABELS, component_tags, with_contract, with_operation, with_operation_changed,
+    with_views, without_operations, without_view)
 
 __all__ += ['register_component', 'identify_component', 'classify_component', 'link_component_environments',
             'change_component_catalog', 'move_component', 'fetch_contract', 'COMPONENT_STATUS_LABELS',
-            'component_flags', 'component_tags', 'with_contract', 'with_operation', 'with_operation_changed',
+            'component_tags', 'with_contract', 'with_operation', 'with_operation_changed',
             'with_views', 'without_operations', 'without_view', 'MAX_SPEC_BYTES', 'contract_tags',
             'module_base_url', 'parse_openapi']
 

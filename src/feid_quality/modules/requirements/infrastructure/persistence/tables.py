@@ -16,7 +16,7 @@ REQUIREMENTS = Table(
     'requirements', METADATA,
     Column('id', UUID, primary_key=True),
     Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
-    # Assigned by the server and never changed; empty while the project has no prefix (as in the v1). Its
+    # Assigned by the server and never changed; empty while the project has no prefix. Its
     # uniqueness per project is checked by the use case, because SQL Server treats NULLs as equal in UNIQUE.
     Column('code', Unicode(32)),
     Column('title', Unicode(250), nullable=False),
@@ -27,7 +27,7 @@ REQUIREMENTS = Table(
     Column('priority', enum_column_type(_PRIORITIES), nullable=False),
     Column('parent_id', UUID, ForeignKey('requirements.id')),
     Column('level', Key),
-    Column('feature_id', UUID),            # `features` still lives in the v1: no foreign key until it moves
+    Column('feature_id', UUID),            # it may be deleted later
     Column('schema_ref', Key, nullable=False),
     Column('schema_version', Number, nullable=False),
     Column('attributes', Json, nullable=False),

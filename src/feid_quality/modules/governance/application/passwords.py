@@ -1,4 +1,4 @@
-"""Password hashing of the people who sign in (CR-27), moved from the v1 `core` as it was."""
+"""Password hashing of the people who sign in (CR-27)."""
 from __future__ import annotations
 
 import hashlib

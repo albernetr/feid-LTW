@@ -6,17 +6,14 @@ from sqlalchemy import Connection
 from .application import collections as _collections
 from .application import sessions as _sessions
 from .domain.collection import Collection, CollectionItem
-from .domain.session import (
-    MAX_BODY_STORED, MAX_RECORDS, ExplorationRecord, ExplorationSession, SessionKind, SessionScope, SessionStatus,
-    to_discard, trim_response)
+from .domain.session import MAX_BODY_STORED, ExplorationRecord, ExplorationSession, SessionKind, SessionScope
 from .infrastructure.persistence.collection_repository import SqlCollectionRepository
 from .infrastructure.persistence.session_repository import SqlSessionRepository
 
 __all__ = [
-    'MAX_BODY_STORED', 'MAX_RECORDS', 'ExplorationRecord', 'ExplorationSession', 'SessionKind', 'SessionScope',
-    'SessionStatus', 'to_discard', 'trim_response', 'record', 'history', 'get_record', 'get_session', 'set_star',
-    'owned_record', 'delete_record', 'clear_history', 'delete_for_project', 'migrate_session',
-    'Collection', 'CollectionItem', 'create_collection', 'collections', 'get_collection', 'update_collection',
+    'MAX_BODY_STORED', 'ExplorationRecord', 'ExplorationSession', 'SessionKind', 'SessionScope',
+    'record', 'history', 'get_record', 'get_session', 'set_star',
+    'delete_record', 'clear_history', 'delete_for_project', 'Collection', 'CollectionItem', 'create_collection', 'collections', 'get_collection', 'update_collection',
     'delete_collection', 'add_item', 'get_item', 'update_item', 'delete_item',
 ]
 
@@ -37,10 +34,6 @@ def get_session(connection: Connection, session_id: str) -> ExplorationSession |
     return SqlSessionRepository(connection).get_session(session_id)
 
 
-def owned_record(connection: Connection, record_id: str, owner_id: str):
-    return _sessions.owned(SqlSessionRepository(connection), record_id, owner_id)
-
-
 def set_star(connection: Connection, record_id: str, **fields) -> ExplorationRecord:
     return _sessions.set_star(SqlSessionRepository(connection), record_id, **fields)
 
@@ -57,10 +50,6 @@ def delete_for_project(connection: Connection, project_id: str) -> int:
     """The project's history sessions and collections; answers how many sessions went."""
     _collections.delete_for_project(SqlCollectionRepository(connection), project_id)
     return _sessions.delete_for_project(SqlSessionRepository(connection), project_id)
-
-
-def migrate_session(connection: Connection, session: ExplorationSession, records: list[ExplorationRecord]) -> str:
-    return _sessions.migrate(SqlSessionRepository(connection), session, records)
 
 
 # --------------------------------------------------------------------------- collections (E6.2b-2f)
@@ -121,12 +110,11 @@ __all__ += ['interface_id', 'normalize_path', 'template_regex']
 
 # --------------------------------------------------------------------------- the map of a bot's paths (CR-29)
 from .application import conversations as _conversations  # noqa: E402
-from .domain.conversation import (  # noqa: E402
-    ConversationExploration, ConversationNode, ConversationTurn, nodes_of_tree)
+from .domain.conversation import ConversationExploration, ConversationTurn  # noqa: E402
 from .infrastructure.persistence.conversation_repository import SqlConversationRepository  # noqa: E402
 
-__all__ += ['ConversationExploration', 'ConversationNode', 'ConversationTurn', 'nodes_of_tree', 'conversation_of',
-            'record_conversation_path', 'delete_conversation_of', 'delete_conversations_for_project', 'migrate_conversation']
+__all__ += ['ConversationExploration', 'ConversationTurn', 'conversation_of',
+            'record_conversation_path', 'delete_conversation_of', 'delete_conversations_for_project']
 
 
 def conversation_of(connection: Connection, implementation_id: str) -> ConversationExploration | None:
@@ -144,10 +132,6 @@ def delete_conversation_of(connection: Connection, implementation_id: str) -> in
 
 def delete_conversations_for_project(connection: Connection, project_id: str) -> int:
     return SqlConversationRepository(connection).delete_for_project(project_id)
-
-
-def migrate_conversation(connection: Connection, found: ConversationExploration) -> None:
-    SqlConversationRepository(connection).save(found)
 
 
 # --------------------------------------------------------------------------- the Observador (CR-16)
@@ -210,12 +194,6 @@ def set_interface_baseline(connection: Connection, interface_id_: str, **fields)
 
 def forget_interface(connection: Connection, interface_id_: str, project_id: str) -> ObservedInterface:
     return _interfaces.forget(SqlInterfaceRepository(connection), interface_id_, project_id=project_id)
-
-
-def migrate_interface(connection: Connection, document: dict, **audit) -> ObservedInterface:
-    found = ObservedInterface(**ObservedInterface.parts(document), revision=1, **audit)
-    SqlInterfaceRepository(connection).add(found)
-    return found
 
 
 def delete_interfaces_for_project(connection: Connection, project_id: str) -> int:

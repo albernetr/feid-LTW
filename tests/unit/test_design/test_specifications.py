@@ -1,15 +1,12 @@
 """E6.1: test specifications through the single door; steps have identity; what a specification verifies is a
 trace link to a requirement and some of its criteria."""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.bootstrap.runtime import build_runtime  # noqa: E402
-from feid_quality.capabilities import CapabilityError, ErrorCode  # noqa: E402
-from feid_quality.modules.governance.api import Actor, ActorKind, AutonomyLevel  # noqa: E402
-from feid_quality.platform.persistence.engine import memory_url  # noqa: E402
+from feid_quality.bootstrap.runtime import build_runtime
+from feid_quality.capabilities import CapabilityError, ErrorCode
+from feid_quality.modules.governance.api import Actor, ActorKind, AutonomyLevel
+from feid_quality.platform.persistence.engine import memory_url
 
 HUMAN = Actor('human-1', ActorKind.HUMAN, 'Tester')
 

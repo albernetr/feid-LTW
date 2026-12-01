@@ -1,4 +1,4 @@
-"""A conversation tab of the workbench (E6.2b-2d, moved from the v1 `app/pages/chat_page.py`; everything it does goes
+"""A conversation tab of the workbench (E6.2b-2d; everything it does goes
 through capabilities).
 
 Conversations: talk live with a chatbot / conversational API, one message at a time, instead of writing the turns

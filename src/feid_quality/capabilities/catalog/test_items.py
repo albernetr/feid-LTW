@@ -1,5 +1,5 @@
 """Test item capabilities (CR-5/CR-6): the project's modules (SYSTEM) and components (COMPONENT), and in time the
-rest of what is tested. Moved from the v1 as it was: whatever the v1 record carried travels in `definition`."""
+rest of what is tested. What is particular to each one travels in `definition`."""
 from __future__ import annotations
 
 import datetime as dt

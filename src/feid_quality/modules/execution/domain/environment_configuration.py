@@ -119,7 +119,7 @@ def configuration(wanted: EnvironmentConfiguration, others: list[Environment],
         raise InvalidValue('El ambiente debe servir backend, frontend, o ambos')
     auth = _authentication(wanted, current.auth if current else {})
     hosts = [_checked(validate_hostname, h) for h in wanted.trusted_hosts if h.strip()]
-    kept = {k: v for k, v in (current.attributes if current else {}).items() if k != 'variables_v1'}
+    kept = {k: v for k, v in (current.attributes if current else {}).items()}
     return {'name': name, 'base_url': wanted.base_url.strip(), 'ui_base_url': wanted.ui_base_url.strip(),
             'variables': {k: v for k, v in wanted.variables.items() if k.strip()}, 'auth': auth,
             'attributes': {**kept, 'trusted_hosts': hosts, 'is_backend': wanted.is_backend,

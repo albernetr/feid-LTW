@@ -6,10 +6,10 @@ A plain Python dict, not JSON on disk and not a database table — a fixed catal
 request. `ElementKindSchema.render` is `None` wherever the block factory isn't a fixed 1:1 attribute mapping
 (`CONTAINER`: depends on `direction`; `TABLE`: depends on `mode`; `TEXT`: depends on `heading`; `IMAGE`: needs
 building a URL from `file`; `CHECKLIST`: needs transforming each item's shape; `FIELD`: no `Source` resolver
-exists yet, so it always falls back) — see `app/domain_render.py` for the real per-`kind` logic. Only `LINE`
+exists yet, so it always falls back) — see `application/rendering` for the real per-`kind` logic. Only `LINE`
 and `LIST` still map declaratively via `RenderSpec`. Every `kind` with `allows_children: True`
 (`CONTAINER`/`REPEAT`/`RELATED`) also needs its children rendered first, a structural concern shared by those
-three, not a `RenderSpec` substitution — handled once in `domain_render.py`, not duplicated per `kind`."""
+three, not a `RenderSpec` substitution — handled once in `application/rendering`, not duplicated per `kind`."""
 from __future__ import annotations
 
 import dataclasses
@@ -73,11 +73,7 @@ class ElementKindSchema:
 
 
 ELEMENT_SCHEMA: Dict[ElementKind, ElementKindSchema] = {
-    # Atributos y `render` acá abajo están alineados con los nombres REALES que usa
-    # `report_designer.py`/`domain_render.py` (`app/pages/report_designer.py::_new_node`) -- una primera
-    # versión de este catálogo había inventado nombres idealizados (`elementData`, `backgroundColor`...)
-    # antes de que hubiera datos reales circulando; se corrigieron al chocar contra la implementación real,
-    # igual que pasó antes con `Element` mismo.
+    # The attributes are named as the Designer keeps them.
     ElementKind.CONTAINER: ElementKindSchema(
         attributes={
             'direction': AttributeSpec(type=ContainerDirection, required=True, default=ContainerDirection.COLUMN,

@@ -33,7 +33,7 @@
 ## Reiniciar workspace
 - Borra la base y, por defecto, las evidencias; **no se puede deshacer** y no hay papelera. Exporta antes (`/portable`) si quieres conservar algo.
 - No toca los secretos del Administrador de credenciales: son por nombre, no por workspace, y podrían usarse en otro ambiente.
-- Por línea de comandos (`python run.py --reset-workspace --yes`) actúa sobre el workspace que `TEST_WORKSPACE_HOME` (o el valor por defecto) resuelva en ese momento; cierra el scheduler y la interfaz antes, o puede fallar por archivo en uso.
+- Por línea de comandos (`python run.py --reset-workspace --yes`) actúa sobre el workspace que `FEID_QUALITY_HOME` (o el valor por defecto) resuelva en ese momento; cierra el scheduler y la interfaz antes, o puede fallar por archivo en uso.
 
 ## Eliminar un proyecto con su contenido
 - Irreversible y no hay papelera: exporta antes (`/portable`) si quieres conservar algo de ese proyecto.
@@ -77,5 +77,5 @@
 ## Plataformas y entrega
 - Alcance actual: **Windows con Python 3.11+ instalado**. Probado en Windows 11 con Python 3.13; Linux/macOS no se han validado.
 - La base está en `data/` dentro del paquete: no se ejecuta desde ubicaciones de solo lectura sin caer al perfil del usuario, y los secretos **no** viajan con el paquete (están en el Administrador de credenciales de cada equipo).
-- El ejecutable PyInstaller no incluye Chromium de Playwright: los casos UI requieren `python -m playwright install chromium` en el equipo destino (o una instalación previa de Playwright). Ver `TEST_REPORT.md` para el estado de validación del ejecutable.
+- El ejecutable PyInstaller no incluye Chromium de Playwright: los casos UI requieren `python -m playwright install chromium` en el equipo destino (o una instalación previa de Playwright).
 - NiceGUI 3.x es requisito (la subida de archivos cambió respecto a 2.x).

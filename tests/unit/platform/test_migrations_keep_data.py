@@ -1,14 +1,11 @@
 """A migration never loses what an earlier one stored (found in E6.2a: rebuilding a table on SQLite cascaded
 the deletion of its children)."""
-import sys
-from pathlib import Path
 
 from alembic import command
 from sqlalchemy import text
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.platform.persistence.engine import create_database_engine, sqlite_url  # noqa: E402
-from feid_quality.platform.persistence.migrate import alembic_config, upgrade_to_head  # noqa: E402
+from feid_quality.platform.persistence.engine import create_database_engine, sqlite_url
+from feid_quality.platform.persistence.migrate import alembic_config, upgrade_to_head
 
 NOW = '2026-11-27 00:00:00'
 

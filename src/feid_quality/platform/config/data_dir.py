@@ -1,5 +1,5 @@
-"""Where runtime data lives (database, evidence, logs, reports): never inside the source tree
-(docs/architecture/persistence-model.md section 8)."""
+"""Where an installation keeps its data (docs/architecture/persistence-model.md section 8): `FEID_QUALITY_HOME`; a `data`
+folder next to the program, which makes it portable; or the per-user folder of the operating system."""
 from __future__ import annotations
 
 import os
@@ -8,20 +8,8 @@ from pathlib import Path
 
 APP_FOLDER = 'FEID Quality'
 HOME_ENV = 'FEID_QUALITY_HOME'
-PORTABLE_ENV = 'FEID_QUALITY_PORTABLE'
-
-
-def resolve_data_dir(*, override_env: str | None = None, portable_dir: Path | None = None,
-                     fallback: Path) -> Path:
-    """Generic resolution order: explicit override (environment variable) > portable folder if it is writable >
-    fallback. Both FEID Quality and the v1 resolve their folder with this same rule, each with its own values."""
-    if override_env:
-        override = os.environ.get(override_env)
-        if override:
-            return Path(override)
-    if portable_dir is not None and _writable(portable_dir.parent):  # the folder that holds (or will hold) it
-        return portable_dir
-    return fallback
+PORTABLE_ENV = 'FEID_QUALITY_PORTABLE'      # 1: the folder next to the program, made if it is not there
+PORTABLE_FOLDER = 'data'
 
 
 def user_data_dir(app_folder: str = APP_FOLDER) -> Path:
@@ -35,20 +23,18 @@ def user_data_dir(app_folder: str = APP_FOLDER) -> Path:
     return Path(base) / app_folder.lower().replace(' ', '-')
 
 
-def executable_dir() -> Path | None:
-    """Folder of the frozen executable, or None when running from source."""
-    return Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else None
+def program_dir() -> Path:
+    """The folder of the executable, or the one that holds `src/` when running from source."""
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parents[4]
 
 
 def feid_quality_data_dir() -> Path:
-    """FEID Quality: FEID_QUALITY_HOME, or <executable>/data in portable mode (FEID_QUALITY_PORTABLE=1 or a
-    frozen executable with a writable folder), otherwise the user data folder."""
-    portable = None
-    exe = executable_dir()
-    if os.environ.get(PORTABLE_ENV) == '1' or exe is not None:
-        portable = (exe or Path.cwd()) / 'data'
-    return resolve_data_dir(override_env=HOME_ENV, portable_dir=portable, fallback=user_data_dir())
-
-
-def _writable(path: Path) -> bool:
-    return path.exists() and os.access(path, os.W_OK)
+    override = os.environ.get(HOME_ENV, '').strip()
+    if override:
+        return Path(override)
+    portable = program_dir() / PORTABLE_FOLDER
+    if os.access(portable, os.W_OK) or (os.environ.get(PORTABLE_ENV) == '1' and os.access(program_dir(), os.W_OK)):
+        return portable
+    return user_data_dir()

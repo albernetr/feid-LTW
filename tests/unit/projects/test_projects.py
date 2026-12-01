@@ -1,16 +1,13 @@
 """E4.1: projects through the single door, with the rules the v1 already had."""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.bootstrap.runtime import build_runtime  # noqa: E402
-from feid_quality.capabilities import CapabilityError, ErrorCode  # noqa: E402
-from feid_quality.modules.governance.api import Actor, ActorKind  # noqa: E402
-from feid_quality.modules.projects import api as projects  # noqa: E402
-from feid_quality.modules.traceability.api import artifact_history  # noqa: E402
-from feid_quality.platform.persistence.engine import memory_url  # noqa: E402
+from feid_quality.bootstrap.runtime import build_runtime
+from feid_quality.capabilities import CapabilityError, ErrorCode
+from feid_quality.modules.governance.api import Actor, ActorKind
+from feid_quality.modules.projects import api as projects
+from feid_quality.modules.traceability.api import artifact_history
+from feid_quality.platform.persistence.engine import memory_url
 
 HUMAN = Actor('human-1', ActorKind.HUMAN, 'Tester')
 
@@ -63,15 +60,3 @@ def test_archiving_is_reversible_and_agents_cannot_archive(rt):
     with pytest.raises(CapabilityError) as denied:
         rt.pipeline.invoke('projects.archive', {}, actor=agent, project_id=pid, idempotency_key='k')
     assert denied.value.code is ErrorCode.FORBIDDEN
-
-
-def test_the_v1_migration_is_idempotent(rt):
-    from feid_quality.platform.persistence.schema import utc_now
-    from feid_quality.shared_kernel.artifacts import ArtifactType, LifecycleStatus
-    now = utc_now()
-    project = projects.Project('p-1', 'Viejo', '', LifecycleStatus.ARCHIVED, {}, 1, 'm', now, 'm', now)
-    counters = [projects.CodeCounter('p-1', ArtifactType.REQUIREMENT, 'HU', 5)]
-    with rt.engine.begin() as connection:
-        assert projects.migrate_project(connection, project, counters) == 'new'
-        assert projects.migrate_project(connection, project, counters) == 'unchanged'
-        assert projects.next_codes(connection, 'p-1', ArtifactType.REQUIREMENT) == ['HU-005']

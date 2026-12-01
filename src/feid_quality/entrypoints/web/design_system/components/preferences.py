@@ -1,4 +1,4 @@
-"""Per-person UI preferences kept in the browser session (moved from the v1, E5.4)."""
+"""Per-person UI preferences kept in the browser session (E5.4)."""
 from __future__ import annotations
 
 from nicegui import app

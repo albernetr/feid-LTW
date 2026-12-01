@@ -1,11 +1,8 @@
 """P12 / Q-022: per-service authorization; a project can only restrict the installation policy."""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.modules.governance.domain.connectivity import (  # noqa: E402
+from feid_quality.modules.governance.domain.connectivity import (
     Connector, ConnectorKind, ConnectivityPolicy, DataPolicy, PolicyScope, effective_access)
 
 FOUNDRY = Connector(id='foundry', kind=ConnectorKind.MODEL, provider='azure_foundry', name='Foundry', is_local=False)

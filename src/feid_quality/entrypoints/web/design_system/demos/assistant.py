@@ -1,4 +1,4 @@
-"""Live demo of the AI assistant chrome: a fixed route with a memory that lasts as long as the server. It is in no menu."""
+"""Live demo of the AI assistant chrome: a fixed route with a memory that lasts as long as the server. The application does not register it."""
 from nicegui import ui
 
 from feid_quality.entrypoints.web.design_system.components.assistant import (

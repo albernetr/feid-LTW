@@ -6,7 +6,7 @@ from __future__ import annotations
 from nicegui import ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import empty_state, guard
+from feid_quality.entrypoints.web.design_system.components import empty_state
 from feid_quality.entrypoints.web.shared import report_export
 from feid_quality.entrypoints.web.shared.run_page import RunPage
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project

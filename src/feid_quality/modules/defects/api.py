@@ -5,16 +5,16 @@ from sqlalchemy import Connection
 
 from .application import defects as _defects
 from .domain.defect import (
-    BRIEF_FORMAT, DETECTION_LABELS, FINISHED, MOVES, OPEN, PRIORITY_LABELS, SEVERITY_LABELS, STATUS_LABELS, Defect,
-    DefectStatus, Detection, DetectionKind, Severity, Verification)
-from .domain.dispatch import DefectDispatch, DispatchStatus, ExternalCategory, content as dispatch_content, shown_attributes
+    DETECTION_LABELS, FINISHED, OPEN, PRIORITY_LABELS, SEVERITY_LABELS, STATUS_LABELS, Defect, DefectStatus,
+    Detection, DetectionKind, Severity)
+from .domain.dispatch import DefectDispatch, DispatchStatus, content as dispatch_content, shown_attributes
 from .infrastructure.persistence.defect_repository import SqlDefectRepository
 
 __all__ = [
     'DETECTION_LABELS', 'PRIORITY_LABELS', 'SEVERITY_LABELS', 'STATUS_LABELS', 'shown_attributes',
-    'BRIEF_FORMAT', 'FINISHED', 'MOVES', 'OPEN', 'Defect', 'DefectStatus', 'Detection', 'DetectionKind', 'Severity',
-    'Verification', 'report', 'get', 'find', 'open_for_test', 'update', 'move', 'mark_duplicate',
-    'detecting_test', 'record_verification', 'delete_for_project', 'DefectDispatch', 'DispatchStatus', 'ExternalCategory',
+    'FINISHED', 'OPEN', 'Defect', 'DefectStatus', 'Detection', 'DetectionKind', 'Severity',
+    'report', 'get', 'find', 'open_for_test', 'update', 'move', 'mark_duplicate',
+    'detecting_test', 'record_verification', 'delete_for_project', 'DefectDispatch', 'DispatchStatus', 
     'dispatch_content', 'dispatches', 'current_dispatch', 'record_dispatch', 'record_sync',
 ]
 

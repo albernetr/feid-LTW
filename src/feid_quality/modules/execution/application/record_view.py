@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from ..domain.execution import TestExecution, TestRun
 
-KINDS_OF_RUN = {'WORKFLOW': 'suite', 'SUITE': 'suite_group'}   # the v1 names, which the reports still use
+KINDS_OF_RUN = {'WORKFLOW': 'suite', 'SUITE': 'suite_group'}   # as the reports name them
 EVIDENCE_KEYS = {'SCREENSHOT': 'screenshot', 'TRACE': 'trace', 'VIDEO': 'video'}
 
 

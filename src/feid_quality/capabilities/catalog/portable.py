@@ -31,9 +31,6 @@ from .portable_import import KEPT, MERGE, NEW, REPLACED, SKIPPED, PackageImport
 MAX_PACKAGE_BYTES = 50_000_000
 IMPORTED, RESET = 'workspace.imported', 'workspace.reset'
 WORKSPACE = 'WORKSPACE'
-RESET_PHRASE = 'REINICIAR'
-
-
 class _Input(BaseModel):
     model_config = ConfigDict(extra='forbid')
 

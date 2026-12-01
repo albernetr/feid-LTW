@@ -1,14 +1,11 @@
 """E5.1: a versioned schema catalog; a version in use is never rewritten."""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.bootstrap.runtime import build_runtime  # noqa: E402
-from feid_quality.capabilities import CapabilityError, ErrorCode  # noqa: E402
-from feid_quality.modules.governance.api import Actor, ActorKind  # noqa: E402
-from feid_quality.platform.persistence.engine import memory_url  # noqa: E402
+from feid_quality.bootstrap.runtime import build_runtime
+from feid_quality.capabilities import CapabilityError, ErrorCode
+from feid_quality.modules.governance.api import Actor, ActorKind
+from feid_quality.platform.persistence.engine import memory_url
 
 HUMAN = Actor('human-1', ActorKind.HUMAN, 'Tester')
 

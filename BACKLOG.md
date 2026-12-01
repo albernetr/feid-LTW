@@ -5,7 +5,7 @@ Estado: implementado; pendientes marcados abajo
 
 ## Criterios de estado
 
-- `[x]` implementado y validado con una comprobación reproducible (ver TEST_REPORT.md)
+- `[x]` implementado y validado con una comprobación reproducible
 - `[~]` parcialmente implementado o con cobertura incompleta
 - `[ ]` pendiente
 
@@ -20,7 +20,7 @@ Estado: implementado; pendientes marcados abajo
 - [x] Motor visual de aserciones: headers, tiempo, JSONPath, JSON Schema, comparaciones, contrato OpenAPI
 - [x] Casos UI declarativos con Playwright (validado con Chromium real)
 - [x] Editor visual de pasos sin depender de JSON
-- [x] Grabador híbrido: lanza Codegen, importa un subconjunto mediante AST y reporta instrucciones no soportadas (validado con una sesión real de Codegen; ver TEST_REPORT.md)
+- [x] Grabador híbrido: lanza Codegen, importa un subconjunto mediante AST y reporta instrucciones no soportadas (validado con una sesión real de Codegen)
 - [x] Suites API/UI secuenciales
 - [x] Suites: orden editable, políticas de fallo, reintentos, cancelación y variables compartidas
 - [x] Encadenamiento declarativo de respuestas entre casos
@@ -49,11 +49,10 @@ Estado: implementado; pendientes marcados abajo
 - [x] ARCHITECTURE.md
 - [x] USER_GUIDE.md
 - [x] DEVELOPER_GUIDE.md
-- [x] TEST_REPORT.md
 - [x] KNOWN_LIMITATIONS.md
 - [x] CHANGELOG.md
 - [~] Scripts Windows de instalación, pruebas y ejecución (escritos; `install.bat` completo no ejecutado de principio a fin en un equipo limpio)
-- [~] Empaquetado PyInstaller y validación del ejecutable en Windows (ver TEST_REPORT.md)
+- [~] Empaquetado PyInstaller y validación del ejecutable en Windows
 - [x] ZIP distribuible sin cachés, credenciales, bases personales ni evidencias privadas (`scripts/make_release.py`, con prueba)
 
 ## Laboratorio

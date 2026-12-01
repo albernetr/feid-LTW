@@ -81,10 +81,8 @@ Uno por agregado, en `modules/<contexto>/infrastructure/persistence/`, implement
 
 ## 8. Ubicación de los datos
 
-- Directorio de datos fuera del código (`platform/config`): por defecto, el de datos de usuario del sistema operativo (en Windows, `%LOCALAPPDATA%\FEID Quality\`); modo portable explícito para llevarlo junto al ejecutable.
+- Directorio de datos (`platform/config/data_dir`): `FEID_QUALITY_HOME`; si no, una carpeta `data` junto al programa (modo portátil; con `FEID_QUALITY_PORTABLE=1` se crea); si no, el del usuario (en Windows, `%LOCALAPPDATA%\FEID Quality\`).
 - Dentro: `feid_quality.sqlite3`, `evidence/<run_id>/`, `logs/`, `reports/`.
-- La base de la v1 (`workspace.sqlite3`, `ltwfeid/`) no se toca; la nueva es otro archivo (D2).
-- **Mientras conviven (2026-11-26, E4.0):** la base nueva vive **junto a la de la v1**, en la misma carpeta y sobre el mismo backend que eligió el usuario (`platform/persistence/storage_config`), para que lo que un equipo comparte (carpeta de red o Azure SQL) siga compartido al mover cada contexto (D7). Desde CR-26 (2026-12-01) la base nueva funciona sobre Azure SQL.
 - La evidencia vive en archivos; la base guarda ruta relativa, tamaño y `sha256`.
 - Los secretos nunca se guardan en la base: keyring o variables de entorno; la base solo guarda **nombres**.
 

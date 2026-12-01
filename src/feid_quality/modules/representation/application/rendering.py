@@ -1,8 +1,7 @@
 """The one document engine (E5.3): an `Element` tree (header, body, footer of a `DocumentTemplate`) to the blocks of
 `domain.document_blocks`, which `infrastructure.renderers.render` turns into HTML, Markdown, PDF and Word.
 
-It replaces the three engines of the v1 (`report_tree.py` for the classic output templates, `domain_render.py` and
-the Designer's own `layout_to_blocks`), keeping what each did:
+It draws in two modes:
 
 - Layout mode (the Designer's elements): CONTAINER rows/columns, TEXT, LINE, TABLE, IMAGE, LIST, CHECKLIST and the
   data elements FIELD, REPEAT and RELATED. Priority for every data element: real data of the chosen record ->
@@ -11,7 +10,7 @@ the Designer's own `layout_to_blocks`), keeping what each did:
   CONTAINERs are headed groups, and a section with nothing to show is left out of a real document.
 
 It knows nothing about stories, test cases or runs: their data comes through a `Resolver`, which the owner of the
-data supplies (today the v1, through `app/domain_resolve.py`)."""
+data supplies."""
 from __future__ import annotations
 
 import dataclasses
@@ -59,7 +58,7 @@ class NoData:
 # --------------------------------------------------------------------------- 12-column grid
 
 def col_span(node: dict) -> int:
-    """`col_span` (1-12) of an element (or a v1 node); derived from `width` when not declared."""
+    """`col_span` (1-12) of an element (or a Designer node); derived from `width` when not declared."""
     attributes = node.get('attributes', node)
     return attributes.get('col_span') or _WIDTH_TO_COL_SPAN.get(attributes.get('width', 'full'), 12)
 
@@ -183,7 +182,7 @@ def build_sections(nodes, resolve_known: Callable[[str], Any], custom_fields: di
                    field_types: dict | None = None) -> list:
     """The section tree of a report: a field the report knows is resolved (`resolve_known`), one of the record's schema
     reads `custom_fields` (`field_types`: the widgets its schemas declare). Empty sections, and groups left without
-    any, are omitted. Accepts `Element` dicts or v1 nodes (`{'kind': 'group'|'field', …}`)."""
+    any, are omitted. Accepts `Element` dicts or Designer nodes (`{'kind': 'group'|'field', …}`)."""
     sections = []
     for node in nodes or []:
         if not isinstance(node, dict):
@@ -272,15 +271,6 @@ def elements_to_blocks(elements, ctx: RenderContext | None = None) -> list:
         else:
             blocks.append(rd.row([{'span': col_span(e), 'children': [_element_block(e, ctx)]} for e in row]))
     return blocks
-
-
-def document_to_doc(document, ctx: RenderContext | None = None) -> dict:
-    """Header, body and footer as one flow of blocks (paging is the PDF exporter's job)."""
-    get = (lambda k: document.get(k)) if isinstance(document, dict) else (lambda k: getattr(document, k))
-    blocks = []
-    for region in ('header', 'body', 'footer'):
-        blocks += elements_to_blocks(list(get(region) or []), ctx)
-    return rd.doc(get('name'), blocks)
 
 
 def _element_block(element: dict, ctx: RenderContext) -> dict:
@@ -397,7 +387,7 @@ def _field_block(attrs: dict, ctx: RenderContext) -> dict:
 # --------------------------------------------------------------------------- data photo (E5.4, option A)
 
 class SnapshotResolver:
-    """Resolves fields from a photo of the data the host supplies (moved from the v1 `domain_resolve.py`):
+    """Resolves fields from a photo of the data the host supplies:
 
     - `record`: the chosen record as a flat dict (custom values under `custom_fields`);
     - `related`: its related rows, each `{'spec': {...}, 'last_run': {...} | None}` (a story's test cases);

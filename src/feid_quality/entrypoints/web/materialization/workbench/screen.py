@@ -282,15 +282,6 @@ class _Workbench:
         else:
             close()
 
-    def load_into_tab(self, draft):
-        """Replaces the open tab's draft in place (the editors keep their getters)."""
-        tab = self.tab
-        tab['draft'].clear()
-        tab['draft'].update({**drafts.new_draft(drafts.kind_of(draft)), **draft})
-        tab.update(result=None, run=None, record_id=None, previous=None, conn=None, volatile=[], inspection=None,
-                   counted=None)
-        self._redraw()
-
     def context(self, tab=None):
         """What an editor or a panel may do with one tab; every callable stays bound to that tab."""
         tab = tab or self.tab

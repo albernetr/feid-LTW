@@ -1,4 +1,4 @@
-"""`TestSuite` (a v1 «Suite», E6.3c-1): a group of workflows and implementations run together, in order, for one
+"""`TestSuite` (a «Suite», E6.3c-1): a group of workflows and implementations run together, in order, for one
 combined result. The environment is the one its loose implementations run in (a workflow brings its own)."""
 from __future__ import annotations
 

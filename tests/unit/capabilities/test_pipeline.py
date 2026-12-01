@@ -1,22 +1,19 @@
 """E3: every capability call goes through the same chain: policy, contract, one transaction, versions,
 audit and outbox."""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from alembic.autogenerate import compare_metadata  # noqa: E402
-from alembic.migration import MigrationContext  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from pydantic import BaseModel
 
-from feid_quality.bootstrap.runtime import build_runtime, schema  # noqa: E402
-from feid_quality.capabilities import Capability, CapabilityError, ErrorCode  # noqa: E402
-from feid_quality.modules.governance.api import Actor, ActorKind, AutonomyLevel, list_audit_events  # noqa: E402
-from feid_quality.modules.traceability.api import artifact_history  # noqa: E402
-from feid_quality.platform.persistence.engine import memory_url  # noqa: E402
-from feid_quality.shared_kernel.effects import EffectClass  # noqa: E402
-from feid_quality.shared_kernel.errors import NotFound  # noqa: E402
+from feid_quality.bootstrap.runtime import build_runtime, schema
+from feid_quality.capabilities import Capability, CapabilityError, ErrorCode
+from feid_quality.modules.governance.api import Actor, ActorKind, AutonomyLevel, list_audit_events
+from feid_quality.modules.traceability.api import artifact_history
+from feid_quality.platform.persistence.engine import memory_url
+from feid_quality.shared_kernel.effects import EffectClass
+from feid_quality.shared_kernel.errors import NotFound
 
 HUMAN = Actor('human-1', ActorKind.HUMAN, 'Tester')
 AGENT = Actor('agent-1', ActorKind.AGENT, 'Agente', autonomy_level=AutonomyLevel.ACT_REVERSIBLE)

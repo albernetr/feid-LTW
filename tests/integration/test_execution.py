@@ -1,0 +1,217 @@
+"""Running tests: one request, flows that cross modules, suites, tokens, schedules and the variables of each run."""
+import base64
+import datetime as dt
+import json
+import sys
+
+import pytest
+
+STATUS = lambda code: {'type': 'status', 'expected': code}      # noqa: E731
+LOGIN = {'body': {'user': 'qa', 'password': 'qa-pass'}, 'extract': [{'name': 'token', 'source': 'json', 'path': '$.token'}]}
+BEARER = {'headers': {'Authorization': 'Bearer {{token}}'}}
+
+
+# --------------------------------------------------------------------------- one test
+
+def test_a_request_passes_or_says_what_failed(project, sample_app):
+    env = project.environment(sample_app.url)
+    good = project.http('salud', 'GET', '/health', STATUS(200), {'type': 'json_equals', 'path': '$.status', 'expected': 'ok'},
+                        environment=env)
+    bad = project.http('sin permiso', 'GET', '/api/items', STATUS(200), environment=env)
+    assert project.run(good)['status'] == 'passed'
+    record = project.run(bad)
+    assert record['status'] == 'failed'
+    failure = project('execution.failure.get', record_id=record['id'])['failure']
+    assert failure['format'] == 'ltw.failure/1' and failure['diagnosis']['category'] == 'auth' and failure['response']['status'] == 401
+
+
+def test_a_missing_variable_stops_before_sending(project, sample_app):
+    env = project.environment(sample_app.url)
+    record = project.run(project.http('x', 'GET', '/health/{{nada}}', environment=env))
+    assert record['status'] != 'passed' and 'nada' in json.dumps(record, ensure_ascii=False)
+
+
+def test_a_secret_is_used_and_never_kept(project, call, sample_app, installation):
+    call('governance.secrets.store', name='CLAVE', value='tok-abc123')
+    env = project.environment(sample_app.url, auth={'type': 'bearer', 'secret': 'CLAVE'})
+    record = project.run(project.http('items', 'GET', '/api/items', STATUS(200), environment=env))
+    assert record['status'] == 'passed' and 'tok-abc123' not in json.dumps(record)
+    with installation.runtime.engine.connect() as connection:
+        for table in ('test_executions', 'step_executions', 'audit_events', 'evaluations'):
+            rows = connection.exec_driver_sql(f'SELECT * FROM {table}').fetchall()
+            assert 'tok-abc123' not in repr(rows), table
+
+
+def test_variables_are_fresh_and_the_persons_win(project, sample_app):
+    env = project.environment(sample_app.url, variables={'name': 'del ambiente'})
+    test = project.http('x', 'POST', '/api/login', environment=env,
+                        body={'id': '{{uuid}}', 'name': '{{name}}', 'n': '{{seq}}'})
+    project('execution.tests.run', implementation_id=test)
+    project('execution.tests.run', implementation_id=test)
+    sent = [e['steps'][0]['request']['body'] for e in project('execution.executions.list', implementation_id=test)['executions']]
+    assert len({s['id'] for s in sent}) == 2 and {s['name'] for s in sent} == {'del ambiente'}
+    assert sorted(int(s['n']) for s in sent) == [1, 2]
+
+
+# --------------------------------------------------------------------------- flows
+
+@pytest.fixture
+def order(project, sample_app, second_app):
+    """Signing in to one module and ordering in another one."""
+    identity, orders = project.environment(sample_app.url, 'identidad'), project.environment(second_app.url, 'pedidos')
+    login = project.http('login', 'POST', '/api/login', STATUS(200), environment=identity, **LOGIN)
+    create = project.http('crear', 'POST', '/api/items', STATUS(201), {'type': 'json_equals', 'path': '$.name', 'expected': 'qa'},
+                          environment=orders, body={})
+    enrich = [{'action': 'set', 'target': 'headers', 'path': 'Authorization',
+               'source': {'type': 'template', 'value': 'Bearer {{@login:$.token}}'}},
+              {'action': 'set', 'target': 'body', 'path': '$.name', 'source': {'type': 'step', 'step': 'login', 'path': '$.user.name'}}]
+    return {'login': login, 'create': create, 'identity': identity, 'orders': orders, 'enrich': enrich}
+
+
+def test_what_one_module_answers_enriches_the_request_to_another(project, order, second_app):
+    flow = project.flow('pedido', {'alias': 'login', 'implementation_id': order['login']},
+                        {'alias': 'crear', 'implementation_id': order['create'], 'environment_id': order['orders'],
+                         'enrich': order['enrich']}, environment=order['identity'])
+    run, executions = project.run_target('WORKFLOW', flow)
+    assert run['outcome'] == 'PASSED' and [e['outcome'] for e in executions] == ['PASSED', 'PASSED']
+    assert second_app.server.items[-1]['name'] == 'qa'
+
+
+def test_a_value_that_is_not_there_stops_the_step_without_sending(project, order, second_app):
+    enrich = [{**order['enrich'][1], 'source': {'type': 'step', 'step': 'login', 'path': '$.no.existe'}}]
+    flow = project.flow('pedido', {'alias': 'login', 'implementation_id': order['login']},
+                        {'alias': 'crear', 'implementation_id': order['create'], 'environment_id': order['orders'],
+                         'enrich': enrich}, environment=order['identity'])
+    before = len(second_app.server.items)
+    run, executions = project.run_target('WORKFLOW', flow)
+    assert run['outcome'] != 'PASSED' and executions[1]['outcome'] == 'ERROR' and len(second_app.server.items) == before
+
+
+def test_a_rule_only_looks_back(project, order, refused):
+    with refused('VALIDATION_ERROR'):
+        project.flow('pedido', {'alias': 'crear', 'implementation_id': order['create'], 'enrich': order['enrich']},
+                     {'alias': 'login', 'implementation_id': order['login']}, environment=order['identity'])
+
+
+def test_a_flow_stops_or_goes_on_and_tries_again(project, sample_app):
+    env = project.environment(sample_app.url)
+    bad, good = (project.http(t, 'GET', p, STATUS(200), environment=env) for t, p in (('mal', '/no'), ('bien', '/health')))
+    steps = ({'alias': 'a', 'implementation_id': bad}, {'alias': 'b', 'implementation_id': good})
+    halted, stopped = project.run_target('WORKFLOW', project.flow('para', *steps, environment=env, on_failure='STOP'))
+    assert [e['outcome'] for e in stopped] == ['FAILED'] and [s['status'] for s in halted['summary']['case_runs']] == ['failed', 'skipped']
+    run, followed = project.run_target('WORKFLOW', project.flow('sigue', *steps, environment=env, retries=1))
+    assert followed[-1]['outcome'] == 'PASSED' and run['outcome'] == 'FAILED'
+    assert [s['attempts'] for s in run['summary']['case_runs']] == [2, 1]
+
+
+def test_the_steps_share_what_was_extracted_and_only_some_may_run_again(project, sample_app):
+    env = project.environment(sample_app.url)
+    login = project.http('login', 'POST', '/api/login', STATUS(200), environment=env, **LOGIN)
+    items = project.http('items', 'GET', '/api/items', STATUS(200), environment=env, **BEARER)
+    flow = project.flow('f', {'alias': 'login', 'implementation_id': login}, {'alias': 'items', 'implementation_id': items},
+                        environment=env)
+    run, executions = project.run_target('WORKFLOW', flow)
+    assert run['outcome'] == 'PASSED' and len(executions) == 2
+    _, again = project.run_target('WORKFLOW', flow, only_aliases=['login'])
+    assert [e['outcome'] for e in again].count('PASSED') >= 1
+
+
+def test_a_run_can_be_cancelled(project, sample_app):
+    env = project.environment(sample_app.url)
+    test = project.http('x', 'GET', '/health', STATUS(200), environment=env)
+    flow = project.flow('f', *({'alias': f's{i}', 'implementation_id': test} for i in range(4)), environment=env)
+    run = project('execution.runs.start', target_type='WORKFLOW', target_id=flow)['run']
+    state = project('execution.runs.cancel', run_id=run['id'])
+    while not state['done']:
+        state = project('execution.runs.advance', run_id=run['id'])
+    assert state['run']['outcome'] == 'CANCELLED'
+
+
+def test_a_suite_runs_flows_and_loose_tests_and_keeps_who_asked(project, sample_app):
+    env = project.environment(sample_app.url)
+    test = project.http('x', 'GET', '/health', STATUS(200), environment=env)
+    flow = project.flow('f', {'alias': 'a', 'implementation_id': test}, environment=env)
+    suite = project('test_design.suites.create', title='S', environment_id=env, members=[
+        {'member_type': 'WORKFLOW', 'member_id': flow}, {'member_type': 'IMPLEMENTATION', 'member_id': test}])['suite']['id']
+    run, _ = project.run_target('SUITE', suite)
+    assert run['outcome'] == 'PASSED' and run['requested_by'] == 'local'
+    entries = [e['kind'] for e in project('execution.history.list')['entries']]
+    assert 'suite_group' in entries
+
+
+# --------------------------------------------------------------------------- data of each run
+
+def test_a_dataset_feeds_a_draw_kept_by_every_step(project, sample_app):
+    people = project('execution.datasets.create', name='personas', columns=['name'], rows=[{'values': {'name': n}} for n in ('Ana', 'Beto', 'Caro')])['dataset']['id']
+    env = project.environment(sample_app.url)
+    test = project.http('x', 'POST', '/api/login', environment=env, body={'user': '{{draw:persona.name}}'})
+    flow = project.flow('f', {'alias': 'a', 'implementation_id': test}, {'alias': 'b', 'implementation_id': test}, environment=env,
+                        draws=[{'alias': 'persona', 'dataset_id': people}])
+    _, executions = project.run_target('WORKFLOW', flow)
+    sent = {json.dumps(e['steps'][0]['request']['body']) for e in executions}
+    assert len(sent) == 1 and any(n in sent.copy().pop() for n in ('Ana', 'Beto', 'Caro'))
+    variants = project('materialization.workflows.variants', workflow_id=flow, count=2)['workflows']
+    assert len(variants) == 2 and not any(v['draws'] for v in variants)
+
+
+def test_datasets_come_from_files(call):
+    read = lambda name, text: call('execution.datasets.read_file', filename=name,      # noqa: E731
+                                   content_base64=base64.b64encode(text.encode()).decode())
+    assert read('a.csv', 'nombre,edad\nAna,3\n')['rows'] == [{'nombre': 'Ana', 'edad': '3'}]
+    assert read('a.json', '[{"x": 1}]')['columns'] == ['x']
+    assert len(read('a.txt', 'uno\ndos\n')['rows']) == 2
+
+
+def test_a_named_sequence_goes_on(project, refused):
+    project('projects.sequences.create', name='factura', next_value=7, step=2, format='FAC-{n:04}')
+    assert [project('projects.sequences.take', name='factura')['value'] for _ in range(2)] == ['FAC-0007', 'FAC-0009']
+    with refused('CONFLICT'):
+        project('projects.sequences.create', name='FACTURA')
+
+
+# --------------------------------------------------------------------------- tokens
+
+def _token_environment(project, sample_app, **token):
+    return project('execution.environments.configure', configuration={
+        'name': 'api', 'base_url': sample_app.url, 'auth_type': 'bearer', 'secret': 'TOKEN_API', 'token': token})['environment']['id']
+
+
+def test_a_token_is_obtained_when_it_is_missing_or_refused(project, call, sample_app):
+    env = _token_environment(project, sample_app, mode='http', url=f'{sample_app.url}/api/login', method='POST',
+                             body=LOGIN['body'], token_path='$.token')
+    test = project.http('items', 'GET', '/api/items', STATUS(200), environment=env)
+    assert project.run(test)['status'] == 'passed'
+    call('governance.secrets.store', name='TOKEN_API', value='vencido')
+    assert project.run(test)['status'] == 'passed'
+
+
+def test_a_token_may_come_from_a_command_that_says_why_it_failed(project, sample_app, refused):
+    env = _token_environment(project, sample_app, mode='command', command=f'"{sys.executable}" -c "print(\'tok-abc123\')"')
+    assert project('execution.environments.obtain_token', environment_id=env)['ends_with'] in 'tok-abc123'
+    assert project.run(project.http('items', 'GET', '/api/items', STATUS(200), environment=env))['status'] == 'passed'
+
+
+# --------------------------------------------------------------------------- schedules
+
+def test_the_scheduler_takes_what_is_due_and_says_how_it_went(project, installation, sample_app):
+    from feid_quality.entrypoints.worker.scheduler import run_due
+    env = project.environment(sample_app.url)
+    flow = project.flow('f', {'alias': 'a', 'implementation_id': project.http('x', 'GET', '/health', STATUS(200), environment=env)},
+                        environment=env)
+    past = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)).isoformat()
+    project('execution.schedules.create', workflow_id=flow, frequency='interval', interval_minutes=60, next_run_at=past)
+    run_due(installation.scheduler)
+    found = project('execution.schedules.list')['schedules'][0]
+    assert found['last_outcome'] and found['next_run_at'] > past
+    record = project('execution.history.list')['entries'][0]
+    assert record['executed_by'] == 'scheduler'
+
+
+def test_only_one_scheduler_serves_an_installation(home):
+    from feid_quality.bootstrap.scheduler import scheduler_lock
+    home.mkdir(exist_ok=True)
+    one, other = scheduler_lock(home), scheduler_lock(home)
+    one.acquire()
+    with pytest.raises(RuntimeError):
+        other.acquire()
+    one.release()

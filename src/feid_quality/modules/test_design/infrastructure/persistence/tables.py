@@ -23,7 +23,7 @@ TEST_SPECIFICATIONS = Table(
     Column('version', Number, nullable=False),
     Column('priority', enum_column_type(_PRIORITIES), nullable=False),
     Column('test_type', enum_column_type(_TYPES), nullable=False),
-    Column('feature_id', UUID),             # `features` still lives in the v1: no foreign key until it moves
+    Column('feature_id', UUID),             # it may be deleted later
     Column('schema_ref', Key, nullable=False),
     Column('schema_version', Number, nullable=False),
     Column('attributes', Json, nullable=False),

@@ -20,7 +20,7 @@ class SqlEnvironmentRepository:
         return _environment(row) if row else None
 
     def list(self, project_id: str | None = None) -> list[Environment]:
-        """Newest first (as the v1 listed them)."""
+        """Newest first."""
         query = select(ENVIRONMENTS).order_by(E.created_at.desc(), E.id)
         if project_id is not None:
             query = query.where(E.project_id == project_id)

@@ -116,7 +116,7 @@ def _own(ctx: CapabilityContext, specification_id: str) -> test_design.TestSpeci
 
 def link_verifies(ctx: CapabilityContext, s: test_design.TestSpecification, what: Verifies) -> None:
     """The requirement of the same project the specification verifies, and those of its criteria it covers;
-    anything else is dropped (as the v1 did with a criterion that no longer exists)."""
+    anything else is dropped."""
     targets = []
     requirement = requirements.get_requirement(ctx.connection, what.requirement_id) \
         if what.requirement_id else None

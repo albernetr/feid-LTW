@@ -12,8 +12,8 @@ from .application import schemas as _schemas
 from .application.schemas import Edit, InUse
 from .domain import builtins
 from .domain.document import DocumentStatus, DocumentTarget, DocumentTemplate
-from .domain.fields import AttributeType, FieldDefinition
-from .domain.schema import FieldSchema, SchemaStatus
+from .domain.fields import AttributeType
+from .domain.schema import FieldSchema
 from .infrastructure.persistence.document_repository import SqlDocumentRepository
 from .infrastructure.persistence.schema_repository import SqlSchemaRepository
 
@@ -22,7 +22,7 @@ BASE_FIELDS = builtins.BASE_FIELDS     # the requirement base, in every requirem
 STORY_FIELDS = builtins.STORY_FIELDS   # Como / Quiero / Para
 
 __all__ = [
-    'AttributeType', 'FieldDefinition', 'FieldSchema', 'SchemaStatus', 'Edit', 'InUse', 'DEFAULT_REQUIREMENT_SCHEMA',
+    'AttributeType', 'FieldSchema', 'Edit', 'InUse', 'DEFAULT_REQUIREMENT_SCHEMA',
     'BASE_FIELDS', 'STORY_FIELDS',
     'ensure_builtin_schemas', 'resolve_schema', 'get_schema', 'schema_versions', 'list_schemas', 'create_schema',
     'clone_schema', 'update_schema', 'archive_schema',

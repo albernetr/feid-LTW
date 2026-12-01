@@ -1,4 +1,4 @@
-"""`UiDriver` over Playwright (moved from the v1 `automation`, E6.3b).
+"""`UiDriver` over Playwright (E6.3b).
 
 - Headless: an isolated browser per test, with the captured session of the environment if there is one (a login
   behind SSO/MFA cannot be scripted), tracing kept only on failure and video only when the test asks for it.

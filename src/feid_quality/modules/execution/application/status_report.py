@@ -1,7 +1,7 @@
-"""The executive status report (`ltw.status/1`, moved from the v1 `reporting.collect`, CR-2): what is healthy, what
+"""The executive status report (`ltw.status/1`, CR-2): what is healthy, what
 changed, what is failing and since when, over the project's execution history. Pure: the caller hands in the
 executions and runs, the tests, flows and suites it describes (by plain rows, since they live in other modules), the
-schedules, and what still lives outside (the observer and whether the scheduler runs). Same rules as the v1."""
+schedules, and what still lives outside (the observer and whether the scheduler runs)."""
 from __future__ import annotations
 
 import datetime as dt

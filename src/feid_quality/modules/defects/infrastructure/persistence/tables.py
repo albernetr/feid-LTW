@@ -31,7 +31,7 @@ DEFECTS = Table(
     Column('detected_in_record_id', UUID),                  # exploration_records (they are discarded over time)
     Column('detected_by_implementation_id', UUID),          # the test that detected it: what verifying runs again
     Column('detected_in_workflow_id', UUID),
-    Column('detected_environment_id', UUID),                # `environments` still lives in the v1
+    Column('detected_environment_id', UUID),                # it may be deleted later
     Column('detected_at', UtcTimestamp),
     Column('duplicate_of_id', UUID, ForeignKey('defects.id')),
     Column('verifications', Json, nullable=False),

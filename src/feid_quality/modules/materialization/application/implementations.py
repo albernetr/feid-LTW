@@ -225,15 +225,3 @@ def put(repository: ImplementationRepository, implementation: TestImplementation
                     for n, s in enumerate(sorted(implementation.steps, key=lambda s: s.position))))
     stored.put(repository, implementation)
     return implementation
-
-
-def migrate(repository: ImplementationRepository, implementation: TestImplementation) -> str:
-    """One-time load from the v1: upsert by id. 'new', 'updated' or 'unchanged'."""
-    current = repository.get(implementation.id)
-    if current is None:
-        repository.add(implementation)
-        return 'new'
-    if current == implementation:
-        return 'unchanged'
-    repository.update(implementation)
-    return 'updated'

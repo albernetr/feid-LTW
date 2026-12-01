@@ -1,7 +1,7 @@
 """The browser engine: resolves the steps of a UI test (variables, secrets, where it may go) and hands them to a
 driver, which carries them out and leaves evidence. Like the HTTP engine, it stores nothing (decision B of E6.3).
 
-A driver fills `record` with the v1 contract every reader already knows: `steps` (one {index, action, passed,
+A driver fills `record` with what every reader knows: `steps` (one {index, action, passed,
 screenshot?} per action), `status` (passed | failed), `error`, and the names of the evidence files it kept
 (`screenshot`, `trace`, `video`) inside the evidence folder."""
 from __future__ import annotations

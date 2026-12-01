@@ -22,8 +22,8 @@ SRC = ROOT / 'src' / PACKAGE
 PYPROJECT = ROOT / 'pyproject.toml'
 BEGIN = '# >>> generated import-linter contracts (tools/architecture/generate_import_contracts.py)'
 END = '# <<< generated import-linter contracts'
-# Legacy v1 packages that new code must never import (M1).
-LEGACY_PACKAGES = ['app', 'sample_app', 'scripts']
+# What lives beside the product and it never imports (M1).
+BESIDE = ['sample_app', 'scripts']
 LAYERS = ['domain', 'application', 'infrastructure']
 # Third-party frameworks the domain must never import (R1: pure Python, no I/O, no frameworks).
 DOMAIN_FORBIDDEN_EXTERNAL = ['nicegui', 'fastapi', 'starlette', 'uvicorn', 'sqlalchemy', 'alembic', 'httpx',
@@ -39,7 +39,7 @@ def modules() -> list[str]:
 
 
 def web_contexts() -> list[str]:
-    reserved = {'shell', 'design_system'}
+    reserved = {'shell', 'design_system', 'shared'}
     return [name for name in _subpackages(SRC / 'entrypoints' / 'web') if name not in reserved]
 
 
@@ -62,8 +62,8 @@ def contracts() -> list[str]:
     mods = modules()
     out: list[str] = []
 
-    out.append(_contract('M1 - new code never imports the v1', 'forbidden',
-                         source_modules=[pkg], forbidden_modules=LEGACY_PACKAGES))
+    out.append(_contract('M1 - the product stands on its own', 'forbidden',
+                         source_modules=[pkg], forbidden_modules=BESIDE))
 
     out.append(_contract('R1/R3 - layers inside every module', 'layers',
                          containers=[f'{pkg}.modules.{m}' for m in mods],
@@ -104,7 +104,8 @@ def contracts() -> list[str]:
                          forbidden_modules=[f'{pkg}.modules', f'{pkg}.capabilities', f'{pkg}.entrypoints', f'{pkg}.platform']))
     out.append(_contract('W2 - design system has no business knowledge', 'forbidden',
                          source_modules=[f'{pkg}.entrypoints.web.design_system'],
-                         forbidden_modules=[f'{pkg}.capabilities'] + [f'{pkg}.entrypoints.web.{c}' for c in web_contexts()]))
+                         forbidden_modules=[f'{pkg}.capabilities', f'{pkg}.entrypoints.web.shared'] + [
+                             f'{pkg}.entrypoints.web.{c}' for c in web_contexts()]))
     out.append(_contract('W3 - screens never import other screens', 'independence',
                          modules=[f'{pkg}.entrypoints.web.{c}' for c in web_contexts()]))
     return out
@@ -114,7 +115,7 @@ def generated_block() -> str:
     header = '\n'.join([
         BEGIN,
         '[tool.importlinter]',
-        f'root_packages = {_list([PACKAGE] + LEGACY_PACKAGES)}',
+        f'root_packages = {_list([PACKAGE] + BESIDE)}',
         'include_external_packages = true',
         '',
     ])

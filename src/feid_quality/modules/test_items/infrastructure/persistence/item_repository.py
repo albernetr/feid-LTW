@@ -20,7 +20,7 @@ class SqlTestItemRepository:
         return _item(row) if row else None
 
     def list(self, project_id: str | None = None, kind: TestItemKind | None = None) -> list[TestItem]:
-        """Newest first (as the v1 listed them)."""
+        """Newest first."""
         query = select(TEST_ITEMS).order_by(T.created_at.desc(), T.id)
         if project_id is not None:
             query = query.where(T.project_id == project_id)

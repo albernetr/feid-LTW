@@ -79,7 +79,7 @@ Menú **Observador**. Aprende, solo de JSON, la forma real de las llamadas entre
 
 ## Base de datos compartida
 
-Lo único que se comparte es la base SQLite: apunta `TEST_WORKSPACE_HOME` a una carpeta compartida. Si la carpeta está en un recurso de red, la aplicación evita el modo WAL (inseguro en red) y espera a que otro usuario termine de escribir. Si dos personas editan el mismo caso o suite, la segunda en guardar recibe un aviso de conflicto y no sobrescribe en silencio. Pensado para pocas personas a la vez, no para uso intensivo concurrente.
+Lo único que se comparte es la base SQLite: apunta `FEID_QUALITY_HOME` a una carpeta compartida. Si la carpeta está en un recurso de red, la aplicación evita el modo WAL (inseguro en red) y espera a que otro usuario termine de escribir. Si dos personas editan el mismo caso o suite, la segunda en guardar recibe un aviso de conflicto y no sobrescribe en silencio. Pensado para pocas personas a la vez, no para uso intensivo concurrente.
 
 ## Variables y secretos
 

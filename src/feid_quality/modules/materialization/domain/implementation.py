@@ -124,7 +124,7 @@ class TestImplementation:
     title: str = ''                     # a specification's own implementation takes the specification's title
     specification_id: str | None = None
     specification_version: int | None = None
-    environment_id: str | None = None   # where it runs by default (`environments` still lives in the v1)
+    environment_id: str | None = None   # where it runs by default (it may be deleted later)
     tags: tuple[str, ...] = ()
     settings: dict = dataclasses.field(default_factory=dict)      # how it runs: timeouts, recording
     attributes: dict = dataclasses.field(default_factory=dict)    # anything else it carries (origin, hints, notes)

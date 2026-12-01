@@ -111,7 +111,7 @@ def render_html(doc):
 
 def render_html_fragment(blocks):
     """Igual que render_html, pero SOLO el fragmento de bloques -- sin `<!doctype>`/`<head>`/título/meta --
-    para una vista previa EN VIVO incrustada dentro de la app (ver app/pages/report_designer.py), que ya trae
+    para una vista previa EN VIVO incrustada dentro de la app (el Diseñador), que ya trae
     su propio contenedor de tipografía (common.live_doc_html) en vez de HTML_CSS, pensado para el documento
     exportado standalone."""
     e = html.escape
@@ -415,8 +415,7 @@ def render_pdf_from_html(html_text, destination):
 
 
 def render_layout_pdf(header_blocks, body_doc, footer_blocks, destination):
-    """Variante de `render_pdf_from_html` para un diseño del nuevo diseñador visual (app/pages/
-    report_designer.py): Encabezado/Pie se pasan como `header_template`/`footer_template` de Playwright
+    """Variante de `render_pdf_from_html` para un diseño del Diseñador: Encabezado/Pie se pasan como `header_template`/`footer_template` de Playwright
     (`display_header_footer=True`) -- a diferencia de ponerlos una vez arriba/abajo del HTML, esto los repite
     de VERDAD en cada página impresa. No toca `render_pdf_from_html` (lo sigue usando todo lo demás)."""
     from playwright.sync_api import sync_playwright

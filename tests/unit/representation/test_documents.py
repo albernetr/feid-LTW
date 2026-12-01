@@ -1,15 +1,12 @@
 """E5.3: one store of document templates and one engine for them."""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.bootstrap.runtime import build_runtime  # noqa: E402
-from feid_quality.capabilities import CapabilityError, ErrorCode  # noqa: E402
-from feid_quality.modules.governance.api import Actor, ActorKind  # noqa: E402
-from feid_quality.modules.representation.application import rendering  # noqa: E402
-from feid_quality.platform.persistence.engine import memory_url  # noqa: E402
+from feid_quality.bootstrap.runtime import build_runtime
+from feid_quality.capabilities import CapabilityError, ErrorCode
+from feid_quality.modules.governance.api import Actor, ActorKind
+from feid_quality.modules.representation.application import rendering
+from feid_quality.platform.persistence.engine import memory_url
 
 HUMAN = Actor('human-1', ActorKind.HUMAN, 'Tester')
 

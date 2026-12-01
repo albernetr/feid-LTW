@@ -23,7 +23,7 @@ TEST_RUNS = Table(
     Column('requested_by', UUID),
     Column('target_type', enum_column_type(TARGETS), nullable=False),
     Column('target_id', UUID),
-    Column('environment_id', UUID),           # `environments` still lives in the v1: no foreign key until it moves
+    Column('environment_id', UUID),           # it may be deleted later
     Column('execution_status', enum_column_type(STATUSES), nullable=False),
     Column('outcome', enum_column_type(OUTCOMES)),
     Column('summary', Json, nullable=False, server_default='{}'),

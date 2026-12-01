@@ -115,26 +115,25 @@ Con una cuenta ya creada, la pantalla de **Entrar** ofrece **Correo y contraseñ
 
 ## 2.5 Dónde se guardan los datos
 
-Por defecto, **dentro de la carpeta del paquete**, en `data\`:
+Por defecto, en tu perfil: `%LOCALAPPDATA%\FEID Quality`. Si junto a la aplicación hay una carpeta `data`, se usa esa (**modo portátil**; con `FEID_QUALITY_PORTABLE=1` se crea sola). Dentro:
 
 | Ruta | Contenido |
 |---|---|
-| `data\feid_quality.sqlite3` | Toda la información: proyectos, componentes, ambientes, casos, suites, programaciones, historial, observador. |
-| `data\evidence\` | Capturas de pantalla y trazas de los casos UI. |
-| `data\logs\` | Registros de la aplicación en formato JSON (con secretos ocultos). |
+| `feid_quality.sqlite3` | Toda la información: proyectos, componentes, ambientes, casos, suites, programaciones, historial, observador. |
+| `evidence\` | Capturas de pantalla y trazas de los casos UI. |
+| `logs\` | Registros de la aplicación en formato JSON (con secretos ocultos). |
 
-Mover o copiar la carpeta del paquete mueve también todo tu trabajo. Los **secretos** (tokens, claves) **no** están en la base: se guardan en el **Administrador de credenciales de Windows**.
+En modo portátil, mover o copiar la carpeta de la aplicación mueve también todo tu trabajo. Los **secretos** (tokens, claves) **no** están en la base: se guardan en el **Administrador de credenciales de Windows**.
 
-> **Si venías de una versión anterior:** si existe `~\.local_test_workspace`, su base se **copia una sola vez** a `data\` al iniciar. El original no se borra ni se sobrescribe.
-
-> **Si la carpeta del paquete es de solo lectura** (por ejemplo, `Program Files`), LTW usa tu perfil de usuario automáticamente.
+> **Si venías de la versión 1:** sus datos no se leen. Para traerlos, abre una vez esa carpeta de datos con el commit `d0294a3`, que los migra; después actualiza.
 
 ## 2.6 Variables de entorno opcionales
 
 | Variable | Para qué sirve | Por defecto |
 |---|---|---|
 | `LTW_PORT` | Puerto de la interfaz | `8080` |
-| `TEST_WORKSPACE_HOME` | Carpeta de datos alternativa (por ejemplo, una carpeta compartida) | `<paquete>\data` |
+| `FEID_QUALITY_HOME` | Carpeta de datos alternativa (por ejemplo, una carpeta compartida) | `data` junto a la aplicación, o `%LOCALAPPDATA%\FEID Quality` |
+| `FEID_QUALITY_PORTABLE` | `1`: crea y usa `data` junto a la aplicación | — |
 | `LTW_AGENT_TOKEN` | Token fijo para la API local de agentes | se genera uno y se guarda |
 | La que indiques en cada modelo de IA | Su clave (alternativa al almacén de credenciales): escribe el nombre de la variable en el modelo | ninguna |
 | `LTW_STORAGE_SECRET` | Secreto de sesión del navegador (quién inició sesión, posiciones de paneles) | valor local |
@@ -145,7 +144,7 @@ Ejemplo para usar otro puerto: `set LTW_PORT=8090` y luego `python run.py`.
 
 ## 2.7 Actualizar y desinstalar
 
-- **Actualizar:** descomprime la nueva versión en otra carpeta y copia tu carpeta `data\` encima de la nueva (o apunta `TEST_WORKSPACE_HOME` a la carpeta de datos antigua).
+- **Actualizar:** descomprime la nueva versión en otra carpeta. En modo portátil, copia además tu carpeta `data\`.
 - **Desinstalar:** cierra la aplicación y borra la carpeta. Los secretos guardados quedan en el Administrador de credenciales (servicio `local-test-workspace`); bórralos desde ahí o desde la pantalla **Ambientes → Secretos**.
 
 ---

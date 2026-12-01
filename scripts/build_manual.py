@@ -182,7 +182,7 @@ def build_html(body, toc, today):
     body = re.sub(r'<a id="[^"]+"></a>\n\n', '', body)            # anchors are for the Markdown version only
     rendered = markdown2.markdown(body, extras=['tables', 'fenced-code-blocks', 'cuddled-lists', 'strike', 'target-blank-links'])
     # relative links to sibling documents work from docs/manual/
-    rendered = re.sub(r'href="(AGENTS|KNOWN_LIMITATIONS|ARCHITECTURE|DEVELOPER_GUIDE|TEST_REPORT|CHANGELOG)\.md"', r'href="../../\1.md"', rendered)
+    rendered = re.sub(r'href="(AGENTS|KNOWN_LIMITATIONS|ARCHITECTURE|DEVELOPER_GUIDE|CHANGELOG)\.md"', r'href="../../\1.md"', rendered)
     rendered = re.sub(r'href="docs/agent/', 'href="../agent/', rendered)
     rendered = number_headings(rendered, toc)
     rendered = embed_images(rendered)

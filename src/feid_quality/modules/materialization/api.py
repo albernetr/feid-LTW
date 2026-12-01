@@ -6,21 +6,19 @@ from sqlalchemy import Connection
 
 from .application import implementations as _implementations
 from .application.implementations import implementation_id_for, is_own
-from .domain.assertions import ASSERTION_TYPES, EXTRACTION_SOURCES, JSON_TYPES, assertion_problem, extraction_problem
+from .domain.assertions import ASSERTION_TYPES, JSON_TYPES
 from .domain.codegen import steps_from_codegen
 from .domain.ui_steps import LOCATOR_KINDS, STEP_ACTIONS, ui_steps_problems
-from .domain.implementation import (
-    EPHEMERAL_ATTRIBUTES, HTTP_METHODS, PROOF_KEYS, ImplementationStep, StepKind, TestImplementation, clean_technical)
+from .domain.implementation import PROOF_KEYS, StepKind, TestImplementation, clean_technical
 from .infrastructure.persistence.implementation_repository import SqlImplementationRepository
 
 __all__ = [
     'put_implementation',
-    'TestImplementation', 'ImplementationStep', 'StepKind', 'HTTP_METHODS', 'PROOF_KEYS', 'EPHEMERAL_ATTRIBUTES',
-    'clean_technical', 'ASSERTION_TYPES', 'JSON_TYPES', 'EXTRACTION_SOURCES', 'assertion_problem',
-    'extraction_problem', 'implementation_id_for', 'is_own', 'get_implementation', 'implementations_of',
+    'TestImplementation', 'StepKind', 'PROOF_KEYS', 
+    'clean_technical', 'ASSERTION_TYPES', 'JSON_TYPES', 
+    'implementation_id_for', 'is_own', 'get_implementation', 'implementations_of',
     'list_implementations', 'save_for_specification', 'create_implementation', 'update_implementation',
-    'delete_implementation', 'release_specification', 'delete_for_project', 'migrate_implementation',
-    'STEP_ACTIONS', 'LOCATOR_KINDS', 'ui_steps_problems', 'steps_from_codegen',
+    'delete_implementation', 'release_specification', 'delete_for_project', 'STEP_ACTIONS', 'LOCATOR_KINDS', 'ui_steps_problems', 'steps_from_codegen',
 ]
 
 
@@ -65,26 +63,18 @@ def put_implementation(connection: Connection, implementation: TestImplementatio
     return _implementations.put(SqlImplementationRepository(connection), implementation)
 
 
-def migrate_implementation(connection: Connection, implementation: TestImplementation) -> str:
-    return _implementations.migrate(SqlImplementationRepository(connection), implementation)
-
-
 # --------------------------------------------------------------------------- workflows (E6.3c-1)
 from .application import workflows as _workflows  # noqa: E402
 from .domain.workflow import (  # noqa: E402
-    ALIAS_RE, ENRICH_ACTIONS, ENRICH_TARGETS, SOURCE_TYPES, DatasetDraw, FailurePolicy, TestWorkflow, WorkflowStep,
-    enrichment_problems, slugify_alias)
-from .domain.workflow import clean_draws as clean_workflow_draws  # noqa: E402
-from .domain.workflow import clean_policy as clean_workflow_policy  # noqa: E402
-from .domain.workflow import clean_steps as clean_workflow_steps  # noqa: E402
+    ENRICH_ACTIONS, ENRICH_TARGETS, SOURCE_TYPES, TestWorkflow, enrichment_problems, slugify_alias)
 from .infrastructure.persistence.workflow_repository import SqlWorkflowRepository  # noqa: E402
 
 __all__ += [
     'put_workflow',
-    'TestWorkflow', 'WorkflowStep', 'DatasetDraw', 'FailurePolicy', 'ALIAS_RE', 'ENRICH_TARGETS', 'ENRICH_ACTIONS',
+    'TestWorkflow', 'ENRICH_TARGETS', 'ENRICH_ACTIONS',
     'SOURCE_TYPES', 'enrichment_problems', 'slugify_alias', 'get_workflow', 'list_workflows', 'workflows_of',
     'create_workflow', 'update_workflow', 'delete_workflow', 'release_workflows', 'delete_workflows_for_project',
-    'migrate_workflow', 'clean_workflow_steps', 'clean_workflow_draws', 'clean_workflow_policy',
+    
 ]
 
 
@@ -130,10 +120,6 @@ def put_workflow(connection: Connection, workflow: TestWorkflow) -> TestWorkflow
     return _workflows.put(SqlWorkflowRepository(connection), workflow)
 
 
-def migrate_workflow(connection: Connection, workflow: TestWorkflow) -> str:
-    return _workflows.migrate(SqlWorkflowRepository(connection), workflow)
-
-
 from .application.authoring import (  # noqa: E402
     json_paths, sample_request_for_operation, snapshot_assertions, suggest_volatile_paths)
 
@@ -148,10 +134,9 @@ __all__ += ['case_of', 'implementation_data']
 # --------------------------------------------------------------------------- ltw.spec/1, the agents' protocol (CR-3)
 from .application import spec_protocol as _spec_protocol  # noqa: E402
 
-__all__ += ['SPEC_FORMAT', 'SPEC_SCHEMA', 'SPEC_METHODS', 'validate_spec', 'spec_digest', 'spec_default_environment']
+__all__ += ['SPEC_FORMAT', 'SPEC_SCHEMA', 'validate_spec', 'spec_digest', 'spec_default_environment']
 SPEC_FORMAT = _spec_protocol.FORMAT
 SPEC_SCHEMA = _spec_protocol.SCHEMA
-SPEC_METHODS = _spec_protocol.METHODS
 validate_spec = _spec_protocol.validate
 spec_digest = _spec_protocol.digest
 spec_default_environment = _spec_protocol.default_environment

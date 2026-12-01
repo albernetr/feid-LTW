@@ -43,7 +43,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-27 | Fuera del menú | Inicio de sesión y usuarios | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-27») |
 | CR-28 | Fuera del menú | API y protocolo de agentes (`ltw.spec/1`) | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-28») |
 | CR-29 | Fuera del menú | Asistente, memoria y MCP | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-29») |
-| CR-30 | Cierre | Marco y menú, `core.py`, borrar `app/` | 🟡 | El marco (menú, encabezado, `protected_page`, `require_project`) y la sesión web ya son v2 (`shell/frame.py`, `session.py`); `common.py` los reutiliza. Falta lo demás de `common.py` (detalle de una corrida, evidencias, plantillas), vaciar `core.py`, borrar `app/`, correr la batería completa y actualizar las pruebas que dependen de la v1 |
+| CR-30 | Cierre | Marco y menú, `core.py`, borrar `app/` | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-30») |
 
 Al inventariar (2026-11-28): 3 entradas listas, 14 parciales y 13 que faltan del todo. Con la regla estricta (2026-11-29): 1 lista (CR-4) y el resto parciales, salvo CR-28, que falta del todo.
 
@@ -429,6 +429,21 @@ Decisiones:
 Corregido: el modo «Extensión de Chrome (MCP)» no ejecutaba ninguna prueba (importaba un módulo que ya no existe); cuando el asistente llevaba la conversación, la corrida terminaba con error y su flujo no se guardaba; guardar un turno de una conversación marcaba como guardado el último; un turno se registraba en el mapa con los que vinieron después; lo hablado se perdía al cambiar de pestaña del Banco; un localizador de rol «exacto» no lo era.
 
 Borrado de la v1: los registros genéricos (`shared_kernel/records`, `platform/persistence/records`, sus cinco capacidades) y la memoria en archivos.
+
+## Cierre de CR-30 (2026-12-01)
+
+Decisiones:
+
+- **`app/` ya no existe.** El arranque es de la v2: `bootstrap/installation` (una carpeta de datos, su base y quién llama), `bootstrap/actors`, `bootstrap/web` y `bootstrap/main`; `run.py` solo lo abre (también `python -m feid_quality`).
+- **La migración desde la v1 se borra** (M4). La última versión que la trae es el commit `d0294a3`: una instalación que todavía tenga datos de la v1 se abre una vez con él. La base de la v1 no se toca.
+- **La carpeta de datos** (persistence-model §8): `FEID_QUALITY_HOME` (antes `TEST_WORKSPACE_HOME`); una carpeta `data` junto al programa, que lo hace portátil; o la del usuario. Una instalación con su carpeta `data` sigue donde estaba.
+- **El actor local es `local`** (antes «v1-local») y lo migrado es de `migration`. Migración 0026, reversible.
+- **Las pruebas de la v1 se borran** (42 archivos: probaban módulos que ya no existen) y se escribe una batería de la v2: `unit`, `integration`, `contract`, `e2e` y `architecture`.
+- **Los demos del sistema de diseño no los registra la aplicación**, solo las pruebas.
+
+Corregido: `scheduler.py` importaba un módulo que ya no existía; el ejecutable no incluía las migraciones de la base; el generador de contratos no conocía `web/shared`.
+
+Borrado: `app/` (1.900 líneas), lo que solo usaba la migración, lo que nadie usaba en `src` y `check_v2_entries` (28 de 28).
 
 ## Ajustes después del cierre
 

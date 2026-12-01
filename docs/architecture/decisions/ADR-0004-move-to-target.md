@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Estado** | `ACCEPTED` (2026-11-26, decisión del propietario) — reemplaza la propuesta inicial «encapsular primero» |
+| **Estado** | `ACCEPTED` (2026-11-26, decisión del propietario) — reemplaza la propuesta inicial «encapsular primero». Cumplida el 2026-12-01 (CR-30) |
 | **Fecha** | 2026-11-26 |
 | **Relacionado** | [roadmap.md](../roadmap.md) · ADR-0001 · ADR-0002 |
 

@@ -80,17 +80,3 @@ class ConversationExploration:
         taken = {(n.parent_id, n.chosen_option) for n in self.nodes}
         return [(path, option) for path in self.paths() for option in path[-1].options_offered
                 if (path[-1].id, option) not in taken]
-
-
-def nodes_of_tree(root: dict) -> tuple[ConversationNode, ...]:
-    """The nodes of a nested tree (`{message, option, bot_reply, options_offered, suite_id, children}`), as the v1 kept it."""
-    found, waiting = [], [(None, root)]
-    while waiting:
-        parent, tree = waiting.pop(0)
-        for position, child in enumerate(tree.get('children') or []):
-            node = ConversationNode(id=str(uuid.uuid4()), parent_id=parent, position=position, message=child.get('message') or '',
-                                    chosen_option=child.get('option'), bot_reply=child.get('bot_reply') or '',
-                                    options_offered=tuple(child.get('options_offered') or ()), workflow_id=child.get('suite_id'))
-            found.append(node)
-            waiting.append((node.id, child))
-    return tuple(found)

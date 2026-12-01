@@ -1,8 +1,7 @@
-"""`TestItem` (CR-5/CR-6): what is tested. Moved from the v1 as it was: a «Módulo» (v1 `module_groups`) is a SYSTEM
-item that groups components; a «Componente» (v1 `modules`) is a COMPONENT item — a backend with its API contract
-and operations, a frontend, or both. Everything the v1 record carried that the model does not name yet (operations,
-the imported contract, its environments and modules, its tap) stays in `definition`, so the v1 reads what it always
-did; `api_contracts` and API_OPERATION children come when the contract is redesigned."""
+"""`TestItem` (CR-5/CR-6): what is tested. A «Módulo» is a SYSTEM
+item that groups components; a «Componente» is a COMPONENT item — a backend with its API contract
+and operations, a frontend, or both. What the model does not name yet (operations, the imported
+contract, its environments and modules, its tap) stays in `definition`; `api_contracts` and API_OPERATION children come when the contract is redesigned."""
 from __future__ import annotations
 
 import dataclasses

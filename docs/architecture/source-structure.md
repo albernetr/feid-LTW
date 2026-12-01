@@ -66,11 +66,10 @@ local-test-workspace/
 │   ├── integration/<módulo>/       adaptadores reales (SQLite, httpx, Playwright)
 │   ├── contract/                   ltw.spec/1, ltw.report/1, ltw.failure/1, eventos
 │   └── e2e/
-├── tools/
-│   └── sample_app/                 sistema bajo prueba de ejemplo (no es producto)
+├── tools/architecture/             generador de las reglas de dependencia
+├── sample_app/                     sistema bajo prueba de ejemplo (no es producto)
 ├── scripts/                        build, release, instaladores
-├── docs/
-└── app/                            v1 (legado) mientras dura la migración Strangler Fig
+└── docs/
 ```
 
 ## 3. Anatomía de un módulo
@@ -166,7 +165,7 @@ La base, la evidencia y los logs **no viven en el árbol del código**. Hoy hay 
 
 ## 7. Migración desde la v1
 
-Strangler Fig: `src/feid_quality/` convive con `app/`. Cada contexto se construye completo en `src/ltw/modules/` y sus pantallas pasan a `entrypoints/web/`. Mientras tanto, un adaptador anticorrupción en `infrastructure/legacy/` puede leer los datos de la v1. El orden lo fija la hoja de ruta (pendiente). Los activos marcados KEEP/ENCAPSULATE en [gap-matrix.md](gap-matrix.md) se **mueven** a su carpeta objetivo, no se reescriben.
+Terminada (CR-30, 2026-12-01): `app/` ya no existe.
 
 ## 8. Preguntas abiertas
 

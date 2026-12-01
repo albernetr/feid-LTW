@@ -148,13 +148,3 @@ def delete_connection(repository, connection_id: str) -> None:
 
 def delete_for_project(repository, project_id: str) -> int:
     return repository.delete_project_policies(project_id)
-
-
-def migrate(repository, connector: Connector, policies: list[ConnectivityPolicy]) -> str:
-    """One-time load from the v1 integrations: the connector (upsert by id) and its policies. 'new' or 'updated'."""
-    connector = connector.checked()
-    outcome = 'updated' if repository.get(connector.id) else 'new'
-    (repository.update if outcome == 'updated' else repository.add)(connector)
-    for policy in policies:
-        repository.save_policy(policy)
-    return outcome

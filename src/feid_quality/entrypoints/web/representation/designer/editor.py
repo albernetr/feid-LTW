@@ -22,7 +22,7 @@ from .nodes import (
     nodes_from_layout, normalize_template_body, set_builtin_fields, slugify_node_label as _slug, template_from_schema, uid)
 
 ROUTE = '/report-designer'
-# What a design is about: the v1 «Aplica a» values and the document target / schema type each one is.
+# What a design is about: the «Aplica a» values and the document target / schema type each one is.
 APPLIES_TO_LABELS = {'user_story': 'Historia de usuario', 'test_case': 'Caso de prueba', 'report': 'Reporte',
                      'suite': 'Suite', 'executable_case': 'Caso ejecutable', 'evidence': 'Evidencia',
                      'traceability_matrix': 'Matriz de trazabilidad', 'defect': 'Defecto'}
@@ -1424,7 +1424,7 @@ def designer_edit(doc: str = '', schema: str = ''):
 
 
 def _load(doc: str, schema: str, pid: str) -> dict | None:
-    """The design being edited, in the Designer's editing format (v1 nodes), or None."""
+    """The design being edited, in the Designer's editing format, or None."""
     try:
         if schema:
             found = _invoke('representation.schemas.get', {'key': schema}, pid)['field_schema']

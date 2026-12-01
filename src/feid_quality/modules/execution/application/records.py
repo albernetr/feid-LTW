@@ -1,11 +1,10 @@
-"""Keeping what was executed: runs and executions as the engine (or the v1 orchestration around it) reports them.
+"""Keeping what was executed: runs and executions as the engine reports them.
 
 An execution always belongs to a run. A standalone execution (one implementation run by hand, by the agent or
 from the workbench) has its own run of target IMPLEMENTATION with the same id; an execution inside a flow points to
 the flow's run, which may be recorded after its executions (it is created RUNNING and completed later)."""
 from __future__ import annotations
 
-import dataclasses
 
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 
@@ -63,7 +62,3 @@ def standalone_run(execution: TestExecution, trigger: RunTrigger, **fields) -> T
                   duration_ms=execution.duration_ms, correlation_id=execution.id)
     values.update(fields)
     return TestRun(**values)
-
-
-def with_run(execution: TestExecution, run_id: str) -> TestExecution:
-    return dataclasses.replace(execution, run_id=run_id)

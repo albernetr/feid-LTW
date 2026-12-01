@@ -56,7 +56,7 @@ class AcceptanceCriterion:
     @classmethod
     def build(cls, *, id: str, position: int, text: str = '', given: str = '', when: str = '', then: str = '',
               code: str | None = None, extra: dict | None = None) -> 'AcceptanceCriterion | None':
-        """None for a criterion without any content (dropped, as the v1 did)."""
+        """None for a criterion without any content (dropped)."""
         text, given, when, then = (v.strip() for v in (text or '', given or '', when or '', then or ''))
         if not (text or given or when or then):
             return None

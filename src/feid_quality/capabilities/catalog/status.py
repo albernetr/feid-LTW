@@ -83,7 +83,7 @@ def _pct(value):
 
 
 def status_blocks(r: dict) -> list:
-    """The report as document blocks (the same content the v1 exported)."""
+    """The report as document blocks (what is exported)."""
     k, fmt, arrow = r['kpis'], report.when, report.arrow
     blocks = [rd.banner(report.RAG_COLOR[r['rag']['level']], f'Estado general: {r["rag"]["label"]}',
                         [r['headline']] + r['rag']['reasons'])]

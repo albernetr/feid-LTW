@@ -21,7 +21,7 @@ EXPLORATION_SESSIONS = Table(
     Column('project_id', UUID, ForeignKey('projects.id')),
     Column('kind', enum_column_type(KINDS), nullable=False),
     Column('title', Unicode(255), nullable=False, server_default=''),
-    Column('environment_id', UUID),                   # `environments` still lives in the v1
+    Column('environment_id', UUID),                   # it may be deleted later
     Column('test_item_id', UUID),
     Column('status', enum_column_type(STATUSES), nullable=False, server_default='OPEN'),
     Column('started_at', UtcTimestamp, nullable=False),

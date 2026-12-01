@@ -12,7 +12,7 @@ from feid_quality.shared_kernel.artifacts import ArtifactType
 from .application import features as _features
 from .application import projects as _projects
 from .application import sequences as _sequences
-from .domain.codes import CODED_TYPES, CodeCounter, format_code
+from .domain.codes import CodeCounter
 from .domain.feature import Feature
 from .domain.project import Project
 from .domain.sequence import Sequence
@@ -21,9 +21,9 @@ from .infrastructure.persistence.project_repository import SqlProjectRepository
 from .infrastructure.persistence.sequence_repository import SqlSequenceRepository
 
 __all__ = [
-    'Project', 'CodeCounter', 'CODED_TYPES', 'format_code', 'get_project', 'find_project', 'list_projects',
+    'Project', 'CodeCounter', 'get_project', 'list_projects',
     'code_counters', 'create_project', 'update_project', 'archive_project', 'restore_project', 'delete_project',
-    'configure_codes', 'next_codes', 'migrate_project', 'Feature', 'get_feature', 'find_feature', 'list_features',
+    'configure_codes', 'next_codes', 'Feature', 'get_feature', 'find_feature', 'list_features',
     'create_feature', 'update_feature', 'delete_feature', 'delete_features_for_project',
     'Sequence', 'list_sequences', 'create_sequence', 'update_sequence', 'delete_sequence', 'delete_sequences_for_project',
     'installation_sequence', 'set_installation_sequence', 'take_sequence',
@@ -32,11 +32,6 @@ __all__ = [
 
 def get_project(connection: Connection, project_id: str) -> Project | None:
     return SqlProjectRepository(connection).get(project_id)
-
-
-def find_project(connection: Connection, name: str) -> Project | None:
-    """By name, ignoring capitalization."""
-    return SqlProjectRepository(connection).find_by_name(name)
 
 
 def list_projects(connection: Connection) -> list[Project]:
@@ -84,10 +79,6 @@ def put_project(connection: Connection, project: Project) -> Project:
 
 def put_code_counter(connection: Connection, counter: CodeCounter) -> None:
     _projects.put_counter(SqlProjectRepository(connection), counter)
-
-
-def migrate_project(connection: Connection, project: Project, counters: list[CodeCounter]) -> str:
-    return _projects.migrate(SqlProjectRepository(connection), project, counters)
 
 
 # --------------------------------------------------------------------------- features (CR-12)

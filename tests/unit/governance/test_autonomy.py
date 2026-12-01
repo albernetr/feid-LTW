@@ -1,13 +1,10 @@
 """P6: the AI proposes; a write capability disposes."""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.modules.governance.domain.actor import Actor, ActorKind, AutonomyLevel  # noqa: E402
-from feid_quality.modules.governance.domain.autonomy import Decision, decide  # noqa: E402
-from feid_quality.shared_kernel.effects import EffectClass as E  # noqa: E402
+from feid_quality.modules.governance.domain.actor import Actor, ActorKind, AutonomyLevel
+from feid_quality.modules.governance.domain.autonomy import Decision, decide
+from feid_quality.shared_kernel.effects import EffectClass as E
 
 
 def agent(level=None, allowed=None):

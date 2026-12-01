@@ -1,4 +1,4 @@
-"""Reading a contract from the network (CR-6), moved from the v1 `core` as it was: a direct
+"""Reading a contract from the network (CR-6): a direct
 link, a GitHub page or a Swagger UI/Redoc/docs page (the contract is looked up from it), with size limits. Whoever
 calls it may pass its own HTTP client, or a factory for one."""
 from __future__ import annotations

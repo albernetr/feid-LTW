@@ -148,14 +148,3 @@ def put(repository, workflow: TestWorkflow) -> TestWorkflow:
         steps=clean_steps([s.snapshot() for s in sorted(workflow.steps, key=lambda s: s.position)], _ids))
     stored.put(repository, workflow)
     return workflow
-
-
-def migrate(repository, workflow: TestWorkflow) -> str:
-    current = repository.get(workflow.id)
-    if current is None:
-        repository.add(workflow)
-        return 'new'
-    if current.snapshot() == workflow.snapshot():
-        return 'unchanged'
-    repository.update(dataclasses.replace(workflow, version=current.version))
-    return 'updated'

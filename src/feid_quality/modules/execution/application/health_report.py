@@ -1,4 +1,4 @@
-"""How one test or one suite has done over time (moved from the v1 `reporting.py`, CR-14): its last result, its rate
+"""How one test or one suite has done over time (CR-14): its last result, its rate
 against the previous period, its executions by day and, of a suite, how each member did the last time IT ran (not the
 member's own history). Pure: the caller hands in the history and the names."""
 from __future__ import annotations

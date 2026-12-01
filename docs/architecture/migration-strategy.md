@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Propósito** | Cómo se homologa el código y se migran los datos de la v1 a la arquitectura objetivo. |
-| **Estado** | **Aprobado** (2026-11-26) |
+| **Estado** | **Cumplida** (2026-12-01): `app/` y la migración se borraron; la última versión que migra es el commit `d0294a3` |
 | **Relacionado** | [ADR-0004](decisions/ADR-0004-move-to-target.md) (reglas M1–M6) · [roadmap.md](roadmap.md) · [domain-model.md](domain-model.md) §3 · [data-model.md](data-model.md) |
 
 ## 1. Código: destino de cada pieza de la v1

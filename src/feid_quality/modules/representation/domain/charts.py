@@ -1,4 +1,4 @@
-"""Small SVG charts shared by the screens and the exported documents (moved from the v1 `reporting.py`, CR-2): daily
+"""Small SVG charts shared by the screens and the exported documents (CR-2): daily
 bars of passed/failed executions, and a strip of the latest outcomes. Pure functions that return markup."""
 from __future__ import annotations
 

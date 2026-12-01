@@ -6,9 +6,6 @@ import httpx
 from feid_quality.platform.http.client import http_client
 
 TIMEOUT = 30.0
-SEVERITY_ORDER = ('CRITICAL', 'HIGH', 'MEDIUM', 'LOW')
-
-
 class TrackerError(Exception):
     """A failure talking to the tracker, with a message meant for a person."""
 

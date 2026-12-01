@@ -1,6 +1,5 @@
 """Built-in schemas: the first entries of the catalog (2026-11-27). Global, read-only (clone to adapt), with
-stable ids so every installation shares them. Their capture layouts come from the v1 built-in input templates
-(`app/default_spec_templates.json`, moved here in E5.2) without the planning and team-process fields (definition
+stable ids so every installation shares them. Their capture layouts leave out the planning and team-process fields (definition
 of ready / done, story points, assignee): a team that wants them adds them to its own schema."""
 from __future__ import annotations
 
@@ -160,4 +159,4 @@ DEFECT = FieldSchema(id='5c4e0000-0000-4000-8000-000000000201', key='defect', ve
                      description='Pasos para reproducir, resultado esperado y obtenido, impacto y solución temporal.')
 
 BUILTINS = (REQUIREMENT, USER_STORY, GHERKIN, TEST_CASE, DEFECT)
-DEFAULT_REQUIREMENT_SCHEMA = USER_STORY.key   # what the v1 always captured
+DEFAULT_REQUIREMENT_SCHEMA = USER_STORY.key   # what is captured unless another is chosen

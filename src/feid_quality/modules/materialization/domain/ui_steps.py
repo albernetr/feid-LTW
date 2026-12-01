@@ -1,5 +1,4 @@
-"""The vocabulary of a browser test: the actions a UI step can take and how it points to an element. Moved from
-the v1 `automation` (E6.3b); `execution` carries the steps out."""
+"""The vocabulary of a browser test: the actions a UI step can take and how it points to an element. (E6.3b); `execution` carries the steps out."""
 from __future__ import annotations
 
 __all__ = ['LOCATOR_KINDS', 'STEP_ACTIONS', 'ui_steps_problems']

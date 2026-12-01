@@ -1,11 +1,8 @@
 """E5.4: the Designer's editing format — what it drops, and that an untouched template round-trips unchanged."""
-import sys
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
-from feid_quality.entrypoints.web.representation.designer import nodes  # noqa: E402
+from feid_quality.entrypoints.web.representation.designer import nodes
 
 
 def test_cleaning_a_design_drops_what_cannot_render():

@@ -6,48 +6,41 @@
 scripts\install.bat
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-python -m pytest -q          :: ~45 pruebas, ~35 s (incluye Chromium real)
+python -m pytest -q
 ```
 
-Las pruebas usan un workspace temporal y un almacén de secretos en memoria (`tests/conftest.py`); nunca tocan tu `~/.local_test_workspace` ni Credential Manager.
+Cada prueba usa su carpeta de datos y un almacén de secretos en memoria (`tests/conftest.py`); nunca tocan tus datos ni el Administrador de credenciales.
 
 ## Estructura de pruebas
 
-| Archivo | Cubre |
+| Carpeta | Cubre |
 |---|---|
-| `test_core.py`, `test_automation.py` | proyectos, OpenAPI, ZIP básico, ejecución HTTP |
-| `test_assertions.py` | JSONPath, catálogo de aserciones, JSON Schema, extracciones |
-| `test_security.py` | ZIP malicioso, rollback, secretos, logs, retención, evidencias, recorder |
-| `test_e2e.py` | API positiva/negativa, suite encadenada, políticas, UI real, portabilidad, scheduler |
-| `test_pages.py` | todas las páginas (simulación NiceGUI), subidas, validaciones |
-| `test_agent.py`, `test_workspace.py` | protocolo de agentes (spec, informe, CLI, API) y lógica del espacio de trabajo |
-| `test_flow.py`, `test_observer.py` | flujos entre módulos y observador de interfaces |
+| `tests/architecture` | las reglas de dependencia y que el producto se importa solo |
+| `tests/unit` | dominio y casos de uso |
+| `tests/integration` | las capacidades sobre una instalación de verdad: ejecución, exploración, documentos, instalación |
+| `tests/contract` | el protocolo de agentes: línea de comandos y API |
+| `tests/e2e` | Chromium real, el conductor MCP y la aplicación con un navegador simulado (todas las páginas) |
+| `tests/test_release.py` | el paquete que se entrega y que el manual coincide con el producto |
 
-`sample_app/` es un servidor local (`python -m sample_app.server`) con API (`/health`, `/api/login`, `/api/items`) y UI (`/login`, `/clientes`). `scripts/seed_demo.py` crea un proyecto demo contra él (útil con `TEST_WORKSPACE_HOME` apuntando a una carpeta vacía).
+`sample_app/` es un servidor local (`python -m sample_app.server`) con API (`/health`, `/api/login`, `/api/items`) y UI (`/login`, `/clientes`). `scripts/seed_demo.py` crea un proyecto de demostración contra él (con `FEID_QUALITY_HOME` apuntando a una carpeta vacía).
 
 ## Manual de usuario
 
-Las fuentes están en `docs/manual/src/*.md` y las capturas en `docs/manual/img/`. Para regenerar `MANUAL_DE_USUARIO.md`, el HTML autocontenido y el PDF: `python scripts/build_manual.py` (`--no-pdf` omite el PDF). `tests/test_manual.py` falla si el manual cita una imagen o enlace inexistente, o si deja de mencionar una aserción, acción UI, pantalla o variable de entorno que existe en el código: al añadir una función, documenta y regenera.
+Las fuentes están en `docs/manual/src/*.md` y las capturas en `docs/manual/img/`. Para regenerar `MANUAL_DE_USUARIO.md`, el HTML autocontenido y el PDF: `python scripts/build_manual.py` (`--no-pdf` omite el PDF). `tests/test_release.py` falla si el manual cita una imagen o enlace inexistente, o si deja de mencionar una aserción, acción UI, pantalla o variable de entorno que existe en el código: al añadir una función, documenta y regenera.
 
-## Añadir un tipo de aserción
+## Añadir algo
 
-1. Entrada en `core.ASSERTION_TYPES` (etiqueta y campos requeridos).
-2. Rama en `core._evaluate`.
-3. Validación específica en `core.validate_assertion_rule` si aplica.
-4. Prueba en `tests/test_assertions.py`. El editor visual la ofrece automáticamente.
-
-## Añadir una acción UI
-
-`automation.STEP_ACTIONS` (etiqueta + campos), rama en `execute_ui`, y si Codegen la genera, mapeo en `recorder.ACTIONS/EXPECTS`.
-
-## Añadir una página
-
-Módulo en `app/pages/`, `@ui.page(...)`, usar `with frame(titulo, ruta)`, `guard(...)` en handlers y registrar el import en `app/main.py` y la ruta en `common.NAV`.
+- **Una operación**: una `Capability` en `capabilities/catalog/` (contrato, efecto y qué hace llamando a fachadas), y su línea en `docs/architecture/capability-registry.md`.
+- **Una pantalla**: un módulo en `entrypoints/web/<contexto>/` con `register()`, que se llama desde `entrypoints/web/routes.py`; solo llama a capacidades y compone piezas del `design_system`.
+- **Una aserción**: `materialization/domain/assertions` (etiqueta y campos) y `execution/domain/evaluation` (cómo se evalúa).
+- **Una acción de navegador**: `materialization/domain/ui_steps` y los dos conductores de `execution/infrastructure` (`playwright_driver`, `mcp_driver`).
+- **Una tabla o columna**: en las tablas del módulo, y una migración en `platform/persistence/migrations/versions`.
+- **Un módulo**: su carpeta, y `python tools/architecture/generate_import_contracts.py --write`.
 
 ## Convenciones
 
-- Mensajes al usuario en español; errores de validación como `ValueError`.
-- Nada que escriba secretos en SQLite, logs o exportaciones.
+- Mensajes al usuario en español; errores de negocio como `InvalidValue`, `NotFound`, `PreconditionFailed`….
+- Nada que escriba secretos en la base, logs o exportaciones.
 - Cualquier cambio de formato del ZIP exige subir `schema_version`.
 
 ## Empaquetado

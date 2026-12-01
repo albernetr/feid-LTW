@@ -168,15 +168,3 @@ def put(repository: SpecificationRepository, specification: TestSpecification) -
     specification = dataclasses.replace(specification, title=clean_title(specification.title))
     stored.put(repository, specification)
     return specification
-
-
-def migrate(repository: SpecificationRepository, specification: TestSpecification) -> str:
-    """One-time load from the v1: upsert by id, ids and codes kept. 'new', 'updated' or 'unchanged'."""
-    current = repository.get(specification.id)
-    if current is None:
-        repository.add(specification)
-        return 'new'
-    if current == specification:
-        return 'unchanged'
-    repository.update(specification)
-    return 'updated'

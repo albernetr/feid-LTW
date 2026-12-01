@@ -1,6 +1,6 @@
 """`Assertion` and `ExtractionRule` value objects and the `AssertionType` catalog (domain-model.md section 3.2):
-the deterministic checks of a request and the values it hands to later steps. Rules keep the plain-dict shape the
-v1 always used (and `ltw.spec/1` exposes), so a rule written by a person, the agent or an import is the same thing.
+the deterministic checks of a request and the values it hands to later steps. Rules keep the plain-dict shape
+`ltw.spec/1` exposes, so a rule written by a person, the agent or an import is the same thing.
 
 Evaluating a rule against a response is execution, not materialization: it stays with the engine (E6.3)."""
 from __future__ import annotations

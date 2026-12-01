@@ -1,5 +1,4 @@
-"""Built-in document templates (E5.3): the v1 classic output templates (`app/default_spec_templates.json`), moved
-here as `Element` trees. Global, read-only (clone to adapt), with stable ids. Each FIELD names a report field the
+"""Built-in document templates (E5.3): the classic output templates, as `Element` trees. Global, read-only (clone to adapt), with stable ids. Each FIELD names a report field the
 target's data source resolves (summary, coverage, criteria, matrix…)."""
 from __future__ import annotations
 

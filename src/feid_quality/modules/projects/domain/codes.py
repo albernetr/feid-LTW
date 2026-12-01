@@ -12,9 +12,6 @@ from feid_quality.shared_kernel.errors import InvalidValue, PreconditionFailed
 PREFIX = re.compile(r'[A-Z0-9][A-Z0-9-]{0,9}')
 CODED_TYPES = (ArtifactType.REQUIREMENT, ArtifactType.ACCEPTANCE_CRITERION, ArtifactType.TEST_SPECIFICATION,
                ArtifactType.DEFECT)
-DEFAULT_PREFIXES = {ArtifactType.DEFECT: 'DEF'}   # a defect always has a code: taken on first use
-
-
 def clean_prefix(prefix: str | None) -> str:
     prefix = (prefix or '').strip().upper()
     if not PREFIX.fullmatch(prefix):

@@ -104,8 +104,7 @@ def _own(ctx: CapabilityContext, requirement_id: str) -> requirements.Requiremen
 
 
 def link_depends_on(ctx: CapabilityContext, r: requirements.Requirement, others: list[str]) -> None:
-    """Other requirements of the same project this one depends on; never itself (unknown ids are dropped, as
-    the v1 did)."""
+    """Other requirements of the same project this one depends on; never itself (unknown ids are dropped)."""
     targets = []
     for other_id in others:
         other = requirements.get_requirement(ctx.connection, other_id)

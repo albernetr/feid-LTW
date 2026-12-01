@@ -1,4 +1,4 @@
-"""`TestWorkflow` (a v1 «Flujo», E6.3c-1): an implementation composed of other implementations, run in order and
+"""`TestWorkflow` (a «Flujo», E6.3c-1): an implementation composed of other implementations, run in order and
 possibly across systems. Each step names the implementation it runs, an alias later steps can refer to, the
 environment it runs in (when it is not the workflow's) and the enrichment rules that change its request with data
 from earlier steps. A draw picks one row of a dataset once per run and shares it with every step

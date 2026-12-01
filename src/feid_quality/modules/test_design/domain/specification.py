@@ -64,7 +64,7 @@ class TestStep:
     @classmethod
     def build(cls, *, id: str, position: int, action: str = '', expected: str = '', data=None,
               mapping=None) -> 'TestStep | None':
-        """None for a step without any content (dropped, as the v1 did)."""
+        """None for a step without any content (dropped)."""
         action, expected = (action or '').strip(), (expected or '').strip()
         data, mapping = _pairs(data), _pairs(mapping)
         if not (action or expected or data or mapping):

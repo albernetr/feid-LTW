@@ -137,25 +137,3 @@ def put_counter(repository: ProjectRepository, counter: CodeCounter) -> None:
                                                     next_value=max(1, counter.next_value)))
     elif counter.prefix == current.prefix and counter.next_value > current.next_value:
         repository.save_counter(dataclasses.replace(current, next_value=counter.next_value))
-
-
-def migrate(repository: ProjectRepository, project: Project, counters: list[CodeCounter]) -> str:
-    """One-time load from the v1 (migration-strategy.md D1, D4): upsert by id, ids and codes kept.
-    Returns 'new', 'updated' or 'unchanged'."""
-    clean_name(project.name)
-    _check_name_free(repository, project.name, exclude_id=project.id)
-    current = repository.get(project.id)
-    if current is None:
-        repository.add(project)
-        outcome = 'new'
-    elif current == project:
-        outcome = 'unchanged'
-    else:
-        repository.update(project)
-        outcome = 'updated'
-    for counter in counters:
-        if repository.counter(project.id, counter.artifact_type) != counter:
-            repository.save_counter(counter)
-            if outcome == 'unchanged':
-                outcome = 'updated'
-    return outcome

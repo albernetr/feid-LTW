@@ -1,6 +1,6 @@
 """Field definitions of a `FieldSchema` and the generic validation of the values they describe.
 
-`AttributeType` is the universal set of primitive shapes (moved from the v1 `app/domain/attribute.py`): never a
+`AttributeType` is the universal set of primitive shapes: never a
 presentation choice. How a field is drawn (text box, text area, radio, table…) belongs to the capture layout's
 `FIELD` element, not to the field."""
 from __future__ import annotations

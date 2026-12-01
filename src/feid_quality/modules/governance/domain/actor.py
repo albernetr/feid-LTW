@@ -38,7 +38,7 @@ class Actor:
 
 
 # what acts without being a person's account
-SYSTEM_ACTORS = {'v1-local': 'usuario local', 'feid-quality': 'sistema', 'v1-migration': 'migración de la v1',
+SYSTEM_ACTORS = {'local': 'usuario local', 'feid-quality': 'sistema', 'migration': 'importado',
                  'scheduler': 'Programación automática', 'agent': 'Agente (CLI / API)'}
 
 

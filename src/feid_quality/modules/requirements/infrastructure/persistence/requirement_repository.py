@@ -24,7 +24,7 @@ class SqlRequirementRepository:
         return found[0] if found else None
 
     def list(self, project_id: str) -> list[Requirement]:
-        """Newest first, the order the v1 always showed."""
+        """Newest first."""
         rows = self._connection.execute(select(REQUIREMENTS).where(R.project_id == project_id)
                                         .order_by(R.created_at.desc(), R.id)).mappings().all()
         return self._assemble(rows)

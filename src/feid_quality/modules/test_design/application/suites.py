@@ -88,14 +88,3 @@ def put(repository, suite: TestSuite) -> TestSuite:
     _check(suite)
     stored.put(repository, suite)
     return suite
-
-
-def migrate(repository, suite: TestSuite) -> str:
-    current = repository.get(suite.id)
-    if current is None:
-        repository.add(suite)
-        return 'new'
-    if current.snapshot() == suite.snapshot():
-        return 'unchanged'
-    repository.update(dataclasses.replace(suite, version=current.version))
-    return 'updated'
