@@ -21,7 +21,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 from ..context import CapabilityContext
 from ..descriptor import Capability
 from .execution import RunModel, execution_from_model, run_model
-from .requests import environment_record, run_once
+from .requests import environment_record, run_once, run_saved
 
 RUN = ArtifactType.TEST_RUN.value
 STATE = 'orchestration'   # where a run in course keeps its state
@@ -191,6 +191,29 @@ class StartInput(_Model):
     trigger: execution.RunTrigger = execution.RunTrigger.MANUAL
 
 
+class RunTestInput(_Model):
+    implementation_id: str = Field(..., max_length=36, description='Una prueba guardada')
+    environment_id: str | None = Field(None, max_length=36, description='Vacío: el suyo')
+    trigger: execution.RunTrigger = execution.RunTrigger.MANUAL
+
+
+class RunTestOutput(BaseModel):
+    execution_id: str
+    outcome: str | None
+
+
+def _run_test(ctx: CapabilityContext, data: RunTestInput) -> RunTestOutput:
+    found = materialization.get_implementation(ctx.connection, data.implementation_id)
+    if found is None or found.project_id != ctx.project_id or materialization.is_own(found):
+        raise NotFound('La prueba guardada ya no existe en el proyecto', implementation_id=data.implementation_id)
+    environment = environment_record(ctx.connection, data.environment_id or found.environment_id)
+    if environment is None or environment.get('project_id') != ctx.project_id:
+        raise InvalidValue(f'La prueba «{found.title}» no tiene ambiente: elige dónde ejecutarla')
+    done = run_saved(ctx, found, environment, data.trigger)
+    ctx.touch(ArtifactType.TEST_EXECUTION.value, done.id)
+    return RunTestOutput(execution_id=done.id, outcome=done.outcome.value if done.outcome else None)
+
+
 class RunRef(_Model):
     run_id: str = Field(..., max_length=36)
 
@@ -263,6 +286,8 @@ def _cancel(ctx: CapabilityContext, data: RunRef) -> ProgressOutput:
 
 _REF = dict(requires_project=True)
 CAPABILITIES = [
+    Capability('execution.tests.run', 'Ejecuta una prueba guardada, suelta (cuenta).', EffectClass.EXECUTE, RunTestInput,
+               RunTestOutput, _run_test, **_REF),
     Capability('execution.runs.start', 'Empieza la corrida de un flujo o una suite guardados (cuenta): toma sus '
                'sorteos y la deja en curso, sin ejecutar ningún paso todavía.', EffectClass.EXECUTE, StartInput,
                ProgressOutput, _start, **_REF),

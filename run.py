@@ -14,7 +14,16 @@ EXPLORE_FLAG = '--explore'
 RESET_FLAG = '--reset-workspace'
 STORAGE_FLAGS = ('--check-storage', '--prepare-storage')
 
+def speak_utf8():
+    """What is piped (to a file, a CI, another agent) is UTF-8, whatever the console of this machine speaks."""
+    import os
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty() and not os.environ.get('PYTHONIOENCODING'):
+            stream.reconfigure(encoding='utf-8')
+
+
 def main():
+    speak_utf8()
     if any(flag in sys.argv for flag in STORAGE_FLAGS):          # the database, without opening the workspace: no web server
         from app import v2_bridge
         from feid_quality.entrypoints.cli import storage
@@ -38,8 +47,9 @@ def main():
         print('Workspace reiniciado.')
         sys.exit(0)
     if any(flag in sys.argv for flag in AGENT_FLAGS):          # agent protocol: no web server, file in / file out, exit code
-        from app.agent import cli
-        sys.exit(cli(sys.argv[1:]))
+        from app import v2_bridge
+        from feid_quality.entrypoints.cli import agents
+        sys.exit(agents.main(sys.argv[1:], v2_bridge.agent_invoke, v2_bridge.throwaway_agent))
     from app import core
     core.migrate_legacy_data()  # one-time copy of a pre-1.0 workspace into <package>/data
     if '--scheduler' in sys.argv:

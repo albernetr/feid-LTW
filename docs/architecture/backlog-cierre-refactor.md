@@ -41,7 +41,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-25 | Configuraciones | Modelos de IA | ✅ | Cerrado el 2026-11-30 (ver «Cierre de CR-25») |
 | CR-26 | Configuraciones | Base de datos (Azure SQL) | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-26») |
 | CR-27 | Fuera del menú | Inicio de sesión y usuarios | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-27») |
-| CR-28 | Fuera del menú | API y protocolo de agentes (`ltw.spec/1`) | ❌ | Todo v1 (828 líneas) |
+| CR-28 | Fuera del menú | API y protocolo de agentes (`ltw.spec/1`) | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-28») |
 | CR-29 | Fuera del menú | Asistente, memoria y MCP | 🟡 | 2026-11-29: el cliente MCP y su puente pasan a `platform/mcp`, el conductor UI por MCP a `execution/infrastructure/mcp_driver`; el asistente y su memoria (`assistant_memory*`) siguen en la v1 |
 | CR-30 | Cierre | Marco y menú, `core.py`, borrar `app/` | 🟡 | El marco (menú, encabezado, `protected_page`, `require_project`) y la sesión web ya son v2 (`shell/frame.py`, `session.py`); `common.py` los reutiliza. Falta lo demás de `common.py` (detalle de una corrida, evidencias, plantillas), vaciar `core.py`, borrar `app/`, correr la batería completa y actualizar las pruebas que dependen de la v1 |
 
@@ -394,6 +394,25 @@ Decisiones:
 Borrado de la v1: `app/pages` entera, las cuentas y los registros genéricos de `core`, y las reexportaciones que ya nadie pedía; y de la v2, `login_host`, `users_host` y los registros genéricos de `governance`.
 
 Queda: `exploration.conversations` (las exploraciones de conversación) sigue como registro genérico; pasa a entidad propia en CR-29.
+
+## Cierre de CR-28 (2026-12-01)
+
+Decisiones:
+
+- **Un protocolo y dos puertas**: `entrypoints/agents/protocol.py` valida, importa, ejecuta e informa; la línea de comandos (`cli/agents.py`) y la API (`http_api/agents.py`) solo lo abren. El fallo (`ltw.failure/1`) es el mismo de la pantalla (`execution.failure.get`); la v1 tenía su copia.
+- **Quien llama es el agente**, no una persona: todo queda a su nombre y solo puede lo que el protocolo necesita. No ve secretos, cuentas ni el token.
+- **Lo que aprobó una persona no lo cambia un agente** (nivel `ACT_WITH_APPROVAL`): el paquete se rechaza y dice qué historia o caso es.
+- **El documento de planificación (`agents.bundle.*`) actualiza en una transacción**: todo o nada, y cada error dice dónde. Lo que el paquete no trae no cambia, y un criterio con el mismo texto o un paso igual (o en el mismo lugar) conserva su identidad, con lo que lo verifica o lo ejecuta. Un código que no es del proyecto se busca por título: reimportar lo exportado de otro proyecto no duplica.
+- **Un criterio exportado está «met» si lo que lo verifica corrió y todo pasó**; el `status` que trae un paquete no se guarda.
+- **Sin `--persist` no queda rastro** (`bootstrap/throwaway`): validar tampoco crea la base.
+- **Códigos de salida**: un archivo ilegible es 2 (antes 1, igual que «hay fallos»).
+- **Lo que se redirige sale en UTF-8**: en Windows, `--run` terminaba con error al listar los fallos.
+
+Corregido: importar un documento inválido y enviar un cuerpo que no es JSON respondían 500; `--run` con algo que no es un objeto terminaba con un error de Python; reimportar un documento borraba los criterios que verificaba cada caso y los pasos perdían cómo se ejecutan; los casos con el mismo título en dos historias salían una sola vez en la respuesta; un paso omitido salía como fallo en el JUnit; la importación de documentos no tenía límite de tamaño.
+
+Borrado de la v1: `agent` (709 líneas) y casi todo `core` (de 1.139 a 256 líneas: dónde están los datos y cómo se lee cada registro de la v1 al migrarlo).
+
+Queda en `app/`: el arranque (`main`, `v2_bridge`, `logs`), la migración (`v2_migration`, `v2_templates`, `core`), para CR-30.
 
 ## Ajustes después del cierre
 

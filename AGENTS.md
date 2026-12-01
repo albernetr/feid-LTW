@@ -1,6 +1,6 @@
 # Protocolo para agentes
 
-Un agente puede **entregar casos de prueba** a Local Test Workspace y **recibir los fallos** en un formato pensado para que otro agente vaya directo al código, pruebe y repare. Todo es JSON, funciona sin navegador y tiene tres puertas equivalentes: **línea de comandos**, **API HTTP local** y la pantalla **Espacio de trabajo → Agente**.
+Un agente puede **entregar casos de prueba** a Local Test Workspace y **recibir los fallos** en un formato pensado para que otro agente vaya directo al código, pruebe y repare. Todo es JSON, funciona sin navegador y tiene tres puertas equivalentes: **línea de comandos**, **API HTTP local** y la pantalla **Banco de trabajo → Agente**.
 
 | Formato | Dirección | Qué es |
 |---|---|---|
@@ -62,7 +62,7 @@ Reglas:
 
 ```
 python run.py --validate spec.json                 # 0 válida · 2 inválida (errores por ruta en stdout)
-python run.py --run spec.json [opciones]           # 0 todo pasó · 1 hay fallos · 2 spec inválida
+python run.py --run spec.json [opciones]           # 0 todo pasó · 1 hay fallos · 2 spec inválida o ilegible
 python run.py --schema                             # imprime el JSON Schema
 ```
 
@@ -70,7 +70,7 @@ Opciones de `--run`: `--report out.json` (ltw.report/1) · `--md out.md` (briefs
 
 ## API HTTP local
 
-Solo `127.0.0.1` y con token. El token se muestra en **Espacio de trabajo → Agente** (o variable `LTW_AGENT_TOKEN`). Una página web no puede llamarla (no hay CORS y exige la cabecera `Authorization`).
+Solo `127.0.0.1` y con token. El token se muestra en **Banco de trabajo → Agente** (o variable `LTW_AGENT_TOKEN`). Una página web no puede llamarla (no hay CORS y exige la cabecera `Authorization`).
 
 ```
 GET  /agent/v1/schema                       esquema (público)
@@ -84,7 +84,7 @@ curl -s -X POST http://127.0.0.1:8080/agent/v1/run \
   -H "Authorization: Bearer $LTW_TOKEN" -H "Content-Type: application/json" --data @spec.json
 ```
 
-Errores: `401` sin/ con token incorrecto · `403` host que no es local · `422` spec inválida (`errors[]` con rutas).
+Errores: `400` el cuerpo no es JSON · `401` sin/ con token incorrecto · `403` host que no es local · `413` más de 5 MB · `422` spec inválida (`errors[]` con rutas) · `429` demasiados intentos con un token incorrecto.
 
 ## `ltw.report/1`
 
@@ -148,8 +148,12 @@ Aparte del protocolo de arriba (que es para **casos ejecutables**: API/UI, pensa
 ```
 
 - **Idempotente**: si el proyecto tiene identificador configurado (pantalla Proyecto → «Identificadores», un prefijo por Historias/Casos de prueba) y el item trae `code`, el upsert es por **`code`** — único dentro del proyecto, lo asigna el servidor y nunca cambia, así que el **título se puede editar libremente sin duplicar**. Si el item no trae `code` (proyecto sin identificador configurado, o un bundle viejo) cae al comportamiento anterior: upsert por **título** — las Historias por su propio título, los Casos de prueba por su título dentro de la Historia a la que pertenecen (el mismo título puede repetirse en otra Historia sin pisarla). `code` nunca se manda en la creación inicial (el servidor lo asigna y lo devuelve); para actualizar en vez de duplicar en el próximo envío, el agente debe guardar el `code` que le devolvió el import/export anterior y reenviarlo.
+- **Lo que no envías no cambia**: un campo omitido conserva su valor. Un criterio con el mismo texto y un paso igual (o en el mismo lugar) conservan su identidad, con las pruebas que tienen detrás. Si envías `criteria` o `steps`, esa es la lista completa.
+- **`status` de un criterio** es informativo: al exportar es `met` si lo que lo verifica corrió y todo pasó; al importar no se guarda.
+- **Todo o nada**: si algo no se puede guardar, no entra nada y `errors[]` dice dónde (`$.stories[0].test_cases[1]`). Un agente no cambia lo que aprobó una persona.
+- Un `code` que no es de ese proyecto se ignora y se busca por título.
 - `GET /agent/v1/specs/schema` — el JSON Schema de `ltw.spec_bundle/1`.
 - `POST /agent/v1/specs/import[?project=NOMBRE]` — body: el bundle → crea/actualiza Historias y Casos de prueba; responde `{format, project, stories: [{code, title}…], test_cases: [{code, title}…]}` (`code` es `""` si el proyecto no tiene identificador configurado) (o `422` con `errors[]` si el bundle no valida).
 - `GET /agent/v1/specs/export?project=NOMBRE` — devuelve el bundle actual de ese proyecto (todas sus Historias y Casos de prueba, con su `code` si lo tienen), en el mismo formato — para que un agente lea lo que ya existe antes de enriquecerlo.
 
-Mismo guard que el resto de la API (`127.0.0.1` + `Authorization: Bearer <token>`, mostrado en **Espacio de trabajo → Agente**). Esto **no** reemplaza `ltw.spec/1`: ese sigue siendo el protocolo para casos ejecutables (API/UI) con sus aserciones; este es solo para el documento de planificación de la Especificación.
+Mismo guard que el resto de la API (`127.0.0.1` + `Authorization: Bearer <token>`, mostrado en **Banco de trabajo → Agente**). Esto **no** reemplaza `ltw.spec/1`: ese sigue siendo el protocolo para casos ejecutables (API/UI) con sus aserciones; este es solo para el documento de planificación de la Especificación.

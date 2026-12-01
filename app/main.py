@@ -3,6 +3,7 @@ import os
 from nicegui import app, ui
 from . import core, logs, v2_bridge
 from feid_quality.entrypoints.web.design_system.demos import assistant as _assistant_demo, layouts as _layouts_demo  # noqa: F401
+from feid_quality.entrypoints.http_api import agents as _agents_api
 from feid_quality.entrypoints.web import routes as _web_routes, session as _web_session
 
 _web_session.configure(v2_bridge.invoke, data_folder=lambda: core.ROOT, background=v2_bridge.background_invoke)
@@ -11,8 +12,7 @@ _web_routes.register()
 if core.migrate_legacy_data():
     logs.event('workspace.migrated', source=str(core.LEGACY_ROOT), target=str(core.ROOT))
 v2_bridge.runtime()     # the database is opened now: what is wrong with it is said at once
-from . import agent  # noqa: E402
-agent.register_api(app)
+_agents_api.register(app, v2_bridge.agent_invoke)
 
 
 def start(host='127.0.0.1', port=None, show=True):

@@ -4,6 +4,7 @@ tests and flows — in one transaction, through the same handlers the rest of th
 is versioned and linked as if a person made it)."""
 from __future__ import annotations
 
+import hmac
 import os
 import secrets
 
@@ -15,7 +16,7 @@ from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.test_items import api as test_items
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
-from feid_quality.shared_kernel.errors import InvalidValue, PreconditionFailed
+from feid_quality.shared_kernel.errors import ApprovalRequired, InvalidValue, PreconditionFailed
 from feid_quality.shared_kernel.model_text import json_object
 
 from ..context import CapabilityContext
@@ -69,6 +70,14 @@ def _validate(ctx: CapabilityContext, data: ValidateInput) -> ValidationOutput:
     """With a project, its environments count as known (a spec may use them without defining them)."""
     known = [*_known_environments(ctx), *data.known_environments]
     return ValidationOutput(**materialization.validate_spec(data.spec, known, execution.SENSITIVE_HEADERS))
+
+
+class DigestOutput(BaseModel):
+    digest: str
+
+
+def _digest(ctx: CapabilityContext, data: SpecInput) -> DigestOutput:
+    return DigestOutput(digest=materialization.spec_digest(data.spec))
 
 
 class Overrides(_Model):
@@ -236,6 +245,11 @@ class TokenOutput(BaseModel):
     token: str
 
 
+def _only_people(ctx: CapabilityContext) -> None:
+    if not ctx.actor.is_human:
+        raise ApprovalRequired('El token de la API lo ve y lo regenera una persona')
+
+
 def _stored_token(ctx: CapabilityContext) -> str | None:
     return governance.get_setting(ctx.connection, TOKEN_SETTING) or None
 
@@ -246,6 +260,7 @@ def _store_token(ctx: CapabilityContext, token: str) -> None:
 
 def _token(ctx: CapabilityContext, data: _NoInput) -> TokenOutput:
     """LTW_AGENT_TOKEN when the installation sets it; else the one kept in the settings, made the first time."""
+    _only_people(ctx)
     token = os.environ.get(TOKEN_VARIABLE) or _stored_token(ctx)
     if not token:
         token = secrets.token_urlsafe(24)
@@ -253,7 +268,21 @@ def _token(ctx: CapabilityContext, data: _NoInput) -> TokenOutput:
     return TokenOutput(token=token)
 
 
+class TokenCheckInput(_Model):
+    token: str = Field('', max_length=500, repr=False)
+
+
+class TokenCheckOutput(BaseModel):
+    valid: bool
+
+
+def _check_token(ctx: CapabilityContext, data: TokenCheckInput) -> TokenCheckOutput:
+    expected = os.environ.get(TOKEN_VARIABLE) or _stored_token(ctx) or ''
+    return TokenCheckOutput(valid=bool(expected and data.token) and hmac.compare_digest(data.token.encode(), expected.encode()))
+
+
 def _rotate(ctx: CapabilityContext, data: _NoInput) -> TokenOutput:
+    _only_people(ctx)
     token = secrets.token_urlsafe(24)
     _store_token(ctx, token)
     return TokenOutput(token=token)
@@ -264,6 +293,8 @@ CAPABILITIES = [
     Capability('agents.specs.validate', 'Valida un ltw.spec/1: cada error con la ruta exacta para corregirlo (los '
                'ambientes del proyecto cuentan como conocidos).', EffectClass.READ, ValidateInput, ValidationOutput,
                _validate),
+    Capability('agents.specs.digest', 'La huella de un ltw.spec/1: cambia si cambia la especificación.', EffectClass.READ,
+               SpecInput, DigestOutput, _digest),
     Capability('agents.specs.import', 'Importa un ltw.spec/1 al proyecto: ambientes, pruebas y flujos, actualizando por '
                'nombre los que ya existen.', EffectClass.WRITE, ImportInput, ImportOutput, _import,
                events=('test_implementation.saved', 'test_workflow.saved'), requires_project=True),
@@ -274,6 +305,8 @@ CAPABILITIES = [
                EffectClass.READ, FromRequestInput, SpecOutput, _from_request),
     Capability('agents.token.get', 'El token de la API local para agentes (se crea la primera vez).', EffectClass.WRITE,
                _NoInput, TokenOutput, _token),
+    Capability('agents.token.check', 'Si un token es el de la API local.', EffectClass.READ, TokenCheckInput, TokenCheckOutput,
+               _check_token),
     Capability('agents.token.rotate', 'Regenera el token de la API local: el anterior deja de valer.', EffectClass.WRITE,
                _NoInput, TokenOutput, _rotate),
 ]

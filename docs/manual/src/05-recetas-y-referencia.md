@@ -70,7 +70,7 @@ Ver el [capítulo 17](#cap-17). En resumen: el agente escribe una `spec.json`, e
 
 # 17. Protocolo para agentes
 
-Un agente (otro programa o asistente de IA) puede **entregar casos de prueba** a LTW y **recibir los fallos** en un formato diseñado para que vaya **directo al código**, pruebe y repare. Todo es JSON, funciona **sin navegador** y tiene tres puertas equivalentes: **línea de comandos**, **API HTTP local** y la pantalla **Espacio de trabajo → Agente**. La especificación completa, con todos los campos y ejemplos, está en [AGENTS.md](AGENTS.md); el esquema JSON está en `docs/agent/ltw.spec.schema.json` y un ejemplo en `docs/agent/example.spec.json`.
+Un agente (otro programa o asistente de IA) puede **entregar casos de prueba** a LTW y **recibir los fallos** en un formato diseñado para que vaya **directo al código**, pruebe y repare. Todo es JSON, funciona **sin navegador** y tiene tres puertas equivalentes: **línea de comandos**, **API HTTP local** y la pantalla **Banco de trabajo → Agente**. La especificación completa, con todos los campos y ejemplos, está en [AGENTS.md](AGENTS.md); el esquema JSON está en `docs/agent/ltw.spec.schema.json` y un ejemplo en `docs/agent/example.spec.json`.
 
 | Formato | Dirección | Qué es |
 |---|---|---|
@@ -124,7 +124,7 @@ python run.py --schema
 
 ## 17.3 API HTTP local
 
-Solo en `127.0.0.1` y con **token**: el token se muestra (y se regenera) en **Espacio de trabajo → Agente → API local y línea de comandos**, o se fija con `LTW_AGENT_TOKEN`. Una página web **no** puede llamarla (no hay CORS y exige la cabecera `Authorization`).
+Solo en `127.0.0.1` y con **token**: el token se muestra (y se regenera) en **Banco de trabajo → Agente → API local y línea de comandos**, o se fija con `LTW_AGENT_TOKEN`. Una página web **no** puede llamarla (no hay CORS y exige la cabecera `Authorization`).
 
 | Método y ruta | Función |
 |---|---|
@@ -159,11 +159,11 @@ Respuestas de error: `401` token ausente o incorrecto · `403` host que no es lo
 ## 17.5 Desde la interfaz
 
 - **Detalle de una ejecución fallida → Brief para agente:** muestra el brief, con **Copiar Markdown** y **Descargar failure.json**.
-- **Espacio de trabajo → Agente:** brief del último fallo, exportar la petición actual como `ltw.spec/1`, importar una spec (se valida y se carga el primer caso o se importa todo) y el token con ejemplos.
+- **Banco de trabajo → Agente:** brief del último fallo, exportar la petición actual como `ltw.spec/1`, importar una spec (se valida y se carga el primer caso o se importa todo) y el token con ejemplos.
 
 ## 17.6 Asistente con modelo de lenguaje (opcional)
 
-LTW **no incluye ningún modelo ni llama a uno por su cuenta**. Si quieres ayuda de un modelo, lo conectas tú, desde **Espacio de trabajo → Agente → Conexión al modelo**. Mientras no haya una conexión válida, el asistente permanece **apagado** y todo lo demás funciona igual.
+LTW **no incluye ningún modelo ni llama a uno por su cuenta**. Si quieres ayuda de un modelo, lo conectas tú, desde **Banco de trabajo → Agente → Conexión al modelo**. Mientras no haya una conexión válida, el asistente permanece **apagado** y todo lo demás funciona igual.
 
 **Qué puedes conectar**
 

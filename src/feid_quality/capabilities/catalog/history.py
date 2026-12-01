@@ -369,13 +369,14 @@ class FailureOutput(BaseModel):
 
 class FailureInput(RecordRef):
     within_flow: bool = Field(True, description='Incluir su lugar dentro del flujo que la corrió (y los pasos previos)')
+    rerun_command: str | None = Field(None, max_length=2000, description='Con qué se vuelve a ejecutar, para «Cómo reproducir»')
 
 
 def failure_of(connection, project_id: str, record_id: str, within_flow: bool = True) -> dict:
     return failure_of_view(connection, record_view(connection, project_id, record_id), within_flow)
 
 
-def failure_of_view(connection, view: dict, within_flow: bool = True) -> dict:
+def failure_of_view(connection, view: dict, within_flow: bool = True, rerun_command: str | None = None) -> dict:
     if view['kind'] not in ('api', 'ui'):
         raise PreconditionFailed('Ejecución inexistente o sin detalle de petición')
     flow_run = None
@@ -383,11 +384,12 @@ def failure_of_view(connection, view: dict, within_flow: bool = True) -> dict:
         parent = execution.get_run(connection, view['run_id'])
         if parent is not None and parent.target_type.value == 'WORKFLOW':
             flow_run = execution.run_view(parent)
-    return execution.failure_report(view, FailureReportPorts(connection), flow_run)
+    return execution.failure_report(view, FailureReportPorts(connection), flow_run, rerun_command)
 
 
 def _failure(ctx: CapabilityContext, data: FailureInput) -> FailureOutput:
-    return FailureOutput(failure=failure_of_view(ctx.connection, source_view(ctx, data), data.within_flow))
+    return FailureOutput(failure=failure_of_view(ctx.connection, source_view(ctx, data), data.within_flow,
+                                                 data.rerun_command))
 
 
 class ExplainInput(RecordRef):

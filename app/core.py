@@ -1,4 +1,4 @@
-"""Portable workspace storage, import, assertions and HTTP execution."""
+"""What is left of the v1: where its data is, and how each of its records reads as the v2 one it becomes when it is migrated."""
 import contextlib
 import copy
 import datetime as dt
@@ -10,18 +10,9 @@ import sys
 import uuid
 from pathlib import Path
 from feid_quality.platform.config.data_dir import resolve_data_dir
-from feid_quality.platform.http.client import http_client as _platform_http_client
-from feid_quality.platform.secrets.store import SecretStore
 from feid_quality.modules.execution import api as _execution   # the engine and its rules (E6.3a)
-from feid_quality.modules.materialization.api import ASSERTION_TYPES
 
-VERSION = '1.0.0'
 LEGACY_ROOT = Path.home() / '.local_test_workspace'
-
-
-def _httpx_client(**kwargs):
-    """Moved to feid_quality.platform.http (ADR-0004, M3). Kept under this name: callers and tests patch it."""
-    return _platform_http_client(**kwargs)
 
 
 def app_dir():
@@ -41,9 +32,6 @@ ROOT = default_root()
 DB = ROOT / 'workspace.sqlite3'
 ARTIFACTS = ROOT / 'evidence'
 
-SECRET_SERVICE = 'local-test-workspace'
-_SECRETS = SecretStore(SECRET_SERVICE)  # moved to feid_quality.platform.secrets (ADR-0004, M3)
-
 
 def migrate_legacy_data():
     """One-time, non-destructive copy of a pre-1.0 workspace (~/.local_test_workspace) into the package data folder."""
@@ -59,407 +47,12 @@ def migrate_legacy_data():
     return True
 
 
-def now():
-    return dt.datetime.now(dt.timezone.utc).isoformat()
-
-
 def uid():
     return str(uuid.uuid4())
 
 
-# --------------------------------------------------------------------------- records
-
-def list_items(table):
-    if table == 'runs':
-        return _list_runs()
-    raise ValueError(f'«{table}» ya no se lee desde aquí')
-
-
-def list_project_items(table, project_id):
-    """Items of the project; without a project (None) every item is returned."""
-    if table == 'test_case_specs':
-        return list_test_case_specs(project_id)
-    if table in V2_CONFIG_TABLES:
-        return _list_config(table, project_id)
-    raise ValueError(f'«{table}» ya no se lee desde aquí')
-
-
-def get(table, identifier):
-    if table == 'cases':
-        return _get_case(identifier)
-    if table == 'runs':
-        return _get_run(identifier)
-    if table == 'suites':
-        found = _workflow_of(identifier)
-        return _workflow_dict(found) if found else None
-    if table in V2_CONFIG_TABLES:
-        return _get_config(table, identifier)
-    raise ValueError(f'«{table}» ya no se lee desde aquí')
-
-
-def save(table, item):
-    if table == 'runs':
-        return _save_run(item)
-    raise ValueError(f'«{table}» ya no se guarda desde aquí')
-
-
-# --------------------------------------------------------------------------- projects
-# Projects moved to feid_quality.modules.projects (E4.1, ADR-0004 M3): this section keeps the v1 names and the
-# v1 dict shape for its callers; writes go through capabilities (v2_bridge.invoke), reads through the facade.
-# The v1 `projects` table is no longer written: it is only the source of the one-time migration (D2).
-
-V1_CODE_TYPES = {'user_story': 'REQUIREMENT', 'criterion': 'ACCEPTANCE_CRITERION', 'test_case': 'TEST_SPECIFICATION'}
-_V2_CODE_TYPES = {v: k for k, v in V1_CODE_TYPES.items()}
-
-
-def _v2():
-    from . import v2_bridge   # lazy: v2_bridge imports this module
-    return v2_bridge
-
-
-def _project_dict(project, counters=()):
-    """A projects.Project (or a capability's ProjectOut dict) in the shape the v1 has always used."""
-    if isinstance(project, dict):
-        data, counters = project, [(c['artifact_type'], c['prefix'], c['next_value']) for c in project['codes']]
-        status, settings = data['lifecycle_status'], data['settings']
-        created_at, updated_at = data['created_at'], data['updated_at']
-    else:
-        data = {'id': project.id, 'name': project.name, 'description': project.description, 'version': project.version}
-        counters = [(c.artifact_type.value, c.prefix, c.next_value) for c in counters]
-        status, settings = project.lifecycle_status.value, project.settings
-        created_at, updated_at = project.created_at.isoformat(), project.updated_at.isoformat()
-    item = {'id': data['id'], 'name': data['name'], 'description': data['description'], 'version': data['version'],
-            'disabled': status == 'ARCHIVED', 'created_at': created_at, 'updated_at': updated_at,
-            'id_prefixes': {_V2_CODE_TYPES[t]: prefix for t, prefix, _ in counters if t in _V2_CODE_TYPES},
-            'id_counters': {_V2_CODE_TYPES[t]: n - 1 for t, _, n in counters if t in _V2_CODE_TYPES}}
-    if settings.get('default_templates'):
-        item['default_templates'] = dict(settings['default_templates'])
-    return item
-
-
-def get_project(project_id):
-    """The project as a v1 dict, or None."""
-    if not project_id:
-        return None
-    from feid_quality.modules.projects import api as projects
-    with _v2().reading() as connection:
-        project = projects.get_project(connection, project_id)
-        return _project_dict(project, projects.code_counters(connection, project_id)) if project else None
-
-
-def list_projects():
-    """Every project as v1 dicts, newest first (the order list_items always had)."""
-    from feid_quality.modules.projects import api as projects
-    with _v2().reading() as connection:
-        return [_project_dict(p, projects.code_counters(connection, p.id)) for p in projects.list_projects(connection)]
-
-
-def get_active_project_id():
-    """The project people work on: one rule, `projects.active.get` (CR-4)."""
-    return _v2().invoke('projects.active.get')['project_id']
-
-
-def set_active_project(project_id):
-    _v2().invoke('projects.active.set', {'project_id': project_id})
-
-
-# --------------------------------------------------------------------------- especificación: historias de usuario,
-# casos de prueba (documento de planificación, antes de automatizar) y plantillas (biblioteca global + propias por
-# proyecto). Nunca viven dentro de `cases` (eso es lo ejecutable) — `test_case_specs` solo se enlaza, opcionalmente,
-# a un `cases` una vez automatizado (`linked_case_id`).
-
-PRIORITIES = ('low', 'medium', 'high', 'critical')
-STORY_SOURCES = ('manual', 'ai', 'import', 'agent')
-
-
-# User stories moved to feid_quality.modules.requirements (E4.2, ADR-0004 M3): a story is a Requirement with the
-# «Historia de usuario» schema. These functions keep the v1 names and the v1 dict shape for their callers; writes
-# go through capabilities, reads through the facade. Team-process fields (definition of ready/done, story points,
-# assignee) are not part of the requirement schemas (2026-11-27): they travel as custom fields.
-
-_STATUS_FROM_V1 = {'draft': 'DRAFT', 'ready': 'APPROVED', 'done': 'ACTIVE'}
-
-
-def _story_dict(r):
-    """A requirements.Requirement (or a capability's RequirementOut dict) in the shape the v1 always used."""
-    from feid_quality.modules.requirements import api as requirements
-    if not isinstance(r, dict):
-        from feid_quality.modules.traceability import api as traceability
-        with _v2().reading() as connection:
-            depends = [l.target_id for l in traceability.outgoing_links(
-                connection, 'REQUIREMENT', r.id, traceability.LinkType.DEPENDS_ON)]
-        r = requirements.requirement_record_data(r, depends)
-    return requirements.requirement_record(r)
-
-
-def get_story(story_id):
-    """The user story as a v1 dict, or None."""
-    if not story_id:
-        return None
-    from feid_quality.modules.requirements import api as requirements
-    with _v2().reading() as connection:
-        found = requirements.get_requirement(connection, story_id)
-    return _story_dict(found) if found else None
-
-
-def list_stories(project_id=None):
-    """The stories of a project (every project without one), newest first, as v1 dicts."""
-    from feid_quality.modules.requirements import api as requirements
-    with _v2().reading() as connection:
-        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
-        found = [r for pid in project_ids for r in requirements.list_requirements(connection, pid)]
-    found.sort(key=lambda r: r.created_at, reverse=True)
-    return [_story_dict(r) for r in found]
-
-
-def _story_criteria(criteria):
-    """v1 criteria -> the capability's CriterionIn. «met» is derived in the target model; the v1 value is kept
-    as legacy so the v1 screens still show it."""
-    result = []
-    for entry in (criteria or []):
-        if not isinstance(entry, dict):
-            entry = {'text': str(entry)}
-        item = {'text': entry.get('text') or '', 'given': entry.get('given') or '', 'when': entry.get('when') or '',
-                'then': entry.get('then') or ''}
-        if entry.get('id'):
-            item['id'] = entry['id']
-        if entry.get('status') and entry['status'] != 'pending':
-            item['legacy'] = {'status': entry['status']}
-        result.append(item)
-    return result
-
-
-def _story_schema(project_id, key, version=None):
-    from feid_quality.modules.representation import api as representation
-    with _v2().reading() as connection:
-        try:
-            return representation.resolve_schema(connection, project_id, key, version)
-        except Exception:
-            raise ValueError(f'Plantilla de entrada inexistente: {key}')
-
-
-def _story_attributes(schema, as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope, source, custom_fields,
-                      definition_of_ready, definition_of_done, story_points, assigned_to, legacy=None):
-    """The v1 arguments as the flat attributes of `schema`. An empty value the schema does not declare is just not
-    sent (the v1 always passes every argument); a non-empty one is, so validation names it."""
-    values = {'as_a': as_a or '', 'i_want': i_want or '', 'so_that': so_that or '', 'business_rules': business_rules or '',
-              'assumptions': assumptions or '', 'risks': risks or '', 'out_of_scope': out_of_scope or '',
-              'source': source if source in STORY_SOURCES else 'manual',
-              'definition_of_ready': _clean_checklist(definition_of_ready),
-              'definition_of_done': _clean_checklist(definition_of_done),
-              'story_points': _clean_story_points(story_points), 'assigned_to': assigned_to or None}
-    values.update(_clean_custom_fields(custom_fields))
-    declared = {f.key for f in schema.fields}
-    attributes = {k: v for k, v in values.items() if k in declared or v not in (None, '', [], {})}
-    if legacy:
-        attributes['legacy'] = legacy
-    return attributes
-
-
-def _check_story_refs(feature_id, assigned_to):
-    if feature_id and get('features', feature_id) is None:
-        raise ValueError('Funcionalidad inexistente')
-    if assigned_to:
-        from feid_quality.modules.governance import api as governance
-        with _v2().reading() as connection:
-            if governance.find_account(connection, assigned_to) is None:
-                raise ValueError('Usuario inexistente')
-
-
-def create_user_story(title, project_id, as_a='', i_want='', so_that='', feature_id=None, priority='medium', criteria=None, source='manual',
-                      definition_of_ready=None, definition_of_done=None, depends_on=None, story_points=None, assigned_to=None,
-                      business_rules='', assumptions='', risks='', out_of_scope='', content='', custom_fields=None, input_template_id=None,
-                      *, story_id=None, actor=None):
-    if not (title or '').strip():
-        raise ValueError('El título de la historia de usuario es obligatorio')
-    _check_story_refs(feature_id, assigned_to)
-    key = input_template_id or get_default_template_id(project_id, 'user_story') or 'user_story'
-    schema = _story_schema(project_id, key)
-    payload = {'title': title.strip(), 'description': (content or '').strip(),
-               'priority': (priority if priority in PRIORITIES else 'medium').upper(), 'feature_id': feature_id or None,
-               'attributes': _story_attributes(schema, as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope,
-                                               source, custom_fields, definition_of_ready, definition_of_done,
-                                               story_points, assigned_to),
-               'criteria': _story_criteria(criteria), 'depends_on': list(depends_on or []), 'schema_ref': schema.key}
-    if story_id:
-        payload['id'] = story_id
-    return _story_dict(_v2().invoke('requirements.create', payload, project_id=project_id, actor=actor))
-
-
-def update_user_story(story_id, title, as_a='', i_want='', so_that='', feature_id=None, priority='medium', criteria=None, status=None,
-                      definition_of_ready=None, definition_of_done=None, depends_on=None, story_points=None, assigned_to=None,
-                      business_rules='', assumptions='', risks='', out_of_scope='', content='', custom_fields=None, input_template_id=None):
-    story = get_story(story_id)
-    if story is None:
-        raise ValueError('Historia de usuario inexistente')
-    if not (title or '').strip():
-        raise ValueError('El título de la historia de usuario es obligatorio')
-    _check_story_refs(feature_id, assigned_to)
-    from feid_quality.modules.requirements import api as requirements
-    with _v2().reading() as connection:
-        stored = requirements.get_requirement(connection, story_id)
-    # a story keeps the schema version it was captured with (its v1 screen cannot switch templates either)
-    schema = _story_schema(stored.project_id, stored.schema_ref, stored.schema_version)
-    payload = {'requirement_id': story_id, 'title': title.strip(), 'description': (content or '').strip(),
-               'priority': (priority if priority in PRIORITIES else 'medium').upper(), 'feature_id': feature_id or None,
-               'attributes': _story_attributes(schema, as_a, i_want, so_that, business_rules, assumptions, risks, out_of_scope,
-                                               story['source'], custom_fields, definition_of_ready,
-                                               definition_of_done, story_points, assigned_to, stored.attributes.get('legacy')),
-               'criteria': _story_criteria(criteria), 'depends_on': list(depends_on or [])}
-    pid = story['project_id']
-    updated = _v2().invoke('requirements.update', payload, project_id=pid)
-    if status and status != story['status'] and status in _STATUS_FROM_V1:
-        target = _STATUS_FROM_V1[status]
-        if target == 'APPROVED':
-            updated = _v2().invoke('requirements.approve', {'requirement_id': story_id}, project_id=pid)
-        else:
-            updated = _v2().invoke('requirements.transition', {'requirement_id': story_id, 'to': target}, project_id=pid)
-    return _story_dict(updated)
-
-
-def _clean_checklist(items):
-    """Definición de Listo / Definición de Hecho: una lista de {text, done} — sin ítems vacíos."""
-    result = []
-    for entry in (items or []):
-        text = ((entry.get('text') if isinstance(entry, dict) else str(entry)) or '').strip()
-        if not text:
-            continue
-        result.append({'text': text, 'done': bool(entry.get('done')) if isinstance(entry, dict) else False})
-    return result
-
-
-def _clean_story_points(value):
-    if value in (None, ''):
-        return None
-    try:
-        points = int(value)
-    except (TypeError, ValueError):
-        raise ValueError('Los story points deben ser un número entero')
-    if points < 0:
-        raise ValueError('Los story points no pueden ser negativos')
-    return points
-
-
-TEST_CASE_TYPES = ('functional', 'regression', 'smoke', 'exploratory')
-
-
-def _clean_criteria_ids(criteria_ids, story):
-    """Filtra a los ids de criterio que existan HOY en la Historia ligada — nunca se arrastra un id de otra
-    Historia (si `story_id` cambió) ni uno que ya no exista (si se borró el criterio de la Historia); en
-    cualquiera de esos dos casos el Caso de prueba simplemente deja de tenerlo marcado, sin error."""
-    if story is None:
-        return []
-    valid = {c['id'] for c in (story.get('criteria') or [])}
-    return [cid for cid in (criteria_ids or []) if cid in valid]
-
-
-# Test case specifications moved to feid_quality.modules.test_design (E6.1, ADR-0004 M3), and how each of their
-# steps is carried out to feid_quality.modules.materialization (E6.2a). These functions keep the v1 names and the
-# v1 dict shape for their callers; writes go through capabilities, reads through the facades.
-
-_KIND_FROM_V1 = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION', 'manual': 'MANUAL'}
-
-
-def _spec_how(implementation, linked_case_id=None):
-    """A specification's own implementation (domain object, capability output dict or None) and the standalone
-    one that implements it, if any, as the v1 'how': {linked_case_id, steps: {test step id: {type, technical}}}."""
-    if implementation is not None and not isinstance(implementation, dict):
-        implementation = {'steps': [s.snapshot() for s in implementation.steps]}
-    return _test_design().specification_how(implementation, linked_case_id)
-
-
-def _spec_dict(s, how=None):
-    """A test_design.TestSpecification (or a capability's output dict) in the shape the v1 always used."""
-    if not isinstance(s, dict):
-        from feid_quality.modules.materialization import api as materialization
-        from feid_quality.modules.traceability import api as traceability
-        with _v2().reading() as connection:
-            links = traceability.outgoing_links(connection, 'TEST_SPECIFICATION', s.id, traceability.LinkType.VERIFIES)
-            if how is None:
-                found = materialization.implementations_of(connection, s.id)
-                how = _spec_how(next((i for i in found if materialization.is_own(i)), None),
-                                _linked_case_of(found))
-        s = _test_design().specification_record_data(
-            s, next((l.target_id for l in links if l.target_type == 'REQUIREMENT'), None),
-            [l.target_id for l in links if l.target_type == 'ACCEPTANCE_CRITERION'])
-    return _test_design().specification_record(s, how)
-
-
-def get_test_case_spec(spec_id):
-    """The test case specification as a v1 dict, or None."""
-    if not spec_id:
-        return None
-    from feid_quality.modules.test_design import api as test_design
-    with _v2().reading() as connection:
-        found = test_design.get_specification(connection, spec_id)
-    return _spec_dict(found) if found else None
-
-
-def list_test_case_specs(project_id=None):
-    """The specifications of a project (every project without one), newest first, as v1 dicts."""
-    from feid_quality.modules.materialization import api as materialization
-    from feid_quality.modules.test_design import api as test_design
-    with _v2().reading() as connection:
-        project_ids = [project_id] if project_id else [p['id'] for p in list_projects()]
-        found = [s for pid in project_ids for s in test_design.list_specifications(connection, pid)]
-        implementing = {}
-        for pid in project_ids:
-            for i in materialization.list_implementations(connection, pid):
-                if i.specification_id:
-                    implementing.setdefault(i.specification_id, []).append(i)
-    hows = {spec_id: _spec_how(next((i for i in found_ if materialization.is_own(i)), None), _linked_case_of(found_))
-            for spec_id, found_ in implementing.items()}
-    found.sort(key=lambda s: s.created_at, reverse=True)
-    return [_spec_dict(s, hows.get(s.id) or _spec_how(None)) for s in found]
-
-
-def _linked_case_of(implementations):
-    """The v1 'linked case' of a specification: the first standalone implementation that implements it."""
-    standalone = sorted((i for i in implementations if not _materialization().is_own(i)), key=lambda i: i.created_at)
-    return standalone[0].id if standalone else None
-
-
-def _materialization():
-    from feid_quality.modules.materialization import api as materialization
-    return materialization
-
-
-def _spec_schema_key(project_id, input_template_id):
-    if input_template_id:
-        template = get_input_template(input_template_id)
-        if template is None:
-            raise ValueError('Plantilla de entrada inexistente')
-        return template['id']
-    return get_default_template_id(project_id, 'test_case') or 'test_case_istqb'
-
-
-def _spec_steps(steps):
-    """v1 steps -> (the capability's steps, with their id from the start, and how each one is carried out)."""
-    content, how = [], []
-    for entry in steps or []:
-        if not isinstance(entry, dict):
-            continue
-        item = {'id': entry.get('id') or uid(), 'action': (entry.get('action') or '').strip(),
-                'expected': (entry.get('expected') or '').strip(), 'data': entry.get('data') or {},
-                'mapping': entry.get('mapping') or {}}
-        if not (item['action'] or item['expected'] or item['data'] or item['mapping']):
-            continue   # only a technical part: there is no step to verify yet
-        content.append(item)
-        how.append({'test_step_id': item['id'], 'kind': _KIND_FROM_V1.get(entry.get('type') or 'manual', 'MANUAL'),
-                    'technical': entry.get('technical') or {}})
-    return content, how
-
-
-def _save_spec(payload, how, linked_case_id, project_id, *, spec_id=None, actor=None):
-    """The specification and how it is carried out, at once (test_design.specifications.save); the v1 record."""
-    return _v2().invoke('test_design.specifications.save', {
-        'specification_id': spec_id, 'specification': payload, 'flow': False,
-        'automation': {'steps': how, 'linked_implementation_id': linked_case_id or None}}, project_id=project_id, actor=actor)
-
-
 # --------------------------------------------------------------------------- standalone executable cases (E6.2b)
-# A v1 'case' (API, UI or conversation) is a standalone TestImplementation with the same id. These functions keep
-# the v1 dict shape for the ~20 modules that read and write cases through get/save/delete/list_items.
+# A v1 'case' (API, UI or conversation) is a standalone TestImplementation with the same id.
 
 _CASE_HTTP_KEYS = ('method', 'path', 'headers', 'query', 'variables', 'body', 'extract', 'assertions', 'timeout')
 _CASE_UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
@@ -484,67 +77,14 @@ def case_parts(item):
             'attributes': {k: v for k, v in item.items() if k not in _CASE_KEYS}}
 
 
-def _iso(value):
-    """One spelling for a timestamp, whether it comes from the facade (datetime) or a capability's JSON output
-    ('…Z'): the v1 compares it as text to detect a concurrent edit."""
-    if isinstance(value, str):
-        value = dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
-    return value.isoformat()
-
-
-def _case_dict(i):
-    """A standalone implementation (domain object or capability output dict) as a v1 case dict."""
-    if not isinstance(i, dict):
-        i = {'id': i.id, 'project_id': i.project_id, 'title': i.title, 'kind': i.kind.value,
-             'environment_id': i.environment_id, 'tags': list(i.tags), 'settings': i.settings,
-             'attributes': i.attributes, 'steps': [s.snapshot() for s in i.steps], 'updated_at': i.updated_at}
-    case = copy.deepcopy(i['attributes'] or {})
-    case.update(id=i['id'], project_id=i['project_id'], name=i['title'])
-    if i['kind'] == 'UI':
-        case.update(type='ui', steps=[copy.deepcopy(s['technical']) for s in i['steps']], **copy.deepcopy(i['settings']))
-    else:
-        technical = copy.deepcopy(i['steps'][0]['technical']) if i['steps'] else {}
-        case.update(type='api', method=technical.get('method', 'GET'), path=technical.get('path', ''),
-                    headers=technical.get('headers') or {}, query=technical.get('query') or {},
-                    variables=technical.get('variables') or {}, body=technical.get('body'),
-                    assertions=technical.get('assertions') or [], extract=technical.get('extract') or [])
-        if 'timeout' in technical:
-            case['timeout'] = technical['timeout']
-        if technical.get('chat'):
-            case['chat'] = technical['chat']
-    case.update(environment_id=i['environment_id'], tags=list(i['tags']), updated_at=_iso(i['updated_at']))
-    return case
-
-
-def _case_implementation(case_id):
-    if not case_id:
-        return None
-    materialization = _materialization()
-    with _v2().reading() as connection:
-        found = materialization.get_implementation(connection, case_id)
-    return None if found is None or materialization.is_own(found) else found
-
-
-def _get_case(case_id):
-    found = _case_implementation(case_id)
-    return _case_dict(found) if found else None
-
-
 # --------------------------------------------------------------------------- run history (E6.3a: execution)
 # A v1 record of type api/ui (and a hand capture: screenshot/video) is a TestExecution; a record of type
-# suite/suite_group is a TestRun of target WORKFLOW/SUITE. The v1 shape is rebuilt from both, with every key the
-# model does not name kept in `attributes`, so the history pages, reports and the agent read what they always did.
+# suite/suite_group is a TestRun of target WORKFLOW/SUITE. Every key the model does not name is kept in `attributes`.
 
 RUN_RECORD_TYPES = ('suite', 'suite_group')
 _OUTCOMES = {'passed': 'PASSED', 'failed': 'FAILED', 'error': 'ERROR', 'skipped': 'SKIPPED', 'cancelled': 'CANCELLED'}
-_V1_STATUS = {v: k for k, v in _OUTCOMES.items()}
 _RUN_KEYS = {'id', 'project_id', 'started_at', 'finished_at', 'status', 'executed_by', 'case_runs', 'item_runs',
              'suite_id', 'group_id', 'parent_run_id'}
-
-
-def _execution_api():
-    from feid_quality.modules.execution import api as execution_api
-    return execution_api
 
 
 def _when(value):
@@ -589,139 +129,15 @@ def run_parts(item, target_type=None):
             'attributes': {k: v for k, v in item.items() if k not in _RUN_KEYS}}
 
 
-def _v1_time(value):
-    return value.isoformat() if value else None
-
-
-def _execution_record(e):
-    """A TestExecution in the v1 record shape."""
-    item = dict(e.attributes)
-    item.update({'id': e.id, 'project_id': e.project_id, 'started_at': _v1_time(e.started_at)})
-    if e.implementation_id is not None or 'case_name' in item:
-        item['case_id'] = e.implementation_id
-    if e.environment_id is not None:
-        item['environment_id'] = e.environment_id
-    if e.effective_configuration:
-        item['case_snapshot'] = e.effective_configuration
-    if e.outcome is not None:
-        item['status'] = _V1_STATUS[e.outcome.value]
-    if e.finished_at is not None:
-        item['finished_at'] = _v1_time(e.finished_at)
-    if e.executed_by is not None:
-        item['executed_by'] = e.executed_by
-    if e.position is not None:
-        item['step_index'] = e.position
-    if e.error_message:
-        item['error'] = e.error_message
-    item.update(e.metrics)
-    exchange = next((s for s in e.steps if 'enriched' in s.attributes), None)
-    if exchange is not None or e.evaluations:
-        item['assertions'] = [{'rule': v.rule, 'passed': v.passed, 'actual': v.actual} for v in e.evaluations
-                              if v.kind.value == 'DETERMINISTIC']
-    if exchange is not None:
-        item.update({'extracted': exchange.extracted, 'request': exchange.request,
-                     'enriched': exchange.attributes.get('enriched') or [], 'response': exchange.response})
-    browser = [s for s in e.steps if 'enriched' not in s.attributes]
-    if browser:
-        item['steps'] = [dict(s.attributes) for s in browser]
-    for evidence in e.evidence:
-        if evidence.step_position is None:
-            key = {'SCREENSHOT': 'screenshot', 'TRACE': 'trace', 'VIDEO': 'video'}.get(evidence.kind.value)
-            if key:
-                item[key] = evidence.storage_path
-    return item
-
-
-def _run_record(r):
-    item = dict(r.attributes)
-    item.update({'id': r.id, 'project_id': r.project_id, 'started_at': _v1_time(r.started_at),
-                 'executed_by': r.requested_by, **r.summary})
-    item['suite_id' if r.target_type.value == 'WORKFLOW' else 'group_id'] = r.target_id
-    if r.parent_run_id:
-        item['parent_run_id'] = r.parent_run_id
-    if r.outcome is not None:
-        item['status'] = _V1_STATUS[r.outcome.value]
-    if r.finished_at is not None:
-        item['finished_at'] = _v1_time(r.finished_at)
-    return item
-
-
-def _history_record(r):
-    return r.target_type.value in ('WORKFLOW', 'SUITE') and r.execution_status.value == 'FINISHED'
-
-
-def _list_runs(project_id=None):
-    """Executions and finished flow/suite runs, newest first (what the v1 table held)."""
-    execution_api = _execution_api()
-    with _v2().reading() as connection:
-        executions = execution_api.list_executions(connection, project_id)
-        runs = [r for r in execution_api.list_runs(connection, project_id) if _history_record(r)]
-    items = [_execution_record(e) for e in executions] + [_run_record(r) for r in runs]
-    items.sort(key=lambda i: i.get('started_at') or '', reverse=True)
-    return items
-
-
-def _get_run(run_id):
-    if not run_id:
-        return None
-    execution_api = _execution_api()
-    with _v2().reading() as connection:
-        found = execution_api.get_execution(connection, run_id)
-        if found is not None:
-            return _execution_record(found)
-        run = execution_api.get_run(connection, run_id)
-    return _run_record(run) if run is not None and _history_record(run) else None
-
-
-def _run_project(item):
-    """The project a v1 record belongs to: its own, or the one of what it ran (an explored request has no case
-    yet, but it has its environment)."""
-    if item.get('project_id'):
-        return item['project_id']
-    if (item.get('case_snapshot') or {}).get('project_id'):
-        return item['case_snapshot']['project_id']
-    for key, table in (('case_id', 'cases'), ('suite_id', 'suites'), ('environment_id', 'environments')):
-        if item.get(key):
-            owner = (get(table, item[key]) or {}).get('project_id')
-            if owner:
-                return owner
-    return None
-
-
-def _save_run(item):
-    item = copy.deepcopy(item)
-    item.setdefault('id', uid())
-    item['updated_at'] = now()
-    project_id = _run_project(item)
-    if not project_id:
-        raise ValueError('La ejecución necesita un proyecto')
-    item['project_id'] = project_id
-    with _v2().reading() as connection:
-        implementation = _materialization().get_implementation(connection, item['case_id']) if item.get('case_id') else None
-    parts = run_record_parts(item, implementation)
-    run = {'id': item['id'], 'trigger': _trigger(item.get('executed_by')),
-           'target_type': 'CAPTURE' if item.get('type') in ('screenshot', 'video') else 'IMPLEMENTATION',
-           'target_id': item.get('case_id'), 'requested_by': item.get('executed_by'),
-           'environment_id': item.get('environment_id'), 'execution_status': parts['execution_status'],
-           'outcome': parts['outcome'], 'started_at': parts['started_at'], 'finished_at': parts['finished_at'],
-           'duration_ms': parts['duration_ms'], 'correlation_id': item['id']}
-    _v2().invoke('execution.executions.record', {'execution': parts, 'run': run}, project_id=project_id)
-    return item
-
-
 # --------------------------------------------------------------------------- flows and suites (E6.3c-1)
 # A v1 «Flujo» (table `suites`) is a materialization TestWorkflow and a v1 «Suite» (`suite_groups`) a test_design
-# TestSuite, both with the same id. The v1 shape is rebuilt from them, with every key the model does not name kept
-# in `attributes`.
+# TestSuite, both with the same id. Every key the model does not name is kept in `attributes`.
 
 V1_IMPLICIT_STEPS = 'v1_implicit_steps'   # a v1 flow saved with case_ids only: its steps are derived when read
 _WORKFLOW_KEYS = {'id', 'name', 'project_id', 'environment_id', 'case_ids', 'steps', 'on_failure', 'retries',
                   'retry_delay_s', 'variables', 'seq_start', 'draws', 'updated_at'}
 _SUITE_KEYS = {'id', 'name', 'project_id', 'environment_id', 'members', 'on_failure', 'updated_at'}
 _MEMBER_TYPES = {'flow': 'WORKFLOW', 'case': 'IMPLEMENTATION'}
-def _test_design():
-    from feid_quality.modules.test_design import api as test_design
-    return test_design
 
 
 def workflow_parts(item, specification_id=None):
@@ -741,45 +157,6 @@ def workflow_parts(item, specification_id=None):
                        'environment_id': s.get('environment_id') or None, 'enrich': s.get('enrich') or []}
                       for s in steps],
             'attributes': attributes}
-
-
-def _draws(w):
-    """With the dataset's name, which is how a v1 flow and a portable refer to it."""
-    if not w.draws:
-        return []
-    with _v2().reading() as connection:
-        names = {d.id: d.name for d in _execution.list_datasets(connection, w.project_id)}
-    return [{'alias': d.alias, 'dataset': names.get(d.dataset_id, '')} for d in w.draws]
-
-
-def _workflow_dict(w):
-    """A TestWorkflow (or its capability output) in the shape the v1 has always used."""
-    data = w if isinstance(w, dict) else {
-        'id': w.id, 'project_id': w.project_id, 'title': w.title, 'environment_id': w.environment_id,
-        'on_failure': w.on_failure.value, 'retries': w.retries, 'retry_delay_s': w.retry_delay_s,
-        'variables': w.variables, 'seq_start': w.seq_start,
-        'draws': _draws(w),
-        'steps': [s.snapshot() for s in w.steps], 'attributes': w.attributes, 'updated_at': w.updated_at}
-    attributes = dict(data['attributes'])
-    implicit = attributes.pop(V1_IMPLICIT_STEPS, False)
-    item = {**attributes, 'id': data['id'], 'name': data['title'], 'project_id': data['project_id'],
-            'environment_id': data['environment_id'],
-            'case_ids': [s['implementation_id'] for s in data['steps']],
-            'on_failure': data['on_failure'].lower(), 'retries': data['retries'],
-            'retry_delay_s': data['retry_delay_s'], 'variables': data['variables'], 'seq_start': data['seq_start'],
-            'draws': [dict(d) for d in data['draws']], 'updated_at': _iso(data['updated_at'])}
-    if not implicit:
-        item['steps'] = [{'case_id': s['implementation_id'], 'alias': s['alias'],
-                          'environment_id': s['environment_id'], 'enrich': copy.deepcopy(s['enrich'])}
-                         for s in data['steps']]
-    return item
-
-
-def _workflow_of(workflow_id):
-    if not workflow_id:
-        return None
-    with _v2().reading() as connection:
-        return _materialization().get_workflow(connection, workflow_id)
 
 
 def suite_parts(item):
@@ -813,120 +190,13 @@ def schedule_parts(item):
     return parts
 
 
-def _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids, schema_key,
-                  project_id):
-    story = get_story(story_id)
-    if story_id and story is None:
-        raise ValueError('Historia de usuario inexistente')
-    if feature_id and get('features', feature_id) is None:
-        raise ValueError('Funcionalidad inexistente')
-    from feid_quality.modules.representation import api as representation
-    with _v2().reading() as connection:
-        schema = representation.resolve_schema(connection, project_id, schema_key)
-    declared = {f.key for f in schema.fields}
-    custom = _clean_custom_fields(custom_fields)
-    return {'title': title, 'preconditions': (preconditions or '').strip(),
-            'priority': (priority if priority in PRIORITIES else 'medium').upper(),
-            'test_type': (type if type in TEST_CASE_TYPES else 'functional').upper(), 'feature_id': feature_id or None,
-            'attributes': {k: v for k, v in custom.items() if k in declared or v not in (None, '', [], {})},
-            'verifies': {'requirement_id': story_id or None,
-                         'criterion_ids': _clean_criteria_ids(criteria_ids, story)}}
-
-
-def create_test_case_spec(title, project_id, story_id=None, feature_id=None, preconditions='', steps=None,
-                          priority='medium', type='functional', linked_case_id=None, source='manual', custom_fields=None,
-                          input_template_id=None, criteria_ids=None, *, spec_id=None, actor=None):
-    title = (title or '').strip()
-    if not title:
-        raise ValueError('El título del caso de prueba es obligatorio')
-    if linked_case_id and get('cases', linked_case_id) is None:
-        raise ValueError('Caso API/UI inexistente')
-    schema_key = _spec_schema_key(project_id, input_template_id)
-    payload = _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids,
-                            schema_key, project_id)
-    content, how = _spec_steps(steps)
-    payload.update(steps=content, schema_ref=schema_key,
-                   source=(source if source in STORY_SOURCES else 'manual').upper())
-    if spec_id:
-        payload['id'] = spec_id
-    return _save_spec(payload, how, linked_case_id, project_id, actor=actor)['record']
-
-
-def update_test_case_spec(spec_id, title, story_id=None, feature_id=None, preconditions='', steps=None,
-                          priority='medium', type='functional', linked_case_id=None, status=None, custom_fields=None,
-                          input_template_id=None, criteria_ids=None):
-    spec = get_test_case_spec(spec_id)
-    if spec is None:
-        raise ValueError('Caso de prueba inexistente')
-    title = (title or '').strip()
-    if not title:
-        raise ValueError('El título del caso de prueba es obligatorio')
-    if linked_case_id and get('cases', linked_case_id) is None:
-        raise ValueError('Caso API/UI inexistente')
-    pid = spec['project_id']
-    # a specification keeps the schema it was captured with (as stories do)
-    payload = _spec_payload(title, story_id, feature_id, preconditions, priority, type, custom_fields, criteria_ids,
-                            spec['input_template_id'], pid)
-    from feid_quality.modules.test_design import api as test_design
-    with _v2().reading() as connection:
-        stored_legacy = test_design.get_specification(connection, spec_id).attributes.get('legacy')
-    if stored_legacy:
-        payload['attributes']['legacy'] = stored_legacy
-    content, how = _spec_steps(steps)
-    payload['steps'] = content
-    saved = _save_spec(payload, how, linked_case_id, pid, spec_id=spec_id)
-    if status in ('draft', 'ready') and status != spec['status']:
-        lifecycle = saved['specification']['lifecycle_status']
-        if status == 'ready' and lifecycle != 'APPROVED':
-            _v2().invoke('test_design.specifications.approve', {'specification_id': spec_id}, project_id=pid)
-        elif status == 'draft' and lifecycle != 'DRAFT':
-            _v2().invoke('test_design.specifications.transition', {'specification_id': spec_id, 'to': 'DRAFT'},
-                         project_id=pid)
-        return get_test_case_spec(spec_id)
-    return saved['record']
-
-
-# --------------------------------------------------------------------------- templates (schemas and documents)
-
-def get_default_template_id(project_id, applies_to):
-    """La plantilla de ENTRADA que usan, por defecto, las Historias/Casos de prueba NUEVOS de este proyecto
-    para `applies_to` ('user_story'|'test_case') — None si el proyecto no fijó ninguna (ver set_default_template),
-    en cuyo caso el caller sigue con su heurístico de siempre (ver user_stories.py/test_case_specs.py)."""
-    project = get_project(project_id)
-    return (project or {}).get('default_templates', {}).get(applies_to)
-
-
-_SCHEMA_TYPE_OF = {'user_story': 'REQUIREMENT', 'test_case': 'TEST_SPECIFICATION'}
-_APPLIES_TO_OF = {v: k for k, v in _SCHEMA_TYPE_OF.items()}
-
-
-def _is_schema_key(template_id):
-    """Schema keys are snake_case; v1 template ids are UUIDs (always with dashes)."""
-    return bool(template_id) and '-' not in template_id
-
-
-def _clean_custom_fields(custom_fields):
-    """The values of the schema's own fields, by their (trimmed) key."""
-    return {key.strip(): value for key, value in (custom_fields or {}).items() if (key or '').strip()}
-
-
-def get_input_template(template_id):
-    """Una Plantilla de ENTRADA por id, sea cual sea su origen -- usar donde antes se hacía
-    `get('spec_templates', id)` para resolver la Plantilla de entrada de una Historia/Caso de prueba ya
-    guardado (`input_template_id`, que puede apuntar a cualquiera de los dos orígenes)."""
-    if not template_id:
-        return None
-    if not _is_schema_key(template_id):   # a v1 template id kept by a v1 record: the schema it became
-        template_id = ((_v2().ledger().get('schemas') or {}).get('template_map') or {}).get(template_id, template_id)
-    if _is_schema_key(template_id):   # input templates are schemas since E5.2/E5.4: the id is the schema key
-        from feid_quality.modules.representation import api as representation
-        from . import v2_templates
-        with _v2().reading() as connection:
-            found = representation.list_schemas(connection, None) + [
-                s for p in list_projects() for s in representation.list_schemas(connection, p['id']) if s.project_id]
-        match = next((s for s in found if s.key == template_id), None)
-        return v2_templates.template_from_schema(match, _APPLIES_TO_OF[match.artifact_type.value]) if match else None
-    return None   # an unknown v1 template: the v1 template tables are no longer read (E5.4)
+def _case_title(case_id):
+    """Of a case already migrated."""
+    from . import v2_bridge
+    from feid_quality.modules.materialization import api as materialization
+    with v2_bridge.reading() as connection:
+        found = materialization.get_implementation(connection, case_id) if case_id else None
+    return found.title if found else ''
 
 
 def suite_steps(suite):
@@ -935,7 +205,7 @@ def suite_steps(suite):
         return copy.deepcopy(suite['steps'])
     taken, steps = [], []
     for case_id in suite.get('case_ids', []):
-        alias = slugify_alias((get('cases', case_id) or {}).get('name') or 'paso', taken)
+        alias = slugify_alias(_case_title(case_id) or 'paso', taken)
         taken.append(alias)
         steps.append({'case_id': case_id, 'alias': alias, 'environment_id': None, 'enrich': []})
     return steps
@@ -944,10 +214,9 @@ def suite_steps(suite):
 # --------------------------------------------------------------------------- modules, components, environments (CR-5 to CR-7)
 # A v1 «módulo» (module_groups) is a TestItem of kind SYSTEM and a «componente» (modules) one of kind COMPONENT,
 # with the same id; a v1 environment is an execution Environment with the same id. Every key the model does not
-# name travels in `definition` / `attributes`, so every v1 reader keeps seeing the record it always saw.
+# name travels in `definition` / `attributes`.
 
 ITEM_KINDS = {'module_groups': 'SYSTEM', 'modules': 'COMPONENT'}
-V2_CONFIG_TABLES = ('module_groups', 'modules', 'environments', 'features')
 _RECORD_KEYS = {'id', 'project_id', 'updated_at'}
 _ENVIRONMENT_FIELDS = ('name', 'base_url', 'ui_base_url', 'variables', 'auth')
 
@@ -970,110 +239,10 @@ def environment_parts(item):
             'auth': copy.deepcopy(item.get('auth') or {}), 'attributes': rest}
 
 
-def _item_record(i):
-    """A TestItem (domain object or capability output dict) as the v1 record."""
-    if not isinstance(i, dict):
-        i = {'id': i.id, 'project_id': i.project_id, 'name': i.name, 'description': i.description,
-             'definition': i.definition, 'updated_at': i.updated_at}
-    record = copy.deepcopy(i['definition'] or {})
-    record.update(id=i['id'], project_id=i['project_id'], name=i['name'], updated_at=_iso(i['updated_at']))
-    if i.get('description'):
-        record['description'] = i['description']
-    return record
-
-
-def _environment_record(e):
-    if not isinstance(e, dict):
-        e = {k: getattr(e, k) for k in ('id', 'project_id', 'updated_at', 'attributes') + _ENVIRONMENT_FIELDS}
-    record = copy.deepcopy(e['attributes'] or {})
-    variables = record.pop('variables_v1', None)
-    record.update(id=e['id'], project_id=e['project_id'], name=e['name'], base_url=e['base_url'],
-                  variables=copy.deepcopy(variables if variables is not None else e['variables']),
-                  auth=copy.deepcopy(e['auth']), updated_at=_iso(e['updated_at']))
-    if e['ui_base_url']:
-        record['ui_base_url'] = e['ui_base_url']
-    return record
-
-
 def feature_parts(item):
     """A v1 feature as the fields of a Feature."""
     return {'name': item.get('name') or '', 'description': item.get('description') or '',
             'external_ref': item.get('external_ref') or ''}
-
-
-def _feature_record(f):
-    """A Feature (domain object or capability output dict) as the v1 record."""
-    if not isinstance(f, dict):
-        f = {k: getattr(f, k) for k in ('id', 'project_id', 'name', 'description', 'external_ref', 'updated_at')}
-    return {'id': f['id'], 'project_id': f['project_id'], 'name': f['name'], 'description': f['description'],
-            'external_ref': f['external_ref'], 'updated_at': _iso(f['updated_at'])}
-
-
-def _config_found(table, identifier):
-    """The domain object behind a v1 id, or None (also when the id is of the other kind)."""
-    if not identifier:
-        return None
-    with _v2().reading() as connection:
-        if table == 'environments':
-            from feid_quality.modules.execution import api as execution
-            return execution.get_environment(connection, identifier)
-        if table == 'features':
-            from feid_quality.modules.projects import api as projects
-            return projects.get_feature(connection, identifier)
-        from feid_quality.modules.test_items import api as test_items
-        found = test_items.get_item(connection, identifier)
-    return found if found is not None and found.kind.value == ITEM_KINDS[table] else None
-
-
-def _list_config(table, project_id=None):
-    with _v2().reading() as connection:
-        if table == 'environments':
-            from feid_quality.modules.execution import api as execution
-            return [_environment_record(e) for e in execution.list_environments(connection, project_id)]
-        if table == 'features':
-            from feid_quality.modules.projects import api as projects
-            return [_feature_record(f) for f in projects.list_features(connection, project_id)]
-        from feid_quality.modules.test_items import api as test_items
-        kind = test_items.TestItemKind(ITEM_KINDS[table])
-        return [_item_record(i) for i in test_items.list_items(connection, project_id, kind)]
-
-
-def _get_config(table, identifier):
-    found = _config_found(table, identifier)
-    if found is None:
-        return None
-    return {'environments': _environment_record, 'features': _feature_record}.get(table, _item_record)(found)
-
-
-# --------------------------------------------------------------------------- OpenAPI
-
-from feid_quality.modules.test_items.application.openapi import operation_response_schema  # noqa: E402,F401  moved (CR-6)
-
-
-# --------------------------------------------------------------------------- secrets
-
-def secret_get(name):
-    """OS credential store first; environment variable with the same name as fallback."""
-    return _SECRETS.get(name)
-
-
-# --------------------------------------------------------------------------- variables
-
-def dynamic_variables():
-    """{{now_*}} and {{uuid}}: one rule, execution.builtin_values (CR-3)."""
-    return _execution.builtin_values(dt.datetime.now(dt.timezone.utc), uid)
-
-
-scrub = _execution.scrub
-
-# ASSERTION_TYPES and their validation live in materialization (E6.2b), their evaluation in execution (E6.3a).
-
-
-from feid_quality.modules.materialization.application.authoring import (  # noqa: E402,F401  moved (CR-3)
-    sample_request_for_operation)
-
-
-# --------------------------------------------------------------------------- enrichment between steps
 
 
 def slugify_alias(name, taken=()):
@@ -1085,55 +254,3 @@ def slugify_alias(name, taken=()):
     while alias in taken:
         alias, number = f'{base}_{number}', number + 1
     return alias
-
-
-# --------------------------------------------------------------------------- API execution
-
-class _DynamicPorts:
-    def take_sequence(self, name, project_id):
-        return _v2().invoke('projects.sequences.take', {'name': name}, project_id=project_id)['value']
-
-    def random_row(self, name, project_id):
-        with _v2().reading() as connection:
-            row = _execution.random_dataset_row(connection, _execution.find_dataset(connection, project_id, name) if project_id else None)
-        return row.values if row else None
-
-
-def _resolve_dynamic(name, project_id):
-    """{{seq}}, {{seq:name}} and {{random:set.column}}: one rule, execution.resolve_dynamic (CR-3)."""
-    return _execution.resolve_dynamic(name, project_id, _DynamicPorts())
-
-
-def http_ports():
-    """The engine's ports over the v1: looked up on every call, so tests can patch any of these names."""
-    return _execution.HttpPorts(
-        transport=_execution.HttpxTransport(lambda **kwargs: _httpx_client(**kwargs)),
-        resolve_secret=lambda name: secret_get(name), builtin_variables=lambda: dynamic_variables(),
-        resolve_dynamic=_resolve_dynamic, needs_refresh=lambda environment: _execution.token_needs_refresh(
-            environment.get('auth') or {}, secret_get, dt.datetime.now(dt.timezone.utc)),
-        refresh=lambda environment, variables: _v2().invoke(
-            'execution.environments.obtain_token', {'environment_id': environment['id'], 'variables': variables},
-            project_id=environment['project_id']))
-
-
-def execute_api(case, environment, variables=None, persist=True, context=None, enrich=None, meta=None):
-    """Runs only explicitly selected cases; callers must control allowed target hosts. The engine is
-    execution.run_http (E6.3a); this keeps the v1 record and decides whether it enters the history.
-
-    Variable precedence (low -> high): environment, case.variables, values passed by the caller (suite / chaining).
-    persist=False is used by the Laboratory for ad-hoc requests that must not enter the history.
-    context/enrich: responses of earlier steps of a flow and the rules that add or modify fields of THIS request
-    (applied after variable substitution; a failing rule aborts before anything is sent).
-    """
-    run = {'id': uid(), 'case_id': case.get('id'), 'case_name': case.get('name', ''), 'type': 'api', 'started_at': now(),
-           'environment_id': environment['id'], 'project_id': case.get('project_id'), 'case_snapshot': case, **(meta or {})}
-    outcome = _execution.run_http(case, environment, http_ports(), variables=variables, context=context, enrich=enrich,
-                                  project_id=case.get('project_id'))
-    run.update(outcome.fields)
-    run = scrub(run, outcome.secrets_used)
-    run['finished_at'] = now()
-    from . import logs
-    logs.event('run.finished', run_id=run['id'], case=run['case_name'], status=run['status'], type='api', persisted=persist)
-    return save('runs', run) if persist else run
-
-

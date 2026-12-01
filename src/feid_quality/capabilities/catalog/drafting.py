@@ -222,7 +222,7 @@ class SaveOutput(BaseModel):
     specification_ids: list[str]
 
 
-def _schema(ctx: CapabilityContext, kind: str) -> representation.FieldSchema:
+def default_schema(ctx: CapabilityContext, kind: str) -> representation.FieldSchema:
     """The project's default schema for that kind of record."""
     project = projects.get_project(ctx.connection, ctx.project_id)
     key = ((project.settings or {}).get('default_templates') or {}).get(kind) or DEFAULT_SCHEMAS[kind]
@@ -234,7 +234,7 @@ def _save(ctx: CapabilityContext, data: SaveInput) -> SaveOutput:
         raise InvalidValue('Indica el requisito nuevo, o uno que ya existe')
     feature_id = None
     if data.requirement:
-        schema, draft = _schema(ctx, 'user_story'), data.requirement.model_dump()
+        schema, draft = default_schema(ctx, 'user_story'), data.requirement.model_dump()
         declared = {f.key for f in schema.fields}
         attributes = requirements.draft_attributes(draft, declared)
         if 'source' in declared:
@@ -250,7 +250,7 @@ def _save(ctx: CapabilityContext, data: SaveInput) -> SaveOutput:
         steps = [{'action': str(s.get('action') or ''), 'expected': str(s.get('expected') or '')} for s in case.steps]
         created.append(_test_design._create(ctx, _test_design.CreateInput(
             title=case.title.strip(), preconditions=case.preconditions.strip(), priority=case.priority.upper(),
-            test_type=case.type.upper(), feature_id=feature_id, schema_ref=_schema(ctx, 'test_case').key,
+            test_type=case.type.upper(), feature_id=feature_id, schema_ref=default_schema(ctx, 'test_case').key,
             source=data.source.upper(), steps=[s for s in steps if s['action'] or s['expected']],
             verifies={'requirement_id': requirement_id})).id)
     return SaveOutput(requirement_id=requirement_id, specification_ids=created)

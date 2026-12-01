@@ -18,6 +18,7 @@ import uuid
 
 from feid_quality.bootstrap.runtime import Runtime
 from feid_quality.bootstrap.storage import InstallationStorage
+from feid_quality.bootstrap.throwaway import throwaway_runtime
 from feid_quality.capabilities import CapabilityError
 from feid_quality.modules.governance import api as governance
 from feid_quality.platform.persistence.storage_config import AZURE_SQL
@@ -32,7 +33,11 @@ LOCAL_ACTOR = Actor('v1-local', ActorKind.HUMAN, 'Usuario local (v1)')
 _RUNS = frozenset({'execution.runs.start', 'execution.runs.advance', 'execution.runs.cancel'})
 SCHEDULER_ACTOR = Actor('scheduler', ActorKind.AUTOMATION, 'Programación automática', AutonomyLevel.ACT_REVERSIBLE,
                         _RUNS | {'execution.scheduler.take', 'execution.scheduler.report'})
-AGENT_ACTOR = Actor('agent', ActorKind.AGENT, 'Agente (CLI / API)', AutonomyLevel.ACT_REVERSIBLE, _RUNS)
+# What the protocol needs: nothing of people, secrets, connections or approvals, and what a person approved is not changed.
+AGENT_ACTOR = Actor('agent', ActorKind.AGENT, 'Agente (CLI / API)', AutonomyLevel.ACT_WITH_APPROVAL, _RUNS | {
+    'projects.list', 'projects.create', 'agents.specs.schema', 'agents.specs.validate', 'agents.specs.digest', 'agents.specs.import',
+    'agents.bundle.schema', 'agents.bundle.validate', 'agents.bundle.import', 'agents.bundle.export', 'agents.token.check',
+    'execution.tests.run', 'execution.records.get', 'execution.failure.get'})
 
 _lock = threading.RLock()
 _runtimes: dict[str, Runtime] = {}
@@ -95,6 +100,20 @@ def invoke(capability_id: str, payload: dict | None = None, *, project_id: str |
 
 def scheduler_invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None) -> dict:
     return invoke(capability_id, payload, project_id=project_id, actor=SCHEDULER_ACTOR)
+
+
+def agent_invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None) -> dict:
+    """As the agent; a refusal stays a `CapabilityError`, with the path of each error."""
+    return runtime().pipeline.invoke(capability_id, payload, actor=AGENT_ACTOR, project_id=project_id,
+                                     idempotency_key=str(uuid.uuid4()))
+
+
+@contextlib.contextmanager
+def throwaway_agent():
+    """`agent_invoke` of an installation that leaves no trace."""
+    with throwaway_runtime() as current:
+        yield lambda capability_id, payload=None, *, project_id=None: current.pipeline.invoke(
+            capability_id, payload, actor=AGENT_ACTOR, project_id=project_id, idempotency_key=str(uuid.uuid4()))
 
 
 def background_invoke(capability_id: str, payload: dict | None = None, *, project_id: str | None = None):

@@ -87,3 +87,11 @@ requirement_record = _record.record
 requirement_record_data = _record.data_of
 PROCESS_FIELDS = _record.PROCESS_FIELDS
 BUILTIN_KEYS = _record.BUILTIN_KEYS
+
+
+# --------------------------------------------------------------------------- ltw.spec_bundle/1 (CR-28)
+from .application import bundle_protocol as _bundle  # noqa: E402
+
+__all__ += ['BUNDLE_FORMAT', 'BUNDLE_SCHEMA', 'bundle_problems']
+BUNDLE_FORMAT, BUNDLE_SCHEMA = _bundle.FORMAT, _bundle.SCHEMA
+bundle_problems = _bundle.problems

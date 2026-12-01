@@ -151,6 +151,11 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `governance.accounts.list` · `.get` · `.entry` | READ | Las cuentas, y cómo se puede entrar en este equipo |
 | `governance.accounts.sign_in` | EXECUTE | Comprueba quién entra; solo personas |
 | `governance.accounts.register` · `.update` · `.change_password` · `.delete` | APPROVE · APPROVE · APPROVE · DESTRUCTIVE | Crear, editar y eliminar cuentas; la contraseña, solo la propia |
+| `agents.specs.schema` · `.validate` · `.digest` · `.from_request` · `.generate` | READ · SUGGEST | El protocolo `ltw.spec/1` |
+| `agents.specs.import` | WRITE | Ambientes, pruebas y flujos de un `ltw.spec/1`, actualizando por nombre |
+| `agents.bundle.schema` · `.validate` · `.export` · `.import` | READ · READ · READ · WRITE | El documento de planificación `ltw.spec_bundle/1`; no cambia lo aprobado si quien importa es un agente |
+| `agents.token.get` · `.rotate` · `.check` | WRITE · WRITE · READ | El token de la API local; verlo y regenerarlo, solo personas |
+| `execution.tests.run` | EXECUTE | Una prueba guardada, suelta |
 | `governance.connectors.list` · `.create` · `.update` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | Los gestores de la instalación |
 | `governance.connections.list` · `.save` · `.delete` · `.test` | READ / WRITE / DESTRUCTIVE / EXECUTE | A qué gestores se conecta un proyecto y cuál recibe sus defectos |
 | `governance.tickets.get` · `.update` | EXECUTE | Leer, asignar y cambiar de estado un ticket o work item |
