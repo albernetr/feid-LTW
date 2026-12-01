@@ -42,7 +42,7 @@ Cada ítem tiene un ID estable (`CR-n`) para referenciarlo en commits.
 | CR-26 | Configuraciones | Base de datos (Azure SQL) | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-26») |
 | CR-27 | Fuera del menú | Inicio de sesión y usuarios | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-27») |
 | CR-28 | Fuera del menú | API y protocolo de agentes (`ltw.spec/1`) | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-28») |
-| CR-29 | Fuera del menú | Asistente, memoria y MCP | 🟡 | 2026-11-29: el cliente MCP y su puente pasan a `platform/mcp`, el conductor UI por MCP a `execution/infrastructure/mcp_driver`; el asistente y su memoria (`assistant_memory*`) siguen en la v1 |
+| CR-29 | Fuera del menú | Asistente, memoria y MCP | ✅ | Cerrado el 2026-12-01 (ver «Cierre de CR-29») |
 | CR-30 | Cierre | Marco y menú, `core.py`, borrar `app/` | 🟡 | El marco (menú, encabezado, `protected_page`, `require_project`) y la sesión web ya son v2 (`shell/frame.py`, `session.py`); `common.py` los reutiliza. Falta lo demás de `common.py` (detalle de una corrida, evidencias, plantillas), vaciar `core.py`, borrar `app/`, correr la batería completa y actualizar las pruebas que dependen de la v1 |
 
 Al inventariar (2026-11-28): 3 entradas listas, 14 parciales y 13 que faltan del todo. Con la regla estricta (2026-11-29): 1 lista (CR-4) y el resto parciales, salvo CR-28, que falta del todo.
@@ -393,8 +393,6 @@ Decisiones:
 
 Borrado de la v1: `app/pages` entera, las cuentas y los registros genéricos de `core`, y las reexportaciones que ya nadie pedía; y de la v2, `login_host`, `users_host` y los registros genéricos de `governance`.
 
-Queda: `exploration.conversations` (las exploraciones de conversación) sigue como registro genérico; pasa a entidad propia en CR-29.
-
 ## Cierre de CR-28 (2026-12-01)
 
 Decisiones:
@@ -413,6 +411,24 @@ Corregido: importar un documento inválido y enviar un cuerpo que no es JSON res
 Borrado de la v1: `agent` (709 líneas) y casi todo `core` (de 1.139 a 256 líneas: dónde están los datos y cómo se lee cada registro de la v1 al migrarlo).
 
 Queda en `app/`: el arranque (`main`, `v2_bridge`, `logs`), la migración (`v2_migration`, `v2_templates`, `core`), para CR-30.
+
+## Cierre de CR-29 (2026-12-01)
+
+Decisiones:
+
+- **Lo hablado con el asistente es un `AssistantThread`** de `governance`: uno por persona y artefacto (historia, caso de prueba o conversación guardada), en la base del workspace. Solo lo ve su dueño y se borra con su artefacto, su proyecto o su cuenta. Deja de haber archivos JSON o un SQLite aparte, y la opción de elegir entre ellos.
+- **Lo que se habla antes de guardar vive en la página** y pasa al artefacto al guardarlo. Antes quedaba en un hilo «nuevo» común: la siguiente historia de cualquiera empezaba con esa conversación.
+- **Recordar una conversación guarda lo hablado hasta ahí**; borrarla conserva la preferencia. Se guardan los últimos 500 turnos. En Conversaciones sigue apagado mientras no se pida.
+- **El menú de memoria vuelve a Historias y Casos de prueba** (se perdió en E5.5 y E6.1).
+- **El mapa de una conversación (`ConversationExploration`) tiene una fila por turno** (`ConversationNode`), con identidad. Un flujo termina en un solo turno; si se elimina, su marca desaparece. Se borra con su conversación. Migración 0025, reversible.
+- **Una rama pendiente se ejecuta con el objetivo de quien llevó la conversación**; antes se perdía y usaba uno genérico.
+- **El conductor MCP usa los localizadores de Playwright**, no el árbol de accesibilidad: admite todos los pasos y localizadores (también `testid`, marcos y verificar texto o valor) y una captura por paso. No actúa en una página fuera de los hosts autorizados.
+- **El puente usa una versión fija** de `@playwright/mcp`, guarda sus archivos en una carpeta temporal y se cierra con la aplicación.
+- `AgentRun` sigue en el modelo para lo que hace un agente por su cuenta; todavía nada lo usa.
+
+Corregido: el modo «Extensión de Chrome (MCP)» no ejecutaba ninguna prueba (importaba un módulo que ya no existe); cuando el asistente llevaba la conversación, la corrida terminaba con error y su flujo no se guardaba; guardar un turno de una conversación marcaba como guardado el último; un turno se registraba en el mapa con los que vinieron después; lo hablado se perdía al cambiar de pestaña del Banco; un localizador de rol «exacto» no lo era.
+
+Borrado de la v1: los registros genéricos (`shared_kernel/records`, `platform/persistence/records`, sus cinco capacidades) y la memoria en archivos.
 
 ## Ajustes después del cierre
 

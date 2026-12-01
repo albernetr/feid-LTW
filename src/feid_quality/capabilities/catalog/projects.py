@@ -199,6 +199,7 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     exploration.delete_taps_for_project(ctx.connection, ctx.project_id)
     exploration.delete_interfaces_for_project(ctx.connection, ctx.project_id)
     exploration.delete_conversations_for_project(ctx.connection, ctx.project_id)
+    governance.forget_threads_for_project(ctx.connection, ctx.project_id)
     exploration.delete_for_project(ctx.connection, ctx.project_id)   # the project's history goes too
     test_design.delete_suites_for_project(ctx.connection, ctx.project_id)
     for workflow in materialization.delete_workflows_for_project(ctx.connection, ctx.project_id):

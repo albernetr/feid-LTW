@@ -12,6 +12,8 @@ import datetime as dt
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.exploration import api as exploration
+from feid_quality.modules.governance import api as governance
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.test_design import api as test_design
 from feid_quality.modules.traceability import api as traceability
@@ -297,6 +299,8 @@ def _delete(ctx: CapabilityContext, data: ImplementationRef) -> DeleteOutput:
     if materialization.is_own(found):
         raise InvalidValue('La implementación propia de un caso de prueba se quita desde el caso de prueba')
     materialization.delete_implementation(ctx.connection, found.id)
+    exploration.delete_conversation_of(ctx.connection, found.id)
+    governance.forget_threads_about(ctx.connection, governance.ThreadSubject.TEST_IMPLEMENTATION, found.id)
     traceability.remove_links_of(ctx.connection, IMPLEMENTATION, found.id)
     ctx.touch(IMPLEMENTATION, found.id, found.version)
     ctx.emit('test_implementation.deleted', IMPLEMENTATION, found.id, {'title': found.title})

@@ -1,185 +1,205 @@
-"""Traduce los pasos declarativos de un Caso UI (ver automation.STEP_ACTIONS) a llamadas al servidor Playwright
-MCP (ver mcp_bridge.py/mcp_client.py), para el modo «Extensión de Chrome (MCP)» — equivalente al loop de
-automation.execute_ui, pero hablando HTTP/JSON-RPC en vez de la API de Playwright.
+"""`UiDriver` over the person's own Chrome, through the Playwright MCP bridge opened from Ambientes. The tools take the
+same locators as Playwright, so a step means the same here as in the Playwright driver. Two differences: no trace or video
+is kept, and a navigation to a host outside the allowed ones cannot be blocked, so the run stops as soon as the page is
+outside, before doing anything else there."""
+from __future__ import annotations
 
-La pieza que no tiene equivalente directo es resolver un locator: Playwright MCP no acepta un locator
-estructurado como {by, value, role, name} — hay que buscarlo en el árbol de accesibilidad (browser_find /
-browser_snapshot, que lo devuelven como texto con forma de YAML: `rol "nombre" [ref=eNN]`) y parsear esa línea.
-Eso significa que no todos los locators de LTW resuelven igual de bien acá: `testid` no es soportado (el árbol
-de accesibilidad no expone data-testid), y `label`/`placeholder` son mejor esfuerzo (funcionan si ese es el
-único texto accesible del campo).
-"""
+import base64
+import json
 import re
 import time
+from collections.abc import Callable
+from pathlib import Path
 from urllib.parse import urlparse
-from feid_quality.platform.mcp import client as mcp_client
+
+from feid_quality.platform.mcp.bridge import bridge_url
+from feid_quality.platform.mcp.client import McpError, McpSession, McpToolError, image_of, text_of
 
 from ..domain.environment_configuration import DEFAULT_BRIDGE_PORT
+from ..domain.ui import resolve_url
 
-_SNAPSHOT_LINE = re.compile(r'^\s*-?\s*(?P<role>[a-zA-Z][a-zA-Z_]*)(?:\s+"(?P<name>[^"]*)")?.*\[ref=(?P<ref>e\d+)\]')
-_INTERACTIVE_ROLES = {'textbox', 'combobox', 'checkbox', 'radio', 'spinbutton', 'searchbox'}
-
-
-def _candidates(session, text_hint=None):
-    result = session.call_tool('browser_find', {'text': text_hint}) if text_hint else session.call_tool('browser_snapshot', {})
-    matches = []
-    for line in mcp_client.text_of(result).splitlines():
-        found = _SNAPSHOT_LINE.search(line)
-        if found:
-            matches.append(found.groupdict())
-    return matches
+ANSWER_TIMEOUT = 90.0       # seconds: a navigation may take 60 in the server
+POLL = 0.2
+MISSING = 'does not match any elements'
+VISIBLE = ('(el) => { const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0 '
+           '&& getComputedStyle(el).visibility !== "hidden" }')
+_NOISE = re.compile(r'\x1b\[[0-9;]*m|^#+ Error\s*|browserBackend\.callTool:\s*')
 
 
-def resolve_ref(session, spec):
-    """Devuelve el `ref` (p. ej. "e35") del elemento que coincide con el locator, o None si no se encontró."""
-    by = spec.get('by')
-    exact = bool(spec.get('exact'))
-    if by == 'testid':
-        raise ValueError('El modo «Extensión de Chrome (MCP)» no puede resolver locators por testid todavía — usá «texto» o «rol» para este paso.')
+def _text(value) -> str:
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _call(method: str, first, **options) -> str:
+    given = ', '.join(f'{name}: {"true" if value is True else _text(value)}' for name, value in options.items())
+    return f'{method}({_text(first)}, {{ {given} }})' if given else f'{method}({_text(first)})'
+
+
+def locator(spec: dict) -> str:
+    """The step's locator as the Playwright expression the tools take."""
+    by, value, exact = spec.get('by'), spec.get('value', ''), {'exact': True} if spec.get('exact') else {}
     if by == 'role':
-        name = spec.get('name') or None
-        candidates = [c for c in _candidates(session, name) if c['role'] == spec.get('role')]
-        if name:
-            candidates = [c for c in candidates if (c['name'] or '') == name] if exact else \
-                         [c for c in candidates if name.lower() in (c['name'] or '').lower()]
-    elif by in ('text', 'label', 'placeholder'):
-        value = spec.get('value', '')
-        candidates = _candidates(session, value)
-        if by != 'text':
-            # acá interesa el control (casilla de texto y similares), no el texto de la etiqueta/placeholder en sí
-            narrowed = [c for c in candidates if c['role'] in _INTERACTIVE_ROLES]
-            candidates = narrowed or candidates
-        if exact:
-            narrowed = [c for c in candidates if (c['name'] or '') == value]
-            candidates = narrowed or candidates
+        found = _call('getByRole', spec['role'], **({'name': spec['name']} if spec.get('name') else {}), **exact)
+    elif by == 'testid':
+        found = _call('getByTestId', value)
+    elif by in ('label', 'text', 'placeholder'):
+        found = _call(f'getBy{by.capitalize()}', value, **exact)
     else:
-        raise ValueError(f'Locator no soportado en modo MCP: «{by}»')
-    if not candidates:
-        return None
+        raise ValueError(f'Locator no soportado: {by}')
+    if spec.get('frame'):
+        found = f'{_call("frameLocator", spec["frame"])}.{found}'
     if spec.get('first'):
-        return candidates[0]['ref']
-    if spec.get('nth') is not None:
-        index = int(spec['nth'])
-        return candidates[index]['ref'] if 0 <= index < len(candidates) else None
-    return candidates[0]['ref']
+        return f'{found}.first()'
+    return f'{found}.nth({int(spec["nth"])})' if spec.get('nth') is not None else found
 
 
-def _require_ref(session, spec):
-    ref = resolve_ref(session, spec)
-    if ref is None:
-        raise ValueError(f'No se encontró ningún elemento para el locator {spec}.')
-    return ref
+def _called(spec: dict) -> str:
+    return str(spec.get('name') or spec.get('value') or spec.get('role') or 'elemento')
 
 
-def _element_description(spec):
-    return spec.get('name') or spec.get('value') or spec.get('role') or 'elemento'
+class _Page:
+    """The tab the bridge drives."""
+
+    def __init__(self, session: McpSession, timeout_ms: int) -> None:
+        self._session, self._timeout = session, timeout_ms / 1000
+
+    def tool(self, name: str, **arguments) -> dict:
+        return self._session.call_tool(name, arguments)
+
+    def waiting(self, name: str, **arguments) -> dict:
+        """The element may take a while to be there, or to be ready to be acted on."""
+        deadline = time.monotonic() + self._timeout
+        while True:
+            try:
+                return self.tool(name, **arguments)
+            except McpToolError as exc:
+                if not (MISSING in str(exc) or 'TimeoutError' in str(exc)) or time.monotonic() >= deadline:
+                    raise
+            time.sleep(POLL)
+
+    def read(self, function: str, spec: dict | None = None, *, wait: bool = True):
+        target = {'target': locator(spec), 'element': _called(spec)} if spec else {}
+        answered = text_of((self.waiting if wait and spec else self.tool)('browser_evaluate', function=function, **target))
+        found = re.search(r'^### Result\n(.*)$', answered, re.M)
+        return json.loads(found.group(1)) if found else None
+
+    def until(self, read: Callable, done: Callable[[object], bool]):
+        deadline = time.monotonic() + self._timeout
+        value = read()
+        while not done(value) and time.monotonic() < deadline:
+            time.sleep(POLL)
+            value = read()
+        return value
+
+    def url(self) -> str:
+        return self.read('() => location.href') or ''
+
+    def visible(self, spec: dict) -> bool:
+        try:
+            return bool(self.read(VISIBLE, spec, wait=False))
+        except McpToolError as exc:
+            if MISSING in str(exc):
+                return False
+            raise
+
+    def stay_inside(self, hosts: set[str]) -> None:
+        url = self.url()
+        if urlparse(url).hostname not in hosts:
+            raise ValueError(f'La página está fuera del host autorizado ({url[:200]}).')
+
+    def capture(self, path: Path, *, full: bool) -> bool:
+        try:
+            image = image_of(self.tool('browser_take_screenshot', type='png', scale='css', **({'fullPage': True} if full else {})))
+        except McpError:
+            return False
+        if image:
+            path.write_bytes(base64.b64decode(image))
+        return bool(image)
 
 
-def _page_url(text):
-    match = re.search(r'^- Page URL:\s*(\S+)', text, re.M)
-    return match.group(1) if match else None
+def _act(page: _Page, step: dict, base: str, hosts: set[str]) -> None:
+    action, spec = step['action'], step.get('locator')
+    if action == 'navigate':
+        page.tool('browser_navigate', url=resolve_url(base, step['url'], hosts))
+        return
+    page.stay_inside(hosts)
+    if action == 'assert_url':
+        url = page.url()
+        if step['expected'] not in url:
+            raise AssertionError(f'URL actual «{url}» no contiene «{step["expected"]}»')
+    elif action in ('wait_visible', 'assert_visible', 'assert_not_visible'):
+        wanted = action != 'assert_not_visible'
+        if page.until(lambda: page.visible(spec), lambda found: found == wanted) != wanted:
+            raise AssertionError(f'El elemento «{_called(spec)}» no quedó {"visible" if wanted else "oculto"} a tiempo')
+    elif action == 'assert_text':
+        text = page.until(lambda: page.read('(el) => el.innerText', spec) or '', lambda t: step['expected'] in t)
+        if step['expected'] not in text:
+            raise AssertionError(f'Texto esperado «{step["expected"]}» no encontrado en «{text[:80]}»')
+    elif action == 'assert_value':
+        expected = str(step['expected'])
+        if page.until(lambda: page.read('(el) => el.value', spec), lambda v: v == expected) != expected:
+            raise AssertionError('Valor distinto del esperado')
+    else:
+        _use(page, action, {'target': locator(spec), 'element': _called(spec)}, step)
 
 
-def run_mcp_steps(session, steps, base, allowed_hosts, timeout_ms, run_steps):
-    """Mismo contrato que el loop nativo de automation.execute_ui — agrega a `run_steps` (la misma lista que
-    vive en `run['steps']`) a medida que avanza, en vez de devolverla al final, para que un paso que falla a
-    mitad de camino deje los pasos anteriores igual de visibles que en el modo nativo. Devuelve la última
-    «Page URL» vista."""
-    from . import automation  # import diferido: automation importa este módulo, así se evita el ciclo
-    deadline_s = int(timeout_ms) / 1000
-    last_url = None
-    for index, step in enumerate(steps):
-        action = step['action']
-        outcome = {'index': index, 'action': action}
-        run_steps.append(outcome)
-        if action == 'navigate':
-            url = automation._resolve_url(base, step['url'], allowed_hosts)
-            result = session.call_tool('browser_navigate', {'url': url})
-            text = mcp_client.text_of(result)
-            outcome['mcp_log'] = text[:2000]
-            last_url = _page_url(text) or last_url
-            if last_url and _host_of(last_url) not in allowed_hosts:
-                # A diferencia del modo nativo (page.route(...).abort(), un corte de red real), acá no hay forma
-                # de interceptar la navegación antes de que pase — esto solo detecta DESPUÉS del hecho que una
-                # redirección sacó la página de los hosts permitidos, y corta ahí.
-                raise ValueError(f'Navegación fuera del host autorizado (terminó en {last_url}).')
-        elif action == 'assert_url':
-            if step['expected'] not in (last_url or ''):
-                raise AssertionError(f'URL actual «{last_url}» no contiene «{step["expected"]}»')
-        elif action in ('wait_visible', 'assert_visible', 'assert_not_visible'):
-            want_visible = action != 'assert_not_visible'
-            deadline = time.monotonic() + deadline_s
-            found = resolve_ref(session, step['locator']) is not None
-            while found != want_visible and time.monotonic() < deadline:
-                time.sleep(0.2)
-                found = resolve_ref(session, step['locator']) is not None
-            if found != want_visible:
-                raise AssertionError('El elemento no quedó ' + ('visible' if want_visible else 'oculto') + ' a tiempo.')
-        elif action in ('assert_text', 'assert_value'):
-            # Probado contra el servidor real: leer un valor con browser_evaluate dio resultados incorrectos
-            # cuando hubo otra acción (otro fill/click) entre resolver el ref y usarlo — el árbol de
-            # accesibilidad se regenera en cada acción y los refs no quedan tan estables como para confiar en
-            # una lectura diferida. Mejor rechazar explícito que arriesgar una aserción que mienta.
-            raise ValueError(f'El modo «Extensión de Chrome (MCP)» todavía no soporta «{automation.STEP_ACTIONS[action]["label"]}» '
-                              '— usá «Verificar visible»/«Verificar oculto» para este paso, o cambiá a «Sesión guardada»/«Navegador en vivo».')
-        else:
-            ref = _require_ref(session, step['locator'])
-            element = _element_description(step['locator'])
-            if action == 'click':
-                outcome['mcp_log'] = mcp_client.text_of(session.call_tool('browser_click', {'target': ref, 'element': element}))[:2000]
-            elif action == 'fill':
-                outcome['mcp_log'] = mcp_client.text_of(session.call_tool('browser_type', {'target': ref, 'element': element, 'text': str(step['value'])}))[:2000]
-            elif action == 'press':
-                outcome['mcp_log'] = mcp_client.text_of(session.call_tool('browser_press_key', {'key': str(step['value'])}))[:2000]
-            elif action in ('check', 'uncheck'):
-                fields = [{'target': ref, 'name': element, 'type': 'checkbox', 'value': 'true' if action == 'check' else 'false'}]
-                outcome['mcp_log'] = mcp_client.text_of(session.call_tool('browser_fill_form', {'fields': fields}))[:2000]
-            elif action == 'select_option':
-                outcome['mcp_log'] = mcp_client.text_of(session.call_tool('browser_select_option', {'target': ref, 'element': element, 'values': [str(step['value'])]}))[:2000]
-            else:
-                raise ValueError(f'Acción no soportada en modo MCP: «{action}»')
-        outcome['passed'] = True
-    return last_url
-
-
-def _host_of(url):
-    return urlparse(url).hostname
-
-
-def capture_screenshot(session, path):
-    """Captura la página actual del puente MCP (equivalente a page.screenshot(..., full_page=True) del modo
-    nativo) y la guarda en `path` — mismo nombre/carpeta que ya usa el modo nativo, ver execute_ui."""
-    session.call_tool('browser_take_screenshot', {'fullPage': True, 'scale': 'css', 'filename': str(path)})
+def _use(page: _Page, action: str, at: dict, step: dict) -> None:
+    if action == 'click':
+        page.waiting('browser_click', **at)
+    elif action == 'fill':
+        page.waiting('browser_type', **at, text=str(step['value']))
+    elif action == 'press':
+        page.read('(el) => { el.focus(); return true }', step['locator'])
+        page.tool('browser_press_key', key=str(step['value']))
+    elif action in ('check', 'uncheck'):
+        page.waiting('browser_fill_form', fields=[{**at, 'name': at['element'], 'type': 'checkbox',
+                                                   'value': 'true' if action == 'check' else 'false'}])
+    elif action == 'select_option':
+        page.waiting('browser_select_option', **at, values=[str(step['value'])])
+    else:
+        raise ValueError(f'Acción no soportada: {action}')
 
 
 class McpDriver:
-    """Mode «Extensión de Chrome (MCP)»: talks to the bridge opened from Ambientes instead of the Playwright API —
-    the same contract as the Playwright driver, so the detail and the evidence do not depend on which mode ran."""
-
-    def __init__(self, evidence_dir) -> None:
+    def __init__(self, evidence_dir: Callable[[], Path]) -> None:
         self._evidence_dir = evidence_dir
 
-    def run(self, execution_id, steps, base, hosts, settings, environment, record):
+    def run(self, execution_id, steps, base, hosts, settings, environment, record) -> None:
         port = environment.get('ui_mcp_port') or DEFAULT_BRIDGE_PORT
+        session = McpSession(bridge_url(port), timeout=ANSWER_TIMEOUT)
         try:
-            session = mcp_client.MCPSession(port)
-            session.initialize()
-        except Exception as exc:
-            record['status'] = 'failed'
-            record['error'] = (f'No se pudo conectar al puente MCP (puerto {port}): abrilo primero desde Ambientes → '
-                               f'«Extensión de Chrome (MCP)». ({type(exc).__name__}: {exc})')[:700]
-            return
+            session.open()
+        except McpError as exc:
+            session.close()
+            raise ValueError(f'No se pudo conectar al puente MCP (puerto {port}): ábrelo primero desde Ambientes → '
+                             f'«Extensión de Chrome (MCP)». ({exc})') from exc
         try:
-            run_mcp_steps(session, steps, base, hosts, settings.get('timeout_ms', 10000), record['steps'])
+            page = _Page(session, int(settings.get('timeout_ms', 10000)))
+            self._steps(page, execution_id, steps, base, hosts, settings, record)
+            shot = self._evidence_dir() / f'{execution_id}.png'
+            if page.capture(shot, full=True):
+                record['screenshot'] = shot.name
+        finally:
+            session.close()      # the tab belongs to the person: it stays open
+
+    def _steps(self, page: _Page, execution_id, steps, base, hosts, settings, record) -> None:
+        try:
+            for index, step in enumerate(steps):
+                outcome = {'index': index, 'action': step['action']}
+                record['steps'].append(outcome)
+                try:
+                    _act(page, step, base, hosts)
+                    outcome['passed'] = True
+                finally:
+                    if settings.get('record_step_screenshots'):
+                        shot = self._evidence_dir() / f'{execution_id}-step{index}.png'
+                        if page.capture(shot, full=False):
+                            outcome['screenshot'] = shot.name
+            page.stay_inside(hosts)
             record['status'] = 'passed'
         except Exception as exc:
             if record['steps']:
                 record['steps'][-1]['passed'] = False
             record['status'] = 'failed'
-            record['error'] = f'{type(exc).__name__}: {str(exc)}'[:700]
-        shot = self._evidence_dir() / (execution_id + '.png')
-        try:
-            capture_screenshot(session, shot)
-            record['screenshot'] = shot.name
-        except Exception:
-            pass
+            message = _NOISE.sub('', str(exc)).strip() if isinstance(exc, McpToolError) else str(exc)
+            record['error'] = f'{type(exc).__name__}: {message}'[:700]

@@ -11,8 +11,8 @@ SYSTEM = (
     'evaluarse (una historia de usuario, criterios de aceptación, o una Funcionalidad ligada). Responde SOLO '
     'con un objeto JSON válido, sin texto antes ni después: {"pass": true|false, "reasoning": "..."}. '
     'reasoning: 2-4 frases concretas, en español, citando el paso o la aserción puntual cuando corresponda. '
-    'Si no hay criterio explícito, inferilo del nombre del caso, de la petición o los pasos, y de si las '
-    'aserciones ya definidas pasaron o no, y decilo en el razonamiento.')
+    'Si no hay criterio explícito, infiérelo del nombre del caso, de la petición o los pasos, y de si las '
+    'aserciones ya definidas pasaron o no, y dilo en el razonamiento.')
 
 
 class UnusableAnswer(ValueError):

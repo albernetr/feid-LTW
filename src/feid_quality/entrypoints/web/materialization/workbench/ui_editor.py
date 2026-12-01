@@ -122,7 +122,7 @@ def draw(wb):
                         .tooltip('A demanda: queda como evidencia junto a la captura y la traza. No disponible con '
                                  '«Navegador en vivo» ni con la sesión MCP.').mark('wb-ui-record-video')
                     ui.checkbox('Capturar pantalla en cada paso').bind_value(draft, 'record_step_screenshots') \
-                        .tooltip('Una captura después de cada paso, no solo al final. No disponible con la sesión MCP.') \
+                        .tooltip('Una captura después de cada paso, no solo al final.') \
                         .mark('wb-ui-step-screenshots')
                 with ui.tab_panel('Codegen').classes('p-2 gap-2'):
                     ui.label('Pega un script de Playwright Codegen para importar sus pasos sin abrir un navegador.') \

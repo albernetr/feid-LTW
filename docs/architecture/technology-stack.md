@@ -27,7 +27,7 @@
 | Interfaz web | **NiceGUI 3.x** | Mantener | Ver §3. |
 | API HTTP | FastAPI (el mismo servidor de NiceGUI) | Mantener | La web y la API comparten proceso y puerto; no hace falta otra dependencia. |
 | CLI | `argparse` (biblioteca estándar) | Mantener | Sin dependencias. |
-| MCP | Implementación propia sobre `httpx` | Mantener | Ya existe (`app/mcp_client.py`); se revalúa el SDK oficial cuando haga falta exponer un servidor completo. |
+| MCP | Cliente propio sobre `httpx` (`platform/mcp`) | Mantener | Se revalúa el SDK oficial cuando haga falta exponer un servidor. |
 | Persistencia | **SQLAlchemy 2.x (Core)** + **Alembic** | Nuevo | Un solo código para SQLite y Azure SQL, transacciones, concurrencia optimista y migraciones versionadas. Hoy cada base tiene su SQL a mano. |
 | Bases de datos | SQLite (local, por defecto) · Azure SQL / SQL Server (equipo) | Mantener | |
 | Controlador SQL Server | `python-tds` (Python puro) | Mantener, validar | No exige ODBC instalado, algo clave en equipos cerrados. Integrarlo con SQLAlchemy requiere una prueba técnica (Q-020). |

@@ -6,7 +6,8 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import guard, local_time
-from feid_quality.entrypoints.web.design_system.components.assistant import AssistantIntent, AssistantProfile, assistant_panel
+from feid_quality.entrypoints.web.design_system.components.assistant import (
+    AssistantIntent, AssistantProfile, assistant_memory_button, assistant_panel)
 from feid_quality.entrypoints.web.shared import assistant_memory, report_export, spec_assistant
 from feid_quality.entrypoints.web.shared.execution_detail import status_badge
 
@@ -53,9 +54,9 @@ def assistant_panel_of(context):
     """The assistant: generate a requirement from a description, refine it, or (once saved) propose its test
     cases. What it proposes goes into the form for review; nothing is saved on its own."""
     pid, requirement, form = context.project_id, context.requirement, context.form
-    memory = assistant_memory.adapter()
-    thread_key = f'user_story:{requirement["id"] if requirement else "new"}'
-    thread = memory.load(thread_key)
+    memory = assistant_memory.memory_of(assistant_memory.REQUIREMENT, requirement['id'] if requirement else None, pid)
+    thread = memory.load()
+    context.assistant = (memory, thread)
     draft_cases = {'items': None}
 
     def current_item():
@@ -158,4 +159,9 @@ def assistant_panel_of(context):
                 ui.button('Crear seleccionados', icon='add', on_click=guard(create_selected)).props('dense color=primary').mark('story-create-draft-cases')
                 ui.button('Descartar', on_click=lambda: (draft_cases.__setitem__('items', None), draft_cases_view.refresh())).props('flat dense')
 
-    assistant_panel(profile, thread=thread, memory=memory, thread_key=thread_key, candidates=draft_cases_view)
+    @ui.refreshable
+    def panel():
+        assistant_panel(profile, thread=thread, memory=memory, candidates=draft_cases_view)
+    with ui.row().classes('w-full justify-end'):
+        assistant_memory_button(memory, thread, panel.refresh, mark='story-assistant-menu')
+    panel()

@@ -153,7 +153,7 @@ def launch_live_browser(environment_id, url, port=DEFAULT_LIVE_PORT, timeout=20)
     exporta las cookies una sola vez), esta ventana se queda abierta — Casos UI posteriores se conectan a ella en
     vivo en lugar de repetir la sesión en un contexto nuevo."""
     if live_browser_running(port):
-        raise ValueError(f'Ya hay un navegador en vivo abierto en el puerto {port} — cerralo primero si querés reiniciarlo.')
+        raise ValueError(f'Ya hay un navegador en vivo abierto en el puerto {port} — ciérralo primero si quieres reiniciarlo.')
     url = _checked_url(url)
     executable = _chromium_executable()
     profile_dir = _live_profile_dir(environment_id)

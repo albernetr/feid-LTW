@@ -1,10 +1,11 @@
 """Governance tables, registered on the common MetaData."""
-from sqlalchemy import Boolean, Column, ForeignKey, Index, Table, Unicode, text
+from sqlalchemy import Boolean, Column, ForeignKey, Index, Table, Unicode, UniqueConstraint, text
 
 from feid_quality.platform.persistence.schema import (
     METADATA, UUID, Json, Key, Name, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 
 from ...domain.account import SignIn
+from ...domain.assistant_thread import ThreadSubject
 from ...domain.audit import AuditOutcome
 from ...domain.connectivity import ConnectorKind, PolicyScope
 
@@ -95,6 +96,29 @@ USER_ACCOUNTS = Table(
     enum_check('sign_in', _SIGN_IN),
     Index(None, 'windows_key', unique=True, sqlite_where=text('windows_key IS NOT NULL'),
           mssql_where=text('windows_key IS NOT NULL')),
+)
+
+
+# What each person talks about with the AI assistant on an artifact (CR-29)
+_SUBJECTS = [s.value for s in ThreadSubject]
+
+ASSISTANT_THREADS = Table(
+    'assistant_threads', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('owner_id', UUID, nullable=False),         # the person
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('subject_type', enum_column_type(_SUBJECTS), nullable=False),
+    Column('subject_id', UUID, nullable=False),
+    Column('remembers', Boolean, nullable=False, server_default='1'),
+    Column('turns', Json, nullable=False, server_default='[]'),
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    enum_check('subject_type', _SUBJECTS),
+    *json_checks('turns', nullable=False),
+    UniqueConstraint('owner_id', 'subject_type', 'subject_id'),
+    Index(None, 'project_id'),
+    Index(None, 'subject_type', 'subject_id'),
 )
 
 

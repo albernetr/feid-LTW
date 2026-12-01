@@ -113,49 +113,41 @@ def delete_item(connection: Connection, item_id: str, **fields) -> CollectionIte
     return _collections.delete_item(SqlCollectionRepository(connection), item_id, **fields)
 
 
-# --------------------------------------------------------------------------- records moved from the v1
-
-from feid_quality.shared_kernel import records as _shared_records  # noqa: E402
-from .domain.records import ConversationExploration  # noqa: E402,F401
-from .infrastructure.persistence import record_repositories as _record_repos  # noqa: E402
-
-
-def get_conversation(connection: Connection, record_id: str) -> ConversationExploration | None:
-    return _record_repos.conversations(connection).get(record_id)
-
-
-def list_conversations(connection: Connection, project_id: str | None = None) -> list[ConversationExploration]:
-    """Newest first; without a project, all of them."""
-    return _record_repos.conversations(connection).list(project_id)
-
-
-def create_conversation(connection: Connection, **fields) -> ConversationExploration:
-    return _shared_records.create(_record_repos.conversations(connection), ConversationExploration, **fields)
-
-
-def update_conversation(connection: Connection, record_id: str, **fields) -> ConversationExploration:
-    return _shared_records.change(_record_repos.conversations(connection), record_id, **fields)
-
-
-def delete_conversation(connection: Connection, record_id: str) -> ConversationExploration:
-    return _shared_records.remove(_record_repos.conversations(connection), record_id)
-
-
-def delete_conversations_for_project(connection: Connection, project_id: str) -> int:
-    return _record_repos.conversations(connection).delete_for_project(project_id)
-
-
 # --------------------------------------------------------------------------- naming an observed interface (CR-1, CR-16)
 from .domain.interfaces import interface_id, normalize_path, template_regex  # noqa: E402
 
 __all__ += ['interface_id', 'normalize_path', 'template_regex']
 
 
-# --------------------------------------------------------------------------- the map of a bot's paths (CR-3)
-from .application.conversation_tree import _merge_exploration_path as merge_conversation_path  # noqa: E402
-from .application.conversation_tree import pending_branches  # noqa: E402
+# --------------------------------------------------------------------------- the map of a bot's paths (CR-29)
+from .application import conversations as _conversations  # noqa: E402
+from .domain.conversation import (  # noqa: E402
+    ConversationExploration, ConversationNode, ConversationTurn, nodes_of_tree)
+from .infrastructure.persistence.conversation_repository import SqlConversationRepository  # noqa: E402
 
-__all__ += ['merge_conversation_path', 'pending_branches']
+__all__ += ['ConversationExploration', 'ConversationNode', 'ConversationTurn', 'nodes_of_tree', 'conversation_of',
+            'record_conversation_path', 'delete_conversation_of', 'delete_conversations_for_project', 'migrate_conversation']
+
+
+def conversation_of(connection: Connection, implementation_id: str) -> ConversationExploration | None:
+    """The map of a saved conversation."""
+    return SqlConversationRepository(connection).of(implementation_id)
+
+
+def record_conversation_path(connection: Connection, **fields) -> ConversationExploration | None:
+    return _conversations.record_path(SqlConversationRepository(connection), **fields)
+
+
+def delete_conversation_of(connection: Connection, implementation_id: str) -> int:
+    return SqlConversationRepository(connection).delete_of(implementation_id)
+
+
+def delete_conversations_for_project(connection: Connection, project_id: str) -> int:
+    return SqlConversationRepository(connection).delete_for_project(project_id)
+
+
+def migrate_conversation(connection: Connection, found: ConversationExploration) -> None:
+    SqlConversationRepository(connection).save(found)
 
 
 # --------------------------------------------------------------------------- the Observador (CR-16)

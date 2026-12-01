@@ -125,7 +125,7 @@ def workspace_layout(
         if key in S['center_open']:
             return True
         if len(S['center_open']) >= max_center_panels:
-            ui.notify(f'Ya tenés {max_center_panels} paneles abiertos en el centro — cerrá uno primero', type='warning')
+            ui.notify(f'Ya tienes {max_center_panels} paneles abiertos en el centro — cierra uno primero', type='warning')
             return False
         S['center_open'].append(key)
         center_area.refresh()

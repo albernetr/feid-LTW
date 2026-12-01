@@ -132,6 +132,7 @@ def _change_password(ctx: CapabilityContext, data: PasswordInput) -> AccountOutp
 def _delete(ctx: CapabilityContext, data: AccountRef) -> AccountOutput:
     gone = governance.delete_account(ctx.connection, data.account_id)
     governance.forget_setting(ctx.connection, ACTIVE_SETTING + gone.id)
+    governance.forget_threads_of(ctx.connection, gone.id)
     return _touched(ctx, gone)
 
 

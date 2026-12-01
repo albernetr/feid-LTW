@@ -81,7 +81,7 @@ def assertion_rows(get_rules, get_results=lambda: [], on_change=None, get_paths=
                         ui.select(path_options, value=current or None, label='JSONPath', with_input=True, new_value_mode='add-unique') \
                             .props('outlined dense options-dense fill-input hide-selected input-debounce=0').classes('grow') \
                             .on_value_change(lambda e, r=rule: r.__setitem__('path', e.value or '')) \
-                            .tooltip('Elegí un campo de la última respuesta o escribí la ruta vos mismo')
+                            .tooltip('Elige un campo de la última respuesta o escribe la ruta tú mismo')
                     if 'name' in fields:
                         ui.input('Header', value=rule.get('name', '')).props('outlined dense').classes('grow').on_value_change(lambda e, r=rule: r.__setitem__('name', e.value))
                     if 'expected' in fields and rule['type'] == 'json_type':

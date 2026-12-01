@@ -15,7 +15,6 @@ SQLITE, AZURE_SQL = 'sqlite', 'azure_sql'
 LABELS = {SQLITE: 'SQLite (local)', AZURE_SQL: 'Azure SQL'}
 SOURCES = {SQLITE: 'SQLite → Azure SQL', AZURE_SQL: 'Azure SQL → SQLite'}
 STRATEGIES = {'merge': 'Fusionar (deja como está lo que ya existe)', 'replace': 'Reemplazar lo que ya existe'}
-MEMORY = {'json': 'Archivos JSON', 'sqlite': 'SQLite propio'}
 RESTART = 'Cierra la aplicación y vuelve a abrirla (scripts\\run.bat o python run.py) para que tome efecto.'
 
 
@@ -219,77 +218,64 @@ def _evidence() -> None:
         ui.button('Guardar', icon='save', on_click=guard(save)).props('outline no-caps').mark('evidence-folder-save')
 
 
-# --------------------------------------------------------------------------- the assistant's memory
+# --------------------------------------------------------------------------- what is talked about with the assistant
 
-class _Memory:
+class _Threads:
     def __init__(self) -> None:
         self.stage = ui.element('div')
         with ui.card().classes('w-full'):
-            _title('Memoria del asistente', 'Dónde se guardan los hilos del asistente (Historias, Casos de prueba, conversaciones) '
-                   'con «Recordar esta conversación». Es aparte de la base de datos y cambia al momento.')
+            _title('Memoria del asistente', 'Lo que has hablado con el asistente en historias, casos de prueba y conversaciones. Solo '
+                   'lo ves tú, y se borra con cada uno de ellos.')
             self.view = ui.refreshable(self._draw)
             self.view()
 
     def _draw(self) -> None:
-        state = session.invoke('governance.assistant_memory.list')
-        if state['fixed_by_environment']:
-            ui.label(f'{MEMORY[state["backend"]]}. Lo fija la variable de entorno LTW_ASSISTANT_MEMORY_BACKEND: para cambiarlo, '
-                     'cambia esa variable y reinicia.').classes('text-sm text-amber-700')
-        else:
-            chosen = ui.select(MEMORY, value=state['backend'], label='Dónde').props('outlined dense').classes('w-64') \
-                .mark('assistant-memory-backend-select')
-            ui.button('Guardar', icon='save', on_click=guard(lambda: self._choose(chosen.value))).props('outline no-caps') \
-                .mark('assistant-memory-backend-save')
-        ui.separator().classes('my-2')
-        threads = sorted(state['threads'], key=lambda r: r.get('updated_at') or '', reverse=True)
+        threads = session.invoke('governance.assistant_threads.list')['threads']
         if not threads:
-            ui.label('No hay hilos guardados todavía.').classes('text-sm text-gray-400')
+            ui.label('No hay conversaciones guardadas todavía.').classes('text-sm text-gray-400')
             return
         for thread in threads:
             self._row(thread)
-        ui.button('Borrar todos', icon='delete_forever', on_click=self._ask_all).props('outline color=negative no-caps') \
+        ui.button('Borrar todas', icon='delete_forever', on_click=self._ask_all).props('outline color=negative no-caps') \
             .mark('assistant-memory-clear-all')
 
     def _row(self, thread: dict) -> None:
         with ui.row().classes('items-center gap-2 w-full no-wrap'):
-            ui.label(thread['id']).classes('text-sm grow font-mono break-all')
-            if thread.get('updated_at'):
-                ui.label(local_time(thread['updated_at'])).classes('text-xs text-gray-500 whitespace-nowrap')
+            with ui.column().classes('gap-0 grow min-w-0'):
+                ui.label(thread['subject'] or '(sin título)').classes('text-sm break-words')
+                ui.label(f'{thread["kind"]} · {thread["project"]}').classes('text-xs text-gray-500')
+            ui.label(local_time(thread['updated_at'])).classes('text-xs text-gray-500 whitespace-nowrap')
             ui.label(f'{thread["turn_count"]} turno(s)').classes('text-xs text-gray-500 whitespace-nowrap')
-            ui.badge('recuerda' if thread['enabled'] else 'apagado', color='primary' if thread['enabled'] else 'grey')
-            ui.button(icon='delete', on_click=lambda: self._ask_one(thread['id'])).props('flat dense round color=negative') \
-                .mark(f'assistant-memory-row-clear-{thread["id"]}').tooltip('Borrar este hilo')
+            ui.badge('recuerda' if thread['remembers'] else 'apagado', color='primary' if thread['remembers'] else 'grey')
+            ui.button(icon='delete', on_click=lambda: self._ask_one(thread)).props('flat dense round color=negative') \
+                .mark(f'assistant-memory-row-clear-{thread["subject_id"]}').tooltip('Borrar esta conversación')
 
     def _done(self, text: str) -> None:
         with self.stage:
             ui.notify(text, type='positive')
         self.view.refresh()
 
-    def _choose(self, backend: str) -> None:
-        session.invoke('governance.assistant_memory.backend', {'backend': backend})
-        self._done('Guardado: vale desde ahora')
-
-    def _ask_one(self, thread_id: str) -> None:
+    def _ask_one(self, thread: dict) -> None:
         def accept() -> None:
-            session.invoke('governance.assistant_memory.delete', {'thread_key': thread_id})
-            self._done('Hilo borrado')
+            session.invoke('governance.assistant_threads.forget', {'thread_id': thread['id']})
+            self._done('Conversación borrada')
         with self.stage:
-            confirm(f'¿Borrar el hilo «{thread_id}»?', accept)
+            confirm(f'¿Borrar lo hablado sobre «{thread["subject"]}»? No se puede deshacer.', accept, 'Borrar')
 
     def _ask_all(self) -> None:
         def accept() -> None:
-            session.invoke('governance.assistant_memory.clear')
+            session.invoke('governance.assistant_threads.forget_all')
             self._done('Memoria del asistente borrada')
         with self.stage:
-            confirm('Borra TODO el historial de TODOS los hilos del asistente. No se puede deshacer.', accept, 'Borrar todo',
-                    phrase=PHRASE)
+            confirm('Borra todo lo que has hablado con el asistente, en todos los proyectos. No se puede deshacer.', accept,
+                    'Borrar todo', phrase=PHRASE)
 
 
 def storage_settings() -> None:
     with frame('Base de datos', ROUTE):
         _Database()
         _evidence()
-        _Memory()
+        _Threads()
         team_config.card()
 
 

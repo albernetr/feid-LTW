@@ -1,5 +1,5 @@
-"""Assistant types. A turn is `{'who': 'user'|'assistant', 'text': str}`. A thread (`thread_key`) groups the
-turns of one conversation; the host page chooses the key (usually `f'{profile.name}:{entity_id}'`)."""
+"""Assistant types. A turn is `{'who': 'user'|'assistant', 'text': str}`; a thread is the list of the turns of one
+conversation, and its `AssistantMemory` is where the host page keeps it."""
 import abc
 import dataclasses
 from typing import Awaitable, Callable, List, Optional, Tuple
@@ -31,81 +31,50 @@ class AssistantProfile:
     catch: Tuple[type, ...] = (ValueError,)
 
 
-class MemoryAdapter(abc.ABC):
-    """Persistence of conversation threads by `thread_key`. The abstract operations are the minimum contract
-    of any backend; `append`/`compact`/`clear` are already solved here in terms of them.
-
-    `is_enabled`/`set_enabled` govern whether THAT thread is persisted: disabled does not delete what was
-    there, new turns are just not added."""
+class AssistantMemory(abc.ABC):
+    """Where one conversation is kept."""
 
     @abc.abstractmethod
-    def load(self, thread_key: str) -> list:
-        """The thread's turns, in order; `[]` when it does not exist yet."""
+    def load(self) -> list:
+        """Its turns, in order."""
 
     @abc.abstractmethod
-    def save(self, thread_key: str, turns: list) -> None:
-        """Replaces the stored turns of this thread (upsert)."""
+    def append(self, turn: dict) -> None:
+        """One more turn; nothing is kept while it does not remember."""
 
     @abc.abstractmethod
-    def delete(self, thread_key: str) -> None:
-        """Deletes the whole thread record (turns and enabled state)."""
+    def trim(self, keep_last: int) -> None:
+        """Only the last ones stay (0: none)."""
 
     @abc.abstractmethod
-    def is_enabled(self, thread_key: str, default: bool = True) -> bool:
-        """Whether this thread keeps receiving new turns; `default` for a thread that does not exist yet."""
-
-    @abc.abstractmethod
-    def set_enabled(self, thread_key: str, value: bool) -> None:
+    def remembers(self) -> bool:
         ...
 
     @abc.abstractmethod
-    def list_threads(self) -> list:
-        """Every known thread: `[{'id': thread_key, 'enabled': bool, 'turn_count': int, 'updated_at': str}]`."""
-
-    @abc.abstractmethod
-    def clear_all(self) -> None:
-        """Deletes ALL threads; meant to sit behind a strong confirmation."""
-
-    def append(self, thread_key: str, turn: dict) -> None:
-        self.save(thread_key, self.load(thread_key) + [turn])
-
-    def compact(self, thread_key: str, keep_last: int = 20) -> None:
-        """Plain trim to the last `keep_last` turns, on purpose without summarizing."""
-        turns = self.load(thread_key)
-        if len(turns) > keep_last:
-            self.save(thread_key, turns[-keep_last:])
-
-    def clear(self, thread_key: str) -> None:
-        self.delete(thread_key)
+    def remember(self, value: bool, turns: list) -> None:
+        """Whether it keeps new turns; when it starts to, with what was said so far (`turns`)."""
 
 
-class InMemoryAdapter(MemoryAdapter):
-    """Process-memory reference for tests and demos; lost on restart. Not for real pages."""
+class PageMemory(AssistantMemory):
+    """Lasts as long as the page: for what is not saved yet, and for demos."""
 
-    def __init__(self):
-        self._data = {}   # thread_key -> {'turns': [...], 'enabled': bool, 'updated_at': str}
+    def __init__(self, remembers: bool = True) -> None:
+        self._remembers, self._turns = remembers, []
 
-    def load(self, thread_key):
-        return list(self._data.get(thread_key, {}).get('turns', []))
+    def load(self) -> list:
+        return list(self._turns)
 
-    def save(self, thread_key, turns):
-        import datetime
-        entry = self._data.setdefault(thread_key, {'enabled': True})
-        entry['turns'] = list(turns)
-        entry['updated_at'] = datetime.datetime.now().astimezone().isoformat()
+    def append(self, turn: dict) -> None:
+        if self._remembers:
+            self._turns.append(turn)
 
-    def delete(self, thread_key):
-        self._data.pop(thread_key, None)
+    def trim(self, keep_last: int) -> None:
+        self._turns = self._turns[-keep_last:] if keep_last else []
 
-    def is_enabled(self, thread_key, default=True):
-        return self._data.get(thread_key, {}).get('enabled', default)
+    def remembers(self) -> bool:
+        return self._remembers
 
-    def set_enabled(self, thread_key, value):
-        self._data.setdefault(thread_key, {'turns': []})['enabled'] = value
-
-    def list_threads(self):
-        return [{'id': key, 'enabled': entry.get('enabled', True), 'turn_count': len(entry.get('turns', [])),
-                 'updated_at': entry.get('updated_at')} for key, entry in self._data.items()]
-
-    def clear_all(self):
-        self._data.clear()
+    def remember(self, value: bool, turns: list) -> None:
+        self._remembers = value
+        if value:
+            self._turns = list(turns)

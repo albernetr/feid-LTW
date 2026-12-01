@@ -85,8 +85,8 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | exploration | `ExplorationRecord` | E | Un intento o turno de la sesión: lo enviado, la respuesta recortada y un resumen; se conservan los últimos 300 sin estrella (E6.2b-2a). Es el primer nivel de permanencia: no cuenta | historial, mensajes | ✓ (HTTP, UI) |
 | exploration | `Collection` | AR | Segundo nivel de permanencia (decisión del 2026-11-28): lo que alguien guarda para tenerlo a mano sin que sea una prueba del proyecto; personal (de quien la crea, en un proyecto o suelta) o compartida con el proyecto; nunca cuenta. Se exporta (Markdown, HTML, PDF, Word, brief) y sus elementos se convierten en prueba (E6.2b-2f) | — | ✓ |
 | exploration | `CollectionItem` | E | Una petición, prueba UI o conversación reejecutable, con la respuesta fijada si se quiere y notas (la «página»); recuerda la prueba en que se convirtió | — | ✓ |
-| exploration | `ConversationExploration` | AR | Mapa de caminos de un bot | `exploration_trees` | |
-| exploration | `ConversationNode` | E | Mensaje, opción, respuesta, opciones ofrecidas, hijos | `exploration_trees.root` | |
+| exploration | `ConversationExploration` | AR | Mapa de caminos de una conversación guardada (CR-29) | `exploration_trees` | ✓ |
+| exploration | `ConversationNode` | E | Mensaje, opción, respuesta, opciones ofrecidas, hijos (CR-29) | `exploration_trees.root` | ✓ |
 | exploration | `ContractExploration` | AR | Exploración automática guiada por OpenAPI | `explorer.py` | |
 | exploration | `ExplorationFinding` | E | Hallazgo promovible a defecto o implementación | informe del explorador | |
 | exploration | `Tap` | AR | Proxy local que observa tráfico | `taps` | |
@@ -102,7 +102,8 @@ Enumeraciones transversales: `Priority` (CRITICAL, HIGH, MEDIUM, LOW) · `Lifecy
 | governance | `Actor` | AR | Humano, agente, servicio o automatización | `users`, `created_by` | ✓ |
 | governance | `AccessToken` | E de Actor | Credencial de acceso para API o agentes | `settings.agent_token` | |
 | governance | `Agent` | AR | Configuración de un agente | — | |
-| governance | `AgentRun` | AR | Ejecución o conversación de un agente o del asistente | `assistant_memory` | ✓ |
+| governance | `AgentRun` | AR | Ejecución de un agente por su cuenta | — | |
+| governance | `AssistantThread` | AR | Lo que una persona habla con el asistente sobre un artefacto (CR-29) | `assistant_memory` | ✓ |
 | governance | `ChangeProposal` | AR | Cambio propuesto pendiente de decisión | — | |
 | governance | `Approval` | E | Decisión sobre una propuesta | — | |
 | governance | `AuditEvent` | AR | Hecho auditable | `logs.py` | ✓ |

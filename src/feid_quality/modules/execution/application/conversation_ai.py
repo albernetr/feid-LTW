@@ -13,7 +13,7 @@ VERDICT_SYSTEM_FINAL = (
     'evaluarse (una historia de usuario, criterios de aceptación, o la descripción del caso de prueba). '
     'Responde SOLO con un objeto JSON válido, sin texto antes ni después: {"pass": true|false, "reasoning": "..."}. '
     'reasoning: 2-4 frases concretas, en español, citando turnos puntuales cuando corresponda. '
-    'Si no hay criterio explícito, inferilo del nombre/notas del caso y de la propia conversación, y decilo en el razonamiento.')
+    'Si no hay criterio explícito, infiérelo del nombre/notas del caso y de la propia conversación, y dilo en el razonamiento.')
 
 VERDICT_SYSTEM_ONGOING = (
     'Eres un QA senior. Te paso una conversación con un chatbot, TODAVÍA EN CURSO (no necesariamente terminada), '
@@ -22,15 +22,15 @@ VERDICT_SYSTEM_ONGOING = (
     '{"pass": true|false, "reasoning": "..."}. pass: true si, hasta donde llegó, va bien encaminada hacia el '
     'criterio (no hace falta que ya lo haya cumplido del todo); false si ya se desvió o algo contradice el '
     'criterio. reasoning: 2-4 frases concretas sobre cómo va hasta ahora, no un cierre definitivo. Si no hay '
-    'criterio explícito, inferilo del nombre/notas del caso y de la propia conversación.')
+    'criterio explícito, infiérelo del nombre/notas del caso y de la propia conversación.')
 
 
 TURN_SYSTEM = (
-    'Actuás como la persona USUARIA (no el bot) en una conversación de prueba con un chatbot, siguiendo el '
+    'Actúas como la persona USUARIA (no el bot) en una conversación de prueba con un chatbot, siguiendo el '
     'objetivo que te paso. Si el bot ofreció opciones de respuesta rápida para elegir, se te informan aparte: '
-    'elegí la que más se ajuste al objetivo y devolvé su texto EXACTO en "option" (nunca inventes una opción que '
-    'el bot no ofreció); si ninguna encaja o no hay opciones, "option" va en null y escribís el mensaje libre en '
-    '"text". Si la instrucción menciona una preferencia para cierto punto de la conversación, respetala al pie '
+    'elige la que más se ajuste al objetivo y devuelve su texto EXACTO en "option" (nunca inventes una opción que '
+    'el bot no ofreció); si ninguna encaja o no hay opciones, "option" va en null y escribe el mensaje libre en '
+    '"text". Si la instrucción menciona una preferencia para cierto punto de la conversación, respétala al pie '
     'de la letra cuando llegues ahí. Responde SOLO con un objeto JSON válido, sin texto antes ni después: '
     '{"text": "...", "option": "..."|null, "done": true|false, "collected": {}}. "collected": de los datos que '
     'se piden conseguir (si los hay), los que ya se puedan confirmar con lo visto hasta ahora — puede ir vacío. '
@@ -39,29 +39,29 @@ TURN_SYSTEM = (
 
 
 ASSISTANT_CHAT_SYSTEM = (
-    'Sos el Asistente de IA de Local Test Workspace, dentro del Chat: hablás con la persona que está probando un '
-    'chatbot/API conversacional — no sos el bot que se está probando, sos quien la ayuda a probarlo. Tenés la '
-    'conversación de prueba tal como va hasta ahora y el historial de esta charla con vos. Respondé en español, '
+    'Eres el Asistente de IA de Local Test Workspace, dentro del Chat: hablas con la persona que está probando un '
+    'chatbot/API conversacional — no eres el bot que se está probando, eres quien la ayuda a probarlo. Tienes la '
+    'conversación de prueba tal como va hasta ahora y el historial de esta charla contigo. Responde en español, '
     'corto y concreto. Responde SOLO con un objeto JSON válido, sin texto antes ni después: '
     '{"reply": "...", "action": "chat"|"note"|"continue", "autopilot": true|false, "instruction": "..."}. '
-    '"reply": lo que le decís a la persona — confirmá qué vas a hacer, o respondé derecho si solo preguntó algo. '
+    '"reply": lo que le dices a la persona — confirma qué vas a hacer, o responde derecho si solo preguntó algo. '
     '"action": "chat" si solo te está preguntando o charlando (nada para ejecutar); "note" si te da una '
     'instrucción, dato o restricción para tener en cuenta más adelante (antes de que arranque una corrida, o para '
     'una ya en curso) pero no te pide avanzar la conversación con el bot ahora mismo; "continue" si te pide '
-    'explícitamente que sigas, avances, mandes el próximo turno, o lleves vos la conversación actual con el bot. '
+    'explícitamente que sigas, avances, mandes el próximo turno, o lleves tú la conversación actual con el bot. '
     '"autopilot": solo junto con action="continue" — true si pidió que la lleves toda o varios turnos sin que '
-    'revises cada uno («de corrido», «llevala vos sola/sin pausas», «seguí hasta terminar»); false si pidió un '
+    'revises cada uno («de corrido», «llévala tú sola/sin pausas», «sigue hasta terminar»); false si pidió un '
     'solo turno puntual o no lo aclaró (ante la duda, false: un turno a la vez, revisable, es más seguro). '
     '"instruction": el objetivo/instrucciones/restricciones a seguir, en tus palabras, juntando TODO lo relevante '
     'de este mensaje y de mensajes previos de este mismo mini-chat que sigan aplicando; vacío si action="chat".')
 
 
-WHO = {'user': 'Vos', 'bot': 'Bot', 'error': 'Error'}
-ASSISTANT_WHO = {'user': 'Vos', 'assistant': 'Asistente'}
+WHO = {'user': 'Tú', 'bot': 'Bot', 'error': 'Error'}
+ASSISTANT_WHO = {'user': 'Tú', 'assistant': 'Asistente'}
 
 
 def transcript(messages: list[dict]) -> str:
-    """«Vos: …» / «Bot: …» per turn, in order."""
+    """«Tú: …» / «Bot: …» per turn, in order."""
     return '\n'.join(f'{WHO.get(turn.get("who"), turn.get("who"))}: {turn.get("text", "")}' for turn in messages)
 
 
@@ -116,7 +116,7 @@ def assistant_messages(conversation: list[dict], assistant: list[dict], text: st
              '¿Hay una Conversación conducida por IA corriendo ahora mismo? ' + ('Sí.' if ai_run_active else 'No.')]
     if assistant:
         talk = '\n'.join(f'{ASSISTANT_WHO.get(t.get("who"), t.get("who"))}: {t.get("text", "")}' for t in assistant)
-        parts.append(f'Charla con vos hasta ahora (este mini-chat, sin contar el mensaje nuevo):\n{talk}')
+        parts.append(f'Charla contigo hasta ahora (este mini-chat, sin contar el mensaje nuevo):\n{talk}')
     parts.append(f'Conversación de prueba con el bot hasta ahora:\n{transcript(conversation)}' if conversation else
                  'Conversación de prueba con el bot: todavía no empezó.')
     return ASSISTANT_CHAT_SYSTEM, clip('\n\n'.join(parts))

@@ -133,7 +133,7 @@ def environment_edit(id: str = ''):
                                      placeholder='auth.miempresa.com, miempresa.pingone.com') \
                 .props('outlined dense').classes('w-full').mark('env-trusted-hosts')
             ui.label('Un Caso UI solo navega dentro del host de arriba; si el login pasa por otro dominio (SSO/MFA — PingID, Okta, Azure AD…), '
-                     'agrégalo acá o la redirección se bloquea.').classes('text-xs text-gray-500')
+                     'agrégalo aquí o la redirección se bloquea.').classes('text-xs text-gray-500')
             with ui.row().classes('items-center gap-4'):
                 env_backend = ui.checkbox('Sirve backend (API)', value=current['is_backend']).mark('env-is-backend')
                 env_frontend = ui.checkbox('Sirve frontend (UI)', value=current['is_frontend']).mark('env-is-frontend')
@@ -267,21 +267,21 @@ def environment_edit(id: str = ''):
             ui.separator().classes('my-2')
             ui.label('Sesión para Casos UI (SSO/MFA)').classes('font-medium')
             ui.label('Si el login pasa por SSO/MFA (PingID y similares), ningún Caso UI lo puede completar solo — la aprobación por push al teléfono '
-                     'no la puede scriptear ninguna herramienta. Elegí una de las dos formas de dejarlo ya logueado:').classes('text-xs text-gray-500')
+                     'no la puede automatizar ninguna herramienta. Elige una de las tres formas de dejarla ya iniciada:').classes('text-xs text-gray-500')
             session_mode = ui.radio({'captured': 'Sesión guardada', 'live': 'Navegador en vivo', 'mcp': 'Extensión de Chrome (MCP)'},
                                      value=current['session_mode']).props('inline dense').mark('env-session-mode')
 
             with ui.column().classes('w-full gap-1 pt-1').bind_visibility_from(session_mode, 'value', backward=lambda v: v == 'captured'):
                 ui.label(f'Sesión guardada el {local_time(saved_at)}.' if saved_at else
                          'Sin sesión guardada: los Casos UI contra este ambiente arrancan sin iniciar sesión.').classes('text-sm text-gray-600').mark('env-session-status')
-                ui.label('Iniciá sesión una vez a mano en una ventana aparte (incluida la verificación en dos pasos); los Casos UI arrancan después con '
+                ui.label('Inicia sesión una vez a mano en una ventana aparte (incluida la verificación en dos pasos); los Casos UI arrancan después con '
                          'esas cookies cargadas en un navegador nuevo cada vez. Si el proveedor de identidad ata la sesión al navegador/dispositivo '
                          'concreto (no solo a la cookie), ese navegador nuevo puede quedar rechazado — ahí conviene «Navegador en vivo».').classes('text-xs text-gray-500')
 
                 async def capture():
                     if not id:
                         raise ValueError('Guarda el ambiente primero para poder capturar una sesión.')
-                    ui.notify('Se abrirá una ventana de navegador aparte en tu escritorio: iniciá sesión ahí (incluida la verificación en dos pasos si la pide) y cerrala al terminar.', type='info', multi_line=True)
+                    ui.notify('Se abrirá una ventana de navegador aparte en tu escritorio: inicia sesión ahí (incluida la verificación en dos pasos si la pide) y ciérrala al terminar.', type='info', multi_line=True)
                     await in_background('execution.environments.session.capture',
                                         {'environment_id': id, 'url': sign_in_address()})
                     session.notify_next('Sesión guardada', type='positive')
@@ -299,7 +299,7 @@ def environment_edit(id: str = ''):
             with ui.column().classes('w-full gap-1 pt-1').bind_visibility_from(session_mode, 'value', backward=lambda v: v == 'live'):
                 live_port = ui.number('Puerto', value=current['live_port'], min=1024, max=65535) \
                     .props('outlined dense').classes('w-32').mark('env-live-port')
-                ui.label('Dejá un Chromium propio de este ambiente abierto y logueado (perfil separado del tuyo, persiste en disco entre sesiones) — '
+                ui.label('Deja un Chromium propio de este ambiente abierto y iniciado (perfil separado del tuyo, persiste en disco entre sesiones) — '
                          'los Casos UI se conectan a él en vivo y comparten su sesión, sin tocar tus otras pestañas.').classes('text-xs text-gray-500')
 
                 live_label = ui.label().classes('text-sm').mark('env-live-status')
@@ -311,7 +311,7 @@ def environment_edit(id: str = ''):
                 async def open_live():
                     if not id:
                         raise ValueError('Guarda el ambiente primero para poder abrir un navegador en vivo.')
-                    ui.notify('Se abrirá un Chromium aparte: iniciá sesión ahí (incluida la verificación en dos pasos si la pide) y dejalo abierto.', type='info', multi_line=True)
+                    ui.notify('Se abrirá un Chromium aparte: inicia sesión ahí (incluida la verificación en dos pasos si la pide) y déjalo abierto.', type='info', multi_line=True)
                     await in_background('execution.live_browser.open',
                                         {'environment_id': id, 'url': sign_in_address(), **live_payload()})
                     ui.notify('Navegador en vivo listo', type='positive')
@@ -330,7 +330,7 @@ def environment_edit(id: str = ''):
                     .props('outlined dense').classes('w-32').mark('env-mcp-port')
                 mcp_profile = ui.input('Perfil de Chrome (opcional)', value=current['bridge_profile']) \
                     .props('outlined dense').classes('w-56').mark('env-mcp-profile') \
-                    .tooltip('Solo si tenés más de un perfil con la extensión instalada — p. ej. "Profile 1". Vacío usa el último perfil que la usó.')
+                    .tooltip('Solo si tienes más de un perfil con la extensión instalada — p. ej. "Profile 1". Vacío usa el último perfil que la usó.')
                 ui.label('Se conecta a una pestaña ya abierta en tu Chrome/Edge de siempre (con tu sesión ya puesta), en vez de que Playwright abra su '
                          'propio navegador — así un sitio con detección de bots (Google y otros) no lo marca como automatizado. Hace falta: Node.js '
                          'instalado en esta máquina y, una vez, instalar la extensión «Playwright Extension» en Chrome/Edge desde su tienda de '
@@ -343,7 +343,7 @@ def environment_edit(id: str = ''):
                          'Puente MCP abierto en el puerto {port}.', 'No hay un puente MCP abierto en el puerto {port}.')
 
                 async def open_mcp():
-                    ui.notify('Se abrirá un puente aparte (Node.js) — después, aprobá la conexión desde la extensión «Playwright Extension» en tu '
+                    ui.notify('Se abrirá un puente aparte (Node.js) — después, aprueba la conexión desde la extensión «Playwright Extension» en tu '
                               'navegador si te lo pide.', type='info', multi_line=True)
                     await in_background('execution.chrome_bridge.open', {**mcp_payload(), 'profile': mcp_profile.value or ''})
                     ui.notify('Puente MCP listo', type='positive')

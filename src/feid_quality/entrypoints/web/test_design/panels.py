@@ -6,7 +6,8 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import guard, local_time
-from feid_quality.entrypoints.web.design_system.components.assistant import AssistantIntent, AssistantProfile, assistant_panel
+from feid_quality.entrypoints.web.design_system.components.assistant import (
+    AssistantIntent, AssistantProfile, assistant_memory_button, assistant_panel)
 from feid_quality.entrypoints.web.shared import assistant_memory, report_export, spec_assistant
 from feid_quality.entrypoints.web.shared.execution_detail import status_badge
 
@@ -52,9 +53,9 @@ def assistant_panel_of(context):
     """The assistant: refine the specification, propose candidates (from the verified requirement or a
     description) or check its coherence with the verified criteria. Proposals go into the form; nothing saves."""
     pid, form = context.project_id, context.form
-    memory = assistant_memory.adapter()
-    thread_key = f'test_case_spec:{context.specification["id"] if context.specification else "new"}'
-    thread = memory.load(thread_key)
+    memory = assistant_memory.memory_of(assistant_memory.TEST_SPECIFICATION, context.specification['id'] if context.specification else None, pid)
+    thread = memory.load()
+    context.assistant = (memory, thread)
     candidates = {'items': None}
 
     def current_item():
@@ -130,4 +131,9 @@ def assistant_panel_of(context):
                     ui.button('Usar este', on_click=guard(use)).props('flat dense size=sm color=primary').mark('spec-use-candidate')
             ui.button('Descartar todos', on_click=lambda: (candidates.__setitem__('items', None), candidates_view.refresh())).props('flat dense')
 
-    assistant_panel(profile, thread=thread, memory=memory, thread_key=thread_key, candidates=candidates_view)
+    @ui.refreshable
+    def panel():
+        assistant_panel(profile, thread=thread, memory=memory, candidates=candidates_view)
+    with ui.row().classes('w-full justify-end'):
+        assistant_memory_button(memory, thread, panel.refresh, mark='spec-assistant-menu')
+    panel()

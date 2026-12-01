@@ -14,7 +14,7 @@ from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, placed_keys, schema_form
 
-from feid_quality.entrypoints.web.shared import people
+from feid_quality.entrypoints.web.shared import assistant_memory, people
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 from . import panels, step_editor
@@ -356,6 +356,8 @@ def _page(pid, current, story_id):
         note = f' · flujo «{out["flow"]["title"]}» al día' if out['flow'] else ''
         session.notify_next((f'Caso de prueba guardado (versión {saved["version"]})' if current else
                    f'Caso de prueba creado{" " + saved["code"] if saved.get("code") else ""}') + note, type='positive')
+        if not current:
+            assistant_memory.keep_new(context.assistant, assistant_memory.TEST_SPECIFICATION, saved['id'], pid)
         if out['warning']:
             session.notify_next(f'Guardado, pero {out["warning"]}.', type='warning', multi_line=True)
         ui.navigate.to(f'{ROUTE}/edit?id={saved["id"]}')

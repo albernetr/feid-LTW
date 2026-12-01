@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.governance import api as governance
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
 from feid_quality.modules.requirements import api as requirements
@@ -276,6 +277,7 @@ def _delete(ctx: CapabilityContext, data: RequirementRef) -> DeleteOutput:
         raise PreconditionFailed(f'No se puede eliminar: tiene {len(verifying)} caso(s) de prueba ligado(s). '
                                  'Desvincúlalos primero.')
     requirements.delete_requirement(ctx.connection, found.id)
+    governance.forget_threads_about(ctx.connection, governance.ThreadSubject.REQUIREMENT, found.id)
     traceability.remove_links_of(ctx.connection, REQUIREMENT, found.id)
     ctx.touch(REQUIREMENT, found.id, found.version)
     ctx.emit('requirement.deleted', REQUIREMENT, found.id, {'code': found.code, 'title': found.title})

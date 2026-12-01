@@ -56,7 +56,7 @@ def _base_locator(page, spec: dict):
     if kind == 'text':
         return page.get_by_text(value, exact=exact)
     if kind == 'role':
-        return page.get_by_role(spec['role'], name=spec.get('name') or None)
+        return page.get_by_role(spec['role'], name=spec.get('name') or None, exact=exact)
     if kind == 'testid':
         return page.get_by_test_id(value)
     if kind == 'placeholder':
@@ -129,7 +129,7 @@ class PlaywrightDriver:
                     try:
                         browser = p.chromium.connect_over_cdp(f'http://127.0.0.1:{port}')
                     except Exception as exc:
-                        raise ValueError(f'No se pudo conectar al navegador en vivo (puerto {port}): abrilo primero '
+                        raise ValueError(f'No se pudo conectar al navegador en vivo (puerto {port}): ábrelo primero '
                                          f'desde Ambientes → «Navegador en vivo». ({exc})') from exc
                     context = browser.contexts[0] if browser.contexts else browser.new_context()
                     page = context.new_page()

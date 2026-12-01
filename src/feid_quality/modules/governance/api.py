@@ -317,27 +317,50 @@ def storage() -> Storage:
     return _storage[0]
 
 
-# --------------------------------------------------------------------------- the AI assistant's memory (CR-3)
-from .infrastructure import assistant_memory as _assistant_memory  # noqa: E402
+# --------------------------------------------------------------------------- the threads of the AI assistant (CR-29)
+from .application import assistant_threads as _threads  # noqa: E402
+from .domain.assistant_thread import AssistantThread, ThreadSubject  # noqa: E402
+from .infrastructure.persistence.assistant_thread_repository import SqlAssistantThreadRepository  # noqa: E402
 
-__all__ += ['configure_data_folder', 'assistant_memory', 'MEMORY_BACKENDS']
-MEMORY_BACKENDS = _assistant_memory.BACKENDS
-_data_folder: list = [None]
-
-
-def configure_data_folder(provider) -> None:
-    """`provider()`: the installation's folder of local files (where the assistant's memory is kept)."""
-    _data_folder[0] = provider
+__all__ += ['AssistantThread', 'ThreadSubject', 'find_thread', 'threads_of', 'append_to_thread', 'remember_thread', 'trim_thread',
+            'forget_thread', 'forget_threads_of', 'forget_threads_about', 'forget_threads_for_project']
 
 
-def _folder():
-    if _data_folder[0] is None:
-        raise RuntimeError('La carpeta de datos de la instalación no está configurada (governance.configure_data_folder)')
-    from pathlib import Path
-    return Path(_data_folder[0]())
+def find_thread(connection: Connection, owner_id: str, subject_type: ThreadSubject, subject_id: str) -> AssistantThread | None:
+    return SqlAssistantThreadRepository(connection).find(owner_id, subject_type, subject_id)
 
 
-assistant_memory = _assistant_memory.AssistantMemory(_folder)
+def threads_of(connection: Connection, owner_id: str) -> list[AssistantThread]:
+    return SqlAssistantThreadRepository(connection).of(owner_id)
+
+
+def append_to_thread(connection: Connection, **fields) -> AssistantThread | None:
+    return _threads.append(SqlAssistantThreadRepository(connection), **fields)
+
+
+def remember_thread(connection: Connection, **fields) -> AssistantThread:
+    return _threads.remember(SqlAssistantThreadRepository(connection), **fields)
+
+
+def trim_thread(connection: Connection, **fields) -> AssistantThread | None:
+    return _threads.trim(SqlAssistantThreadRepository(connection), **fields)
+
+
+def forget_thread(connection: Connection, thread_id: str, *, owner_id: str) -> AssistantThread:
+    return _threads.forget(SqlAssistantThreadRepository(connection), thread_id, owner_id=owner_id)
+
+
+def forget_threads_of(connection: Connection, owner_id: str) -> int:
+    return SqlAssistantThreadRepository(connection).delete_of(owner_id)
+
+
+def forget_threads_about(connection: Connection, subject_type: ThreadSubject, subject_id: str) -> int:
+    """Everybody's: the artifact is gone."""
+    return SqlAssistantThreadRepository(connection).delete_about(subject_type, subject_id)
+
+
+def forget_threads_for_project(connection: Connection, project_id: str) -> int:
+    return SqlAssistantThreadRepository(connection).delete_for_project(project_id)
 
 
 # --------------------------------------------------------------------------- the package between installations (CR-23)

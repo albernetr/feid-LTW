@@ -21,3 +21,4 @@ class SpecContext:
     linked_id: str | None = None     # the standalone test that implements it
     how: dict = dataclasses.field(default_factory=dict)        # {step id: {kind, technical}}
     coverage: dict | None = None     # {automated, last_run} of the stored specification
+    assistant: tuple | None = None       # (memory, thread) of what is talked about with the assistant

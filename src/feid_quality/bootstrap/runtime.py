@@ -9,7 +9,6 @@ from sqlalchemy import URL, Engine, MetaData
 from feid_quality.capabilities import CapabilityPipeline, CapabilityRegistry
 from feid_quality.capabilities import catalog
 from feid_quality.modules.execution import api as execution
-from feid_quality.modules.governance import api as governance
 from feid_quality.platform.config.data_dir import feid_quality_data_dir
 from feid_quality.platform.files import evidence_folder
 from feid_quality.platform.messaging.outbox import EventBus
@@ -65,7 +64,6 @@ def seed_reference_data(engine: Engine) -> None:
 
 def _forget_files(folder: Path, keep_evidence: bool) -> None:
     """What an installation that starts from zero leaves outside the database."""
-    governance.assistant_memory.clear_all()
     if not keep_evidence:
         evidence_folder.clear(folder / EVIDENCE)
 
@@ -88,7 +86,6 @@ def build_runtime(database_url: str | URL | None = None, *, migrate: bool | None
     if data_dir is not None:
         folder = Path(data_dir)
         execution.configure_data_folder(lambda: folder)
-        governance.configure_data_folder(lambda: folder)
         events.subscribe('execution.evidence_discarded',
                          lambda event: evidence_folder.discard(folder / EVIDENCE, event['payload']['storage_paths']))
         events.subscribe('workspace.reset', lambda event: _forget_files(folder, event['payload']['keep_evidence']))

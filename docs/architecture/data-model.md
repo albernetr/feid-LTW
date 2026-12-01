@@ -127,6 +127,9 @@ Esquemas incorporados (2026-11-27, E4.2): **«Requisito»** (base de todo tipo, 
 ### agent_runs
 `id` R · `project_id` · `agent_actor_id` R → `actors` · `initiated_by` → `actors` · `context_type` / `context_id` (artefacto sobre el que se trabaja) · `model_connector_id` → `connectors` · `status` R · `messages` JSON (sin secretos) · `tokens_in` · `tokens_out` · `cost` · `correlation_id` R · `started_at` R · `finished_at`.
 
+### assistant_threads
+`id` R · `owner_id` R (la persona) · `project_id` R · `subject_type` R (REQUIREMENT, TEST_SPECIFICATION, TEST_IMPLEMENTATION) · `subject_id` R · `remembers` D true · `turns` JSON D `[]` (`{who: user|assistant, text}`, los últimos 500) · `revision` D 1 · `created_at` R · `updated_at` R. Único: persona + artefacto. *(CR-29, migración 0025)*
+
 ### audit_events
 `id` R · `occurred_at` R · `actor_id` R · `capability_id` R (p. ej. `requirements.create`) · `project_id` (2026-11-26: para listar la auditoría de un proyecto) · `artifact_type` · `artifact_id` · `artifact_version` · `outcome` R (SUCCESS, DENIED, ERROR) · `correlation_id` R · `details` JSON (sin secretos). Solo inserción.
 
@@ -186,9 +189,9 @@ Mismas convenciones del §1. Estas tablas no entran en el primer corte, pero que
 
 **exploration_collection_items** — `id` R · `collection_id` R (se borra con su colección) · `position` R · `kind` R (HTTP, UI, CONVERSATION) · `title` R · `request` JSON R (lo que se vuelve a ejecutar) · `response` JSON (la respuesta fijada, recortada; vacía si no se fijó) · `summary` JSON · `note` · `source_record_id` (el registro del historial de donde vino) · `converted_to` (la prueba en que se convirtió) · `created_by` R · `created_at` R · `updated_at` R.
 
-**conversation_explorations** — `id` R · `project_id` R · `test_item_id` R (el bot) · `name` R · `instructions` · `data_goals` JSON D `[]` · `created_*`/`updated_*` R.
+**conversation_explorations** — `id` R · `project_id` R · `implementation_id` R único (la conversación guardada) · `instructions` · `data_goals` JSON D `[]` · `revision` D 1 · `created_*`/`updated_*` R. *(CR-29, migración 0025)*
 
-**conversation_nodes** — `id` R · `exploration_id` R · `parent_id` → `conversation_nodes` · `position` R · `message` · `chosen_option` · `bot_reply` · `options_offered` JSON D `[]` · `last_seen_at`. Las ramas pendientes se calculan (opciones ofrecidas sin hijo).
+**conversation_nodes** — `id` R · `exploration_id` R (se borra con él) · `parent_id` → `conversation_nodes` · `position` R · `message` R · `chosen_option` · `bot_reply` · `options_offered` JSON D `[]` · `workflow_id` (el flujo cuyo recorrido termina ahí). Las ramas pendientes se calculan (opciones ofrecidas sin hijo).
 
 **contract_explorations** — `id` R · `project_id` R · `test_item_id` R · `api_contract_id` R → `api_contracts` · `include_writes` D `false` · `status` R · `test_run_id` → `test_runs` · `summary` JSON · `started_at` · `finished_at`.
 
@@ -290,6 +293,7 @@ Mismas convenciones del §1. Estas tablas no entran en el primer corte, pero que
 | `AccessToken` | access_tokens |
 | `Agent` | agents |
 | `AgentRun` | agent_runs |
+| `AssistantThread` | assistant_threads |
 | `ChangeProposal` | change_proposals |
 | `Approval` | approvals |
 | `AuditEvent` | audit_events |

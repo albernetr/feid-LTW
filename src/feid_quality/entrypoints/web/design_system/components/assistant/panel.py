@@ -1,8 +1,10 @@
-"""Assistant UI: history + input + optional extra content, and the memory menu items to insert into a
-`ui.menu()` the host page already opened."""
+"""Assistant UI: history + input + optional extra content, and the menu of what the conversation remembers."""
+from typing import Callable
+
 from nicegui import ui
 
-from ._types import MemoryAdapter, AssistantProfile
+from ..feedback import confirm, guard
+from ._types import AssistantMemory, AssistantProfile
 
 
 def assistant_header(title: str, tooltip: str = '') -> None:
@@ -13,10 +15,9 @@ def assistant_header(title: str, tooltip: str = '') -> None:
             ui.icon('info', size='xs', color='grey').classes('cursor-help').tooltip(tooltip)
 
 
-def assistant_panel(profile: AssistantProfile, *, thread: list, memory: MemoryAdapter, thread_key: str,
-                     candidates=None) -> None:
-    """Callable more than once on the same page (one per physical mount: side/center/bottom) as long as
-    `thread`/`memory`/`thread_key` are the same objects on every mount, so they never diverge.
+def assistant_panel(profile: AssistantProfile, *, thread: list, memory: AssistantMemory, candidates=None) -> None:
+    """Callable more than once on the same page (one per physical mount: side/center/bottom) as long as `thread` and
+    `memory` are the same objects on every mount, so they never diverge.
 
     - `candidates`: optional callable rendering page content between the history and the input."""
 
@@ -25,7 +26,7 @@ def assistant_panel(profile: AssistantProfile, *, thread: list, memory: MemoryAd
         if not thread:
             ui.label(profile.empty_hint).classes('text-sm text-gray-400')
         for turn in thread:
-            with ui.chat_message(name='Vos' if turn['who'] == 'user' else 'Asistente', sent=turn['who'] == 'user').classes('w-full'):
+            with ui.chat_message(name='Tú' if turn['who'] == 'user' else 'Asistente', sent=turn['who'] == 'user').classes('w-full'):
                 ui.label(turn['text']).style('white-space:pre-wrap')
     history_view()
     if candidates:
@@ -37,8 +38,7 @@ def assistant_panel(profile: AssistantProfile, *, thread: list, memory: MemoryAd
             return
         box.value = ''
         thread.append({'who': 'user', 'text': text})
-        if memory.is_enabled(thread_key):
-            memory.append(thread_key, thread[-1])
+        memory.append(thread[-1])
         history_view.refresh()
         lowered = text.lower()
         try:
@@ -53,8 +53,7 @@ def assistant_panel(profile: AssistantProfile, *, thread: list, memory: MemoryAd
         except profile.catch as exc:
             reply = f'No pude: {exc}'
         thread.append({'who': 'assistant', 'text': reply})
-        if memory.is_enabled(thread_key):
-            memory.append(thread_key, thread[-1])
+        memory.append(thread[-1])
         history_view.refresh()
 
     with ui.row().classes('w-full items-center gap-2'):
@@ -63,28 +62,32 @@ def assistant_panel(profile: AssistantProfile, *, thread: list, memory: MemoryAd
         ui.button(icon='send', on_click=lambda: send(box)).props('round dense color=primary').mark(f'{profile.name}-assistant-send')
 
 
-def assistant_memory_menu_items(memory: MemoryAdapter, thread_key: str, on_change, *, default_enabled: bool = True) -> None:
-    """To insert INSIDE a `with ui.menu():` the page already opened: a "remember" switch plus Compact/Clear,
-    all on THIS thread. `on_change` belongs to the host page: it must resync its local `thread` (e.g.
-    `thread[:] = memory.load(thread_key)`) and refresh whatever it needs."""
-    with ui.row().classes('items-center gap-2 w-full no-wrap px-4 py-2'):
-        ui.label('Recordar esta conversación').classes('text-sm grow')
+KEEP_LAST = 20
 
-        def on_toggle(e):
-            # No on_change(): toggling does not change the thread content, and an unneeded refresh here leaves
-            # stale input/button elements if the user was already typing.
-            memory.set_enabled(thread_key, e.value)
-        ui.switch(value=memory.is_enabled(thread_key, default_enabled), on_change=on_toggle).props('dense color=primary').mark('assistant-memory-toggle')
 
-    with ui.row().classes('gap-1 px-4 pb-2'):
-        def do_compact():
-            memory.compact(thread_key)
-            on_change()
+def assistant_memory_button(memory: AssistantMemory, thread: list, on_change: Callable[[], None], *, mark: str) -> None:
+    """The menu of what this conversation remembers. `thread` is what the page shows: compacting or clearing changes it
+    too, and `on_change` draws it again."""
+    stage = ui.element('div')       # what is asked lives out of the menu
 
-        def do_clear():
-            memory.clear(thread_key)
-            on_change()
-        ui.button('Compactar', icon='compress', on_click=do_compact).props('flat dense size=sm no-caps').mark('assistant-memory-compact') \
-            .tooltip('Recorta este hilo a los últimos turnos')
-        ui.button('Limpiar', icon='delete_sweep', on_click=do_clear).props('flat dense size=sm no-caps color=negative').mark('assistant-memory-clear') \
-            .tooltip('Borra todo el historial de este hilo')
+    def keep(how_many: int) -> None:
+        memory.trim(how_many)
+        thread[:] = thread[-how_many:] if how_many else []
+        on_change()
+
+    def ask() -> None:
+        with stage:
+            confirm('¿Borrar todo lo hablado en esta conversación con el asistente? No se puede deshacer.', lambda: keep(0), 'Borrar')
+
+    with ui.button(icon='more_vert').props('flat round dense').mark(mark):
+        with ui.menu().classes('p-3'):
+            with ui.row().classes('items-center gap-2 w-full no-wrap'):
+                ui.label('Recordar esta conversación').classes('text-sm grow')
+                switch = ui.switch(value=memory.remembers()).props('dense color=primary').mark('assistant-memory-toggle')
+                switch.on_value_change(guard(lambda: memory.remember(bool(switch.value), thread)))
+            with ui.row().classes('gap-1'):
+                ui.button('Compactar', icon='compress', on_click=guard(lambda: keep(KEEP_LAST))) \
+                    .props('flat dense size=sm no-caps').mark('assistant-memory-compact') \
+                    .tooltip(f'Deja solo los últimos {KEEP_LAST} turnos')
+                ui.button('Borrar', icon='delete_sweep', on_click=guard(ask)).props('flat dense size=sm no-caps color=negative') \
+                    .mark('assistant-memory-clear').tooltip('Borra todo lo hablado en esta conversación')

@@ -37,7 +37,7 @@ def _ask_steps(flow: dict) -> asyncio.Future:
     answer = asyncio.get_running_loop().create_future()
     with ui.dialog() as dialog, ui.card().classes('w-96').mark('flow-steps'):
         ui.label(f'Pasos a correr de «{flow["title"]}»').classes('text-lg font-semibold')
-        ui.label('Destildá los que no querés repetir.').classes('text-xs text-gray-500')
+        ui.label('Desmarca los que no quieres repetir.').classes('text-xs text-gray-500')
         with ui.column().classes('w-full gap-0').style('max-height:50vh;overflow:auto'):
             checks = {alias: ui.checkbox(alias, value=True) for alias in flow['aliases']}
         with ui.row().classes('w-full justify-end gap-2'):
@@ -78,7 +78,7 @@ class _Flows(RunPage):
         if aliases is None:
             return
         if not aliases:
-            raise ValueError('Elegí al menos un paso')
+            raise ValueError('Elige al menos un paso')
         await self.follow(flow, f'{flow["title"]} ({len(aliases)} paso(s) seleccionados)', only_aliases=sorted(aliases))
 
     async def run_many_times(self, flow: dict) -> None:

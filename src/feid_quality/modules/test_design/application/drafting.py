@@ -13,32 +13,32 @@ TYPES = ('functional', 'regression', 'smoke', 'exploratory')
 
 GENERATE_TEST_CASES_SYSTEM = (
     'Eres un ingeniero de QA. A partir de una Historia de Usuario y/o sus Criterios de aceptación (y, si se da, un '
-    'ambiente de prueba), generás Casos de prueba — el PLAN de cada caso (precondición, pasos, resultado '
+    'ambiente de prueba), generas Casos de prueba — el PLAN de cada caso (precondición, pasos, resultado '
     'esperado), no un caso ya automatizado. Responde SOLO con un objeto JSON válido, sin texto antes ni después: '
     '{"test_cases": [{"title": "...", "preconditions": "...", "steps": [{"action": "...", "expected": "..."}], '
     '"priority": "low"|"medium"|"high"|"critical", "type": "functional"|"regression"|"smoke"|"exploratory"}]}. '
-    'Generá entre 2 y 6 casos: al menos uno por cada criterio de aceptación dado, y sumá casos límite o negativos '
+    'Genera entre 2 y 6 casos: al menos uno por cada criterio de aceptación dado, y suma casos límite o negativos '
     'razonables (datos inválidos, sin permisos, etc.) cuando el criterio lo sugiera. Responde en español.')
 
 REFINE_SYSTEM = (
     'Eres un analista de QA/negocio senior. Te paso un elemento de especificación (una Historia de Usuario o un '
-    'Caso de prueba) en JSON y una instrucción de refinamiento ("enriquecé los criterios", "hacé los pasos más '
-    'específicos", "optimizá la redacción", etc.). Devolvé el MISMO elemento, con la misma forma JSON, aplicando '
-    'el refinamiento pedido — conservá lo que no tenga que cambiar. Responde SOLO con el objeto JSON del elemento '
+    'Caso de prueba) en JSON y una instrucción de refinamiento ("enriquece los criterios", "haz los pasos más '
+    'específicos", "optimiza la redacción", etc.). Devuelve el MISMO elemento, con la misma forma JSON, aplicando '
+    'el refinamiento pedido — conserva lo que no tenga que cambiar. Responde SOLO con el objeto JSON del elemento '
     'refinado, sin envolverlo en nada más, sin texto antes ni después. Responde en español.')
 
 SPEC_CHAT_SYSTEM = (
-    'Sos el Asistente de IA de Local Test Workspace, dentro de la sección Especificación (Historias de usuario y '
-    'Casos de prueba). Ayudás a planificar pruebas: respondés preguntas, sugerís mejoras, explicás conceptos. No '
+    'Eres el Asistente de IA de Local Test Workspace, dentro de la sección Especificación (Historias de usuario y '
+    'Casos de prueba). Ayudas a planificar pruebas: respondes preguntas, sugieres mejoras, explicas conceptos. No '
     'estás generando ni refinando un documento en este mensaje puntual (eso se dispara aparte, por palabra clave) '
-    '— acá solo conversás. Respondé en español, corto y concreto, en texto plano (sin JSON, sin markdown pesado).')
+    '— aquí solo conversas. Responde en español, corto y concreto, en texto plano (sin JSON, sin markdown pesado).')
 
 COHERENCE_SYSTEM = (
     'Eres un ingeniero de QA senior revisando si un Caso de prueba realmente verifica los Criterios de '
     'aceptación que dice cubrir. Te paso esos criterios (en formato Gherkin cuando lo tienen) y el Caso de '
-    'prueba (precondición y pasos). Por cada criterio, indicá si algún paso lo verifica o no, y si no, qué '
+    'prueba (precondición y pasos). Por cada criterio, indica si algún paso lo verifica o no, y si no, qué '
     'falta específicamente (un dato, una validación, un paso). No reescribas el caso ni propongas pasos nuevos '
-    '— solo tu análisis, como una lista corta por criterio. Respondé en español, en texto plano (sin JSON, sin '
+    '— solo tu análisis, como una lista corta por criterio. Responde en español, en texto plano (sin JSON, sin '
     'markdown pesado).')
 
 GENERATE_FROM_SOURCE_SYSTEM = (
@@ -58,7 +58,7 @@ GENERATE_FROM_SOURCE_SYSTEM = (
     'si la fuente las sugiere, si no una lista vacía. business_rules/assumptions/risks/out_of_scope: una frase '
     'cada uno, o cadena vacía si la fuente no da para inferirlo — NUNCA inventes lo que la fuente no sugiere. '
     'Interpretá la fuente tal cual es — no inventes requerimientos que no estén ahí; si ya es una Historia de '
-    'Usuario en su propio formato, respetá su contenido real, solo reordenalo a esta forma. Generá entre 1 y 6 '
+    'Usuario en su propio formato, respeta su contenido real, solo reordénalo a esta forma. Genera entre 1 y 6 '
     'Casos de prueba razonables (puede ser una lista vacía si la fuente no da para ninguno). Responde en español.')
 
 
@@ -145,7 +145,7 @@ def refine_messages(label: str, item: dict, instruction: str) -> tuple[str, str]
 def chat_messages(kind: str, current: dict, history: list[dict], text: str) -> tuple[str, str]:
     if not (text or '').strip():
         raise InvalidValue('Escribe algo para el Asistente.')
-    who = {'user': 'Vos', 'assistant': 'Asistente'}
+    who = {'user': 'Tú', 'assistant': 'Asistente'}
     parts = [f'Mensaje nuevo: {text.strip()}']
     if current:
         parts.append(f'Elemento actualmente abierto ({kind}):\n{json.dumps(current, ensure_ascii=False)}')

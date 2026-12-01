@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from feid_quality.modules.governance import api as governance
 from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.projects import api as projects
 from feid_quality.modules.representation import api as representation
@@ -296,6 +297,7 @@ def _delete(ctx: CapabilityContext, data: SpecificationRef) -> DeleteOutput:
         ctx.record_version(ArtifactType.TEST_WORKFLOW.value, workflow.id, workflow.version, workflow.snapshot(),
                            'Su caso de prueba se eliminó: queda suelto')
     test_design.delete_specification(ctx.connection, found.id)
+    governance.forget_threads_about(ctx.connection, governance.ThreadSubject.TEST_SPECIFICATION, found.id)
     traceability.remove_links_of(ctx.connection, SPECIFICATION, found.id)
     ctx.touch(SPECIFICATION, found.id, found.version)
     ctx.emit('test_specification.deleted', SPECIFICATION, found.id, {'code': found.code, 'title': found.title})

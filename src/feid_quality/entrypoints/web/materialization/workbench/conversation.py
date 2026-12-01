@@ -3,7 +3,7 @@ through capabilities).
 
 Conversations: talk live with a chatbot / conversational API, one message at a time, instead of writing the turns
 beforehand as a suite. `draw(context)` draws the conversation inside the tab (its request, mapping and transcript
-live in the tab), leaves its panels (Parámetros, Asistente de IA, Hablale al Asistente) for the inspector
+live in the tab), leaves its panels (Parámetros, Asistente de IA, Háblale al Asistente) for the inspector
 (`EXTENSIONS`), tells the workbench when the conversation's test was saved, and records each live turn as
 exploration. `/chat` opens the workbench focused on conversations."""
 import asyncio
@@ -12,7 +12,8 @@ import copy
 import json
 from pathlib import Path
 from nicegui import ui, run, context
-from feid_quality.entrypoints.web.design_system.components.assistant import assistant_memory_menu_items
+from feid_quality.entrypoints.web.design_system.components.assistant import (
+    PageMemory, assistant_memory_button as memory_button)
 from feid_quality.entrypoints.web.design_system.components import guard, key_value_rows, notify_on
 from feid_quality.entrypoints.web.design_system.components.editors import read_upload
 
@@ -61,23 +62,31 @@ def build(tab, bench):
     if S is None:
         S = tab['state']['chat'] = _new_state()
         fresh = True
-    # Memoria del Asistente de IA (charla libre, "Hablale al Asistente" — ver assistant_chat_view más abajo):
-    # un hilo por caso de chat guardado (o 'draft' sin guardar), re-sincronizado cada vez que load_case/new_chat
-    # cambian cuál caso está activo — por eso `chat_assistant['thread']` no es la misma lista para siempre, a
-    # diferencia de user_stories.py/test_case_specs.py (ahí cada historia/caso es su propia carga de página).
-    assistant_memory_adapter = assistant_memory.adapter()
-    chat_assistant = {'thread_key': None, 'thread': None}
+    # What is talked about with the assistant (apart from S['messages'], which is the talk with the bot) is kept on the
+    # saved conversation, off unless the person asks for it; on one not saved yet it stays in the tab.
+    talk = tab['state'].setdefault('assistant', {'about': None, 'memory': PageMemory(False), 'thread': []})
 
-    def _assistant_thread_key():
+    def _sync_talk():
+        """The thread follows the conversation the tab shows; what was talked about before saving it goes with it."""
         source = d.get('source') or {}
-        return f'chat:{source["id"]}' if source.get('type') == SAVED else 'chat:draft'
+        about = source['id'] if source.get('type') == SAVED else None
+        if about == talk['about']:
+            return
+        if talk['about'] is None and (talk['thread'] or talk['memory'].remembers()):
+            talk['memory'] = assistant_memory.keep(talk['memory'], talk['thread'], assistant_memory.TEST_IMPLEMENTATION, about,
+                                                   conversation_project(), by_default=False)
+        else:
+            talk['memory'] = assistant_memory.memory_of(assistant_memory.TEST_IMPLEMENTATION, about, conversation_project(),
+                                                        by_default=False)
+            try:
+                talk['thread'] = talk['memory'].load()
+            except ValueError:      # the conversation was deleted meanwhile
+                talk.update(memory=PageMemory(False), thread=[])
+        talk['about'] = about
+        for name in ('assistant_memory_button', 'assistant_chat_view'):
+            if name in W:
+                W[name].refresh()
 
-    def _sync_assistant_thread():
-        key = _assistant_thread_key()
-        if key != chat_assistant['thread_key']:
-            chat_assistant['thread_key'] = key
-            chat_assistant['thread'] = assistant_memory_adapter.load(key)
-    _sync_assistant_thread()   # antes del primer render — load_case/new_chat (si corren) lo vuelven a llamar después
     # S['runs']: índice de turno -> run_doc completo (petición/respuesta/aserciones), para «Ver detalle y evidencia».
     # Solo en memoria — nunca entra a persist_session(), que guarda S['messages'] tal cual: una transcripción larga
     # con el run_doc completo de cada turno (cuerpos de petición/respuesta incluidos) infla el caso guardado.
@@ -152,12 +161,13 @@ def build(tab, bench):
         bench['open'](implementation_id, False)
 
     def refresh_all():
-        _sync_assistant_thread()
+        _sync_talk()
         for name in ('params_view', 'chat_view', 'debug_view', 'template_picker', 'thread_label',
                      'assistant_chat_view', 'assistant_memory_button'):
             if name in W:
                 W[name].refresh()
 
+    _sync_talk()
     if fresh:
         source = d.get('source') or {}
         session = {}
@@ -198,7 +208,7 @@ def build(tab, bench):
             def save_as_dataset():
                 name = (name_input.value or '').strip()
                 if not name:
-                    raise ValueError('Ponele un nombre al Conjunto de datos')
+                    raise ValueError('Ponle un nombre al Conjunto de datos')
                 web_session.invoke('execution.datasets.create', {'name': name, 'columns': columns,
                                                                  'rows': [{'values': r} for r in rows]},
                                    project_id=resolve_project())
@@ -249,7 +259,7 @@ def build(tab, bench):
     def load_context_from_path(raw_path):
         raw_path = (raw_path or '').strip()
         if not raw_path:
-            raise ValueError('Escribí una ruta')
+            raise ValueError('Escribe una ruta')
         path = Path(raw_path)
         if not path.is_file():
             raise ValueError(f'No se encontró el archivo «{raw_path}»')
@@ -265,7 +275,7 @@ def build(tab, bench):
             W['headers_view'] = key_value_rows(lambda: d['headers'], 'Header', 'Valor', None, HEADER_SUGGESTIONS)
             ui.separator().classes('my-1')
             ui.label('Variables').classes('font-medium text-sm')
-            ui.label('Ponés {{nombre}} en el body (o en headers) y cambiás el valor acá cuando quieras, sin tocar el JSON.').classes('text-xs text-gray-500')
+            ui.label('Pones {{nombre}} en el body (o en headers) y cambias el valor aquí cuando quieras, sin tocar el JSON.').classes('text-xs text-gray-500')
             W['variables_view'] = key_value_rows(lambda: d['variables'], 'Nombre', 'Valor')
             variable_hints.dynamic_variable_chips()
             ui.separator().classes('my-1')
@@ -288,11 +298,11 @@ def build(tab, bench):
             reply_path = ui.input('Ruta de la respuesta del bot', value=chat.get('reply_path', '$.respuesta')).props('outlined dense').classes('w-full').mark('chat-reply-path')
             options_path = ui.input('Ruta de las opciones de respuesta (opcional)', value=chat.get('options_path', '')) \
                 .props('outlined dense').classes('w-full').mark('chat-options-path') \
-                .tooltip('Si el bot manda botones de respuesta rápida, poné la ruta a esa lista — p. ej. $.conversation.replies[0].options. '
+                .tooltip('Si el bot manda botones de respuesta rápida, pon la ruta a esa lista — p. ej. $.conversation.replies[0].options. '
                          'Vacío si el bot no los manda.')
             ui.separator().classes('my-1')
             ui.label('Criterio para el veredicto del modelo (opcional)').classes('font-medium text-sm')
-            ui.label('El asistente de IA (pestaña «Asistente IA» →) evalúa la conversación contra esto. Si dejás los '
+            ui.label('El asistente de IA (pestaña «Asistente IA» →) evalúa la conversación contra esto. Si dejas los '
                      'dos vacíos, infiere el objetivo del nombre/notas del caso y de la propia conversación.').classes('text-xs text-gray-500')
             hu_text = ui.textarea('Historia de usuario / criterios de aceptación', value=d.get('hu_text') or '') \
                 .props('outlined dense').classes('w-full').mark('chat-hu-text')
@@ -339,7 +349,7 @@ def build(tab, bench):
                 if any(not (f.value or '').strip() for f in fields.values()):
                     raise ValueError('Completa las cuatro rutas')
                 if not (d.get('name') or '').strip():
-                    raise ValueError('Ponele un nombre a este chat arriba (donde dice «Nombre de este chat») para guardar la plantilla')
+                    raise ValueError('Ponle un nombre a este chat arriba (donde dice «Nombre de este chat») para guardar la plantilla')
                 d['chat'] = {name: field.value.strip() for name, field in fields.items()}
                 d['chat']['options_path'] = (options_path.value or '').strip()
                 d['hu_text'] = hu_text.value.strip()
@@ -365,6 +375,7 @@ def build(tab, bench):
                         'title': parts['title'], 'steps': parts['steps'], 'environment_id': parts['environment_id'],
                         'attributes': parts['attributes']}, project_id=project_id)['implementation']
                 bench['saved'](saved['id'], True)    # the tab now shows the saved conversation
+                _sync_talk()
                 bench['refresh']()
                 ui.notify(f'Plantilla «{saved["title"]}» guardada: la vas a encontrar en «Plantilla» la próxima vez', type='positive')
                 W['params_view'].refresh()
@@ -386,8 +397,8 @@ def build(tab, bench):
         W['bottom_actions'].refresh()
 
     def _show_run_if_possible(run_doc):
-        """Mismo motivo que scroll_to_bottom() (más arriba): si quien llama viene de «Hablale al Asistente», el
-        turno ya refrescó assistant_chat_view antes de llegar acá — el slot de ese momento ya no existe y abrir
+        """Mismo motivo que scroll_to_bottom() (más arriba): si quien llama viene de «Háblale al Asistente», el
+        turno ya refrescó assistant_chat_view antes de llegar aquí — el slot de ese momento ya no existe y abrir
         el diálogo tira RuntimeError. No vale la pena que eso tire abajo la captura/grabación ya guardada; el
         ícono de la cámara/video (sin ese refresh de por medio) sí la abre siempre."""
         try:
@@ -396,8 +407,8 @@ def build(tab, bench):
             pass
 
     def _reveal_run(run_doc, filename, client):
-        """El diálogo (show_detail) es más rico, pero si viene de «Hablale al Asistente» el refresh de
-        assistant_chat_view (antes de llegar acá) ya dejó el slot de ese turno apuntando a un elemento borrado,
+        """El diálogo (show_detail) es más rico, pero si viene de «Háblale al Asistente» el refresh de
+        assistant_chat_view (antes de llegar aquí) ya dejó el slot de ese turno apuntando a un elemento borrado,
         y abrirlo silenciosamente no hace nada (ver _show_run_if_possible). Con client (ver handle_assistant_message)
         hay una vía que sí funciona ahí: abrir el archivo tal cual en una pestaña nueva — ver Fase B."""
         if client is not None:
@@ -423,10 +434,10 @@ def build(tab, bench):
             ui_state['recording'] = True
             W['top_actions'].refresh()
             W['bottom_actions'].refresh()
-            notify_on(client, 'Grabando — tocá de nuevo para detener', type='info')
+            notify_on(client, 'Grabando — toca de nuevo para detener', type='info')
 
     def conversation_action_buttons(suffix=''):
-        ui.button(icon='playlist_add_check', on_click=guard(lambda: save_all_pending(suite_name.value))) \
+        ui.button(icon='playlist_add_check', on_click=guard(lambda: save_all_pending())) \
             .props('flat dense round size=sm color=primary').mark(f'chat-save-suite{suffix}') \
             .tooltip('Guardar todo lo pendiente como Flujo')
         ui.button(icon='fact_check', on_click=guard(lambda: conversation_evidence_dialog())) \
@@ -478,7 +489,7 @@ def build(tab, bench):
             # a propósito pero la barra de control tiene que pintarse igual — si no, «paso a paso» queda
             # esperando un clic en un control que nunca aparece.
             with ui.column().classes('w-full items-center justify-center').style('min-height:240px'):
-                ui.label('Completa el mapeo en «Parámetros» (panel derecho) y guardalo para empezar a conversar.' if not d.get('chat')
+                ui.label('Completa el mapeo en «Parámetros» (panel derecho) y guárdalo para empezar a conversar.' if not d.get('chat')
                           else 'Escribe el primer mensaje abajo.').classes('text-sm text-gray-500')
             return
         def turn_request_response_panel(index):
@@ -548,8 +559,8 @@ def build(tab, bench):
                 r['resume'].set()
 
             def replay_skip(_=None, r=replay):
-                # No manda el texto grabado de este paso — para cuando ya lo respondiste vos a mano (distinto de
-                # lo grabado) y querés que la reproducción siga con la PRÓXIMA pregunta, no que repita esta.
+                # No manda el texto grabado de este paso — para cuando ya lo respondiste a mano (distinto de
+                # lo grabado) y quieres que la reproducción siga con la PRÓXIMA pregunta, no que repita esta.
                 r['mode'] = 'step'
                 r['skip_current'] = True
                 r['resume'].set()
@@ -570,9 +581,9 @@ def build(tab, bench):
                 ui.button(icon='skip_next', on_click=replay_step).props('flat dense round size=sm color=primary') \
                     .mark('chat-replay-step').tooltip('Un paso')
                 ui.button(icon='fast_forward', on_click=replay_skip).props('flat dense round size=sm color=warning') \
-                    .mark('chat-replay-skip').tooltip('Saltar — ya respondiste esta vos; seguir con la próxima sin reenviar esta')
+                    .mark('chat-replay-skip').tooltip('Saltar — ya respondiste esta a mano; seguir con la próxima sin reenviar esta')
                 ui.button(icon='stop', on_click=replay_stop).props('flat dense round size=sm color=negative') \
-                    .mark('chat-replay-stop').tooltip('Detener acá')
+                    .mark('chat-replay-stop').tooltip('Detener aquí')
 
         if S['ai_run']:
             ai_run = S['ai_run']
@@ -593,7 +604,7 @@ def build(tab, bench):
             label = (f'IA sugiriendo turno {ai_run["turn"]} de hasta {ai_run["max_turns"]}' if ai_run['phase'] == 'ai'
                      else 'Retomando los turnos del Flujo elegido…')
             if ai_run['draft']:
-                label += ' — revisá/editá el mensaje de abajo y mandalo para seguir'
+                label += ' — revisa/edita el mensaje de abajo y mándalo para seguir'
             with ui.row().classes('items-center gap-2 w-full px-3 py-2 bg-purple-50 rounded-borders'):
                 ui.icon('smart_toy', color='primary')
                 ui.label(label).classes('text-sm text-primary')
@@ -603,12 +614,12 @@ def build(tab, bench):
                 ui.button(icon='pause', on_click=ai_run_pause).props('flat dense round size=sm color=primary') \
                     .mark('chat-ai-run-pause').tooltip('Pausar y revisar cada turno antes de mandarlo')
                 ui.button(icon='stop', on_click=ai_run_stop).props('flat dense round size=sm color=negative') \
-                    .mark('chat-ai-run-stop').tooltip('Detener acá')
+                    .mark('chat-ai-run-stop').tooltip('Detener aquí')
 
         with ui.column().classes('w-full gap-1 px-3'):
             for index, turn in enumerate(S['messages']):
                 if turn['who'] == 'user':
-                    ui.chat_message(turn['text'], sent=True, name='Vos')
+                    ui.chat_message(turn['text'], sent=True, name='Tú')
                 elif turn['who'] == 'bot':
                     ui.chat_message(turn['text'], sent=False, name='Bot', stamp=(f'HTTP {turn["status"]}' if turn.get('status') else None))
                     if turn.get('thread_warning'):
@@ -698,7 +709,7 @@ def build(tab, bench):
 
     async def send_chat_message(box, preset_text=None):
         """preset_text: lo manda tal cual sin tocar la caja de texto — así un botón de opción rápida (ver
-        `turn.get('options')` en chat_view) envía su texto como si lo hubieras tipeado vos. El turno lo arma, lo
+        `turn.get('options')` en chat_view) envía su texto como si lo hubieras escrito tú. El turno lo arma, lo
         envía y lo lee `execution.conversations.turn`."""
         text = (preset_text if preset_text is not None else (box.value or '')).strip()
         chat = d.get('chat')
@@ -753,15 +764,15 @@ def build(tab, bench):
         persist_session()
         explore_turn(text, run_doc, S['messages'][-1]['text'], turn['options'])
 
-    def _build_exploration_path():
-        """S['messages'] (lista plana de turnos) → la forma que espera exploration.conversations.record_path: un paso por
-        turno de usuario, con la opción que tomó (si el bot le había ofrecido alguna justo antes) y, de su propia
-        respuesta, el texto y las opciones que ESA MISMA respuesta ofrece — para el turno siguiente, no para
-        este (`options_offered` vive en el paso «padre» de la decisión, no en el elegido, para que
-        sus ramas pendientes lo encuentren ahí)."""
+    def _path_to(turn_index):
+        """The path up to that turn and what the bot answered to it, as exploration.conversations.record_path takes it: one
+        step per turn of the person, with the option they took (if the bot had just offered it) and what the bot answered
+        and offered next."""
         path, prev_offered = [], []
-        for turn in S['messages']:
+        for index, turn in enumerate(S['messages']):
             if turn['who'] == 'user':
+                if index > turn_index:
+                    break
                 path.append({'message': turn['text'], 'option': turn['text'] if turn['text'] in prev_offered else None,
                               'bot_reply': '', 'options_offered': []})
             elif turn['who'] == 'bot':
@@ -772,7 +783,7 @@ def build(tab, bench):
                 prev_offered = options
         return path
 
-    def save_turn_as_case(turn_index):
+    def save_turn_as_case(turn_index, objective=None):
         """Convierte UN intercambio (el mensaje que escribiste + lo que respondió el bot) en un caso, y lo agrega
         como paso a la suite de esta conversación — encadenado al turno guardado anterior, igual que cualquier otra
         suite. No hace falta esperar a terminar de conversar: cada intercambio se puede grabar en el momento. El
@@ -798,18 +809,18 @@ def build(tab, bench):
         ui.notify(f'Turno {turn_number} guardado en el flujo «{suite["name"]}» ({projects_by_id.get(project_id, "")})', type='positive')
         source = d.get('source') or {}
         if source.get('type') == SAVED:
-            # El árbol de exploración (Fase 4) vive del lado del caso de chat, no del Flujo puntual — un mismo
-            # caso puede terminar con varios Flujos (uno por rama), todos colgando del mismo árbol.
+            # One conversation may end up as several flows (one per branch), all of them in the same map.
             web_session.invoke('exploration.conversations.record_path', {
-                'implementation_id': source['id'], 'path': _build_exploration_path(), 'workflow_id': suite['id']},
-                project_id=project_id)
+                'implementation_id': source['id'], 'path': _path_to(turn_index), 'workflow_id': suite['id'],
+                **(objective or {})}, project_id=project_id)
 
-    def save_all_pending(name):
+    def save_all_pending(objective=None):
+        """`objective`: {instructions, data_goals} the AI that drove it was after, for the branches still pending."""
         pending = [i for i, t in enumerate(S['messages']) if t['who'] == 'user' and not t.get('saved')]
         if not pending:
             raise ValueError('No hay intercambios nuevos por guardar')
         for index in pending:
-            save_turn_as_case(index)
+            save_turn_as_case(index, objective)
 
     def resolve_verdict_context():
         """Las tres fuentes de criterio para el veredicto del modelo, en orden: HU escrita a mano, Funcionalidad
@@ -842,11 +853,11 @@ def build(tab, bench):
         sample = rows[:10]
         lines = [' | '.join(str(row.get(c, '')) for c in columns) for row in sample]
         more = f' (y {len(rows) - len(sample)} fila(s) más)' if len(rows) > len(sample) else ''
-        return (f'Datos de prueba disponibles — «{data.get("source", "")}»{more}, elegí valores realistas de '
-                f'acá cuando haga falta en vez de inventarlos:\n' + ' | '.join(columns) + '\n' + '\n'.join(lines))
+        return (f'Datos de prueba disponibles — «{data.get("source", "")}»{more}, elige valores realistas de '
+                f'aquí cuando haga falta en vez de inventarlos:\n' + ' | '.join(columns) + '\n' + '\n'.join(lines))
 
     def conversation_evidence_dialog():
-        """Un solo lugar para la evidencia de TODA la conversación (no turno a turno): elegís qué turnos entran
+        """Un solo lugar para la evidencia de TODA la conversación (no turno a turno): eliges qué turnos entran
         —todos, por defecto— y descargás un único HTML/PDF/Word/Markdown con la petición/respuesta de cada uno,
         igual que ya muestra «Ver detalle y evidencia» por turno. Los run_doc salen de S['runs'] (en memoria, nunca
         persistidos — igual que la evidencia de un solo turno). También se puede pedir, antes de descargar, que el
@@ -860,7 +871,7 @@ def build(tab, bench):
         context_text, context_source = resolve_verdict_context()
         with ui.dialog() as dialog, ui.card().classes('w-[640px] max-w-full'):
             ui.label('Evidencia de la conversación').classes('text-lg font-semibold')
-            ui.label('Elegí qué turnos incluir en el reporte (todos, por defecto).').classes('text-sm text-gray-600')
+            ui.label('Elige qué turnos incluir en el reporte (todos, por defecto).').classes('text-sm text-gray-600')
             with ui.column().classes('w-full gap-0').style('max-height:50vh;overflow:auto'):
                 for index in indices:
                     turn_run = S['runs'][index]
@@ -902,7 +913,7 @@ def build(tab, bench):
                 """The evidence of the turns chosen (execution.evidence_report.of_conversation), or None."""
                 chosen = [S['runs'][i]['execution'] for i in indices if checked[i]]
                 if not chosen:
-                    ui.notify('Elegí al menos un turno', type='warning')
+                    ui.notify('Elige al menos un turno', type='warning')
                     return None
                 verdict = {'passed': V['verdict']['pass'], 'reasoning': V['verdict']['reasoning']} if V['verdict'] else None
                 return web_session.invoke('execution.evidence_report.of_conversation', {
@@ -943,7 +954,7 @@ def build(tab, bench):
         dialog.open()
 
     async def run_replay(texts, start_playing, new_thread):
-        """Manda, en orden, cada texto de `texts` como si lo hubieras tipeado vos. new_thread=True arranca con el
+        """Manda, en orden, cada texto de `texts` como si lo hubieras escrito tú. new_thread=True arranca con el
         hilo vacío (una conversación que el bot no conoce — la forma habitual de «reproducir», para que el bot
         la reconstruya de cero); False reusa el hilo actual (el que esté en «Hilo:»), para re-verificar los mismos
         turnos SOBRE la conversación que ya tenía el bot. Reemplaza lo mostrado: bajo un hilo nuevo las respuestas
@@ -973,7 +984,7 @@ def build(tab, bench):
             if replay['cancelled']:
                 break
             if replay['skip_current']:
-                # El texto grabado de ESTE paso no se manda — asume que ya lo respondiste vos a mano (ver
+                # El texto grabado de ESTE paso no se manda — asume que ya lo respondiste a mano (ver
                 # replay_skip en chat_view) y sigue con el próximo texto grabado.
                 replay['skip_current'] = False
                 continue
@@ -991,7 +1002,7 @@ def build(tab, bench):
 
     def replay_dialog():
         """«Reproducir conversación»: reenvía al bot, en orden, los turnos que ya escribiste (sin volver a
-        tipearlos) — útil cuando el hilo quedó viejo/vencido del lado del bot, o para retomar desde un punto
+        escribirlos) — útil cuando el hilo quedó viejo/vencido del lado del bot, o para retomar desde un punto
         anterior y seguir distinto a partir de ahí."""
         user_turns = [(i, t['text']) for i, t in enumerate(S['messages']) if t['who'] == 'user']
         if not user_turns:
@@ -999,8 +1010,8 @@ def build(tab, bench):
             return
         with ui.dialog() as dialog, ui.card().classes('w-[480px] max-w-full'):
             ui.label('Reproducir conversación').classes('text-lg font-semibold')
-            ui.label('Vuelve a mandar, en orden, lo que ya escribiste (sin tipearlo de nuevo) — reemplaza lo que '
-                      'haya de acá para adelante.').classes('text-sm text-gray-600')
+            ui.label('Vuelve a mandar, en orden, lo que ya escribiste (sin escribirlo de nuevo) — reemplaza lo que '
+                      'haya de aquí para adelante.').classes('text-sm text-gray-600')
             options = {i: f'Turno {n + 1}: {text[:40]}' for n, (i, text) in enumerate(user_turns)}
             upto = ui.select(options, value=user_turns[-1][0], label='Reproducir hasta') \
                 .props('outlined dense options-dense').classes('w-full').mark('chat-replay-upto')
@@ -1071,7 +1082,7 @@ def build(tab, bench):
 
     # ------------------------------------------------------------ conversación conducida por el modelo: arranca
     # de cero (o retoma un Flujo guardado, turno a turno fijo, igual que replay_from_suite_dialog) y a partir de
-    # ahí el modelo va sugiriendo cada turno de «vos» (execution.conversations.suggest_turn) hasta `max_turns` o hasta que el
+    # ahí el modelo va sugiriendo cada turno de «tú» (execution.conversations.suggest_turn) hasta `max_turns` o hasta que el
     # propio modelo diga que ya terminó. Reusa a propósito la barra de escribir normal como mecanismo de
     # aprobación: en modo paso a paso, el turno sugerido queda precargado ahí — editable como cualquier borrador
     # — y mandarlo (Enter o el botón de enviar, sin nada nuevo que aprender) es lo que hace avanzar el bucle; no
@@ -1088,7 +1099,7 @@ def build(tab, bench):
         una opción clara (ver más abajo) se trata como un motivo más para CORTAR esa rama, no para esperar para
         siempre a que alguien la apruebe."""
         # Mismo motivo que en run_replay: un hilo nuevo no debe heredar el suite_id de la corrida anterior, o el
-        # guardado automático de acá choca con un alias de paso ya usado («turno1» repetido). Si NO es un hilo
+        # guardado automático de aquí choca con un alias de paso ya usado («turno1» repetido). Si NO es un hilo
         # nuevo («seguir en el hilo actual»), no se toca nada de esto — de lo contrario «seguir» se vería igual
         # que «empezar de cero», borrando de la pantalla lo que la persona ya venía conversando a mano (el Chat
         # libre con el Asistente, Fase A, arranca justo así: de corrido o paso a paso sobre la conversación tal
@@ -1165,9 +1176,9 @@ def build(tab, bench):
                         await asyncio.sleep(0.6)
                     continue
                 if needs_human and unattended:
-                    ai_run['stop_reason'] = 'el bot ofreció opciones y el modelo no eligió ninguna con claridad (corrida sin supervisión: se corta acá)'
+                    ai_run['stop_reason'] = 'el bot ofreció opciones y el modelo no eligió ninguna con claridad (corrida sin supervisión: se corta aquí)'
                     break
-                # No se toca ai_run['mode'] acá: si estaba «de corrido», la pausa es solo para ESTE turno
+                # No se toca ai_run['mode'] aquí: si estaba «de corrido», la pausa es solo para ESTE turno
                 # ambiguo — en cuanto se manda, el turno siguiente retoma «de corrido» solo (antes quedaba en
                 # «paso a paso» para siempre, reportado en vivo: «funciona para un único paso, pero no para que
                 # los haga todos»). Si el usuario pausa a mano mientras espera, eso sí cambia ai_run['mode'] —
@@ -1185,7 +1196,7 @@ def build(tab, bench):
         pending = [i for i, t in enumerate(S['messages']) if t['who'] == 'user' and not t.get('saved')]
         if pending:
             try:
-                save_all_pending(suite_name.value)
+                save_all_pending(None if unattended else {'instructions': ai_run['instruction'], 'data_goals': ai_run['data_goals']})
             except Exception as exc:
                 ui.notify(f'No se pudo guardar el Flujo automáticamente: {exc}', type='warning')
 
@@ -1197,7 +1208,7 @@ def build(tab, bench):
     # sigue con el modelo libre) y la guarda como un Flujo propio — en cola, una por vez, nunca en paralelo.
     async def run_tree_branches(tree, max_branches, max_turns, dialog=None):
         if S['ai_run'] or S['replay']:
-            raise ValueError('Ya hay una conversación en curso en esta pantalla — esperá a que termine.')
+            raise ValueError('Ya hay una conversación en curso en esta pantalla — espera a que termine.')
         pending = tree['pending'][:max_branches]
         if not pending:
             ui.notify('No hay ramas pendientes para ejecutar', type='info')
@@ -1205,19 +1216,19 @@ def build(tab, bench):
         if dialog:
             dialog.close()
         base_name = (suite_name.value or 'Conversación de prueba').strip()
-        instruction = (tree.get('instructions') or '').strip() or 'Seguí la conversación de forma razonable hacia un cierre.'
+        instruction = (tree.get('instructions') or '').strip() or 'Sigue la conversación de forma razonable hacia un cierre.'
         data_goals = tree.get('data_goals') or []
-        for branch_path, option in pending:
-            preset_texts = [node['message'] for node in branch_path] + [option]
+        for branch in pending:
+            preset_texts, option = [*branch['messages'], branch['option']], branch['option']
             suite_name.set_value(f'{base_name} — rama: {option}')
             await run_ai_conversation(preset_texts, True, True, max_turns, instruction, data_goals, unattended=True)   # new_thread=True ya resetea suite_id
         suite_name.set_value(base_name)
-        ui.notify(f'Ejecutadas {len(pending)} rama(s) pendiente(s) — revisá «Flujos» en el panel izquierdo.', type='positive')
+        ui.notify(f'Ejecutadas {len(pending)} rama(s) pendiente(s) — revisa «Flujos» en el panel izquierdo.', type='positive')
 
     def exploration_tree_dialog():
         source = d.get('source') or {}
         if source.get('type') != SAVED:
-            ui.notify('Guardá este chat como caso («Guardar configuración» en Parámetros) para tener un árbol de exploración', type='info')
+            ui.notify('Guarda este chat como caso («Guardar configuración» en Parámetros) para tener un árbol de exploración', type='info')
             return
         found = web_session.invoke('exploration.conversations.for_implementation', {'implementation_id': source['id']},
                                    project_id=conversation_project())
@@ -1225,25 +1236,21 @@ def build(tab, bench):
         if not tree:
             ui.notify('Todavía no se guardó ningún turno desde esta conversación — no hay árbol para mostrar', type='info')
             return
-        pending = tree['pending'] = [(branch['path'], branch['option']) for branch in found['pending']]
+        pending = tree['pending'] = found['pending']
         with ui.dialog() as dialog, ui.card().classes('w-[640px] max-w-full'):
             ui.label('Árbol de exploración').classes('text-lg font-semibold')
             ui.label(f'{len(pending)} rama(s) sin explorar — opciones que el bot ofreció y todavía no se probaron.').classes('text-sm text-gray-600')
             with ui.column().classes('w-full gap-0 pt-2').style('max-height:45vh;overflow:auto'):
-                def render(node, depth):
-                    taken = {child.get('option') for child in node['children']}
-                    for child in node['children']:
-                        with ui.row().classes('items-center gap-1').style(f'padding-left:{depth * 18}px'):
-                            ui.icon('check_circle' if child.get('suite_id') else 'forum', size='xs',
-                                     color='positive' if child.get('suite_id') else None).classes('text-gray-400 shrink-0')
-                            ui.label(child['message']).classes('text-sm')
-                        render(child, depth + 1)
-                    for option in (node.get('options_offered') or []):
-                        if option not in taken:
-                            with ui.row().classes('items-center gap-1').style(f'padding-left:{(depth + 1) * 18}px'):
-                                ui.icon('alt_route', size='xs', color='warning')
-                                ui.label(f'«{option}» — sin explorar').classes('text-sm text-amber-700')
-                render(tree['root'], 0)
+                for node in tree['nodes']:
+                    ends = bool(node['workflow_id'])
+                    with ui.row().classes('items-center gap-1 no-wrap').style(f'padding-left:{node["depth"] * 18}px'):
+                        ui.icon('check_circle' if ends else 'forum', size='xs', color='positive' if ends else None) \
+                            .classes('text-gray-400 shrink-0').tooltip('Termina un flujo guardado' if ends else 'Turno explorado')
+                        ui.label(node['message']).classes('text-sm')
+                    for branch in [b for b in pending if b['node_id'] == node['id']]:
+                        with ui.row().classes('items-center gap-1').style(f'padding-left:{(node["depth"] + 1) * 18}px'):
+                            ui.icon('alt_route', size='xs', color='warning')
+                            ui.label(f'«{branch["option"]}» — sin explorar').classes('text-sm text-amber-700')
             ui.separator().classes('my-2')
             with ui.row().classes('items-center gap-3'):
                 max_branches = ui.number('Máximo de ramas a correr ahora', value=(min(len(pending), 5) or 1), min=1, max=max(len(pending), 1)) \
@@ -1261,8 +1268,8 @@ def build(tab, bench):
         state = model_status()
         with ui.dialog() as dialog, ui.card().classes('w-[560px] max-w-full'):
             ui.label('Conversación conducida por IA').classes('text-lg font-semibold')
-            ui.label('El modelo escribe cada turno de «vos» siguiendo el objetivo que le des — revisalo paso a '
-                      'paso o dejalo correr de corrido.').classes('text-sm text-gray-600')
+            ui.label('El modelo escribe cada turno de «tú» siguiendo el objetivo que le des — revísalo paso a '
+                      'paso o déjalo correr de corrido.').classes('text-sm text-gray-600')
             if not state['ready']:
                 ui.label(state['problem']).classes('text-xs text-gray-500')
             instruction = ui.textarea('Instrucción inicial (objetivo, qué probar, opciones preferidas en ciertos puntos…)',
@@ -1278,9 +1285,9 @@ def build(tab, bench):
 
             async def start():
                 if not instruction.value.strip():
-                    raise ValueError('Escribí una instrucción inicial (el objetivo de la conversación)')
+                    raise ValueError('Escribe una instrucción inicial (el objetivo de la conversación)')
                 if not model_status()['ready']:
-                    raise ValueError('El asistente de IA no está configurado — revisá Modelos de IA')
+                    raise ValueError('El asistente de IA no está configurado — revisa Modelos de IA')
                 preset_texts = []
                 if resume_picker.value:
                     preset_texts, flow_chat = _flow_messages(resume_picker.value)
@@ -1291,7 +1298,7 @@ def build(tab, bench):
                     raise ValueError('Completa el mapeo del chat en «Parámetros» antes de arrancar de cero')
                 data_goals = [line.strip() for line in (data_goals_input.value or '').splitlines() if line.strip()]
                 start_playing, use_new_thread = not step_mode.value, new_thread.value
-                PENDING_INSTRUCTION['value'] = ''   # ya se consumió acá — no hace falta que siga precargando el próximo diálogo
+                PENDING_INSTRUCTION['value'] = ''   # ya se consumió aquí — no hace falta que siga precargando el próximo diálogo
                 dialog.close()
                 await run_ai_conversation(preset_texts, start_playing, use_new_thread, int(max_turns.value or 1), instruction.value.strip(), data_goals)
             with ui.row().classes('justify-end gap-2 w-full pt-2'):
@@ -1301,7 +1308,7 @@ def build(tab, bench):
 
     # ------------------------------------------------------------ asistente de IA (panel derecho): veredicto
     # sobre la conversación tal como está AHORA (no hace falta terminarla ni abrir «Evidencia de la conversación»
-    # primero) y análisis de lo recorrido hasta acá — ambos a demanda, nunca automáticos. Estado propio (AI),
+    # primero) y análisis de lo recorrido hasta aquí — ambos a demanda, nunca automáticos. Estado propio (AI),
     # independiente del de la Fase 1 dentro del diálogo de evidencia: pedirlo desde un lado no completa el otro,
     # a propósito — son dos accesos al mismo mecanismo, no un único resultado compartido.
     AI = {'verdict': None, 'busy': False}
@@ -1331,7 +1338,7 @@ def build(tab, bench):
             ui.button('Pedir veredicto', icon='psychology', on_click=guard(lambda: ask_ai_verdict('final'))) \
                 .props('outline dense no-caps').mark('chat-ai-ask-verdict') \
                 .set_enabled(state['ready'] and not AI['busy'] and bool(S['messages']))
-            ui.button('Analizar hasta acá', icon='travel_explore', on_click=guard(lambda: ask_ai_verdict('ongoing'))) \
+            ui.button('Analizar hasta aquí', icon='travel_explore', on_click=guard(lambda: ask_ai_verdict('ongoing'))) \
                 .props('outline dense no-caps').mark('chat-ai-ask-ongoing') \
                 .set_enabled(state['ready'] and not AI['busy'] and bool(S['messages'])) \
                 .tooltip('Revisa lo recorrido hasta ahora — no es un cierre definitivo, es para ir viendo si va bien encaminada')
@@ -1345,11 +1352,7 @@ def build(tab, bench):
     # ------------------------------------------------------------ chat libre con el Asistente de IA: charla DE
     # VERDAD con el modelo (execution.conversations.assistant_reply), no una respuesta fija por palabra clave — puede responder
     # preguntas, anotar algo para después, o directamente seguir la conversación actual con el bot (un turno
-    # puntual para revisar, o varios de corrido si se lo pedís así). Hilo (chat_assistant['thread'], ver arriba)
-    # separado de S['messages'] (esa es la charla CON EL BOT, no con el Asistente). Memoria vía
-    # shared/assistant_memory, apagada por defecto acá (default_enabled=False en assistant_memory_menu_items
-    # más abajo) — respeta la razón de diseño original (explorar sin quedar registrado), ahora opt-in en vez de
-    # imposible. `pending_instruction` nunca se persiste (es un borrador de uso inmediato, no historial).
+    # puntual para revisar, o varios de corrido si se lo pides así). `pending_instruction` no se guarda: es un borrador.
     # Reconoce una orden de captura/video por palabra clave antes de llamar al modelo, sin gastar una llamada
     # solo para clasificar eso — barato y determinístico (sigue sin acción real detrás: ver BACKLOG.md, Fase D).
     PENDING_INSTRUCTION = {'value': ''}
@@ -1367,27 +1370,29 @@ def build(tab, bench):
             pass
 
     def _assistant_say(reply):
-        thread, thread_key = chat_assistant['thread'], chat_assistant['thread_key']
-        thread.append({'who': 'assistant', 'text': reply})
-        if assistant_memory_adapter.is_enabled(thread_key, False):
-            assistant_memory_adapter.append(thread_key, thread[-1])
+        talk['thread'].append({'who': 'assistant', 'text': reply})
+        talk['memory'].append(talk['thread'][-1])
         assistant_chat_view.refresh()
         scroll_assistant_chat_to_bottom()
 
     async def handle_assistant_message(text):
+        """On the page itself: the panel the person writes in is drawn again while it answers, and what is told or opened
+        from there would be lost."""
         text = (text or '').strip()
-        if not text:
-            return
+        if text:
+            with context.client:
+                await answer_assistant_message(text)
+
+    async def answer_assistant_message(text):
         # Capturado ANTES de cualquier refresh de assistant_chat_view (unas líneas más abajo): run_javascript
         # (dentro de do_capture_screenshot/toggle_recording) resuelve el cliente «actual» a partir del slot de
         # la tarea, y ese refresh deja el slot original apuntando a un botón ya borrado — pasar esta referencia
         # ya resuelta evita que la captura/grabación se quede esperando para siempre sin ningún error visible.
         the_client = context.client
-        _sync_assistant_thread()
-        thread, thread_key = chat_assistant['thread'], chat_assistant['thread_key']
+        _sync_talk()
+        thread = talk['thread']
         thread.append({'who': 'user', 'text': text})
-        if assistant_memory_adapter.is_enabled(thread_key, False):
-            assistant_memory_adapter.append(thread_key, thread[-1])
+        talk['memory'].append(thread[-1])
         assistant_chat_view.refresh()
         scroll_assistant_chat_to_bottom()
         lowered = text.lower()
@@ -1405,7 +1410,7 @@ def build(tab, bench):
                 await toggle_recording(client=the_client)
                 _assistant_say('🎬 Grabación detenida y guardada, abierta en una pestaña nueva — también queda en '
                                 'Resultados → Historial.' if was_recording else
-                               '🎬 Grabando — decime «detené el video» (o tocá el botón) cuando termines.')
+                               '🎬 Grabando — dime «detén el video» (o toca el botón) cuando termines.')
             except ValueError as exc:
                 _assistant_say(f'No pude grabar: {exc}')
             return
@@ -1425,7 +1430,7 @@ def build(tab, bench):
         instruction = result['instruction'].strip()
         action = result['action']
         if action == 'continue' and (S['ai_run'] or S['replay']):
-            action = 'note'   # ya hay algo corriendo acá mismo — no se puede arrancar otra cosa encima
+            action = 'note'   # ya hay algo corriendo aquí mismo — no se puede arrancar otra cosa encima
         if S['ai_run']:
             if instruction:
                 S['ai_run']['instruction'] = (S['ai_run']['instruction'] + '\n\n' + instruction).strip()
@@ -1441,37 +1446,30 @@ def build(tab, bench):
         elif instruction:
             PENDING_INSTRUCTION['value'] = (PENDING_INSTRUCTION['value'] + '\n\n' + instruction).strip()
 
-    def _on_assistant_memory_change():
-        chat_assistant['thread'][:] = assistant_memory_adapter.load(chat_assistant['thread_key'])
-        assistant_chat_view.refresh()
-
     @ui.refreshable
     def assistant_memory_button():
-        with ui.button(icon='more_vert').props('flat round dense').mark('chat-assistant-memory-menu'):
-            with ui.menu():
-                assistant_memory_menu_items(assistant_memory_adapter, chat_assistant['thread_key'],
-                                            on_change=_on_assistant_memory_change, default_enabled=False)
+        memory_button(talk['memory'], talk['thread'], lambda: W['assistant_chat_view'].refresh(), mark='chat-assistant-memory-menu')
     W['assistant_memory_button'] = assistant_memory_button
 
     @ui.refreshable
     def assistant_chat_view():
-        thread = chat_assistant['thread']
+        thread = talk['thread']
         if thread:
             with ui.column().classes('w-full gap-1 grow assistant-chat-scroll').style('overflow-y:auto;overflow-x:hidden;min-height:0'):
                 for turn in thread:
-                    ui.chat_message(turn['text'], sent=(turn['who'] == 'user'), name='Vos' if turn['who'] == 'user' else 'Asistente') \
+                    ui.chat_message(turn['text'], sent=(turn['who'] == 'user'), name='Tú' if turn['who'] == 'user' else 'Asistente') \
                         .classes('text-sm w-full').style('max-width:100%;overflow-wrap:break-word')
         else:
-            ui.label('Escribile algo al Asistente — pregunta, instrucción, o pedile que siga la conversación.') \
+            ui.label('Escríbele algo al Asistente — pregunta, instrucción, o pídele que siga la conversación.') \
                 .classes('text-xs text-gray-400 grow')
         if S['ai_run'] and S['ai_run']['draft']:
             with ui.row().classes('items-center gap-1'):
                 ui.label('Turno sugerido esperando —').classes('text-xs text-gray-500')
                 ui.button(icon='send', on_click=guard(lambda: send_chat_message(box))) \
                     .props('flat dense round size=sm color=primary').mark('chat-assistant-send-draft') \
-                    .tooltip('Mandar ya el turno sugerido (podés editarlo antes, abajo en la conversación)')
+                    .tooltip('Mandar ya el turno sugerido (puedes editarlo antes, abajo en la conversación)')
         with ui.row().classes('w-full items-center gap-1 no-wrap'):
-            assistant_input = ui.input(placeholder='Decile algo al Asistente (pregunta, instrucción, «seguí vos»…)') \
+            assistant_input = ui.input(placeholder='Dile algo al Asistente (pregunta, instrucción, «sigue tú»…)') \
                 .props('outlined dense').classes('grow').mark('chat-assistant-input')
             assistant_input.on('keydown.enter', guard(lambda: handle_assistant_message(assistant_input.value)))
             ui.button(icon='send', on_click=guard(lambda: handle_assistant_message(assistant_input.value))) \
@@ -1502,23 +1500,23 @@ def build(tab, bench):
                             'a demanda, nunca automático después de cada turno.')
             ai_verdict_view()
             ui.separator().classes('my-1')
-            section_header('Conversación conducida por IA', 'El modelo escribe cada turno de «vos» siguiendo un '
+            section_header('Conversación conducida por IA', 'El modelo escribe cada turno de «tú» siguiendo un '
                             'objetivo que le des — paso a paso (editable antes de mandarlo) o de corrido.')
             ui.button('Iniciar conversación conducida por IA', icon='smart_toy', on_click=guard(lambda: ai_conversation_dialog())) \
                 .props('outline dense no-caps').mark('chat-ai-tab-run-open').set_enabled(model_status()['ready'])
             ui.separator().classes('my-1')
             section_header('Árbol de exploración', 'Las opciones que el bot ofreció y no se tomaron en ninguna '
-                            'corrida guardada desde acá — para correrlas todas después, una por una.')
+                            'corrida guardada desde aquí — para correrlas todas después, una por una.')
             ui.button('Ver árbol de exploración', icon='alt_route', on_click=guard(lambda: exploration_tree_dialog())) \
                 .props('outline dense no-caps').mark('chat-tree-open')
 
     def assistant_chat_tab():
         with ui.column().classes('w-full gap-2 p-3 h-full'):
             with ui.row().classes('items-center justify-between w-full no-wrap'):
-                section_header('Hablale al Asistente',
+                section_header('Háblale al Asistente',
                                 'Charla libre con el Asistente — responde preguntas, anota instrucciones o datos para '
                                 'después, y puede seguir él mismo la conversación actual con el bot si se lo pedís '
-                                '(un turno puntual para revisar, o varios de corrido). También podés subir un archivo '
+                                '(un turno puntual para revisar, o varios de corrido). También puedes subir un archivo '
                                 'de contexto en cualquier momento, incluso con una Conversación conducida por IA ya en curso.',
                                 marker='chat-assistant-info')
                 assistant_memory_button()
@@ -1555,7 +1553,7 @@ def build(tab, bench):
             def thread_label():
                 ui.input(placeholder='(nuevo)', value=S['thread_id']).props('outlined dense').classes('w-56 font-mono text-xs') \
                     .on_value_change(lambda e: S.__setitem__('thread_id', (e.value or '').strip())).mark('chat-thread-id') \
-                    .tooltip('Editalo para continuar un hilo puntual o forzar uno nuevo antes de enviar')
+                    .tooltip('Edítalo para continuar un hilo puntual o forzar uno nuevo antes de enviar')
             W['thread_label'] = thread_label
             thread_label()
             ui.space()
@@ -1569,7 +1567,7 @@ def build(tab, bench):
         with ui.row().classes('items-center gap-2 w-full px-3 pb-1 no-wrap'):
             suite_name = ui.input('Nombre del flujo', value='Conversación de prueba').props('outlined dense').classes('w-56').mark('chat-suite-name')
             top_actions()
-            ui.label('Guardá cada intercambio por separado con el botón que aparece debajo de cada respuesta.').classes('text-xs text-gray-500')
+            ui.label('Guarda cada intercambio por separado con el botón que aparece debajo de cada respuesta.').classes('text-xs text-gray-500')
         chat_view()
         debug_view()
         with ui.row().classes('items-center gap-1 w-full px-3 py-2 no-wrap bg-white').style('position:sticky;bottom:0;border-top:1px solid #e5e7eb'):
@@ -1587,7 +1585,7 @@ def build(tab, bench):
     def render_center():
         nonlocal suite_name, box
         # .ltw-capture-pane: screen_capture.screenshot/start_recording buscan este selector — antes lo ponía el
-        # div que envolvía center_panel() desde afuera; acá se pone un nivel más adentro, mismo selector igual.
+        # div que envolvía center_panel() desde afuera; aquí se pone un nivel más adentro, mismo selector igual.
         with ui.element('div').classes('ltw-capture-pane w-full h-full').style('display:flex;flex-direction:column'):
             suite_name, box = center_panel()
 
@@ -1617,6 +1615,6 @@ def _panel(name):
 EXTENSIONS = [
     Extension('chat_params', 'Parámetros', 'tune', _panel('params'), kinds=('chat',)),
     Extension('chat_ai', 'Asistente de IA', 'smart_toy', _panel('ai'), placement='assistant', kinds=('chat',)),
-    Extension('chat_assistant', 'Hablale al Asistente', 'forum', _panel('assistant'), placement='assistant',
+    Extension('chat_assistant', 'Háblale al Asistente', 'forum', _panel('assistant'), placement='assistant',
               kinds=('chat',)),
 ]

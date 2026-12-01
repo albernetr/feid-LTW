@@ -1231,13 +1231,15 @@ def migrate_observer(current: Runtime, *, apply: bool, previous: dict | None = N
 
 
 def _insert_tree(connection, item, created) -> str:
-    if exploration.get_conversation(connection, item['id']) is not None:
+    if not item.get('case_id') or exploration.conversation_of(connection, item['case_id']) is not None:
         return 'unchanged'
     if projects.get_project(connection, item.get('project_id') or '') is None:
         raise ValueError('Su proyecto no existe en la base nueva')
-    rest = {k: v for k, v in item.items() if k not in ('id', 'project_id', 'updated_at', 'name')}
-    exploration.create_conversation(connection, by=MIGRATION_ACTOR, at=max(_timestamp(item.get('updated_at')) or created, created),
-                                    id=item['id'], project_id=item['project_id'], name=str(item.get('name') or '')[:255], attributes=rest)
+    at = max(_timestamp(item.get('updated_at')) or created, created)
+    exploration.migrate_conversation(connection, exploration.ConversationExploration(
+        id=item['id'], project_id=item['project_id'], implementation_id=item['case_id'], instructions=item.get('instructions') or '',
+        data_goals=tuple(str(g) for g in item.get('data_goals') or ()), nodes=exploration.nodes_of_tree(item.get('root') or {}),
+        created_by=MIGRATION_ACTOR, created_at=at, updated_by=MIGRATION_ACTOR, updated_at=at))
     return 'new'
 
 
@@ -1359,6 +1361,59 @@ def migrate_models(current: Runtime, *, apply: bool, previous: dict | None = Non
     return report
 
 
+_SUBJECT = {'user_story': governance.ThreadSubject.REQUIREMENT, 'test_case_spec': governance.ThreadSubject.TEST_SPECIFICATION,
+            'chat': governance.ThreadSubject.TEST_IMPLEMENTATION}
+
+
+def _assistant_threads() -> dict[str, dict]:
+    """{`kind:id`: {enabled, turns, updated_at}}, from the files where they were kept."""
+    found, database = {}, core.ROOT / 'assistant_memory.sqlite3'
+    for path in sorted((core.ROOT / 'assistant_memory').glob('*.json')):
+        record = json.loads(path.read_text(encoding='utf-8'))
+        found[record.get('id') or path.stem] = record
+    if database.is_file():
+        with contextlib.closing(sqlite3.connect(database)) as con:
+            for key, payload in con.execute('SELECT id, payload FROM threads').fetchall():
+                found.setdefault(key, json.loads(payload))
+    return found
+
+
+def migrate_assistant(current: Runtime, *, apply: bool, previous: dict | None = None) -> dict:
+    """What was talked about with the AI assistant -> governance (CR-29), as the local user's: the files did not say whose
+    it was. What was about something never saved, or already gone, stays behind."""
+    report = {'context': 'assistant', 'applied': apply, 'at': utc_now().isoformat(), 'total': 0, 'new': 0, 'updated': 0,
+              'unchanged': 0, 'rejected': [], 'notes': []}
+    read = {governance.ThreadSubject.REQUIREMENT: requirements.get_requirement,
+            governance.ThreadSubject.TEST_SPECIFICATION: test_design.get_specification,
+            governance.ThreadSubject.TEST_IMPLEMENTATION: materialization.get_implementation}
+    with current.engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            for key, record in _assistant_threads().items():
+                report['total'] += 1
+                kind, _, subject_id = key.partition(':')
+                subject_type = _SUBJECT.get(kind)
+                subject = read[subject_type](connection, subject_id) if subject_type else None
+                if subject is None:
+                    report['notes'].append(f'{key}: ya no existe')
+                    continue
+                try:
+                    with connection.begin_nested():
+                        governance.remember_thread(connection, owner_id='v1-local', project_id=subject.project_id,
+                                                   subject_type=subject_type, subject_id=subject.id,
+                                                   remembers=bool(record.get('enabled', True)), turns=record.get('turns') or [],
+                                                   at=_timestamp(record.get('updated_at')) or utc_now())
+                except Exception as exc:
+                    report['rejected'].append({'id': key, 'reason': str(exc)})
+                    continue
+                report['new'] += 1
+            transaction.commit() if apply else transaction.rollback()
+        except Exception:
+            transaction.rollback()
+            raise
+    return report
+
+
 SEQUENCE_SETTING = 'variable_sequence'   # the v1 {{seq}}
 APART = (SEQUENCE_SETTING, OLD_MODEL, OLD_ACTIVE_MODEL)
 
@@ -1406,7 +1461,7 @@ CONTEXTS = [('projects', migrate_projects), ('features', migrate_features), ('re
             ('requirements', migrate_requirements), ('specifications', migrate_specifications),
             ('implementations', migrate_implementations), ('cases', migrate_cases),
             ('workflows', migrate_workflows), ('sequences', migrate_sequences), ('suites', migrate_suites), ('schedules', migrate_schedules),
-            ('runs', migrate_runs), ('lab_history', migrate_lab_history), ('integrations', migrate_integrations)]
+            ('runs', migrate_runs), ('lab_history', migrate_lab_history), ('integrations', migrate_integrations), ('assistant', migrate_assistant)]
 
 
 if __name__ == '__main__':

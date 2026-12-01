@@ -12,7 +12,7 @@ from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, empty_state, guard
 from feid_quality.entrypoints.web.design_system.components.schema_form import declared_values, placed_keys, schema_form
 
-from feid_quality.entrypoints.web.shared import people
+from feid_quality.entrypoints.web.shared import assistant_memory, people
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 from . import importing, panels
@@ -323,6 +323,7 @@ def _page(pid, current):
         else:
             saved = _invoke('requirements.create', {**payload, 'schema_ref': state['schema']['key']}, pid)
             session.notify_next(f'Requisito creado{" " + saved["code"] if saved.get("code") else ""}', type='positive')
+            assistant_memory.keep_new(context.assistant, assistant_memory.REQUIREMENT, saved['id'], pid)
             ui.navigate.to(f'{ROUTE}/edit?id={saved["id"]}')
 
     def lifecycle(capability, payload, done):

@@ -151,6 +151,8 @@ El nivel de autonomía de cada agente (`agents.autonomy_level`) puede endurecer 
 | `governance.accounts.list` · `.get` · `.entry` | READ | Las cuentas, y cómo se puede entrar en este equipo |
 | `governance.accounts.sign_in` | EXECUTE | Comprueba quién entra; solo personas |
 | `governance.accounts.register` · `.update` · `.change_password` · `.delete` | APPROVE · APPROVE · APPROVE · DESTRUCTIVE | Crear, editar y eliminar cuentas; la contraseña, solo la propia |
+| `governance.assistant_threads.get` · `.append` · `.remember` · `.trim` · `.list` · `.forget` · `.forget_all` | READ · WRITE · WRITE · DESTRUCTIVE · READ · DESTRUCTIVE · DESTRUCTIVE | Lo que cada persona habla con el asistente sobre un artefacto; solo lo propio |
+| `exploration.conversations.record_path` · `.for_implementation` | WRITE · READ | El mapa de recorridos de una conversación guardada y sus ramas pendientes |
 | `agents.specs.schema` · `.validate` · `.digest` · `.from_request` · `.generate` | READ · SUGGEST | El protocolo `ltw.spec/1` |
 | `agents.specs.import` | WRITE | Ambientes, pruebas y flujos de un `ltw.spec/1`, actualizando por nombre |
 | `agents.bundle.schema` · `.validate` · `.export` · `.import` | READ · READ · READ · WRITE | El documento de planificación `ltw.spec_bundle/1`; no cambia lo aprobado si quien importa es un agente |
@@ -217,7 +219,7 @@ Total del corte: 48 capacidades (contando por separado las agrupadas con «·»)
 5. Si falla: `test_executions.explain` (IA) → `defects.report_from_execution` → `defects.export`.
 6. En cualquier momento: `traceability.coverage`.
 
-El asistente de IA del `shell` recorre este flujo llamando a estas mismas capacidades; cada vez que actúa queda un `AgentRun` y los `AuditEvent` con el agente como autor.
+El asistente de IA recorre este flujo llamando a estas mismas capacidades, como la persona que lo usa: queda su `AuditEvent` y lo que propone se revisa antes de guardar. Lo hablado es un `AssistantThread`.
 
 ## 7. Exposición
 

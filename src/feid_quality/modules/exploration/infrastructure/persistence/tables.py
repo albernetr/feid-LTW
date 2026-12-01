@@ -141,7 +141,35 @@ OBSERVED_EXECUTIONS = Table(
 )
 
 
-# Records moved from the v1 as they were (shared_kernel/records.py)
-from feid_quality.platform.persistence.records import record_table  # noqa: E402
+# --------------------------------------------------------------------------- the map of a bot's paths (CR-29)
 
-CONVERSATION_EXPLORATIONS = record_table('conversation_explorations')
+CONVERSATION_EXPLORATIONS = Table(
+    'conversation_explorations', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('implementation_id', UUID, nullable=False, unique=True),     # the saved conversation
+    Column('instructions', UnicodeText, nullable=False, server_default=''),
+    Column('data_goals', Json, nullable=False, server_default='[]'),
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    *json_checks('data_goals', nullable=False),
+    Index(None, 'project_id'),
+)
+
+CONVERSATION_NODES = Table(
+    'conversation_nodes', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('exploration_id', UUID, ForeignKey('conversation_explorations.id', ondelete='CASCADE'), nullable=False),
+    Column('parent_id', UUID),                        # another node of the same map
+    Column('position', Number, nullable=False),
+    Column('message', UnicodeText, nullable=False),
+    Column('chosen_option', UnicodeText),
+    Column('bot_reply', UnicodeText, nullable=False, server_default=''),
+    Column('options_offered', Json, nullable=False, server_default='[]'),
+    Column('workflow_id', UUID),                      # a flow; it may be deleted later
+    *json_checks('options_offered', nullable=False),
+    Index(None, 'exploration_id'),
+)

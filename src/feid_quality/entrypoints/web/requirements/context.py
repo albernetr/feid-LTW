@@ -18,3 +18,4 @@ class PageContext:
     project_id: str
     requirement: dict | None             # the stored requirement (capability output); None while new
     form: FormHandle | None = None
+    assistant: tuple | None = None       # (memory, thread) of what is talked about with the assistant

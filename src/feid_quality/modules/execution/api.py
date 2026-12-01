@@ -457,16 +457,16 @@ def forget_live_profile(environment_id: str) -> None:
 
 
 def bridge_running(port: int) -> bool:
-    return _bridge.mcp_server_running(port)
+    return _bridge.running(port)
 
 
 def open_bridge(port: int, profile: str | None) -> None:
     """The Playwright MCP bridge to the person's own Chrome, through its extension."""
-    _bridge.launch_mcp_bridge(port, profile)
+    _bridge.open_bridge(port, profile)
 
 
 def close_bridge(port: int) -> None:
-    _bridge.close_mcp_bridge(port)
+    _bridge.close_bridge(port)
 
 
 from .domain.urls import normalize_url, split_url, validate_base_url  # noqa: E402

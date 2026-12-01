@@ -59,7 +59,7 @@ def _operations_catalog_table(module, pid, detail, operations, marked=True, refr
     else:
         tag_filter = None
     ui.label('Marca filas sueltas, o usa «Seleccionar todas» para elegir de golpe todo lo que está filtrado en este '
-             'momento (filtra por etiqueta primero si solo querés limpiar una parte) — el casillero del encabezado de '
+             'momento (filtra por etiqueta primero si solo quieres limpiar una parte) — el casillero del encabezado de '
              'la tabla solo marca la página visible, por eso el botón de abajo es el que selecciona todo.').classes('text-xs text-gray-500')
     # 'summary' es la única columna sin 'min-width' propio (las demás fijan un piso con su contenido real),
     # y tiene un 'max-width' para no absorber todo el ancho sobrante (el bug que dejaba un hueco vacío antes
@@ -235,7 +235,7 @@ def _manual_operations_card(module, pid, operations=None, refreshers=None, count
 
     def sync_catalog_table():
         """Mantiene sincronizada la tabla grande del catálogo (si existe en esta página) con lo que acaba de
-        cambiar acá — si no, quedaría mostrando datos viejos hasta recargar."""
+        cambiar aquí — si no, quedaría mostrando datos viejos hasta recargar."""
         if operations is None:
             return
         current = _record(_detail(pid, module['id']))
