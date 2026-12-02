@@ -862,11 +862,12 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
 
                         if not is_backend:
                             pass
-                        elif not operations:
+                        elif all(op.get('manual') for op in operations):     # no contract yet: what was added by hand stays when one comes
                             with ui.card().classes('w-full'):
                                 with ui.row().classes('items-center gap-2'):
                                     ui.icon('info', color='grey')
-                                    ui.label('Este componente no tiene un catálogo de operaciones todavía: la exploración automática no aplica hasta que lo tenga.').classes('text-sm text-gray-600')
+                                    ui.label('Este componente no tiene un contrato todavía: la exploración automática no aplica hasta que lo tenga. '
+                                             'Lo que agregues a mano se conserva al importarlo.').classes('text-sm text-gray-600')
                                 ui.button('Crear un caso API a mano', icon='add', on_click=lambda: ui.navigate.to(f'/cases/edit?module={module["id"]}')).props('flat dense no-caps')
 
                             _manual_operations_card(module, pid)

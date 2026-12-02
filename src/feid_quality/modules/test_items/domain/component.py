@@ -125,7 +125,8 @@ def without_view(definition: dict, index: int) -> dict:
 
 def with_contract(definition: dict, parsed: dict, tags=None, source_url: str | None = None) -> dict:
     """A contract's operations, version and servers on a component that exposes a backend; never its name, what
-    it exposes, its modules or environments. With `tags`, only the operations that declare one of them."""
+    it exposes, its modules or environments. With `tags`, only the operations that declare one of them. The
+    operations added by hand stay, unless the contract declares the same one (method and path)."""
     _needs_backend(definition)
     operations = parsed['operations']
     wanted = set(tags or [])
@@ -133,6 +134,9 @@ def with_contract(definition: dict, parsed: dict, tags=None, source_url: str | N
         operations = [op for op in operations if wanted & set(op.get('tags') or [])]
         if not operations:
             raise InvalidValue('Ninguna operación del contrato tiene esas etiquetas.')
+    declared = {(op.get('method'), op.get('path')) for op in operations}
+    operations = [*operations, *(op for op in definition.get('operations') or []
+                                 if op.get('manual') and (op.get('method'), op.get('path')) not in declared)]
     changed = {**definition, 'operations': operations, 'version': parsed['version'], 'servers': parsed['servers'],
                'source_spec': parsed['source_spec'], 'manual': False}
     if source_url:

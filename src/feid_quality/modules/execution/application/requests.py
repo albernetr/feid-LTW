@@ -78,7 +78,7 @@ def result_of(fields: dict, body_limit: int) -> dict:
     body = response.get('body', '')
     return {'status': fields.get('status'), 'http_status': fields.get('http_status'),
             'duration_ms': fields.get('duration_ms'), 'error': fields.get('error'),
-            'headers': response.get('headers') or {}, 'body': body[:body_limit], 'size': len(body),
+            'headers': response.get('headers') or {}, 'body': body[:body_limit], 'size': response.get('size', len(body)),
             'assertions': [{'passed': a['passed'], 'actual': a['actual'], 'rule': a['rule']}
                            for a in fields.get('assertions', [])]}
 

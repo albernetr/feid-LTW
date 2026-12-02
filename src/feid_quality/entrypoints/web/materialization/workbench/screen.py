@@ -56,6 +56,12 @@ KIND_ICONS = {'UI': 'web', 'CONVERSATION': 'forum'}
 NO_MODULE = 'Sin componente'
 
 
+EXTRACTION_SOURCES = {'json': 'Body (JSONPath)', 'header': 'Header', 'status': 'Código HTTP',
+                      'regex': 'Body (regex)'}
+EXTRACTION_PATHS = {'json': 'Ruta ($.token)', 'header': 'Nombre del header',
+                    'regex': 'Expresión (el primer grupo, o todo)'}
+
+
 def _method_badge(method):
     return badge(method or '—', METHOD_TONE.get(method, 'neutral'), classes='w-14 justify-center text-xs')
 
@@ -181,9 +187,16 @@ class _Workbench:
                 'inspection': None, 'counted': None, 'resp_tab': 'Cuerpo', 'view': 'Texto', 'state': {}}
 
     def counted_id(self, tab):
-        """The saved test a run of this tab counts for: only an unchanged saved test (decision B, E6.2b-2c)."""
+        """The saved test a run of this tab counts for: only an unchanged saved test (decision B, E6.2b-2c), in an
+        environment of its project (another one is a try)."""
         source = tab['draft'].get('source') or {}
-        return source.get('id') if drafts.is_test(source) and not self._dirty(tab) else None
+        if not drafts.is_test(source) or self._dirty(tab):
+            return None
+        env_id = tab['draft'].get('env_id')
+        if env_id and drafts.kind_of(tab['draft']) not in drafts.COMPOSITES                 and not any(e['id'] == env_id and e.get('project_id') == source.get('project_id')
+                            for e in self.environments()):
+            return None
+        return source.get('id')
 
     @property
     def tab(self):
@@ -276,11 +289,15 @@ class _Workbench:
             if self.active == tab_id:
                 self.active = self.tabs[min(index, len(self.tabs) - 1)]['id']
             self._redraw()
-        if drafts.is_saved(tab['draft'].get('source')) and self._dirty(tab):
+        if not self._dirty(tab):
+            close()
+        elif drafts.is_saved(tab['draft'].get('source')):
             confirm(f'«{drafts.title_of(tab["draft"])}» tiene cambios sin guardar. ¿Cerrar la pestaña y perderlos?',
                     close, 'Cerrar')
-        else:
-            close()
+        else:       # what was typed and never saved; what was sent stays in the history anyway
+            sent = ' Lo que enviaste queda en el historial.' if tab.get('record_id') else ''
+            confirm(f'«{drafts.title_of(tab["draft"])}» no está guardada.{sent} ¿Cerrar la pestaña y perder lo escrito?',
+                    close, 'Cerrar')
 
     def context(self, tab=None):
         """What an editor or a panel may do with one tab; every callable stays bound to that tab."""
@@ -985,7 +1002,7 @@ class _Workbench:
     def _draw_request(self):
         tab = self.tab
         draft = tab['draft']
-        names = ('Params', 'Headers', 'Body', 'Pruebas', 'Variables')
+        names = ('Params', 'Headers', 'Body', 'Pruebas', 'Variables', 'Ajustes')
         chosen = tab.get('req_tab') if tab.get('req_tab') in names else 'Params'
         with ui.tabs(value=chosen, on_change=lambda e: tab.__setitem__('req_tab', e.value)) \
                 .props('dense align=left no-caps').classes('px-2') as tabs:
@@ -1006,6 +1023,12 @@ class _Workbench:
                 self._draw_tests(tab)
             with ui.tab_panel('Variables').classes('p-2'):
                 self._draw_variables(tab)
+            with ui.tab_panel('Ajustes').classes('p-2'):
+                ui.number('Tiempo de espera (s)', min=1, max=600, step=5, format='%.0f') \
+                    .props('outlined dense').classes('w-48').bind_value(draft, 'timeout', forward=lambda v: v or 20) \
+                    .mark('wb-timeout')
+                ui.label('Si el servicio no responde en ese tiempo, el envío termina en error.') \
+                    .classes('text-xs text-gray-500')
 
     def _draw_body(self, tab):
         draft = tab['draft']
@@ -1083,6 +1106,21 @@ class _Workbench:
             .mark('wb-generate-tests')
         ui.label('Se reemplazan las pruebas actuales. Los campos que suelen cambiar se rellenan tras enviar.') \
             .classes('text-xs text-gray-500')
+        ui.separator()
+
+        def add_contract():
+            found = session.invoke('execution.requests.contract_rule',
+                                   {'request': drafts.request_of(draft), 'component_id': draft.get('module_id')},
+                                   project_id=self.pid)
+            if not found['rule']:
+                raise ValueError(found['problem'])
+            draft['assertions'] = [r for r in draft['assertions'] if r != found['rule']] + [found['rule']]
+            self.W['tests_refresh']()
+            ui.notify(f'Validación del contrato agregada: {found["operation"]} de «{found["component"]}»',
+                      type='positive')
+        ui.button('Agregar validación del contrato', icon='verified', on_click=guard(add_contract)) \
+            .props('outline dense no-caps').mark('wb-contract-rule') \
+            .tooltip('Valida la respuesta contra el JSON Schema que declara el contrato de su componente')
 
     def _draw_variables(self, tab):
         draft = tab['draft']
@@ -1096,10 +1134,17 @@ class _Workbench:
         def extract_view():
             for rule in draft['extract']:
                 with ui.row().classes('w-full items-center gap-1 no-wrap'):
-                    ui.input('Guardar como', value=rule.get('name', '')).props('outlined dense').classes('w-1/3') \
+                    ui.input('Guardar como', value=rule.get('name', '')).props('outlined dense').classes('w-1/4') \
                         .on_value_change(lambda e, r=rule: r.__setitem__('name', e.value))
-                    ui.input('Ruta ($.token)', value=rule.get('path', '')).props('outlined dense').classes('grow') \
-                        .on_value_change(lambda e, r=rule: r.__setitem__('path', e.value))
+                    source = rule.get('source') or 'json'
+                    ui.select(EXTRACTION_SOURCES, value=source, label='De',
+                              on_change=lambda e, r=rule: (r.__setitem__('source', e.value), extract_view.refresh())) \
+                        .props('outlined dense options-dense').classes('w-40')
+                    if source == 'status':
+                        ui.space()
+                    else:
+                        ui.input(EXTRACTION_PATHS[source], value=rule.get('path', '')).props('outlined dense') \
+                            .classes('grow').on_value_change(lambda e, r=rule: r.__setitem__('path', e.value))
                     ui.button(icon='close', on_click=lambda _, r=rule: (draft['extract'].remove(r), extract_view.refresh())) \
                         .props('flat round dense size=sm color=grey')
             ui.button('Agregar extracción', icon='add', on_click=lambda: (
@@ -1180,6 +1225,10 @@ class _Workbench:
                     else:
                         ui.code((drafts.pretty(body) if parsed is not None else body)[:200000] or '(vacío)',
                                 language='json' if parsed is not None else 'text').classes('w-full').mark('wb-resp-body')
+                    if (result.get('size') or 0) > len(body):
+                        ui.label(f'Se muestran los primeros {len(body):,} de {result["size"]:,} caracteres: las pruebas '
+                                 'se evaluaron con la respuesta completa.'.replace(',', '.')) \
+                            .classes('text-xs text-amber-700').mark('wb-resp-cut')
                     if tab['volatile']:
                         ui.label('Campos que suelen cambiar: ' + ', '.join(tab['volatile'])).classes('text-xs text-amber-700')
                 with ui.tab_panel('Headers').classes('p-2'):

@@ -20,7 +20,7 @@ from feid_quality.modules.traceability import api as traceability
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.artifacts import ArtifactType
 from feid_quality.shared_kernel.effects import EffectClass
-from feid_quality.shared_kernel.errors import InvalidValue, NotFound
+from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
@@ -298,6 +298,12 @@ def _delete(ctx: CapabilityContext, data: ImplementationRef) -> DeleteOutput:
     found = _implementation(ctx, data.implementation_id)
     if materialization.is_own(found):
         raise InvalidValue('La implementación propia de un caso de prueba se quita desde el caso de prueba')
+    users = [f'el flujo «{w.title}»' for w in materialization.list_workflows(ctx.connection, found.project_id)
+             if any(s.implementation_id == found.id for s in w.steps)]
+    users += [f'la suite «{s.title}»' for s in test_design.list_suites(ctx.connection, found.project_id)
+              if any(m.member_id == found.id for m in s.members)]
+    if users:      # they would fail when they run, without saying why
+        raise PreconditionFailed(f'No se puede eliminar «{found.title}»: la usan {", ".join(users)}')
     materialization.delete_implementation(ctx.connection, found.id)
     exploration.delete_conversation_of(ctx.connection, found.id)
     governance.forget_threads_about(ctx.connection, governance.ThreadSubject.TEST_IMPLEMENTATION, found.id)

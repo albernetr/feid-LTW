@@ -127,7 +127,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
                   'request': {'method': technical['method'], 'url': url, 'headers': redact_headers(sent), 'query': query,
                               'body': _bounded(body)},
                   'enriched': enriched,
-                  'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT]}}
+                  'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT],
+                               'size': len(response.text)}}
         if extract_errors:
             fields['error'] = '; '.join(extract_errors)[:500]
     except Exception as exc:

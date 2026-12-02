@@ -10,7 +10,7 @@ import datetime as dt
 import enum
 
 MAX_RECORDS = 300          # per session; starred records are always kept
-MAX_BODY_STORED = 100_000  # characters of a response body kept in a record
+MAX_BODY_STORED = 50_000   # characters of a response body kept in a record: what the engine keeps of an answer
 
 
 class SessionScope(str, enum.Enum):

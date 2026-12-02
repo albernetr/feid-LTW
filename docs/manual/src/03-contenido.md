@@ -64,7 +64,7 @@ Si el contrato declara un servidor y todavía no hay ambiente ligado, verás **S
 
 Es opcional. Permite explorar el servicio automáticamente y **comparar lo observado con lo declarado** ([capítulo 11](#cap-11)).
 
-En **Catálogo**, la tarjeta **Importar contrato** aparece mientras el componente no tiene operaciones. Puedes escribir una URL y pulsar **Importar desde URL**, o arrastrar un archivo `.json`, `.yaml` o `.yml`. Con **Usar la URL base de un ambiente ya registrado** solo escribes el resto de la ruta.
+En **Catálogo**, la tarjeta **Importar contrato** aparece mientras el componente no tiene contrato, aunque ya tenga endpoints agregados a mano. Puedes escribir una URL y pulsar **Importar desde URL**, o arrastrar un archivo `.json`, `.yaml` o `.yml`. Con **Usar la URL base de un ambiente ya registrado** solo escribes el resto de la ruta.
 
 | Qué pegas | Qué hace LTW |
 |---|---|
@@ -79,7 +79,7 @@ En **Catálogo**, la tarjeta **Importar contrato** aparece mientras el component
 - El servidor que declara el contrato se registra como ambiente (o se reutiliza el que ya tenga esa URL) y queda ligado. Si no declara ninguno, se usa el servidor desde el que se descargó.
 - Las referencias `$ref` locales se resuelven; las externas se rechazan. Los modelos recursivos se aceptan: se cortan donde se repiten.
 
-> **Importar de nuevo.** El formulario solo se ofrece con el catálogo vacío: elimina antes las operaciones. Por eso conviene importar el contrato antes de agregar endpoints a mano.
+> **Importar de nuevo.** El formulario solo se ofrece mientras no hay contrato: para reemplazarlo, elimina antes sus operaciones. Lo agregado a mano se conserva al importar, salvo lo que el contrato declara con el mismo método y ruta.
 
 ### El catálogo de operaciones
 
@@ -94,7 +94,7 @@ Con operaciones, el catálogo tiene las pestañas **Automático** y **Manual**. 
 | Editar / Eliminar (iconos) | Cambia el método, la ruta o el resumen, o quita la operación. |
 | **Seleccionar todas** y **Eliminar seleccionadas** | Actúan sobre todo lo que muestra el filtro. |
 
-**Agregar un endpoint a mano** (pestaña Manual, o el catálogo vacío) pide Método, Ruta y un Resumen opcional. Así dejas constancia de que existe aunque no haya contrato. Con el catálogo vacío también está **Crear un caso API a mano**.
+**Agregar un endpoint a mano** (pestaña Manual, o el catálogo vacío) pide Método, Ruta y un Resumen opcional. Así dejas constancia de que existe aunque no haya contrato. Mientras no hay contrato también está **Crear un caso API a mano**.
 
 **Exploración automática** (pestaña Automático) lee el contrato, consigue identificadores reales de los listados y llama solo a las lecturas (GET). Elige el **Ambiente** y, si el servicio la exige, una **Cabecera** con su **Valor** (por ejemplo `Bearer {{secret:NOMBRE}}`), y pulsa **Explorar automáticamente**. Puedes **Cancelar** en cualquier momento. Al final verás un informe; nada se guarda hasta **Guardar como casos**, que crea o actualiza Casos API con la etiqueta `auto-explorado`.
 

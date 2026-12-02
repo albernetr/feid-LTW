@@ -20,7 +20,7 @@
 **Objetivo:** probar un endpoint con muchos valores y saber, después, si algo cambió.
 
 1. **Importar / Exportar → Importar**: estrategia **Fusionar**, elige el ZIP, revisa la vista previa y pulsa **Confirmar importación**. Crea tus secretos con los nombres indicados.
-2. **Banco de trabajo → Pruebas** (izquierda): abre una prueba, cambia **Body** o **Params** y pulsa **Enviar**. Con cambios sin guardar es exploración: no cuenta.
+2. **Banco de trabajo → Pruebas** (izquierda): abre una prueba, cambia **Body** o **Params** y pulsa **Enviar**. Con cambios sin guardar es exploración: no cuenta. Cambiar solo el **Ambiente** sí cuenta: la prueba corre ahí.
 3. Para varios valores, escribe `{{id}}` en la URL y abre **Lote** (inspector, a la derecha): pega un valor por línea, **Cargar filas** y **Ejecutar lote**.
 4. **Guardar lote como flujo** con **Respuesta exacta** y los campos que cambian en **Ignorar campos**. Queda un flujo con una prueba por fila.
 5. Cuando haya una versión nueva del sistema, **ejecuta el flujo**: las filas que fallan dicen qué campo cambió (`$.name: obtenido "USER" (esperado "user1")`).

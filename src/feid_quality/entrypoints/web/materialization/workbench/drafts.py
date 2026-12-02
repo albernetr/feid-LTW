@@ -18,7 +18,7 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
-FINGERPRINT_VERSION = 4       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
+FINGERPRINT_VERSION = 5       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')
 TEST_SOURCES = ('implementation', 'workflow', 'suite')        # what counts when it runs
@@ -247,8 +247,10 @@ def from_record(record: dict) -> dict:
 
 
 def fingerprint(draft: dict) -> str:
-    """What the person can edit, to tell whether a tab changed since it was opened or saved."""
-    return json.dumps({k: draft.get(k) for k in EDITABLE}, sort_keys=True, ensure_ascii=False, default=str)
+    """What the person can edit, to tell whether a tab changed since it was opened or saved. The environment of a
+    single test is where it runs this time, not a change of the test (a flow's or a suite's is part of it)."""
+    edited = EDITABLE if kind_of(draft) in COMPOSITES else tuple(k for k in EDITABLE if k != 'env_id')
+    return json.dumps({k: draft.get(k) for k in edited}, sort_keys=True, ensure_ascii=False, default=str)
 
 
 def title_of(draft: dict) -> str:

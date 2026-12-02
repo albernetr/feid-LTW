@@ -32,7 +32,7 @@ En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peti
 - El botón **+** abre una pestaña nueva. En el banco completo eliges el tipo: **Petición API**, **Prueba UI**, **Conversación**, **Flujo** o **Suite**.
 - Si abres algo guardado que ya está abierto, LTW te lleva a su pestaña.
 - El punto **●** indica cambios sin guardar en algo guardado. El marcador indica que viene de una colección.
-- La **✕** cierra la pestaña. Si lo guardado tiene cambios, pide confirmación; un borrador nunca guardado se cierra sin preguntar.
+- La **✕** cierra la pestaña. Si tiene algo escrito que no está guardado (cambios en algo guardado, o un borrador nunca guardado), pide confirmación. Lo que enviaste queda en el historial de todos modos.
 
 Junto al nombre, un distintivo dice de dónde viene lo que ves:
 
@@ -63,7 +63,7 @@ Guarda lo que pruebas sin que cuente: cada petición, prueba UI o mensaje de una
 - **Agregar a una colección** (marcador) lo conserva en una colección.
 - La **estrella** lo protege: no se borra al limpiar ni por antigüedad.
 - **Limpiar historial** borra lo no marcado de este proyecto y lo suelto (pide confirmación).
-- Se conservan los últimos **300** registros de cada tipo por proyecto; la lista muestra hasta 200. De cada respuesta se guardan hasta 50 000 caracteres.
+- Se conservan los últimos **300** registros de cada tipo por proyecto; la lista muestra hasta 200. De cada respuesta se guardan hasta 50 000 caracteres; si era más larga, la respuesta lo avisa y las pruebas se evalúan con la respuesta completa.
 
 El buscador filtra por nombre y, en el historial, también por método y URL.
 
@@ -74,7 +74,7 @@ El buscador filtra por nombre y, en el historial, también por método y URL.
 | Control | Función |
 |---|---|
 | **Petición sin nombre** | El nombre de la petición. Opcional para enviar. |
-| **Ambiente** | **URL completa** o un ambiente de cualquiera de tus proyectos. Con ambiente escribes solo la ruta; su URL base, sus variables y su autenticación se aplican solas. |
+| **Ambiente** | **URL completa** o un ambiente de cualquiera de tus proyectos. Con ambiente escribes solo la ruta; su URL base, sus variables y su autenticación se aplican solas. En una prueba guardada, elegir otro ambiente no es un cambio de la prueba: es dónde corre esta vez. |
 | **Método** | GET, POST, PUT, PATCH, DELETE, HEAD u OPTIONS. |
 | **Proto.** | **https** o **http**. Solo sin ambiente. Si pegas una URL con protocolo, el selector la sigue. |
 | Dirección | Dirección completa o ruta. Admite `{{variables}}`. |
@@ -89,7 +89,7 @@ Con un ambiente elegido, una URL completa solo se acepta si es de ese ambiente.
 
 Bajo la barra, **Variables:** lista las `{{variables}}` que usa la petición: en verde las que tienen valor, en gris las que se calculan solas y en ámbar las que están **sin valor**. Si falta alguna, la petición **no se envía** y el error dice cuáles.
 
-Debajo están las pestañas **Params**, **Headers**, **Body**, **Pruebas** y **Variables**. **Pruebas** define lo que debe cumplir la respuesta y se explica en el capítulo [8](#cap-8).
+Debajo están las pestañas **Params**, **Headers**, **Body**, **Pruebas**, **Variables** y **Ajustes**. **Pruebas** define lo que debe cumplir la respuesta y se explica en el capítulo [8](#cap-8). **Ajustes** tiene el **Tiempo de espera (s)** de la petición (20 por omisión, hasta 600): si el servicio no responde en ese tiempo, el envío termina en error.
 
 ### Params y Headers
 
@@ -125,7 +125,16 @@ Escribe `{{nombre}}` en la URL, los headers, la query o el body.
 
 Si un nombre se repite, gana el último de esta lista: los que se calculan solos → ambiente → petición → flujo.
 
-En la misma pestaña, **Extraer de la respuesta (para encadenar en un flujo)** guarda un valor para los pasos siguientes de un flujo: **Guardar como** (nombre) y **Ruta ($.token)**. **Agregar extracción** crea una fila.
+En la misma pestaña, **Extraer de la respuesta (para encadenar en un flujo)** guarda un valor para los pasos siguientes de un flujo. Cada fila tiene **Guardar como** (nombre), **De** y lo que se busca:
+
+| De | Qué escribes | Qué guarda |
+|---|---|---|
+| **Body (JSONPath)** | Una ruta, p. ej. `$.token`. | Ese valor del cuerpo. |
+| **Header** | El nombre del header. | Su valor. |
+| **Código HTTP** | Nada. | El código de la respuesta. |
+| **Body (regex)** | Una expresión regular. | El primer grupo entre paréntesis o, sin grupos, todo lo que coincide. |
+
+**Agregar extracción** crea una fila. Si un valor no se encuentra, el envío falla y dice cuál.
 
 ## 6.6 La respuesta
 
@@ -177,8 +186,8 @@ Los flujos y las suites se guardan siempre en el proyecto activo, sin preguntar.
 
 | Lo que ejecutas | Resultado |
 |---|---|
-| Una prueba guardada **sin cambios** | **Ejecución de la prueba · cuenta**: queda en el historial de ejecuciones (capítulo [13](#cap-13)) y cuenta para cobertura, reportes y defectos. |
-| Un borrador, una prueba con cambios, algo del historial o de una colección | **Exploración · no cuenta**: queda solo en tu historial. |
+| Una prueba guardada **sin cambios**, en un ambiente de su proyecto | **Ejecución de la prueba · cuenta**: queda en el historial de ejecuciones (capítulo [13](#cap-13)) y cuenta para cobertura, reportes y defectos. Corre en el ambiente que elijas. |
+| Un borrador, una prueba con cambios o en un ambiente de otro proyecto, algo del historial o de una colección | **Exploración · no cuenta**: queda solo en tu historial. |
 | Un flujo o una suite | Siempre cuenta, por eso hay que guardarlo antes. |
 
 ## 6.9 El inspector
@@ -198,11 +207,11 @@ Los flujos y las suites se guardan siempre en el proyecto activo, sin preguntar.
 | **Componente** | Agrupa la prueba en el árbol. Se aplica al guardar. No está en flujos ni suites. |
 | **Guardar** | Guarda la pestaña. Una conversación se guarda aquí o con **Guardar configuración**. |
 | **Guardar como nueva** | Crea otra y deja la original como estaba. |
-| **Eliminar del proyecto** | Pide confirmación. El historial de ejecuciones se conserva y la pestaña queda abierta sin guardar. Un flujo no se elimina si lo usa una programación o una suite. |
+| **Eliminar del proyecto** | Pide confirmación. El historial de ejecuciones se conserva y la pestaña queda abierta sin guardar. Un flujo no se elimina si lo usa una programación o una suite, ni una prueba si la usa un flujo o una suite: el mensaje dice cuáles. |
 | **Reporte: cómo le ha ido** | En pruebas y suites: **Vista previa**, **HTML**, **PDF**, **Word** o **Markdown**. |
 | **Agregar a una colección** | Una copia para tenerla a mano. La pestaña queda como está. No está en flujos ni suites. |
 
-Antes de eliminar una prueba, revisa en **Vínculos** qué flujos la usan: el flujo conserva el paso como **(prueba eliminada)** y ese paso termina en error.
+Para eliminar una prueba que usa un flujo, quítala antes de él: **Vínculos** dice qué flujos la usan.
 
 **Vínculos** de una prueba: **Caso de prueba** (el que implementa; se guarda al elegirlo) y **Flujos que la usan**. Si el caso de prueba cambió después, avisa que implementas una versión anterior: revisa y guarda para ponerla al día. En un flujo: el caso de prueba que implementa y **Suites que lo usan**. En un elemento de colección: la prueba en que se convirtió, con **Abrir la prueba**.
 
@@ -264,7 +273,7 @@ Intercambia casos y fallos con otros agentes (capítulo [17](#cap-17)).
 | **Brief del último fallo** | Cuando una petición con pruebas falla: qué se envió, qué se esperaba, qué llegó y dónde mirar. **Copiar brief (Markdown)** y **Descargar failure.json**. |
 | **Esta petición como especificación** | La petición como `ltw.spec/1`. **Copiar** y **Descargar**. |
 | **Importar una especificación** | Pega un `ltw.spec/1`. **Validar y cargar el primer caso** lo abre en una pestaña; **Importar todo al proyecto** lo guarda en el proyecto activo. Los errores y avisos salen con su ruta. |
-| **API local y línea de comandos** | El token (mostrar, copiar, **Regenerar**) y ejemplos. Al regenerarlo, el anterior deja de valer. |
+| **API local y línea de comandos** | El token (mostrar, copiar, **Regenerar**) y ejemplos. Al regenerarlo, el anterior deja de valer. Si lo fija `LTW_AGENT_TOKEN`, no se regenera aquí: se cambia en esa variable. |
 
 ## 6.14 Panel Asistente IA
 

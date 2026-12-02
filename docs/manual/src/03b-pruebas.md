@@ -38,6 +38,8 @@ Un caso sin pruebas se puede guardar, pero al ejecutarlo no pasa: sin una regla 
 
 Los campos que suelen cambiar se rellenan solos en **Ignorar campos** tras enviar. **Generar pruebas** reemplaza las reglas que tengas.
 
+**Agregar validación del contrato** agrega una regla **JSON Schema** con lo que el contrato declara para la respuesta 2xx de esa operación. Busca la operación con el mismo método y ruta en el componente de la prueba o, si no tiene, en los componentes del proyecto. Si el contrato no la declara o no declara un schema, lo dice.
+
 > **Respuestas que cambian.** **Respuesta exacta** sirve cuando las entradas y los datos son fijos. Si la respuesta crece o cambia, usa datos estables o **Solo estructura**.
 
 ## 8.3 Lote: la misma petición con varias entradas

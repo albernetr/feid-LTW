@@ -123,7 +123,8 @@ def _with_values(draft: dict, values: dict) -> dict:
 def _render_batch(context: WorkbenchContext) -> None:
     """Each row runs the request with its values (a try: nothing counts); the batch can be saved as a flow of the
     active project — one test per row, checked against the answer that row got."""
-    state = {'rows': [{'name': 'fila 1', 'values': {}}], 'results': {}}
+    state = context.state().setdefault('batch', {'rows': [{'name': 'fila 1', 'values': {}}], 'results': {}})
+    # ^ the tab's: the inspector is redrawn after each send, and the rows typed stay
     ui.label('Misma petición con distintas entradas').classes('font-medium')
     ui.label('Escribe {{variables}} en la petición (p. ej. /api/users/{{id}}) y define un valor por fila.') \
         .classes('text-xs text-gray-500')
@@ -345,7 +346,8 @@ def _render_agent(context: WorkbenchContext) -> None:
                       on_click=guard(lambda: import_spec(context, pasted.value, True, out))).props('outline dense size=sm no-caps')
         ui.label('Se importa en el proyecto activo.').classes('text-xs text-gray-500')
     with ui.expansion('API local y línea de comandos', icon='terminal').classes('w-full border rounded'):
-        token = session.invoke('agents.token.get')['token']
+        found = session.invoke('agents.token.get')
+        token = found['token']
         ui.label('Token (cabecera Authorization: Bearer …)').classes('text-xs text-gray-500')
         with ui.row().classes('items-center gap-1 w-full no-wrap'):
             shown = ui.input(value=token, password=True, password_toggle_button=True).props('outlined dense readonly') \
@@ -357,9 +359,13 @@ def _render_agent(context: WorkbenchContext) -> None:
             def rotate():
                 shown.set_value(session.invoke('agents.token.rotate')['token'])
                 ui.notify('Token regenerado: el anterior deja de valer', type='warning')
-            ui.button(icon='autorenew', on_click=lambda: confirm('El token actual dejará de funcionar. ¿Regenerarlo?',
-                                                                 rotate, 'Regenerar')) \
-                .props('flat round dense size=sm').tooltip('Regenerar')
+            if not found['fixed']:
+                ui.button(icon='autorenew', on_click=lambda: confirm('El token actual dejará de funcionar. '
+                                                                     '¿Regenerarlo?', rotate, 'Regenerar')) \
+                    .props('flat round dense size=sm').tooltip('Regenerar')
+        if found['fixed']:
+            ui.label('Lo fija la variable LTW_AGENT_TOKEN de la instalación: para cambiarlo, cámbiala ahí.') \
+                .classes('text-xs text-gray-500').mark('agent-token-fixed')
         ui.code(f'curl -s -X POST {base}/agent/v1/run \\\n  -H "Authorization: Bearer <token>" -H "Content-Type: '
                 f'application/json" \\\n  --data @spec.json\n\npython run.py --run spec.json --report report.json '
                 f'--md fallos.md', language='bash').classes('w-full')

@@ -471,4 +471,4 @@ Encontrados el 2026-12-01 al contrastar el manual con el producto y comprobados 
 
 | ID | Ajuste |
 |---|---|
-| CR-32 | Editor de peticiones API: tiempo de espera por petición; extraer de un header, del código HTTP o con una expresión regular (hoy solo JSONPath); «Agregar validación del contrato»; ejecutar una prueba guardada en otro ambiente sin cambiarla |
+| CR-32 ✅ | Editor de peticiones API: tiempo de espera por petición; extraer de un header, del código HTTP o con una expresión regular (hoy solo JSONPath); «Agregar validación del contrato»; ejecutar una prueba guardada en otro ambiente sin cambiarla |

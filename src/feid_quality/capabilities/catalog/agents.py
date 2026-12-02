@@ -243,6 +243,8 @@ def _from_request(ctx: CapabilityContext, data: FromRequestInput) -> SpecOutput:
 
 class TokenOutput(BaseModel):
     token: str
+    fixed: bool = Field(False, description=f'Lo fija la variable {TOKEN_VARIABLE} de la instalación: no se regenera '
+                                           'desde aquí')
 
 
 def _only_people(ctx: CapabilityContext) -> None:
@@ -261,7 +263,9 @@ def _store_token(ctx: CapabilityContext, token: str) -> None:
 def _token(ctx: CapabilityContext, data: _NoInput) -> TokenOutput:
     """LTW_AGENT_TOKEN when the installation sets it; else the one kept in the settings, made the first time."""
     _only_people(ctx)
-    token = os.environ.get(TOKEN_VARIABLE) or _stored_token(ctx)
+    if os.environ.get(TOKEN_VARIABLE):
+        return TokenOutput(token=os.environ[TOKEN_VARIABLE], fixed=True)
+    token = _stored_token(ctx)
     if not token:
         token = secrets.token_urlsafe(24)
         _store_token(ctx, token)
@@ -283,6 +287,8 @@ def _check_token(ctx: CapabilityContext, data: TokenCheckInput) -> TokenCheckOut
 
 def _rotate(ctx: CapabilityContext, data: _NoInput) -> TokenOutput:
     _only_people(ctx)
+    if os.environ.get(TOKEN_VARIABLE):     # a new stored token would never be the one checked
+        raise PreconditionFailed(f'El token lo fija la variable {TOKEN_VARIABLE} de la instalación: cámbialo ahí')
     token = secrets.token_urlsafe(24)
     _store_token(ctx, token)
     return TokenOutput(token=token)

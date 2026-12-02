@@ -211,7 +211,10 @@ def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
         saved = materialization.get_implementation(ctx.connection, data.implementation_id)
         if saved is None or saved.project_id != ctx.project_id or materialization.is_own(saved) or not saved.steps:
             raise NotFound('La prueba guardada ya no existe en el proyecto', implementation_id=data.implementation_id)
-        environment = environment_record(ctx.connection, saved.environment_id) or environment
+        if chosen is None:          # the environment chosen is where it runs; none: its own
+            environment = environment_record(ctx.connection, saved.environment_id) or environment
+        elif chosen.get('project_id') != saved.project_id:
+            raise InvalidValue('Una ejecución que cuenta corre en un ambiente del proyecto de la prueba')
         snapshot = materialization.case_of(materialization.implementation_data(saved))
         technical = saved.steps[0].technical
     project_id = snapshot.get('project_id') or (saved.project_id if saved else None)
@@ -290,6 +293,8 @@ def _run_ui(ctx: CapabilityContext, data: RunUiInput) -> RunUiOutput:
         saved = materialization.get_implementation(ctx.connection, data.implementation_id)
         if saved is None or saved.project_id != ctx.project_id or materialization.is_own(saved):
             raise NotFound('La prueba guardada ya no existe en el proyecto', implementation_id=data.implementation_id)
+        if environment.get('project_id') != saved.project_id:
+            raise InvalidValue('Una ejecución que cuenta corre en un ambiente del proyecto de la prueba')
         case = materialization.case_of(materialization.implementation_data(saved))
     else:
         if problems:
@@ -728,6 +733,53 @@ def _sample(ctx: CapabilityContext, data: SampleInput) -> SampleOutput:
     return SampleOutput(found=True, query=sample['query'], body=sample['body'])
 
 
+class ContractRuleInput(_Model):
+    request: RequestIn
+    component_id: str | None = Field(None, max_length=36, description='El componente de la prueba; vacío: los del '
+                                                                      'proyecto activo')
+
+
+class ContractRuleOutput(BaseModel):
+    rule: dict | None = Field(None, description='Una aserción json_schema con lo que el contrato declara para la '
+                                                'respuesta 2xx de la operación')
+    operation: str | None = Field(None, description='La operación del contrato (método + ruta) que corresponde')
+    component: str | None = None
+    problem: str | None = Field(None, description='Por qué no hay regla, en palabras para una persona')
+
+
+def _contract_rule(ctx: CapabilityContext, data: ContractRuleInput) -> ContractRuleOutput:
+    """The rule that checks a request's answer against its contract: the operation of the component (or of any
+    component of the project) whose method and templated path match the request, and its 2xx response schema."""
+    environment, technical = _target(ctx, data.request)
+    if data.component_id:
+        found = test_items.get_item(ctx.connection, data.component_id)
+        components = [found] if found is not None else []
+    elif ctx.project_id:
+        components = test_items.list_items(ctx.connection, ctx.project_id, test_items.TestItemKind.COMPONENT)
+    else:
+        return ContractRuleOutput(problem='Elige el componente de la prueba o un proyecto activo con contratos')
+    path = '/' + technical['path'].lstrip('/')
+    paths = {path, urlsplit(environment.get('base_url') or '').path.rstrip('/') + path}
+    for component in components:
+        for operation in component.definition.get('operations') or []:
+            if operation.get('method') != technical['method'].upper() \
+                    or not any(exploration.template_regex(operation.get('path', '')).match(p) for p in paths):
+                continue
+            name = f'{operation["method"]} {operation["path"]}'
+            codes = sorted(str(c) for c in operation.get('responses') or {} if str(c).startswith('2'))
+            schema = test_items.operation_response_schema(operation, codes[0]) if codes else None
+            if not schema:
+                return ContractRuleOutput(operation=name, component=component.name,
+                                          problem=f'El contrato de «{component.name}» declara {name}, pero no un schema '
+                                                  'para su respuesta 2xx')
+            return ContractRuleOutput(rule={'type': 'json_schema', 'schema': schema}, operation=name,
+                                      component=component.name)
+    operation = f'{technical["method"].upper()} {path}'
+    if data.component_id and components:
+        return ContractRuleOutput(problem=f'El contrato de «{components[0].name}» no declara {operation}')
+    return ContractRuleOutput(problem=f'Ningún contrato del proyecto declara {operation}')
+
+
 # --------------------------------------------------------------------------- the browser on the desktop
 
 class AddressInput(_Model):
@@ -826,4 +878,7 @@ CAPABILITIES = [
     Capability('execution.requests.sample', 'Una petición de ejemplo para una operación del contrato de un '
                'componente: su query y su body armados desde lo que el contrato declara.', EffectClass.READ,
                SampleInput, SampleOutput, _sample),
+    Capability('execution.requests.contract_rule', 'La regla que valida la respuesta de una petición contra el JSON '
+               'Schema que su contrato declara (la operación con el mismo método y ruta).', EffectClass.READ,
+               ContractRuleInput, ContractRuleOutput, _contract_rule),
 ]
