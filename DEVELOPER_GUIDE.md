@@ -6,43 +6,74 @@
 scripts\install.bat
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
+python run.py
+```
+
+`install.bat` crea `.venv`, instala `requirements.txt` y Chromium de Playwright. Se requiere Python 3.11 o superior. `python run.py --help` lista los modos de la línea de comandos: la aplicación web, el scheduler (`--scheduler`), el protocolo de agentes (`--run`, `--validate`, `--schema`), el reporte de estatus, la exploración de contratos, la base de datos (`--check-storage`, `--prepare-storage`) y el reinicio (`--reset-workspace`).
+
+Los datos de una instalación van en la carpeta que da `FEID_QUALITY_HOME`; si no está definida, en `data/` junto al programa (si esa carpeta ya existe y se puede escribir, o con `FEID_QUALITY_PORTABLE=1`) o en la carpeta del usuario (`%LOCALAPPDATA%\FEID Quality`). Para probar sin tocar tus datos, apunta `FEID_QUALITY_HOME` a una carpeta vacía.
+
+## Cómo está hecho
+
+Monolito modular, con un hexágono por módulo y una sola puerta a la lógica de negocio. El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md) y en [docs/architecture/](docs/architecture/) (empieza por `source-structure.md`).
+
+| Carpeta (`src/feid_quality/`) | Qué hay |
+|---|---|
+| `modules/<contexto>/` | El negocio: `domain` (puro), `application` (casos de uso), `infrastructure` (tablas, repositorios, adaptadores) y `api.py`, la única fachada que ven los demás. Contextos: `projects`, `requirements`, `test_design`, `materialization`, `execution`, `exploration`, `test_items`, `representation`, `defects`, `governance`, `traceability`. |
+| `capabilities/` | El catálogo de operaciones (`catalog/`) y el `pipeline` por el que pasa cada llamada: permiso, autonomía, contrato (Pydantic), una transacción, versiones, auditoría y eventos. |
+| `entrypoints/` | Las puertas: `web` (NiceGUI), `cli`, `http_api` y `agents` (protocolo de agentes), `worker` (corridas). Solo llaman capacidades. |
+| `platform/` | Lo técnico compartido: persistencia y migraciones, configuración, archivos, HTTP, secretos, modelos de IA, gestores (Jira/Azure DevOps). |
+| `shared_kernel/` | Lo mínimo común: errores, tipos de artefacto, efectos. |
+| `bootstrap/` | El arranque: instalación, runtime, actores, scheduler y servidor web. |
+
+Las reglas de dependencia las hacen cumplir 32 contratos de import-linter, generados por `tools/architecture/generate_import_contracts.py` y guardados en `pyproject.toml`:
+
+```bat
+lint-imports
+```
+
+## Pruebas
+
+```bat
 python -m pytest -q
 ```
 
-Cada prueba usa su carpeta de datos y un almacén de secretos en memoria (`tests/conftest.py`); nunca tocan tus datos ni el Administrador de credenciales.
-
-## Estructura de pruebas
+Cada prueba usa su propia carpeta de datos y un almacén de secretos en memoria (`tests/conftest.py`): nunca toca tus datos ni el Administrador de credenciales. La batería completa tarda unos 3 minutos.
 
 | Carpeta | Cubre |
 |---|---|
-| `tests/architecture` | las reglas de dependencia y que el producto se importa solo |
-| `tests/unit` | dominio y casos de uso |
-| `tests/integration` | las capacidades sobre una instalación de verdad: ejecución, exploración, documentos, instalación |
-| `tests/contract` | el protocolo de agentes: línea de comandos y API |
-| `tests/e2e` | Chromium real, el conductor MCP y la aplicación con un navegador simulado (todas las páginas) |
-| `tests/test_release.py` | el paquete que se entrega y que el manual coincide con el producto |
+| `tests/architecture` | Los contratos de importación y que el producto se importa solo. |
+| `tests/unit` | Dominio, casos de uso y capacidades, por contexto. |
+| `tests/integration` | Las capacidades sobre una instalación de verdad: ejecución, exploración, documentos, instalación. |
+| `tests/contract` | El protocolo de agentes: línea de comandos y API local. |
+| `tests/e2e` | Chromium real, el conductor MCP y la aplicación con un navegador simulado. |
+| `tests/test_release.py` | El paquete que se entrega y que el manual coincide con el producto. |
 
-`sample_app/` es un servidor local (`python -m sample_app.server`) con API (`/health`, `/api/login`, `/api/items`) y UI (`/login`, `/clientes`). `scripts/seed_demo.py` crea un proyecto de demostración contra él (con `FEID_QUALITY_HOME` apuntando a una carpeta vacía).
+`sample_app/` es un servidor local (`python sample_app/server.py [puerto]`) con API (`/health`, `/api/login`, `/api/users/{id}`, `/api/items`) y UI (`/login`, `/clientes`). `scripts/seed_demo.py` crea un proyecto de demostración contra él.
 
 ## Manual de usuario
 
-Las fuentes están en `docs/manual/src/*.md` y las capturas en `docs/manual/img/`. Para regenerar `MANUAL_DE_USUARIO.md`, el HTML autocontenido y el PDF: `python scripts/build_manual.py` (`--no-pdf` omite el PDF). `tests/test_release.py` falla si el manual cita una imagen o enlace inexistente, o si deja de mencionar una aserción, acción UI, pantalla o variable de entorno que existe en el código: al añadir una función, documenta y regenera.
+Las fuentes están en `docs/manual/src/*.md` y las capturas en `docs/manual/img/`. `python scripts/build_manual.py` regenera `MANUAL_DE_USUARIO.md`, el HTML autocontenido y el PDF (`--no-pdf` omite el PDF). `tests/test_release.py` falla si el manual cita una imagen o un enlace inexistente, o si deja de mencionar una aserción, una acción UI, una pantalla o una variable de entorno que existe en el código: al añadir una función, documéntala y regenera.
 
 ## Añadir algo
 
-- **Una operación**: una `Capability` en `capabilities/catalog/` (contrato, efecto y qué hace llamando a fachadas), y su línea en `docs/architecture/capability-registry.md`.
-- **Una pantalla**: un módulo en `entrypoints/web/<contexto>/` con `register()`, que se llama desde `entrypoints/web/routes.py`; solo llama a capacidades y compone piezas del `design_system`.
-- **Una aserción**: `materialization/domain/assertions` (etiqueta y campos) y `execution/domain/evaluation` (cómo se evalúa).
-- **Una acción de navegador**: `materialization/domain/ui_steps` y los dos conductores de `execution/infrastructure` (`playwright_driver`, `mcp_driver`).
-- **Una tabla o columna**: en las tablas del módulo, y una migración en `platform/persistence/migrations/versions`.
-- **Un módulo**: su carpeta, y `python tools/architecture/generate_import_contracts.py --write`.
+- **Una operación**: una `Capability` en `capabilities/catalog/` (contrato de entrada y salida, efecto, y lo que hace llamando a las fachadas `api.py`), y su línea en `docs/architecture/capability-registry.md`.
+- **Una pantalla**: un módulo en `entrypoints/web/<contexto>/` con `register()`, llamado desde `entrypoints/web/routes.py`. Solo llama capacidades (`session.invoke`) y compone piezas de `design_system`.
+- **Una aserción**: `modules/materialization/domain/assertions.py` (etiqueta, campos y validación) y `modules/execution/domain/evaluation.py` (cómo se evalúa).
+- **Una acción de navegador**: `modules/materialization/domain/ui_steps.py` y los dos conductores de `modules/execution/infrastructure` (`playwright_driver.py`, `mcp_driver.py`).
+- **Una tabla o columna**: en `infrastructure/persistence/tables.py` del módulo, y una migración en `platform/persistence/migrations/versions/` (la prueba de esquema compara las dos).
+- **Un módulo**: su carpeta en `modules/`, y `python tools/architecture/generate_import_contracts.py --write`.
 
 ## Convenciones
 
-- Mensajes al usuario en español; errores de negocio como `InvalidValue`, `NotFound`, `PreconditionFailed`….
-- Nada que escriba secretos en la base, logs o exportaciones.
-- Cualquier cambio de formato del ZIP exige subir `schema_version`.
+- Identificadores y comentarios del código en inglés; textos para el usuario y documentación en español, tratando de «tú».
+- Errores de negocio como `InvalidValue`, `NotFound`, `PreconditionFailed` o `Conflict` (`shared_kernel/errors.py`); el pipeline los traduce a códigos.
+- Nada escribe secretos en la base, los logs ni las exportaciones: se guardan por nombre (`{{secret:NOMBRE}}`).
+- Los formatos que salen del producto llevan versión (`ltw.spec/1`, `ltw.report/1`, `ltw.failure/1`, `ltw.spec_bundle/1`, `ltw.package/1`, `ltw.evidence/1`): un cambio incompatible sube el número; añadir campos no.
+- La versión del producto está solo en `pyproject.toml`; el protocolo de agentes, el manual y `make_release.py` la leen de ahí.
 
 ## Empaquetado
 
-`scripts\build_exe.bat` (PyInstaller vía `nicegui-pack`). Si PyInstaller se queja del paquete `pathlib`, desinstálalo del entorno (`pip uninstall pathlib`) o compila en un venv limpio. `python scripts/make_release.py 1.0.0` genera el ZIP distribuible en `dist/`.
+`scripts\build_exe.bat` arma el ejecutable con PyInstaller (vía `nicegui-pack`) e incluye las migraciones. Si PyInstaller se queja del paquete `pathlib`, desinstálalo del entorno (`pip uninstall pathlib`) o compila en un venv limpio. El ejecutable no incluye Chromium: en el equipo destino hace falta `python -m playwright install chromium`.
+
+`python scripts/make_release.py [versión]` genera el ZIP distribuible en `dist/`, sin cachés, bases, evidencias ni credenciales; sin versión usa la de `pyproject.toml`.

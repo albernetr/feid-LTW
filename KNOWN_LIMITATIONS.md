@@ -3,79 +3,72 @@
 > Qué tan maduro está cada sección (estable / beta / experimental), con el aviso de responsabilidad completo: [README.md](README.md#qué-tan-maduro-está-cada-parte).
 
 ## Seguridad y alcance
-- **Sin autenticación propia**: la interfaz escucha solo en `127.0.0.1`, pero cualquier proceso local puede usarla. No la expongas a la red.
+- **Cuentas sin roles**: se entra con correo y contraseña o con el usuario de Windows, pero todas las cuentas tienen el mismo acceso. La interfaz escucha solo en `127.0.0.1`; no la expongas a la red.
 - Los ambientes pueden apuntar a hosts internos (por diseño). Ejecuta solo contra sistemas autorizados.
-- La redacción de secretos elimina los **valores registrados** (almacén/variables de entorno de autenticación) y los headers sensibles conocidos. Un dato sensible que el servidor devuelva en el cuerpo y que no sea un secreto registrado (p. ej. un token de sesión de una respuesta de login) se guarda en el historial. Trata el historial como restringido y usa *Retención*.
-- Los valores *escritos* en pasos UI como texto literal (sin `{{secret:…}}`) quedan en el caso y en el historial.
-- El bloqueo de hosts del ejecutor UI cubre navegaciones; no es un sandbox: recursos secundarios (imágenes, scripts) de otros hosts siguen cargándose.
-- En Linux sin servicio de secretos (sin Secret Service/KWallet) `keyring` puede fallar; se usa la variable de entorno del mismo nombre como alternativa.
-- **Actualización automática de token, modo comando**: el scheduler lo ejecuta sin supervisión, en esta máquina, con cualquier comando que hayas escrito — es, en la práctica, ejecución de código local automática y desatendida. Úsalo solo con scripts/CLIs de confianza; por eso se clasifica como experimental. El modo por petición HTTP no ejecuta nada local: reutiliza el mismo motor de peticiones que los casos de prueba.
+- La redacción de secretos elimina los **valores registrados** (almacén del sistema, variables de entorno de autenticación) y los headers sensibles conocidos. Un dato sensible que el servidor devuelva en el cuerpo y que no sea un secreto registrado (p. ej. el token de una respuesta de login) se guarda en el historial. Trata el historial como restringido y usa la retención.
+- Los valores escritos como texto literal en pasos UI (sin `{{secret:…}}`) quedan en la prueba y en el historial.
+- El bloqueo de hosts de las pruebas UI corta las **navegaciones** a otros hosts; no es un sandbox: imágenes y scripts de otros hosts siguen cargándose.
+- En Linux sin servicio de secretos (Secret Service/KWallet), `keyring` puede fallar; se usa la variable de entorno del mismo nombre.
+- **Renovación de token en modo comando** (experimental): el ambiente ejecuta, sin supervisión y en este equipo, el comando que escribiste, también desde el scheduler. Úsalo solo con scripts o CLIs de confianza. El modo **Petición HTTP** no ejecuta nada local.
 
-## Protocolo para agentes y espacio de trabajo
-- El diagnóstico de los fallos es **heurístico** (categorías por código HTTP, forma de la respuesta y tipo de error): orienta, no decide. `where_to_look` solo contiene lo que el autor de la spec puso en `code_hints`, el contrato OpenAPI importado y los cambios observados; la herramienta **no lee tu código**.
-- `POST /agent/v1/run` corre `run_spec` en un threadpool aparte (no bloquea el event loop de la interfaz mientras una suite larga está en curso) y guarda en el proyecto de la spec; para no dejar rastro usa la CLI sin `--persist`.
-- La spec cubre casos API (no casos UI) y no importa Postman/OpenAPI: eso lo hace el agente generando la spec.
-- El token de la API local vive en la base del workspace: con una base compartida, quien tenga acceso a ella lo ve. Regéneralo si hace falta.
-- El bloqueo de "solo local" de la API del agente exige DOS cosas a la vez: la IP real de la conexión (`request.client.host`) sea loopback, Y el header `Host` también lo sea (esto último, además, bloquea el acceso estilo DNS-rebinding desde un navegador). Igual, no expongas el puerto por un proxy/túnel/mapeo de contenedor que reescriba la IP de origen tal como la ve el proceso.
-- `POST /agent/v1/run` y `/agent/v1/validate` rechazan (413) un cuerpo de más de 5 MB antes de procesarlo, y la verificación del token bloquea (429) una IP tras 10 intentos fallidos en 60 segundos.
-- El historial del espacio de trabajo guarda el cuerpo enviado y la respuesta (hasta 100 000 caracteres) de cada envío, también en una base compartida: usa datos de preproducción.
-- Una petición a la vez en el editor (no hay varias pestañas de borrador); los separadores recuerdan su posición por navegador.
-- El editor JSON no ofrece autocompletado; el visor de respuestas limita el texto a 200 000 caracteres.
+## Protocolo para agentes
+- El diagnóstico de un fallo es **heurístico** (por código HTTP, forma de la respuesta y tipo de error): orienta, no decide. `where_to_look` solo contiene los `code_hints` de la spec, el contrato OpenAPI importado y los cambios observados; la herramienta **no lee tu código**.
+- `ltw.spec/1` describe casos API (método y ruta), no pruebas UI ni conversaciones, y no importa Postman ni OpenAPI: eso lo hace el agente al escribir la spec.
+- `POST /agent/v1/run` guarda en el proyecto de la spec; para no dejar rastro, usa la línea de comandos sin `--persist`.
+- El token de la API local se guarda en la base de la instalación: con una base compartida, quien tenga acceso a ella lo ve. Regéneralo desde **Banco de trabajo → Agente**, o fíjalo con `LTW_AGENT_TOKEN` (entonces solo se cambia en esa variable).
+- La API solo acepta llamadas cuya IP de origen **y** cuyo header `Host` sean locales (esto último bloquea el acceso estilo DNS-rebinding desde un navegador). No la publiques por un proxy, túnel o contenedor que reescriba la IP de origen.
+- Rechaza (413) un cuerpo de más de 5 MB y bloquea (429) una dirección tras 10 tokens incorrectos en 60 segundos.
+
+## Banco de trabajo
+- De cada respuesta se guardan hasta 50 000 caracteres (en el historial del banco y en el de ejecuciones). Las aserciones se evalúan con la respuesta completa y la pantalla avisa del corte. El historial guarda también el cuerpo enviado: usa datos de preproducción.
+- El visor de respuestas muestra hasta 200 000 caracteres; el editor JSON no autocompleta.
+- Se conservan los últimos 300 registros del historial de cada tipo por proyecto (los marcados con estrella no se borran).
+- Una ejecución que **cuenta** corre en un ambiente del proyecto de la prueba; en uno de otro proyecto es exploración.
+- Las capturas y el video de pantalla usan html2canvas, que se carga de internet (cdn.jsdelivr.net): sin conexión no se pueden tomar, y la aplicación lo dice.
 
 ## Observador de interfaces
-- Solo JSON. Respuestas o cuerpos que no son JSON se cuentan pero no se analizan; no hay WebSockets ni streaming.
-- El tap escucha solo en `127.0.0.1`, habla HTTP simple con quien llama (no termina TLS; hacia el destino sí puede usar https), reenvía una petición por conexión y rechaza cuerpos `chunked` o de más de 5 MB. Se detiene al cerrar la aplicación.
-- Un tap añade una escritura a la base por llamada: no es para carga alta.
-- El enmascarado se basa en nombres de campo; un dato sensible con un nombre no previsto se guardaría en los ejemplos y muestras. Úsalo en preproducción.
-- Lo «obligatorio» y los cambios se infieren de lo observado: un campo que aún no apareció no se conoce, y un cambio de comportamiento que no altera la forma del JSON no se detecta (para eso están los casos de regresión).
-- Las interfaces se identifican por el nombre del módulo: tap e historial solo se unifican si usan el mismo nombre.
+- Solo JSON: lo que no es JSON se cuenta pero no se analiza; no hay WebSockets ni streaming.
+- El tap escucha solo en `127.0.0.1`, habla HTTP simple con quien llama (no termina TLS; hacia el destino sí puede usar https), atiende una petición por conexión y rechaza (413) cuerpos de más de 5 MB. Se detiene al cerrar la aplicación.
+- Cada llamada que pasa por un tap escribe en la base: no es para carga alta.
+- El enmascarado se basa en nombres de campo; un dato sensible con un nombre no previsto quedaría en ejemplos y muestras. Úsalo en preproducción.
+- Lo «obligatorio» y los cambios se infieren de lo observado: un campo que aún no apareció no se conoce, y un cambio de comportamiento que no altera la forma del JSON no se detecta (para eso están las pruebas de regresión).
+- Las interfaces se identifican por el nombre del componente: un tap y el historial solo se unen si usan el mismo nombre.
 
-## Reiniciar workspace
-- Borra la base y, por defecto, las evidencias; **no se puede deshacer** y no hay papelera. Exporta antes (`/portable`) si quieres conservar algo.
-- No toca los secretos del Administrador de credenciales: son por nombre, no por workspace, y podrían usarse en otro ambiente.
-- Por línea de comandos (`python run.py --reset-workspace --yes`) actúa sobre el workspace que `FEID_QUALITY_HOME` (o el valor por defecto) resuelva en ese momento; cierra el scheduler y la interfaz antes, o puede fallar por archivo en uso.
+## Reiniciar, eliminar y archivar
+- **Reiniciar el workspace** borra toda la base y, salvo que marques **Conservar evidencias**, las evidencias; no se puede deshacer ni hay papelera. Con una base compartida (Azure SQL) la borra para todo el equipo. No toca los secretos del Administrador de credenciales. Por línea de comandos (`python run.py --reset-workspace --yes`) actúa sobre la instalación que resuelva `FEID_QUALITY_HOME` en ese momento: cierra antes el scheduler y la interfaz.
+- **Eliminar un proyecto con su contenido** es irreversible: se lleva su historial, sus ambientes, taps, interfaces observadas, conversaciones y su historial del banco. Exporta antes si quieres conservar algo.
+- **Archivar un proyecto** solo impide elegirlo como activo; sus programaciones no se disparan mientras está archivado, pero lo que ya está corriendo termina.
+- No se elimina una prueba que usa un flujo o una suite, ni un flujo que usa una programación o una suite: hay que quitarlos de ahí antes.
 
-## Eliminar un proyecto con su contenido
-- Irreversible y no hay papelera: exporta antes (`/portable`) si quieres conservar algo de ese proyecto.
-- No toca el historial del Laboratorio (`lab_history`): es por autor, no por proyecto, así que ese registro sigue existiendo.
-- No revierte un ambiente creado como copia en otro proyecto (p. ej. al correr una suite contra otro ambiente): esas copias son recursos independientes.
-- El borrado **seguro** (el que exige que no queden recursos «bloqueantes») también limpia ahora el historial de ejecuciones y las interfaces observadas de ese proyecto, aunque no cuenten como bloqueantes: si lo contrario te sorprende, es a propósito — ya no deja nada huérfano.
-
-## Deshabilitar un proyecto
-- No pausa nada que ya esté corriendo; solo impide que se vuelva a **seleccionar** como activo (y lo desactiva si lo estaba). Una programación de ese proyecto no se dispara mientras está deshabilitado (el scheduler la omite), pero una suite ya en ejecución al momento de deshabilitarlo sigue hasta terminar.
-- Importar un workspace no pasa por la validación de nombre duplicado ni preserva automáticamente el estado `disabled` del destino con la estrategia «merge» (si el proyecto ya existe, «merge» no lo toca en absoluto: conserva el que ya tenías, no el del paquete).
-
-## Componentes creados manualmente (sin contrato)
-- Sin catálogo de operaciones: no hay exploración automática ni «Crear caso» por operación, porque no hay nada que leer. Sigue funcionando crear Casos API directamente y ligarlos al componente desde el propio editor del caso.
-- Solo se pueden editar (nombre, tipo, ambiente) si son manuales; uno importado desde un contrato mantiene nombre/versión/operaciones tal como los declara el origen — para cambiarlos hay que reimportar.
-- El tipo «Frontend» es solo informativo (para el inventario y el filtro); no cambia qué puede hacer el componente ni lo conecta con Casos UI automáticamente.
+## Componentes
+- Sin contrato no hay exploración automática; sí se pueden agregar operaciones a mano, con **Crear caso** para cada una, y se conservan al importar el contrato después.
+- Para cambiar lo que declara un contrato importado hay que reimportarlo (con el catálogo de contrato vacío).
+- «Frontend» es informativo (inventario y filtros); no conecta el componente con las pruebas UI.
 
 ## Base de datos compartida
-- SQLite sobre un recurso de red depende de que el sistema de archivos respete los bloqueos; algunos NAS no lo hacen bien. Para uso concurrente intenso se necesitaría un servidor de base de datos (no incluido).
-- La detección de conflictos cubre la edición de casos, casos UI y suites; el resto de pantallas escribe «el último gana».
-- Los pasos con ambiente propio y el enriquecimiento aplican a casos API; los casos UI no usan reglas de enriquecimiento.
-- El historial guarda el body enviado y las respuestas completas (hasta 50 000 caracteres): pensado para preproducción; no uses datos personales reales.
+- Una carpeta compartida con SQLite depende de que el sistema de archivos respete los bloqueos (en red se evita el modo WAL); algunos NAS no lo hacen bien. Para un equipo, usa Azure SQL (**Configuraciones → Base de datos**).
+- La detección de conflictos («Otra persona cambió…») cubre lo que se edita en el banco (pruebas, flujos, suites, elementos de colección) y las conversaciones; el resto de las pantallas guarda «el último gana».
+- Las reglas de enriquecimiento de un flujo se aplican a los pasos API; un paso UI recibe las variables del flujo, pero no reglas de enriquecimiento.
 
 ## Sitios de terceros
-- **Google bloquea la automatización**: una búsqueda en `google.com` desde el ejecutor devolvió su página «unusual traffic» (detección de bots). La herramienta no intenta evadir ni resolver esas verificaciones; para pruebas usa sitios propios o autorizados. El modo de sesión **«Extensión de Chrome (MCP)»** (Ambientes → Sesión para Casos UI) ayuda con esto — el sitio ve tu navegador de uso diario, no uno que Playwright acaba de lanzar — pero no es una garantía: una protección que mire otras señales igual puede dispararse.
-- Un caso solo puede navegar dentro del host de su ambiente: probar dos sitios distintos requiere dos casos/ambientes. En modo «Extensión de Chrome (MCP)» ese corte no es a nivel de red (no hay forma de interceptar la navegación antes de que pase): se detecta recién después, leyendo la URL a la que terminó llegando.
-- **Cuidado con aserciones débiles**: `assert_url` solo mira la URL, que cambia antes de que cargue la página (y también en páginas de bloqueo). Para dar por buena una navegación, espera un elemento del contenido (`assert_visible` / `assert_text`) y, si aplica, verifica que *no* aparece un mensaje de error.
+- **Google bloquea la automatización**: una búsqueda en `google.com` devuelve su página de «tráfico inusual». La herramienta no intenta evadir esas verificaciones; para probar, usa sitios propios o autorizados. El modo de sesión **Extensión de Chrome (MCP)** ayuda (el sitio ve tu navegador habitual), pero no lo garantiza.
+- Una prueba UI solo navega dentro del host de su ambiente; dos sitios distintos requieren dos pruebas o dos ambientes. En modo MCP el corte se detecta después de navegar, leyendo la URL a la que se llegó.
+- **Cuidado con aserciones débiles**: verificar la URL no prueba que la página cargó (cambia antes, y también en páginas de bloqueo). Espera un elemento del contenido y, si aplica, verifica que *no* aparece un mensaje de error.
 
 ## Funcionalidad
-- Sin importadores Postman/Bruno, sin OAuth2/Basic, sin reportes HTML/JUnit, sin ejecución en paralelo.
-- **Exploración automática**: solo ejecuta lecturas (GET); nunca llama POST/PUT/PATCH/DELETE. El emparejamiento de identificadores con parámetros de ruta es por **nombre** (`dataset_id` ↔ un listado llamado `datasets`), no por tipo: puede tomar un identificador del formato equivocado para una ruta cuyo parámetro se llama parecido, lo que aparece como un «400 formato inválido» en vez de un hallazgo real — conviene revisarlo antes de dar por buena esa fila. No autentica por sí sola: si el servicio requiere token, pásalo con `--header "Authorization: Bearer …"` (CLI) o con las cabeceras del caso antes de explorar.
-- JSONPath es un subconjunto (`$.a.b[0]['k'][*]`); no soporta filtros `?()` ni recursión `..`.
-- El grabador importa solo locators directos (`get_by_label/text/role/test_id/placeholder`) y las acciones listadas; selectores CSS, `.first/.nth`, `filter`, `evaluate`, esperas y expresiones regulares se **reportan** y deben recrearse a mano.
-- Casos UI en modo **«Extensión de Chrome (MCP)»**: necesita Node.js instalado y, una vez, instalar la extensión «Playwright Extension» del navegador — nada de esto se valida ni se instala solo. Los pasos **«Verificar texto»/«Verificar valor»** no están soportados todavía en este modo (se probó contra el servidor real que leer un valor con otra acción de por medio podía devolver el de un campo distinto — mejor rechazar explícito que arriesgar una aserción que mienta); tampoco los locators por **testid** (el árbol de accesibilidad no los expone). El protocolo en sí se validó contra el paquete real (`@playwright/mcp`), pero el enganche específico vía la extensión (no solo el servidor sin ella) no se pudo probar de punta a punta en esta sesión por no tener la extensión instalada.
-- Los OpenAPI con `$ref` externos se rechazan. Los `$ref` circulares (modelos recursivos) se aceptan cortando la recursión donde se repite: ahí el esquema queda abierto y la validación contra el contrato es más permisiva.
-- La cancelación de una suite es cooperativa: espera a que termine el caso en curso.
-- La suite se ejecuta en el proceso de la interfaz; cerrar la pestaña no la detiene, cerrar la aplicación sí.
-- Las ejecuciones perdidas se evalúan por programación al iniciar el scheduler (una vez, o se omiten según política); no se recuperan todas las ocurrencias intermedias.
-- El scheduler no es un servicio de Windows: hay que mantener `scheduler.bat` abierto (o crear una tarea programada propia).
-- El lock del scheduler se recupera 120 s después del último latido si el proceso murió sin liberarlo.
+- Sin importadores de Postman, Bruno o HAR. La autenticación de un ambiente es **Bearer** o **API Key** (con renovación opcional); no hay OAuth2 ni Basic integrados.
+- Las pruebas de una suite y los pasos de un flujo corren uno tras otro, no en paralelo.
+- **Exploración automática de un contrato**: solo lecturas (GET). Empareja identificadores con parámetros de ruta por **nombre** (`dataset_id` ↔ un listado `datasets`), así que puede probar con un identificador del formato equivocado y mostrar un «400» que no es un hallazgo. Si el servicio pide token, pásalo con `--header` (línea de comandos) o con la cabecera de la pantalla.
+- JSONPath es un subconjunto: `$.a.b[0]['k'][*]`, siempre con `$` y el índice entre corchetes; sin filtros `?()` ni recursión `..`.
+- **Codegen** convierte solo locators directos (`get_by_label/text/role/test_id/placeholder`, con `.first` o `.nth`), las acciones de clic, escribir, teclas, marcar y elegir, y las verificaciones `expect` de visible, oculto, texto y valor. El resto (selectores CSS, `dblclick`, `hover`, `evaluate`, esperas…) se **reporta** para recrearlo a mano; el script nunca se ejecuta.
+- Pruebas UI en modo **Extensión de Chrome (MCP)**: necesita Node.js (`npx`) y, una vez, la extensión «Playwright Extension» del navegador; nada de eso se instala solo.
+- Los contratos OpenAPI con `$ref` externos se rechazan; los recursivos se aceptan cortando donde se repiten, y ahí la validación contra el contrato es más permisiva.
+- Las corridas de flujos y suites avanzan en un hilo de la aplicación: cerrar la pestaña no las detiene, cerrar la aplicación sí, y la corrida queda «en curso» en el historial hasta cancelarla. Cancelar espera a que termine el paso en curso.
+- El scheduler no es un servicio de Windows: hay que mantener `scripts\scheduler.bat` abierto (o crear una tarea programada). Evalúa cada programación perdida una vez al arrancar, según su política, sin recuperar todas las ocurrencias intermedias. Si murió sin liberar su candado, otro puede tomarlo 120 segundos después del último latido.
 
 ## Plataformas y entrega
-- Alcance actual: **Windows con Python 3.11+ instalado**. Probado en Windows 11 con Python 3.13; Linux/macOS no se han validado.
-- La base está en `data/` dentro del paquete: no se ejecuta desde ubicaciones de solo lectura sin caer al perfil del usuario, y los secretos **no** viajan con el paquete (están en el Administrador de credenciales de cada equipo).
-- El ejecutable PyInstaller no incluye Chromium de Playwright: los casos UI requieren `python -m playwright install chromium` en el equipo destino (o una instalación previa de Playwright).
-- NiceGUI 3.x es requisito (la subida de archivos cambió respecto a 2.x).
+- Alcance actual: **Windows con Python 3.11 o superior**. Probado en Windows 11 con Python 3.13; Linux y macOS no se han validado.
+- Los datos van en `FEID_QUALITY_HOME`; si no está definida, en `data/` junto al programa (si existe y se puede escribir) o en `%LOCALAPPDATA%\FEID Quality`. Los secretos **no** viajan con los datos: están en el Administrador de credenciales de cada equipo.
+- El ejecutable de PyInstaller no incluye Chromium: las pruebas UI necesitan `python -m playwright install chromium` en el equipo destino.
+- Requiere NiceGUI 3.x.
+- Azure SQL necesita `pyOpenSSL` 24.x (la 25 rompe `python-tds`); está fijado en `requirements.txt`.
