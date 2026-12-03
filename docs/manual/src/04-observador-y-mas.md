@@ -506,7 +506,7 @@ En **Configuraciones → Modelos de IA** registras los modelos, locales o en la 
 
 ![Modelos de IA](img/86-modelos-ia.png)
 
-La tabla dice el proveedor, el modelo, si es **Local** o **Nube**, cuál está **En uso** y qué le falta al que no puede contestar. ⚡ lo pone en uso, ✎ lo edita y 🗑 lo elimina con su clave. También puedes elegirlo en el asistente del Banco de trabajo.
+La tabla dice el proveedor, el modelo, si es **Local** o **Nube**, cuál está **En uso** y qué le falta al que no puede contestar. ⚡ lo pone en uso, ✎ lo edita y 🗑 lo elimina con su clave. También puedes elegirlo en el asistente del Banco de trabajo. Si ninguno está en uso (el primero que registras, o después de eliminar el que lo estaba), el que guardas queda en uso.
 
 **Nuevo modelo** pide:
 

@@ -113,6 +113,9 @@ def _save(ctx: CapabilityContext, data: ModelFields) -> ModelOutput:
         raise ApprovalRequired('Dejar salir datos hacia un servicio externo lo decide una persona')
     if data.secret_value:
         governance.store_secret(ctx.connection, saved.connector.secret_ref, data.secret_value, by=ctx.actor.id, at=utc_now())
+    if governance.find_model(ctx.connection, governance.active_model_id(ctx.connection)) is None:
+        # none in use (the first one, or the one in use was deleted): this one is, choosing among several is a person's
+        governance.use_model(ctx.connection, saved.id, by=ctx.actor.id, at=utc_now())
     ctx.touch(CONNECTOR, saved.id)
     return ModelOutput(model=_out(ctx, saved))
 

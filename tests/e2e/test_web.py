@@ -79,7 +79,7 @@ async def test_a_deleted_account_is_out(signed_in: User, account, call):
 async def test_every_page_opens(signed_in: User, account, project, installation, route):
     installation.as_(installation.person(account['id']))('projects.active.set', {'project_id': project.id})
     await signed_in.open(route)
-    await signed_in.should_not_see('500')
+    await signed_in.should_not_see('Server error')   # NiceGUI's error page; a «500» may be a value on the page
     await signed_in.should_not_see(marker='login-email')
 
 

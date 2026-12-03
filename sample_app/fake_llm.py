@@ -43,6 +43,11 @@ def _default_reply(user):
     if 'Descripción de lo que hay que probar' in user:
         return '```json\n' + json.dumps({'format': 'ltw.spec/1', 'name': 'generado', 'environments': [{'name': 'api', 'base_url': 'http://127.0.0.1:8765'}],
                                          'cases': [{'name': 'health', 'method': 'GET', 'path': '/health', 'environment': 'api', 'assertions': [{'type': 'status', 'expected': 200}]}]}) + '\n```'
+    if 'Instrucción de refinamiento' in user and 'actual (JSON):' in user:   # the Specification assistant refines
+        item = json.loads(user.split('actual (JSON):', 1)[1].split('\n\nInstrucción de refinamiento', 1)[0])
+        if isinstance(item.get('title'), str):
+            item['title'] += ' (refinada)'
+        return json.dumps(item, ensure_ascii=False)
     if 'Conversación:' in user:   # llm.judge_conversation (veredicto de una conversación de Chat)
         return json.dumps({'pass': True, 'reasoning': 'La conversación cumple con lo pedido en el criterio.'})
     if 'Objetivo de la conversación' in user or 'Conversación hasta ahora' in user:   # llm.suggest_next_turn
