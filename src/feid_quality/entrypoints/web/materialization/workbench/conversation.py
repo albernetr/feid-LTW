@@ -1354,7 +1354,7 @@ def build(tab, bench):
     # preguntas, anotar algo para después, o directamente seguir la conversación actual con el bot (un turno
     # puntual para revisar, o varios de corrido si se lo pides así). `pending_instruction` no se guarda: es un borrador.
     # Reconoce una orden de captura/video por palabra clave antes de llamar al modelo, sin gastar una llamada
-    # solo para clasificar eso — barato y determinístico (sigue sin acción real detrás: ver BACKLOG.md, Fase D).
+    # solo para clasificar eso — barato y determinístico.
     PENDING_INSTRUCTION = {'value': ''}
     CAPTURE_KEYWORDS = ('captura', 'screenshot')
     VIDEO_KEYWORDS = ('video', 'grabar', 'grabación', 'grabacion')
