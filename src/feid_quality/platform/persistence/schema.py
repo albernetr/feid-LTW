@@ -20,6 +20,7 @@ NAMING_CONVENTION = {
 METADATA = MetaData(naming_convention=NAMING_CONVENTION)
 
 UUID = Unicode(36)          # TEXT on SQLite, NVARCHAR(36) on SQL Server; an id may also be a given text
+ArtifactRef = Unicode(64)   # any artifact's id: a UUID, or a longer one (an observed interface's is a sha1, 40)
 Name = Unicode(255)
 Key = Unicode(128)
 LongText = UnicodeText      # TEXT / NVARCHAR(MAX)

@@ -2,7 +2,7 @@
 from sqlalchemy import Boolean, Column, ForeignKey, Index, Table, Unicode, UniqueConstraint, text
 
 from feid_quality.platform.persistence.schema import (
-    METADATA, UUID, Json, Key, Name, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
+    METADATA, UUID, ArtifactRef, Json, Key, Name, Number, UtcTimestamp, enum_check, enum_column_type, json_checks)
 
 from ...domain.account import SignIn
 from ...domain.assistant_thread import ThreadSubject
@@ -19,7 +19,7 @@ AUDIT_EVENTS = Table(
     Column('capability_id', Key, nullable=False),
     Column('project_id', UUID),
     Column('artifact_type', Key),
-    Column('artifact_id', UUID),
+    Column('artifact_id', ArtifactRef),
     Column('artifact_version', Number),
     Column('outcome', enum_column_type(_OUTCOMES), nullable=False),
     Column('correlation_id', UUID, nullable=False),

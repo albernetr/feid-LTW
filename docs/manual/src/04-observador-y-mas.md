@@ -491,7 +491,7 @@ Con una conexión guardada, **Llevar datos de una base a la otra** hace lo mismo
 - **Con el historial:** también las ejecuciones, sin lo enviado ni lo recibido.
 - **Vista previa** dice qué pasaría, sin escribir nada. **Llevar los datos** aparece después. Es **todo o nada**.
 
-No lleva lo que tampoco lleva un paquete (ver [14.1](#s-14-1)).
+No lleva lo que tampoco lleva un paquete (ver [14.1](#s-14-1)), ni cuentas, modelos de IA o defectos: al pasar a usar la otra base, si no tiene cuentas, la aplicación pide crear la primera. Los contadores de códigos sí viajan, así que un código nunca se repite.
 
 ## 15.7 Carpeta de evidencia y memoria del asistente
 
