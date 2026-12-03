@@ -221,7 +221,7 @@ Para eliminar una prueba que usa un flujo, quítala antes de él: **Vínculos** 
 
 Una colección guarda lo que quieres tener a mano sin que sea una prueba. Puedes ejecutar sus elementos cuantas veces quieras y **nunca cuentan**.
 
-- **Nueva colección** (botón de carpeta): **Nombre** y **Compartida con el proyecto**. Sin proyecto activo queda personal y **suelta**.
+- **Nueva colección** (botón de carpeta): **Nombre** y **Compartida con el proyecto**. Sin proyecto activo queda personal y **suelta**. Dos colecciones que ves no pueden llamarse igual (sin distinguir mayúsculas).
 - Al agregar un elemento indicas **Nombre**, **Colección** (o **… o una colección nueva**, que puede ser **La nueva, compartida con el proyecto**), **Fijar la respuesta** y **Nota (opcional)**.
 - En la lista, la chincheta indica respuesta fijada, la hoja una nota y la marca verde que ya se convirtió en prueba.
 

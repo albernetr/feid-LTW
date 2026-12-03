@@ -34,10 +34,10 @@
 - Lo «obligatorio» y los cambios se infieren de lo observado: un campo que aún no apareció no se conoce, y un cambio de comportamiento que no altera la forma del JSON no se detecta (para eso están las pruebas de regresión).
 - Las interfaces se identifican por el nombre del componente: un tap y el historial solo se unen si usan el mismo nombre.
 
-## Reiniciar, eliminar y archivar
+## Reiniciar, eliminar y deshabilitar
 - **Reiniciar el workspace** borra toda la base y, salvo que marques **Conservar evidencias**, las evidencias; no se puede deshacer ni hay papelera. Con una base compartida (Azure SQL) la borra para todo el equipo. No toca los secretos del Administrador de credenciales. Por línea de comandos (`python run.py --reset-workspace --yes`) actúa sobre la instalación que resuelva `FEID_QUALITY_HOME` en ese momento: cierra antes el scheduler y la interfaz.
 - **Eliminar un proyecto con su contenido** es irreversible: se lleva su historial, sus ambientes, taps, interfaces observadas, conversaciones y su historial del banco. Exporta antes si quieres conservar algo.
-- **Archivar un proyecto** solo impide elegirlo como activo; sus programaciones no se disparan mientras está archivado, pero lo que ya está corriendo termina.
+- **Deshabilitar un proyecto** solo impide elegirlo como activo; sus programaciones no se disparan mientras está deshabilitado, pero lo que ya está corriendo termina.
 - No se elimina una prueba que usa un flujo o una suite, ni un flujo que usa una programación o una suite: hay que quitarlos de ahí antes.
 
 ## Componentes

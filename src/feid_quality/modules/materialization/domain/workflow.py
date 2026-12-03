@@ -59,8 +59,11 @@ def enrichment_problems(ops, previous_aliases) -> list[str]:
             problems.append(f'{label}: indica el nombre del {"header" if target == "headers" else "parámetro"}')
         if target == 'path' and action != 'set':
             problems.append(f'{label}: la ruta solo admite «Asignar»')
-        if target == 'body' and action == 'remove' and not key:
+        field = key.lstrip('$').strip('.')      # «$.», the new rule's start, says no field yet
+        if target == 'body' and action == 'remove' and not field:
             problems.append(f'{label}: indica qué campo quitar')
+        if target == 'body' and action == 'set' and not field:      # the engine refuses it when it runs
+            problems.append(f'{label}: indica en qué campo del body se asigna (p. ej. $.cliente.id)')
         if target == 'body' and key and not key.startswith('$'):
             problems.append(f'{label}: la ruta del body debe empezar con $ (p. ej. $.cliente.id)')
         if action == 'remove':

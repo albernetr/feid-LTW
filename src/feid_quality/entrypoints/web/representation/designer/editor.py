@@ -467,8 +467,8 @@ def designer_edit(doc: str = '', schema: str = ''):
         def _preview_record_row():
             records = _preview_records(applies_to.value, pid)
             if not records and applies_to.value not in WITH_RECORDS:
-                ui.label('Vista previa con dato real: no disponible para este «Aplica a» en esta fase -- '
-                         'elige Historia de usuario o Caso de prueba.').classes('text-xs text-gray-400')
+                ui.label('La vista previa con un registro real solo está para Historia de usuario y Caso de prueba; '
+                         'aquí se ve con valores de ejemplo.').classes('text-xs text-gray-400')
                 return
             options = {'': 'Ninguno (usar el valor de ejemplo / lorem ipsum)'}
             options.update({r['id']: (r.get('title') or r['id'][:8]) for r in records})

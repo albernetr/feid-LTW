@@ -38,7 +38,8 @@ class _Following:
         self.client = ui.context.client   # what follows an await still belongs to this page
         self.cancelled = False
         self.run_id: str | None = None
-        with ui.dialog().props('persistent') as self.dialog, ui.card().classes('w-96').mark('run-follow'):
+        # at the root of the page: whoever starts it may be redrawn meanwhile («Guardar y ejecutar» saves first)
+        with self.client.layout, ui.dialog().props('persistent') as self.dialog,                 ui.card().classes('w-96').mark('run-follow'):
             ui.label(title).classes('text-lg font-semibold')
             ui.linear_progress(show_value=False).props('indeterminate')
             self.count = ui.label('Iniciando…').classes('text-xs text-gray-500')
@@ -94,6 +95,7 @@ class _Following:
 
     def close(self) -> None:
         self.dialog.close()
+        self.dialog.delete()      # one per run: they never pile up on the page
 
 
 async def run_and_follow(target_type: str, target_id: str, title: str, *, project_id: str,

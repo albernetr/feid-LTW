@@ -225,7 +225,7 @@ Agrega o cambia campos de lo que enviará ese paso con datos de pasos anteriores
 - **Vista previa** muestra lo que se enviaría con la última respuesta registrada de cada paso anterior, las reglas aplicadas (✓) y los problemas (✗). No envía nada.
 - **Listo** cierra el cuadro. Las reglas se guardan con el flujo.
 
-Una regla solo puede usar pasos **anteriores**; se valida al guardar. Si al ejecutar falta el dato, el paso termina en **Error** con el motivo y **no se envía nada**.
+Una regla solo puede usar pasos **anteriores**, y **Asignar** o **Quitar** en el body necesitan un campo (`$.` solo no basta); se valida al guardar. Si al ejecutar falta el dato, el paso termina en **Error** con el motivo y **no se envía nada**.
 
 **Ejemplo.** *Iniciar sesión y crear un pedido con ese token.* Crea las pruebas **Login** y **Crear pedido**, agrégalas a un flujo como `login` y `pedido`, elige en `pedido` el ambiente **Pedidos** y enriquécelo:
 

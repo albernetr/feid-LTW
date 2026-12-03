@@ -7,7 +7,7 @@ import dataclasses
 import datetime as dt
 import uuid
 
-from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
+from feid_quality.shared_kernel.errors import Conflict, InvalidValue, NotFound, PreconditionFailed
 
 from ..domain.collection import Collection, CollectionItem, pin
 from ..domain.session import SessionKind, SessionScope
@@ -20,8 +20,17 @@ def _kind(kind) -> SessionKind:
         raise InvalidValue('Tipo de elemento de colección inválido')
 
 
+def _title_free(repository, actor_id: str, project_id: str | None, title: str, except_id: str | None = None) -> None:
+    """Two collections the same person sees never share a name: picking one by its name must not be a guess."""
+    wanted = (title or '').strip().casefold()
+    for found in repository.visible(actor_id=actor_id, project_id=project_id, include_loose=project_id is None):
+        if found.id != except_id and found.title.strip().casefold() == wanted:
+            raise Conflict(f'Ya tienes una colección llamada «{found.title}»')
+
+
 def create(repository, *, owner_id: str, project_id: str | None, title: str, shared: bool = False,
            description: str = '', at: dt.datetime, id: str | None = None) -> Collection:
+    _title_free(repository, owner_id, project_id, title)
     collection = Collection(id=id or str(uuid.uuid4()), owner_id=owner_id, project_id=project_id,
                             title=(title or '').strip(), description=description or '', created_at=at, updated_at=at,
                             scope=SessionScope.PROJECT if shared else SessionScope.USER)
@@ -78,6 +87,7 @@ def update(repository, collection_id: str, *, actor_id: str, project_id: str | N
     fields = {}
     if title is not None and title.strip() != current.title:
         _owned(current, actor_id, 'cambiarle el nombre')
+        _title_free(repository, actor_id, project_id, title, except_id=current.id)
         fields['title'] = title.strip()
     if shared is not None and shared != current.shared:
         _owned(current, actor_id, 'decidir si se comparte')
