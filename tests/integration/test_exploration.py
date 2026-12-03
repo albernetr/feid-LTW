@@ -100,6 +100,28 @@ def test_a_turn_is_sent_and_its_answer_read(project, chat_app):
     assert 'hola' in json.dumps(said['sent_body']) and (said['reply'] or said['problem'])
 
 
+def test_a_conversation_keeps_its_thread_is_saved_and_runs_again_on_a_thread_of_its_own(project, chat_app):
+    env = project.environment(chat_app.url, 'bot')
+    chat = {'message_path': '$.message', 'thread_request_path': '$.conversation_id', 'thread_response_path': '$.thread_id',
+            'reply_path': '$.respuesta', 'options_path': '$.conversation.replies[0].options[*].label'}
+    request = {'method': 'POST', 'environment_id': env, 'url': '/api/chat/messages', 'chat': chat,
+               'body': json.dumps({'message': '', 'attributes': {'consent': True}})}
+    first = project('execution.conversations.turn', message='hola', request=request)
+    assert first['reply'].startswith('¡Gracias por aceptar!') and first['thread_id'] and first['options'] == ['Sí', 'No']
+    second = project('execution.conversations.turn', message='a mi familia', request=request, thread_id=first['thread_id'])
+    assert second['thread_id'] == first['thread_id'] and 'nombre completo' in second['reply']
+    assert chat_app.server.threads[first['thread_id']]['turn'] == 2                          # the same conversation there
+
+    saved = project('execution.conversations.save_turn', request=request, message='hola', turn_number=1,
+                    workflow_title='Cotizar')
+    project('execution.conversations.save_turn', request=request, message='a mi familia', turn_number=2,
+            workflow_id=saved['workflow_id'])
+    assert project('execution.conversations.messages_of', workflow_id=saved['workflow_id'])['messages'] == ['hola', 'a mi familia']
+    run, steps = project.run_target('WORKFLOW', saved['workflow_id'])
+    assert run['outcome'] == 'PASSED' and len(steps) == 2, run
+    assert len(chat_app.server.threads) == 2 and all(t['turn'] == 2 for t in chat_app.server.threads.values())
+
+
 def test_the_map_of_a_conversation_keeps_its_branches(project, refused):
     test = project('materialization.implementations.create', title='bot', steps=[{
         'kind': 'CONVERSATION', 'technical': {'method': 'POST', 'path': '/'}}])['implementation']['id']

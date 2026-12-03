@@ -1,0 +1,77 @@
+"""The AI assistant against a stand-in model —a spec written from a description, a form refined, a conversation judged
+and its next turn suggested— and that what goes to a report never carries the value of a secret."""
+import base64
+import json
+
+from feid_quality.entrypoints.agents import protocol
+
+FILE = lambda out: base64.b64decode(out['content_base64'])      # noqa: E731
+TALK = [{'who': 'user', 'text': 'quiero un pedido'}, {'who': 'bot', 'text': '¿De qué producto?', 'options': ['Café', 'Té']}]
+
+
+# --------------------------------------------------------------------------- the assistant
+
+def test_a_spec_is_written_from_a_description_validated_and_not_saved(project, model):
+    made = project('agents.specs.generate', description='Que /health conteste 200')
+    assert made['spec']['format'] == 'ltw.spec/1' and made['spec']['cases'][0]['path'] == '/health'
+    assert 'Que /health conteste 200' in model.requests[-1]['body']['messages'][-1]['content']
+    assert project('materialization.implementations.list')['implementations'] == []
+
+
+def test_a_test_case_of_the_form_is_refined_and_what_does_not_fit_is_refused(project, model, refused):
+    item = {'title': 'Cobro', 'preconditions': '', 'steps': [{'action': 'pagar', 'expected': 'recibo'}]}
+    draft = project('test_design.drafts.refine', kind='test_case', item=item, instruction='hazlo más claro')['draft']
+    assert draft['title'] == 'Cobro (refinada)' and draft['steps'][0]['action'] == 'pagar'
+    model.server.replies += ['no es JSON'] * 3
+    with refused('PRECONDITION_FAILED'):
+        project('test_design.drafts.refine', kind='test_case', item=item, instruction='otra vez')
+
+
+def test_a_conversation_is_judged_and_its_next_turn_suggested(project, model, refused):
+    model.server.replies.append('Veredicto: {"pass": true, "reasoning": "El bot pide el producto con opciones."}')
+    verdict = project('execution.conversations.judge', messages=TALK, criterion='Pide el producto')
+    assert verdict['passed'] and verdict['reasoning']
+    assert 'Pide el producto' in model.requests[-1]['body']['messages'][-1]['content']
+    model.server.replies += ['{"pass": "quizá"}'] * 3                        # never an invented verdict
+    with refused('PRECONDITION_FAILED'):
+        project('execution.conversations.judge', messages=TALK)
+    model.server.replies.clear()
+    model.server.replies.append(json.dumps({'text': 'Café', 'option': 'Café', 'done': False, 'collected': {'producto': 'Café'}}))
+    turn = project('execution.conversations.suggest_turn', messages=TALK, instruction='Pide un café', data_goals=['producto'])
+    assert turn == {'text': 'Café', 'option': 'Café', 'done': False, 'collected': {'producto': 'Café'}}
+    model.server.replies.append(json.dumps({'reply': 'Elige una de las opciones del bot.', 'action': 'continue',
+                                            'autopilot': True, 'instruction': 'Pide un café'}))
+    help_ = project('execution.conversations.assistant_reply', conversation=TALK, text='¿qué hago ahora?')
+    assert help_['reply'] == 'Elige una de las opciones del bot.' and help_['action'] == 'continue' and help_['autopilot']
+
+
+def test_without_a_model_the_assistant_says_why_and_nothing_is_sent(project, refused):
+    with refused('PRECONDITION_FAILED'):
+        project('execution.conversations.judge', messages=TALK)
+
+
+# --------------------------------------------------------------------------- secrets in what is reported
+
+def test_a_failure_report_shows_the_request_without_the_secret(agent, call, sample_app):
+    call('governance.secrets.store', name='CLAVE_API', value='tok-secreto-123')
+    spec = {'format': 'ltw.spec/1', 'name': 'Secreto', 'project': 'Agente',
+            'environments': [{'name': 'api', 'base_url': sample_app.url}],
+            'cases': [{'name': 'items', 'method': 'GET', 'path': '/api/items',
+                       'headers': {'Authorization': 'Bearer {{secret:CLAVE_API}}', 'X-Clave': '{{secret:CLAVE_API}}'},
+                       'assertions': [{'type': 'status', 'expected': 418}]}]}
+    report = protocol.run(agent, spec)
+    [failure] = report['failures']
+    assert failure['request']['headers'] and 'tok-secreto-123' not in json.dumps(report)
+    assert 'tok-secreto-123' not in failure['brief_markdown'] and 'tok-secreto-123' not in failure['repro']['curl']
+
+
+def test_the_evidence_of_a_run_never_carries_the_secret(project, call, sample_app):
+    call('governance.secrets.store', name='CLAVE', value='tok-secreto-456')
+    env = project.environment(sample_app.url, auth={'type': 'bearer', 'secret': 'CLAVE'})
+    test = project.http('items', 'GET', '/api/items', {'type': 'status', 'expected': 418}, environment=env,
+                        headers={'X-Otra': '{{secret:CLAVE}}'})
+    record = project.run(test)
+    assert record['status'] == 'failed'
+    for format in ('md', 'html'):
+        text = FILE(project('execution.evidence_report.export', record_id=record['id'], format=format)).decode('utf-8')
+        assert 'items' in text and 'tok-secreto-456' not in text, format
