@@ -158,12 +158,9 @@ class SchemaForm:
 
 
 def declared_values(fields: list[dict], values: dict) -> dict:
-    """Only what the schema declares (plus the migration's `legacy`), so a value of another schema never travels."""
+    """Only what the schema declares, so a value of another schema never travels."""
     keys = {f['key'] for f in fields}
-    kept = {k: v for k, v in values.items() if k in keys}
-    if values.get('legacy'):
-        kept['legacy'] = values['legacy']
-    return kept
+    return {k: v for k, v in values.items() if k in keys}
 
 
 def placed_keys(elements) -> set:

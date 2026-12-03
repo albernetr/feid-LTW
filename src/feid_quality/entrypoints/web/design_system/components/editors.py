@@ -27,7 +27,7 @@ async def read_upload(event):
 
 
 def custom_list_editor(values, key, on_change, with_done=True):
-    """Lista editable genérica. `with_done=True` (Check/legacy Lista): shape [{text, done}], con casilla por
+    """Lista editable genérica. `with_done=True` (Checklist): shape [{text, done}], con casilla por
     fila (mismo shape que ya usan Definición de Listo/Hecho). `with_done=False` (Lista, viñetas simples):
     shape [str, ...], sin casilla. Si el valor guardado no matchea la forma esperada (p. ej. quedó de cuando
     este field_key era otro field_type), se trata como vacío en vez de reventar — nunca se asume la forma de

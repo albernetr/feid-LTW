@@ -96,6 +96,4 @@ def move(repo: TestItemRepository, item_id: str, *, project_id: str, to_project_
     cleared = {'environments': len(current.definition.get('environment_ids') or []),
                'modules': len(rules.component_module_group_ids(current.definition))}
     definition = {**current.definition, 'environment_ids': [], 'module_group_ids': []}
-    definition.pop('module_group_id', None)
-    definition.pop('environment_id', None)
     return _save(repo, current, by=by, at=at, project_id=to_project_id, definition=definition), cleared

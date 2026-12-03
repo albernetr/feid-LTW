@@ -216,7 +216,7 @@ def _template_only_field_keys(input_templates):
 def _table_field_catalog(input_templates):
     """Campos propios TIPO TABLA de las Plantillas de entrada asociadas -- sin ninguna asociada, o sin
     ninguno de ese tipo, no hay nada para elegir (una Tabla en modo 'campo' sin field_key se descarta al
-    guardar, ver core._clean_layout_node). Mismo criterio "la primera de la lista gana" que _field_catalog."""
+    guardar, ver nodes._clean_layout_node). Mismo criterio "la primera de la lista gana" que _field_catalog."""
     table_fields = {}
     for input_template in (input_templates or []):
         for n in iter_template_fields(input_template.get('body')):
@@ -397,10 +397,8 @@ def designer_edit(doc: str = '', schema: str = ''):
         attrs_preview_state = {'open': False}
 
         def toggle_attrs_preview():
-            # "Vista previa (campos)" (ver attrs_document_view) -- un ANCLA DE CENTRO más, NUNCA aparece sola
-            # en el riel (ver workspace_layout) -- este botón es la única forma de abrirla/cerrarla, para
-            # poder cambiar entre la vista previa legacy (Secciones y campos, recién migrada) y la nativa del
-            # Diseñador (Lienzo/Documento) mientras ambas conviven, sin dejarla abierta siempre por defecto.
+            # «Vista previa (campos)» (attrs_document_view) is one more centre anchor, never in the rail on its own: this
+            # button is the only way to open or close it, next to the Lienzo/Documento of the design.
             if attrs_preview_state['open']:
                 workspace_handle['value'].remove_from_center('attrs_document')   # tells _on_attrs_preview_removed
                 return
@@ -428,8 +426,8 @@ def designer_edit(doc: str = '', schema: str = ''):
             typography_button(lambda: document_view.refresh())
 
         name = kind = applies_to = description = None
-        # "Secciones y campos" (render_sections, más abajo): mismos nonlocal que spec_templates.py usa para
-        # sus dos vistas (lista/lienzo) + "Historias relacionadas" -- 'list' por defecto, igual que ahí.
+        # «Secciones y campos» (render_sections, below) and «Historias relacionadas»: their two views (list / canvas),
+        # the list one by default.
         attrs_body_rows = attrs_canvas_rows = attrs_linked_story_panel = attrs_sections_panel = None
         attrs_view_mode = {'value': 'list'}
 
@@ -452,11 +450,7 @@ def designer_edit(doc: str = '', schema: str = ''):
 
         @ui.refreshable
         def _input_template_row():
-            # Sale de la tabla `templates` real (no de spec_templates directo) -- tipo INPUT/MIXED, misma
-            # Category que "Aplica a" (ver LEGACY_APPLIES_TO_TO_CATEGORY). Filtra a `entity_type` que empiece
-            # con 'spec_templates:' -- un report_layouts con Tipo Entrada/Mixta todavía no tiene un árbol de
-            # captura real (su Region/Element es el mismo de siempre, sin noción de "campo propio"), así que
-            # no sirve todavía como Plantilla de entrada asociada, aunque ya aparezca con ese Tipo. Selección
+            # The capture schemas of the same «Aplica a» (_schema_templates).
             # MÚLTIPLE: un diseño puede combinar campos propios de varias Plantillas de entrada a la vez (ver
             # _field_catalog/_field_types_for/_table_field_catalog, que ya agregan sobre una lista).
             options = {t['id']: t['name'] for t in _schema_templates(applies_to.value, pid)}
@@ -495,16 +489,8 @@ def designer_edit(doc: str = '', schema: str = ''):
             _attrs_panels_refresh()
 
         def render_general():
-            # Mismo panel "Configuración" en el riel que ya usan Plantillas/Historias de usuario/Casos de
-            # prueba (ver spec_templates.py::render_general) -- homologado acá: Nombre/Tipo/Aplica a/
-            # Descripción eran los únicos campos que quedaban sueltos arriba del lienzo, sin seguir ese
-            # patrón compartido. `kind` ('input'/'output'/'mixed') es nuevo -- hoy solo una etiqueta (nada en
-            # ElementKind distingue todavía un árbol de captura de uno de reporte), pero necesaria para que
-            # domain_bootstrap.sync_legacy_templates() derive el Template.type real en vez de asumir OUTPUT
-            # siempre (ver docs/design/plantillas-dominio.md, fusión Plantillas/Diseñador). A diferencia de
-            # spec_templates.py (que NO se toca: sigue validando/ofreciendo solo 'input'/'output'), acá se usa
-            # el eje PROPIO `core.REPORT_LAYOUT_KINDS`/`REPORT_LAYOUT_APPLIES_TO` -- nunca el compartido
-            # `TEMPLATE_KINDS`/`TEMPLATE_APPLIES_TO` que Plantillas también valida.
+            # The «Configuración» panel of the rail, as in the other documents: name, kind, «Aplica a» and description.
+            # The kind (input / output / mixed) is chosen once: a schema and a document are different things.
             nonlocal name, kind, applies_to, description
             name = ui.input('Nombre', value=(current or {}).get('name', '')).props('outlined dense').classes('w-full').mark('layout-name')
             ui.label(f'Versión: {version}').classes('text-xs text-gray-400')
@@ -516,9 +502,7 @@ def designer_edit(doc: str = '', schema: str = ''):
                     .on_value_change(lambda e: _attrs_panels_refresh())
                 if current:   # a schema and a document are different things: the kind is chosen once
                     kind.disable()
-                # "Aplica a" sale de las 7 Category REALES del sistema (ver domain_bootstrap.CATEGORY_SEEDS),
-                # no de un dict suelto -- cada una guarda su propio valor legacy vía CATEGORY_CODE_TO_APPLIES_TO
-                # (la inversa de LEGACY_APPLIES_TO_TO_CATEGORY, que ya usa sync_legacy_templates()).
+                # «Aplica a»: what the document is about (APPLIES_TO_LABELS).
                 applies_to_options = dict(APPLIES_TO_LABELS)
                 applies_to = ui.select(applies_to_options, value=(current or {}).get('applies_to', 'user_story'), label='Aplica a') \
                     .props('outlined dense').classes('grow').mark('layout-applies-to')
@@ -538,20 +522,13 @@ def designer_edit(doc: str = '', schema: str = ''):
                 ui.checkbox('Incluye Pie de página', value=state['has_footer']).mark('layout-has-footer').on_value_change(on_has_footer_change)
             _input_template_row()
             _preview_record_row()
-            # Nombre/Descripción NO refrescan `document_view` -- a diferencia de spec_templates.py, acá
-            # ninguno de los dos aparece en la vista previa (el título del documento exportado lee
-            # `name.value` recién al exportar, ver _export) -- refrescar en cada tecla no cambiaría nada y
-            # arriesgaría el mismo problema de foco que perder un refreshable en pleno tecleo (ver memoria
-            # de sesión).
+            # Name and description do not redraw `document_view`: neither shows in the preview (the exported title reads
+            # `name.value` when exporting), and redrawing on each key would lose the focus of the field being typed in.
             applies_to.on_value_change(_on_applies_to_change)
 
-        # --- "Secciones y campos" / "Historias relacionadas" -- PUERTO FIEL de spec_templates.py::
-        # render_sections/render_linked_story (mismo árbol legacy 'field'/'group', mismas vistas lista/
-        # lienzo, mismo catálogo CUSTOM_FIELD_TYPES, mismo radio-options-editor): se edita exactamente igual
-        # (`d['attrs']` en vez de `d['body']`), para GARANTIZAR el mismo comportamiento -- la única diferencia
-        # es dónde aterriza al GUARDAR (botón «Guardar» del riel, ver save() más abajo): Template.list_attributes/
-        # list_external_attributes (dominio nuevo, DATOS) en vez de spec_templates.body (legacy). Nunca
-        # Template.body/header/footer -- eso es presentación (un diseño de SALIDA), un concepto distinto.
+        # --- «Secciones y campos» / «Historias relacionadas»: the fields a capture schema declares (`d['attrs']`, a tree
+        # of 'field' / 'group' nodes), in a list or on a canvas. «Guardar» keeps them as the schema's fields — never as
+        # the body, header or footer of a design, which is presentation.
         def render_sections():
             nonlocal attrs_sections_panel
 
@@ -667,8 +644,8 @@ def designer_edit(doc: str = '', schema: str = ''):
             attrs_body_rows = _body_rows
             attrs_body_rows()
 
-            # ---------------------------------------------------------------- Vista de lienzo (mismo patrón
-            # de arrastre que spec_templates.py -- grilla de 12 columnas, drag&drop, panel de propiedades).
+            # ---------------------------------------------------------------- canvas view: a 12-column grid,
+            # drag and drop, and the properties of the node chosen.
             attrs_drag_state = {'kind': None, 'siblings': None, 'index': None, 'field_key': None}
             attrs_selected = {'node': None}
 
@@ -909,7 +886,7 @@ def designer_edit(doc: str = '', schema: str = ''):
             """SIEMPRE la misma grilla de 12 columnas, sea un Contenedor fila/columna o una región de primer
             nivel (Encabezado/Cuerpo/Pie): el `col_span` de cada hijo decide si queda en línea con el
             siguiente o pasa a una fila nueva (el grid de CSS empaqueta solo, sin que haga falta envolver a
-            mano en un Contenedor fila) -- layout_to_blocks (core.pack_grid_rows) hace exactamente lo mismo
+            mano en un Contenedor fila) -- layout_to_blocks (rendering.pack_grid_rows) hace exactamente lo mismo
             del lado del documento exportado, así que el lienzo y la vista previa siempre quedan de acuerdo."""
             with ui.element('div').style('display:grid;grid-template-columns:repeat(12,1fr);gap:8px;width:100%'):
                 for index, node in enumerate(nodes):
@@ -1396,8 +1373,7 @@ def designer_edit(doc: str = '', schema: str = ''):
         # Mismo bloque Nivel 1 (`workspace_layout`) que ya usan Historias de usuario/Casos de prueba -- acá con
         # DOS anclas de centro (Lienzo y Documento, los 2 paneles MAYORES del área de diseño): por defecto se
         # ven lado a lado (center_mode='split', ver get_pref de arriba), con un botón para alternar a pestañas
-        # (verlos de a uno). El Lienzo solo tiene Encabezado/Cuerpo/Pie -- "Configuración" (homologado con
-        # spec_templates.py), "Elementos" (la paleta para arrastrar) y "Propiedades" (el detalle del nodo
+        # (verlos de a uno). El Lienzo solo tiene Encabezado/Cuerpo/Pie -- "Configuración", "Elementos" (la paleta para arrastrar) y "Propiedades" (el detalle del nodo
         # seleccionado) son las pestañas del riel lateral. `workspace_layout` renderiza TODOS los side_panels
         # en la misma pasada (Quasar oculta los inactivos con CSS, no es lazy) -- 'general' va primero para
         # que `name`/`kind`/`applies_to`/`description` (nonlocal, asignados recién quando render_general()

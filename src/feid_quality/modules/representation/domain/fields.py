@@ -14,7 +14,6 @@ from typing import Any
 from feid_quality.shared_kernel.errors import InvalidValue
 
 KEY = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
-LEGACY_KEY = 'legacy'   # what a migration could not place (D5); never declared, never validated
 
 
 class AttributeType(str, Enum):
@@ -169,7 +168,6 @@ def _clean(kind: AttributeType, field: FieldDefinition, value: Any, path: str) -
 def clean_record(fields, values: dict | None, path: str = '$') -> dict:
     """Every declared field, cleaned; unknown keys are refused, so a typo never vanishes silently."""
     values = dict(values or {})
-    legacy = values.pop(LEGACY_KEY, None) if path == '$' else None
     declared = {f.key: f for f in fields}
     unknown = sorted(set(values) - set(declared))
     if unknown:
@@ -180,6 +178,4 @@ def clean_record(fields, values: dict | None, path: str = '$') -> dict:
         if field.required and value in (None, '', [], {}):
             raise InvalidValue(f'{path}.{field.key}: «{field.label}» es obligatorio', path=f'{path}.{field.key}')
         cleaned[field.key] = value
-    if legacy:
-        cleaned[LEGACY_KEY] = legacy
     return cleaned

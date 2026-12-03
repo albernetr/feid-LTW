@@ -1,5 +1,5 @@
-"""The JSONPath subset every engine speaks: `$.a.b[0]['k'][*]` (and the legacy `a.b.0`). Read, set and remove a
-value, and compare two JSON values for people."""
+"""The JSONPath subset every engine speaks: `$.a.b[0]['k'][*]` (an index always between brackets). Read, set and
+remove a value, and compare two JSON values for people."""
 from __future__ import annotations
 
 import json
@@ -48,8 +48,8 @@ def extract_path(data, path):
                     raise PathError(path)
                 next_values.extend(node)
                 wildcard = True
-            elif index is not None or (name is not None and name.isdigit() and isinstance(node, list)):
-                position = int(index if index is not None else name)
+            elif index is not None:
+                position = int(index)
                 if not isinstance(node, list) or position >= len(node):
                     raise PathError(path)
                 next_values.append(node[position])
@@ -73,8 +73,6 @@ def set_path(data, path, value):
         following = None if last else parts[position + 1][0]
         if kind == '*':
             raise ValueError('«[*]» no se puede usar para asignar')
-        if kind == 'k' and isinstance(node, list) and str(key).isdigit():
-            kind, key = 'i', int(key)
         if kind == 'k':
             if not isinstance(node, dict):
                 raise ValueError(f'No se puede asignar «{key}» porque el valor anterior no es un objeto')
@@ -117,8 +115,8 @@ def remove_path(data, path):
                     for item in node:
                         walk(item, i + 1)
             return
-        if isinstance(node, list) and (kind == 'i' or (kind == 'k' and str(value).isdigit())):
-            position = int(value)
+        if isinstance(node, list) and kind == 'i':
+            position = value
             if position < len(node):
                 if last:
                     del node[position]

@@ -14,10 +14,10 @@ def test_a_field_is_edited_with_the_layouts_widget_or_what_its_type_implies():
 
 
 def test_only_what_the_schema_declares_travels_and_criteria_round_trip():
-    assert declared_values([{'key': 'as_a'}], {'as_a': 'x', 'other': 1, 'legacy': {'v': 1}}) == {'as_a': 'x', 'legacy': {'v': 1}}
+    assert declared_values([{'key': 'as_a'}], {'as_a': 'x', 'other': 1}) == {'as_a': 'x'}
     stored = [{'id': 'c1', 'code': 'CA-1', 'text': '', 'format': 'GHERKIN',
-               'attributes': {'given': 'g', 'when': 'w', 'then': 't', 'legacy': {'status': 'met'}}},
+               'attributes': {'given': 'g', 'when': 'w', 'then': 't'}},
               {'id': 'c2', 'text': 'libre', 'format': 'FREE_TEXT', 'attributes': {}}]
     assert _criteria_payload(_criteria_state(stored)) == [
-        {'text': '', 'given': 'g', 'when': 'w', 'then': 't', 'id': 'c1', 'legacy': {'status': 'met'}},
+        {'text': '', 'given': 'g', 'when': 'w', 'then': 't', 'id': 'c1'},
         {'text': 'libre', 'id': 'c2'}]

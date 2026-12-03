@@ -46,10 +46,9 @@ def _criteria(repository: RequirementRepository, entries: list[dict], current: t
     for entry in entries:
         criterion_id = entry.get('id') if entry.get('id') and entry['id'] not in taken else str(uuid.uuid4())
         code = known[criterion_id].code if criterion_id in known else None
-        extra = {'legacy': entry['legacy']} if entry.get('legacy') else None
         built = AcceptanceCriterion.build(id=criterion_id, position=len(result), text=entry.get('text', ''),
                                           given=entry.get('given', ''), when=entry.get('when', ''),
-                                          then=entry.get('then', ''), code=code, extra=extra)
+                                          then=entry.get('then', ''), code=code)
         if built is None:
             continue
         if built.code is None:

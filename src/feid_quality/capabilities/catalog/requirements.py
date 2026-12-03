@@ -34,7 +34,6 @@ class CriterionIn(_Input):
     given: str = ''
     when: str = ''
     then: str = ''
-    legacy: dict | None = None
 
 
 class CriterionOut(BaseModel):

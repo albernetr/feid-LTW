@@ -23,7 +23,6 @@ def record(s: dict, how: dict | None = None) -> dict:
     """`s`: the specification's data (as its capability answers it); `how`: see `how_of`."""
     how = how or {'linked_case_id': None, 'steps': {}}
     attributes = dict(s['attributes'])
-    attributes.pop('legacy', None)
     linked = how.get('linked_case_id')
     steps = []
     for step in s['steps']:

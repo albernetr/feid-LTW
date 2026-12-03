@@ -55,15 +55,13 @@ class AcceptanceCriterion:
 
     @classmethod
     def build(cls, *, id: str, position: int, text: str = '', given: str = '', when: str = '', then: str = '',
-              code: str | None = None, extra: dict | None = None) -> 'AcceptanceCriterion | None':
+              code: str | None = None) -> 'AcceptanceCriterion | None':
         """None for a criterion without any content (dropped)."""
         text, given, when, then = (v.strip() for v in (text or '', given or '', when or '', then or ''))
         if not (text or given or when or then):
             return None
         gherkin = bool(given or when or then)
         attributes = {'given': given, 'when': when, 'then': then} if gherkin else {}
-        if extra:
-            attributes.update(extra)
         return cls(id=id, position=position, text=text,
                    format=CriterionFormat.GHERKIN if gherkin else CriterionFormat.FREE_TEXT,
                    attributes=attributes, code=code)

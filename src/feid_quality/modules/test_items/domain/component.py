@@ -1,5 +1,5 @@
 """What a component is (backend, frontend or both), the modules it belongs to and its tags (CR-5/CR-6), read from
-its `definition` — tolerant of records saved before each field existed."""
+its `definition`."""
 from __future__ import annotations
 
 from feid_quality.shared_kernel.errors import InvalidValue, PreconditionFailed
@@ -9,11 +9,8 @@ from feid_quality.shared_kernel.http import HTTP_METHODS
 def component_flags(component):
     """(is_backend, is_frontend): a component can be both at once — a full-stack monolith (Next.js with API
     routes, Django/Rails serving HTML and API from one process) is ONE deployable unit that does both, not
-    two. Tolerant of records saved before this existed, which only had an exclusive `type` ('backend'|'frontend')."""
-    if 'is_backend' in component or 'is_frontend' in component:
-        return bool(component.get('is_backend')), bool(component.get('is_frontend'))
-    legacy = component.get('type', 'backend')
-    return legacy != 'frontend', legacy == 'frontend'
+    two."""
+    return bool(component.get('is_backend')), bool(component.get('is_frontend'))
 
 
 def component_kind_label(component):
@@ -24,12 +21,8 @@ def component_kind_label(component):
 
 
 def component_module_group_ids(component):
-    """Los Módulos de un componente. Tolerante de registros guardados antes de que un componente pudiera
-    pertenecer a más de uno a la vez (que solo tenían `module_group_id`, singular)."""
-    if 'module_group_ids' in component:
-        return list(component['module_group_ids'] or [])
-    legacy = component.get('module_group_id')
-    return [legacy] if legacy else []
+    """The modules a component belongs to (one or several)."""
+    return list(component.get('module_group_ids') or [])
 
 
 def component_tags(component):

@@ -11,7 +11,6 @@ STATUS_WORDS = {'DRAFT': 'draft', 'IN_REVIEW': 'draft', 'APPROVED': 'ready', 'AC
 def record(r: dict) -> dict:
     """`r`: the requirement's data (as its capability answers it)."""
     attributes = dict(r['attributes'])
-    attributes.pop('legacy', None)
     process = {key: attributes.get(key) for key in PROCESS_FIELDS}
     custom = {k: v for k, v in attributes.items() if k not in BUILTIN_KEYS}
     story = {'id': r['id'], 'project_id': r['project_id'], 'title': r['title'], 'content': r['description'],
@@ -29,7 +28,7 @@ def record(r: dict) -> dict:
     for c in r['criteria']:
         attrs = c['attributes'] or {}
         criterion = {'id': c['id'], 'text': c['text'], 'given': attrs.get('given', ''), 'when': attrs.get('when', ''),
-                     'then': attrs.get('then', ''), 'status': (attrs.get('legacy') or {}).get('status', 'pending')}
+                     'then': attrs.get('then', ''), 'status': 'pending'}
         if c.get('code'):
             criterion['code'] = c['code']
         story['criteria'].append(criterion)

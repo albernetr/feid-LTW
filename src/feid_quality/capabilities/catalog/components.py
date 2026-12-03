@@ -74,17 +74,9 @@ def _environment_view(found: execution.Environment) -> EnvironmentView:
 
 
 def _environments_of(component: test_items.TestItem, known: list[execution.Environment]) -> list[EnvironmentView]:
-    """The linked environments and, for one saved before links existed, those whose base URL is the one its
-    contract declares."""
-    definition = component.definition
-    ids = list(definition.get('environment_ids') or ([definition['environment_id']] if definition.get('environment_id')
-                                                     else []))
+    """The environments linked to it (importing its contract links the one it declares)."""
     by_id = {e.id: e for e in known}
-    found = [by_id[i] for i in ids if i in by_id]
-    base = test_items.module_base_url(definition)
-    if base:
-        found += [e for e in known if e.id not in ids and (e.base_url or '').rstrip('/') == base.rstrip('/')]
-    return [_environment_view(e) for e in found]
+    return [_environment_view(by_id[i]) for i in component.definition.get('environment_ids') or [] if i in by_id]
 
 
 class _Project:

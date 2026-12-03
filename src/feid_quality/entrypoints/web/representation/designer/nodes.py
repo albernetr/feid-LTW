@@ -49,7 +49,7 @@ CUSTOM_FIELD_TYPES_WITH_OPTIONS = ('radio',)
 # Incluye los METADATOS de registro (title/feature_id/priority/status/story_points/assigned_to/depends_on para
 # HU; title/story_id/feature_id/priority/type/linked_case_id para Caso de prueba) — ya no están fuera de toda
 # plantilla: son campos conocidos más, que cada plantilla ubica donde quiera (las 4 por defecto los agrupan en
-# su propio grupo "General", ver DEFAULT_SPEC_TEMPLATES más abajo).
+# su propio grupo "General": los esquemas incorporados, representation.ensure_builtin_schemas).
 KNOWN_STORY_FIELDS = ('title', 'feature_id', 'priority', 'status', 'as_a', 'i_want', 'so_that', 'content', 'criteria',
                       'given', 'when', 'then', 'definition_of_ready', 'definition_of_done', 'business_rules',
                       'assumptions', 'risks', 'out_of_scope', 'story_points', 'assigned_to', 'depends_on',
@@ -88,7 +88,7 @@ def _clean_template_node(entry, known):
     label = (entry.get('label') or '').strip()
     kind = entry.get('kind')
     width = entry.get('width') if entry.get('width') in ('full', 'half') else 'full'
-    # col_span (1-12, Fase 2: diseñador visual): aditivo a `width` — ver core.node_col_span. Un valor fuera de
+    # col_span (1-12, Fase 2: diseñador visual): aditivo a `width` — ver editor.node_col_span. Un valor fuera de
     # rango o ausente se descarta acá (None), y node_col_span lo deriva de `width` al leerlo.
     col_span = entry.get('col_span')
     col_span = col_span if isinstance(col_span, int) and 1 <= col_span <= 12 else None
@@ -179,13 +179,12 @@ def custom_field_type_catalog(body):
     campos propios de TODAS las plantillas visibles de un proyecto, para sugerir reusar un field_key al editar
     una plantilla de SALIDA -- este es el catálogo de UNA sola plantilla, para comparar antes/después al
     editarla (ver _field_impact) o para resolver el tipo real de un campo en tiempo de render (ver
-    report_designer.py)."""
+    representation/application/rendering.py)."""
     return {n['field_key']: n['field_type'] for n in iter_template_fields(body) if n.get('field_key') and n.get('field_type')}
 
 
-# Nombres legibles de los campos FIJOS conocidos (core.KNOWN_FIELDS_BY_APPLIES_TO) — solo para el selector
-# "Campo existente" de un editor de árbol de plantilla; no es un contrato de datos, por eso vive acá y no en
-# core.py. Compartido entre el editor de Plantillas (ya retirado) y el Diseñador (Secciones y campos).
+# Nombres legibles de los campos FIJOS conocidos (KNOWN_FIELDS_BY_APPLIES_TO) — solo para el selector
+# "Campo existente" del Diseñador (Secciones y campos); no es un contrato de datos.
 KNOWN_FIELD_LABELS = {
     'defect': {'title': 'Título', 'severity': 'Severidad', 'priority': 'Prioridad', 'description': 'Descripción',
                'steps_to_reproduce': 'Pasos para reproducir', 'expected_result': 'Resultado esperado',
@@ -231,8 +230,8 @@ CUSTOM_SENTINEL = '__custom__'
 
 
 # Íconos curados para una SECCIÓN (nodo 'group') — el riel dinámico de Historia de usuario/Caso de prueba
-# (ver core.template_top_level_groups) usa este ícono para su pestaña; sin elegir uno, cae a 'folder'.
-ICON_SEP = '@@'   # ver el comentario junto a icon_select en report_designer.py — nunca llega a pantalla
+# (document_page) usa este ícono para su pestaña; sin elegir uno, cae a 'folder'.
+ICON_SEP = '@@'   # ver icon_options en editor.py — nunca llega a pantalla
 GROUP_ICON_OPTIONS = {
     'folder': 'Carpeta (general)', 'edit_note': 'Notas', 'description': 'Documento', 'checklist': 'Lista',
     'fact_check': 'Validación', 'business_center': 'Negocio', 'science': 'Ciencia / pruebas',
@@ -373,7 +372,7 @@ def node_from_element(element: dict) -> dict:
 # --------------------------------------------------------------------------- cleaning of a design tree (E5.4)
 
 # --------------------------------------------------------------------------- report_layouts (Reportería,
-# diseñador visual tipo Dreamweaver/Webflow — pieza NUEVA y separada de spec_templates/`body`, que no se toca):
+# diseñador visual tipo Dreamweaver/Webflow, separado de los campos de un esquema de captura):
 # un árbol de CONTENEDORES (fila/columna, estilo CSS flex — nunca x/y de píxeles, ver docs/plan de la sesión)
 # dentro de tres regiones fijas Encabezado/Cuerpo/Pie. Cada diseño es propio de un proyecto (sin biblioteca
 # global todavía). Fase 1: 'container'/'line'/'table' (literal). Fase 2: 'text'/'image' (fijos) y 'list'/
@@ -492,7 +491,7 @@ def _clean_layout_node(entry):
     # 'source'='template' referencia un campo propio (field_type declarado) de alguna de las Plantillas de
     # entrada asociadas al diseño (`report_layouts.input_template_ids`); 'source'='row' solo tiene sentido como hijo de
     # un 'repeat' -- saca su valor de una columna (por posición, `column_index`) de la fila que ese 'repeat'
-    # está clonando en este momento, ver report_designer.py; 'source'='related' solo tiene sentido como hijo
+    # está clonando en este momento, ver rendering.py; 'source'='related' solo tiene sentido como hijo
     # de un 'related' -- saca un dato (o la última corrida real) del Caso de prueba que ese 'related' está
     # clonando. Sin field_key (o sin column_index válido en modo 'row') el nodo no sirve de nada todavía (el
     # usuario lo soltó pero no eligió qué mostrar) -- se descarta, mismo criterio que un 'table' en modo

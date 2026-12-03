@@ -119,7 +119,7 @@ def _criteria_state(criteria):
         attributes = c.get('attributes') or {}
         result.append({'id': c.get('id'), 'code': c.get('code'), 'text': c.get('text') or '',
                        'given': attributes.get('given', ''), 'when': attributes.get('when', ''),
-                       'then': attributes.get('then', ''), 'legacy': attributes.get('legacy'),
+                       'then': attributes.get('then', ''),
                        'gherkin': c.get('format') == 'GHERKIN'})
     return result
 
@@ -132,8 +132,6 @@ def _criteria_payload(criteria):
             item.update(given=c.get('given') or '', when=c.get('when') or '', then=c.get('then') or '')
         if c.get('id'):
             item['id'] = c['id']
-        if c.get('legacy'):
-            item['legacy'] = c['legacy']
         payload.append(item)
     return payload
 
@@ -240,7 +238,7 @@ def _page(pid, current):
                         .mark('requirement-criterion-text') \
                         .on_value_change(lambda e, c=c: (c.__setitem__('text', e.value), changed()))
         ui.button('Agregar criterio', icon='add', on_click=lambda: (state['criteria'].append(
-            {'id': None, 'code': None, 'text': '', 'given': '', 'when': '', 'then': '', 'legacy': None,
+            {'id': None, 'code': None, 'text': '', 'given': '', 'when': '', 'then': '',
              'gherkin': gherkin_default}), changed(), criteria_rows.refresh())) \
             .props('outline dense color=primary').mark('requirement-add-criterion')
 

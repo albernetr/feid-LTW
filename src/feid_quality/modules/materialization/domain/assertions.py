@@ -44,6 +44,10 @@ _NUMERIC = ('status', 'response_time_max', 'json_length', 'numeric_greater', 'nu
 _VARIABLE_NAME = re.compile(r'[\w.-]+')
 
 
+def _json_path(path) -> bool:
+    return isinstance(path, str) and path.strip().startswith('$')
+
+
 def assertion_problem(rule) -> str | None:
     """What is wrong with an assertion rule, in words for a person, or None."""
     if not isinstance(rule, dict):
@@ -55,6 +59,8 @@ def assertion_problem(rule) -> str | None:
     for field in spec['fields']:
         if rule.get(field) in (None, ''):
             return f'Falta el campo «{field}» en {kind}'
+    if 'path' in spec['fields'] and not _json_path(rule['path']):
+        return f'La ruta de {kind} es JSONPath y empieza con $ (p. ej. $.items[0].id): «{rule["path"]}»'
     if kind == 'json_schema' and not isinstance(rule.get('schema'), dict):
         return 'json_schema requiere un schema (objeto)'
     if kind == 'json_type' and rule.get('expected') not in JSON_TYPES:
@@ -86,6 +92,8 @@ def extraction_problem(rule) -> str | None:
         return f'Origen de extracción no soportado: {source}'
     if source in ('header', 'regex') and not str(rule.get('path') or '').strip():
         return f'La extracción «{name}» necesita una ruta'
+    if source == 'json' and not _json_path(rule.get('path')):
+        return f'La extracción «{name}» toma una ruta JSONPath que empieza con $ (p. ej. $.token)'
     return None
 
 
