@@ -472,3 +472,6 @@ Encontrados el 2026-12-01 al contrastar el manual con el producto y comprobados 
 | ID | Ajuste |
 |---|---|
 | CR-32 ✅ | Editor de peticiones API: tiempo de espera por petición; extraer de un header, del código HTTP o con una expresión regular (hoy solo JSONPath); «Agregar validación del contrato»; ejecutar una prueba guardada en otro ambiente sin cambiarla |
+| CR-33 ✅ | Hallazgos de la revisión del manual, comprobados uno a uno: «Crear caso» desde un componente abre con su ambiente (y «a mano» con el componente); la evidencia lleva las capturas como imagen; prefijo de defectos en Identificadores; el criterio Gherkin muestra su resumen; los informes usan los estados de las pantallas; el visor muestra los diseños visuales; programaciones editables; `{{now_*}}` en hora local; aviso de base compartida al reiniciar; la captura no promete una carpeta; versión única del producto; proyecto inexistente = «no existe»; Quasar en español |
+
+Propuestas, sin hacer: brief para agente de las fallas UI (`ltw.failure/1` hoy es de HTTP); servir `html2canvas` desde la instalación en vez del CDN; un solo nombre para «Historias de usuario» / «Requisitos».

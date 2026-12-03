@@ -28,9 +28,15 @@ def leaf(view: dict, name: str | None = None) -> dict:
         step['assertions'] = [{'label': _label(a['rule'], a['label']), 'passed': a['passed'], 'actual': a['actual']}
                               for a in view['assertions']]
     elif view['kind'] == 'ui':
-        step['ui_steps'] = [{'label': s['label'], 'passed': s.get('passed', False)} for s in view['steps']]
-        step['screenshot'] = view['evidence'].get('screenshot')
+        step['ui_steps'] = [{'label': s['label'], 'passed': s.get('passed', False),
+                             'screenshot': _file(view, s.get('screenshot'))} for s in view['steps']]
+    step['screenshot'] = _file(view, view['evidence'].get('screenshot'))   # a UI case's last one, or a capture
     return step
+
+
+def _file(view: dict, name: str | None) -> dict | None:
+    """An evidence file of the entry, as the document asks for it to show it: {id, filename}."""
+    return {'id': view['id'], 'filename': name} if name else None
 
 
 def _flow_step(entry: dict, lookup: Lookup) -> dict:

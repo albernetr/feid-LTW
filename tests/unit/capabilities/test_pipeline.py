@@ -10,8 +10,10 @@ from pydantic import BaseModel
 from feid_quality.bootstrap.runtime import build_runtime, schema
 from feid_quality.capabilities import Capability, CapabilityError, ErrorCode
 from feid_quality.modules.governance.api import Actor, ActorKind, AutonomyLevel, list_audit_events
+from feid_quality.modules.projects.api import create_project
 from feid_quality.modules.traceability.api import artifact_history
 from feid_quality.platform.persistence.engine import memory_url
+from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
 from feid_quality.shared_kernel.errors import NotFound
 
@@ -64,6 +66,8 @@ def test_migrations_match_the_declared_schema(runtime):
 
 
 def test_a_write_commits_version_audit_and_event_together(runtime):
+    with runtime.engine.begin() as connection:
+        create_project(connection, name='Notas', by=HUMAN.id, at=utc_now(), project_id='p1')
     delivered = []
     runtime.events.subscribe('note.created', delivered.append)
     out = runtime.pipeline.invoke('notes.create', {'text': 'hola'}, actor=HUMAN, project_id='p1')
@@ -128,3 +132,11 @@ def test_agent_writes_need_an_idempotency_key_and_replay_it(runtime):
 def test_the_catalog_exposes_json_schemas(runtime):
     entry = next(c for c in runtime.registry.catalog() if c['id'] == 'governance.audit.list')
     assert entry['effect'] == 'READ' and 'limit' in entry['input_schema']['properties']
+
+
+def test_a_project_that_does_not_exist_is_said_so(runtime):
+    with pytest.raises(CapabilityError) as caught:
+        runtime.pipeline.invoke('notes.create', {'text': 'x'}, actor=HUMAN, project_id='gone')
+    assert caught.value.code is ErrorCode.NOT_FOUND and 'proyecto' in caught.value.message
+    with runtime.engine.connect() as connection:
+        assert artifact_history(connection, 'NOTE', 'note-1') == []

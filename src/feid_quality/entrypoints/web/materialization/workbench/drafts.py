@@ -76,6 +76,7 @@ def from_item(item: dict, collection: dict) -> dict:
     kind = STEP_KINDS.get(item['kind'], 'api')
     draft = new_draft(kind)
     draft.update(copy.deepcopy(item['request']))
+    _as_typed(draft)
     draft['kind'] = kind
     draft['name'] = draft.get('name') or item['title']
     draft['source'] = {'type': 'collection_item', 'id': item['id'], 'collection_id': collection['id'],
@@ -83,6 +84,16 @@ def from_item(item: dict, collection: dict) -> dict:
                        'updated_at': str(item['updated_at']), 'converted_to': item.get('converted_to'),
                        'pinned': bool(item.get('pinned')), 'note': item.get('note') or ''}
     return draft
+
+
+def _as_typed(draft: dict) -> None:
+    """A request written from outside the bench (an agent adding to a collection: a body as an object, headers as a
+    mapping) as the editor holds it: the body as text, key/value rows."""
+    if draft.get('body') is not None and not isinstance(draft['body'], str):
+        draft['body'] = json.dumps(draft['body'], indent=2, ensure_ascii=False)
+    for key in ('headers', 'query', 'variables'):
+        if isinstance(draft.get(key), dict):
+            draft[key] = dict_to_rows(draft[key])
 
 
 def _saved_source(kind: str, item: dict) -> dict:
@@ -242,6 +253,7 @@ def from_record(record: dict) -> dict:
     kind = STEP_KINDS.get(record.get('kind') or '') or kind_of(record.get('request') or {})
     draft = new_draft(kind)
     draft.update(copy.deepcopy(record['request']))
+    _as_typed(draft)
     draft['source'] = {'type': 'record', 'id': record['id']}
     return draft
 

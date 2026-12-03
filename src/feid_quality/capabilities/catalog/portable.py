@@ -183,7 +183,8 @@ CAPABILITIES = [
                events=(IMPORTED,)),
     Capability('workspace.diagnostics', 'Un .zip con versiones, cuánto hay, los ambientes y el registro reciente, sin '
                'secretos, para reportar un problema.', EffectClass.READ, _Input, FileOutput, _diagnostics),
-    Capability(RESET, 'Borra todo lo de la instalación (proyectos, historial, usuarios y configuración) y empieza de cero. '
-               'Irreversible. Los secretos guardados en el sistema no se tocan.', EffectClass.DESTRUCTIVE, ResetInput,
+    Capability(RESET, 'Borra todo lo de la base que usa la instalación (proyectos, historial, usuarios y configuración) y '
+               'empieza de cero; si es la base compartida del equipo, para todos. Irreversible. Los secretos guardados en '
+               'el sistema no se tocan.', EffectClass.DESTRUCTIVE, ResetInput,
                ResetOutput, _reset, events=(RESET,)),
 ]

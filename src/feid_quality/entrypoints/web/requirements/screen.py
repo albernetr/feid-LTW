@@ -227,7 +227,10 @@ def _page(pid, current):
                     ui.space()
                     ui.button(icon='delete', on_click=lambda _, c=c: (state['criteria'].remove(c), changed(), criteria_rows.refresh())) \
                         .props('flat round dense color=negative')
-                if c['gherkin']:
+                if c['gherkin']:      # its text goes with it (documents, exports): it is seen and edited too
+                    ui.input('Resumen (opcional)', value=c.get('text') or '').props('outlined dense').classes('w-full') \
+                        .mark('requirement-criterion-summary') \
+                        .on_value_change(lambda e, c=c: (c.__setitem__('text', e.value), changed()))
                     for part, label in (('given', 'Dado'), ('when', 'Cuando'), ('then', 'Entonces')):
                         ui.textarea(label, value=c.get(part) or '').props('outlined dense autogrow').classes('w-full') \
                             .mark(f'requirement-criterion-{part}') \

@@ -17,9 +17,11 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import Engine
 
 from feid_quality.modules.governance import api as governance
+from feid_quality.modules.projects import api as projects
 from feid_quality.modules.traceability import api as traceability
 from feid_quality.platform.messaging.outbox import EventBus, append_event
 from feid_quality.platform.persistence.schema import utc_now
+from feid_quality.shared_kernel.errors import NotFound
 
 from . import idempotency
 from .context import CapabilityContext
@@ -100,6 +102,8 @@ class CapabilityPipeline:
                                     correlation_id=correlation_id, connection=connection,
                                     may_change_approved=decision.may_change_approved)
         try:
+            if project_id and projects.get_project(connection, project_id) is None:
+                raise NotFound('El proyecto ya no existe', project_id=project_id)   # deleted elsewhere, a stale link
             result = capability.handler(context, data)
             output = _output(capability, result)
             if capability.effect.writes:

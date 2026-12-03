@@ -16,6 +16,7 @@ def record(r: dict) -> dict:
     custom = {k: v for k, v in attributes.items() if k not in BUILTIN_KEYS}
     story = {'id': r['id'], 'project_id': r['project_id'], 'title': r['title'], 'content': r['description'],
              'priority': r['priority'].lower(), 'status': STATUS_WORDS.get(r['lifecycle_status'], r['lifecycle_status'].lower()),
+             'lifecycle_status': r['lifecycle_status'],
              'version': r['version'], 'source': attributes.get('source') or 'manual',
              'input_template_id': r['schema_ref'], 'custom_fields': custom,
              'definition_of_ready': process['definition_of_ready'] or [], 'definition_of_done': process['definition_of_done'] or [],

@@ -149,6 +149,15 @@ class EvidenceOutput(BaseModel):
     content_base64: str
 
 
+def evidence_path(ref: dict) -> str | None:
+    """Where an evidence file of an entry of the history is ({id, filename}: a capture, a UI step's screenshot); None
+    when it was purged."""
+    try:
+        return str(evidence_folder.resolve(execution.evidence_dir(), str(ref['id']), ref['filename']))
+    except (ValueError, FileNotFoundError, KeyError, TypeError):
+        return None
+
+
 def entries(ctx: CapabilityContext):
     """Finds the view of an entry a flow or a suite ran; None when it is not there any more."""
     def lookup(record_id: str) -> dict | None:
@@ -171,7 +180,7 @@ def _evidence(ctx: CapabilityContext, data: EvidenceInput) -> tuple[str, bytes]:
     generated = utc_now().isoformat()
     report = execution.evidence_report(view, entries(ctx), generated, verdict)
     meta = evidence_meta(report)
-    content = representation.export_document(report['title'], {'body': representation.evidence_document.blocks(report)}, data.format, meta=meta)
+    content = representation.export_document(report['title'], {'body': representation.evidence_document.blocks(report, evidence_path=evidence_path)}, data.format, meta=meta)
     stem = re.sub(r'[\\/:*?"<>|]+', '_', report['title'] or view['id']).replace(' ', '_')
     return f'{stem}.{data.format}', content
 
@@ -225,7 +234,7 @@ def _conversation_evidence(ctx: CapabilityContext, data: ConversationEvidenceInp
     verdict = {'pass': data.verdict.passed, 'reasoning': data.verdict.reasoning} if data.verdict else None
     generated = utc_now().isoformat()
     report = execution.evidence_report_of_many(data.title.strip() or 'Conversación', views, generated, verdict)
-    content = representation.export_document(report['title'], {'body': representation.evidence_document.blocks(report)}, fmt,
+    content = representation.export_document(report['title'], {'body': representation.evidence_document.blocks(report, evidence_path=evidence_path)}, fmt,
                                              meta=f'Conversación · generada {representation.local_time(generated)}')
     filename = f'{re.sub(r"[\\/:*?<>|]+", "_", report["title"]).replace(" ", "_")}.{fmt}'
     out = ConversationEvidenceOutput(filename=filename, media_type=MEDIA[fmt])

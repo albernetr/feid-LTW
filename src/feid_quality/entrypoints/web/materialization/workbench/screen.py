@@ -1464,23 +1464,27 @@ def cases_route():
     _to_workbench(focus='api')
 
 
-def case_edit_route(id: str = '', module: str = '', op: int = -1):
-    """An API case opens in the focused workbench; «create from an operation» of a component opens a new tab for it."""
+def case_edit_route(id: str = '', module: str = '', op: int = -1, environment: str = ''):
+    """An API case opens in the focused workbench; «create from an operation» of a component opens a new tab for it,
+    in the component and the environment given (one where it is served)."""
     if id:
         _to_workbench(focus='api', item=id)
         return
-    operations = []
+    operations = None
     if module:
         try:
             component = session.invoke('test_items.items.get', {'test_item_id': module},
                                        project_id=session.active_project_id())['item']
             operations = component['definition'].get('operations') or []
         except ValueError:   # the component is gone, or is not of the active project
-            operations = []
-    if 0 <= op < len(operations):
-        _to_workbench(focus='api', method=operations[op]['method'], path=operations[op]['path'], module=module)
-        return
-    _to_workbench(focus='api')
+            operations = None
+    if operations is not None and 0 <= op < len(operations):
+        _to_workbench(focus='api', method=operations[op]['method'], path=operations[op]['path'], module=module,
+                      environment=environment)
+    elif operations is not None:        # «Crear un caso API a mano»: a blank request of the component
+        _to_workbench(focus='api', method='GET', path='', module=module, environment=environment)
+    else:
+        _to_workbench(focus='api')
 
 
 def flow_edit_route(id: str = ''):

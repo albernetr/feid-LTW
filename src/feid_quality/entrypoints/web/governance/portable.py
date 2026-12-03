@@ -147,6 +147,14 @@ def _danger() -> None:
                  'historial, defectos, usuarios, modelos de IA, la memoria del asistente y la configuración. No se puede '
                  'deshacer; exporta antes si quieres conservar algo. Los secretos guardados en el Administrador de '
                  'credenciales no se tocan.').classes('text-sm text-gray-600')
+        storage = session.invoke('governance.storage.get', {})
+        shared = storage['running'] == 'azure_sql'
+        where = f'«{storage["azure_sql"]["database"]}» en {storage["azure_sql"]["server"]}' \
+            if shared and storage.get('azure_sql') else 'la base de Azure SQL'
+        if shared:     # the team's base: everybody who uses it loses it too
+            ui.label(f'Esta instalación usa la base compartida del equipo ({where}): reiniciar la borra para todas las '
+                     'personas que la usan, no solo en este equipo.').classes('text-sm text-red-700 font-medium') \
+                .mark('reset-shared-warning')
         keep = ui.checkbox('Conservar evidencias (capturas, trazas y videos)', value=False)
         stage = ui.element('div')
 
@@ -158,8 +166,8 @@ def _danger() -> None:
 
         def ask() -> None:
             with stage:
-                confirm('Esto borra TODO el workspace y no se puede deshacer.', reset, 'Borrar todo y reiniciar',
-                        phrase='REINICIAR')
+                confirm(f'Esto borra TODO {"lo de la base compartida " + where + ", para todo el equipo," if shared else "el workspace"}'
+                        ' y no se puede deshacer.', reset, 'Borrar todo y reiniciar', phrase='REINICIAR')
         ui.button('Reiniciar workspace (borra todo)', icon='delete_forever', on_click=ask) \
             .props('outline color=negative no-caps')
 

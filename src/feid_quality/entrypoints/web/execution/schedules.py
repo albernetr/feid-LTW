@@ -31,38 +31,70 @@ class _Schedules:
     def __init__(self, project_id: str) -> None:
         self.project_id = project_id
         self.stage = ui.element('div')
-        found = _invoke('overview', None, project_id)
-        _scheduler_card(found['scheduler_running'])
-        flows = session.invoke('materialization.workflows.list', project_id=project_id)['workflows']
-        if flows:
-            self._form({f['id']: f['title'] for f in flows}, found)
+        self.options = _invoke('overview', None, project_id)
+        _scheduler_card(self.options['scheduler_running'])
+        found = session.invoke('materialization.workflows.list', project_id=project_id)['workflows']
+        self.flows = {f['id']: f['title'] for f in found}
+        if self.flows:
+            self._form()
         else:
             ui.label('Crea un flujo primero.').classes('text-amber-700')
         self.view = ui.refreshable(self._list)
         self.view()
 
-    # ------------------------------------------------------------------ a new one
+    # ------------------------------------------------------------------ what a schedule says
 
-    def _form(self, flows: dict[str, str], options: dict) -> None:
+    def _fields(self, current: dict | None = None):
+        """The fields of a schedule (new, or `current` as it is): (what they say, as its capability takes it; the
+        zone field)."""
+        current = current or {}
+        flows = dict(self.flows)
+        if current.get('workflow_id') and current['workflow_id'] not in flows:
+            flows[current['workflow_id']] = 'flujo eliminado'
+        flow = ui.select(flows, value=current.get('workflow_id') or next(iter(flows)), label='Flujo', with_input=True) \
+            .props('outlined dense').classes('w-96 max-w-full').mark('schedule-flow')
+        frequency = ui.select(self.options['frequencies'], value=current.get('frequency') or 'daily',
+                              label='Frecuencia').props('outlined dense').classes('w-60').mark('schedule-frequency')
+        with ui.row().classes('gap-3 items-center'):
+            at = ui.input('Hora (HH:MM)', value=current.get('time') or '02:00').props('outlined dense') \
+                .classes('w-36').mark('schedule-time')
+            at.bind_visibility_from(frequency, 'value', lambda v: v in WITH_TIME)
+            weekday = ui.select(dict(enumerate(self.options['weekdays'])), value=current.get('weekday') or 0,
+                                label='Día').props('outlined dense').classes('w-40')
+            weekday.bind_visibility_from(frequency, 'value', lambda v: v == 'weekly')
+            run_at = ui.input('Fecha y hora (AAAA-MM-DDTHH:MM)', value=current.get('run_at') or '',
+                              placeholder='2026-12-01T09:30').props('outlined dense').classes('w-72 max-w-full')
+            run_at.bind_visibility_from(frequency, 'value', lambda v: v == 'once')
+            interval = ui.number('Cada (minutos)', value=current.get('interval_minutes') or 60, min=1, max=10080,
+                                 precision=0).props('outlined dense').classes('w-44')
+            interval.bind_visibility_from(frequency, 'value', lambda v: v == 'interval')
+            timezone = ui.input('Zona horaria IANA', value=current.get('timezone') or 'UTC') \
+                .props('outlined dense').classes('w-60').mark('schedule-timezone')
+            timezone.bind_visibility_from(frequency, 'value', lambda v: v != 'interval')
+        missed = ui.select(self.options['missed_policies'], value=current.get('missed_policy') or 'run_once',
+                           label='Si el equipo estuvo apagado').props('outlined dense').classes('w-80 max-w-full')
+
+        def payload() -> dict:
+            chosen = frequency.value
+            values = {'workflow_id': flow.value, 'frequency': chosen, 'missed_policy': missed.value,
+                      'timezone': (timezone.value or 'UTC').strip() if chosen != 'interval' else 'UTC'}
+            if chosen in WITH_TIME:
+                values['time'] = (at.value or '').strip()
+            if chosen == 'weekly':
+                values['weekday'] = int(weekday.value or 0)
+            if chosen == 'once':
+                values['run_at'] = (run_at.value or '').strip() or None
+            if chosen == 'interval':
+                values['interval_minutes'] = int(interval.value or 0)
+            return values
+        return payload, timezone
+
+    # ------------------------------------------------------------------ a new one, or one changed
+
+    def _form(self) -> None:
         with ui.card().classes('w-full'):
             ui.label('Nueva programación').classes('text-lg font-semibold')
-            flow = ui.select(flows, value=next(iter(flows)), label='Flujo', with_input=True) \
-                .props('outlined dense').classes('w-96 max-w-full').mark('schedule-flow')
-            frequency = ui.select(options['frequencies'], value='daily', label='Frecuencia') \
-                .props('outlined dense').classes('w-60').mark('schedule-frequency')
-            with ui.row().classes('gap-3 items-center'):
-                at = ui.input('Hora (HH:MM)', value='02:00').props('outlined dense').classes('w-36')
-                at.bind_visibility_from(frequency, 'value', lambda v: v in WITH_TIME)
-                weekday = ui.select(dict(enumerate(options['weekdays'])), value=0, label='Día').props('outlined dense').classes('w-40')
-                weekday.bind_visibility_from(frequency, 'value', lambda v: v == 'weekly')
-                run_at = ui.input('Fecha y hora (AAAA-MM-DDTHH:MM)', placeholder='2026-12-01T09:30').props('outlined dense').classes('w-72 max-w-full')
-                run_at.bind_visibility_from(frequency, 'value', lambda v: v == 'once')
-                interval = ui.number('Cada (minutos)', value=60, min=1, max=10080, precision=0).props('outlined dense').classes('w-44')
-                interval.bind_visibility_from(frequency, 'value', lambda v: v == 'interval')
-                timezone = ui.input('Zona horaria IANA', value='UTC').props('outlined dense').classes('w-60').mark('schedule-timezone')
-                timezone.bind_visibility_from(frequency, 'value', lambda v: v != 'interval')
-            missed = ui.select(options['missed_policies'], value='run_once', label='Si el equipo estuvo apagado') \
-                .props('outlined dense').classes('w-80 max-w-full')
+            payload, timezone = self._fields()
 
             async def here():
                 """The zone of whoever is looking."""
@@ -70,21 +102,30 @@ class _Schedules:
             ui.timer(0.1, here, once=True)
 
             def store():
-                chosen = frequency.value
-                payload = {'workflow_id': flow.value, 'frequency': chosen, 'missed_policy': missed.value,
-                           'timezone': (timezone.value or 'UTC').strip() if chosen != 'interval' else 'UTC'}
-                if chosen in WITH_TIME:
-                    payload['time'] = (at.value or '').strip()
-                if chosen == 'weekly':
-                    payload['weekday'] = int(weekday.value or 0)
-                if chosen == 'once':
-                    payload['run_at'] = (run_at.value or '').strip() or None
-                if chosen == 'interval':
-                    payload['interval_minutes'] = int(interval.value or 0)
-                _invoke('create', payload, self.project_id)
+                _invoke('create', payload(), self.project_id)
                 ui.notify('Programación guardada', type='positive')
                 self.view.refresh()
             ui.button('Programar', icon='schedule', on_click=guard(store)).props('color=primary').mark('schedule-save')
+
+    def edit(self, schedule: dict) -> None:
+        current = next((s for s in _invoke('list', {}, self.project_id)['schedules'] if s['id'] == schedule['id']), None)
+        if current is None:
+            ui.notify('La programación ya no existe', type='warning')
+            self.view.refresh()
+            return
+        with self.stage, ui.dialog() as dialog, ui.card().classes('w-[640px] max-w-full'):
+            ui.label('Editar programación').classes('text-lg font-semibold')
+            payload, _ = self._fields(current)
+
+            def store():
+                _invoke('update', {'schedule_id': current['id'], **payload()}, self.project_id)
+                ui.notify('Programación actualizada', type='positive')
+                dialog.close()
+                self.view.refresh()
+            with ui.row().classes('justify-end w-full gap-2'):
+                ui.button('Cancelar', on_click=dialog.close).props('flat')
+                ui.button('Guardar', icon='save', on_click=guard(store)).props('color=primary').mark('schedule-update')
+        dialog.open()
 
     # ------------------------------------------------------------------ the ones there are
 
@@ -107,6 +148,8 @@ class _Schedules:
             if schedule['workflow']:
                 ui.button(icon='play_arrow', on_click=guard(lambda: self.run_now(schedule))) \
                     .props('flat round dense color=positive').tooltip('Ejecutar ahora')
+            ui.button(icon='edit', on_click=guard(lambda: self.edit(schedule))).props('flat round dense') \
+                .tooltip('Editar').mark('schedule-edit')
             ui.button(icon='delete', on_click=lambda: self.delete(schedule)).props('flat round dense color=negative').tooltip('Eliminar')
 
     def toggle(self, schedule: dict) -> None:

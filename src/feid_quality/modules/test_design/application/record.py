@@ -34,6 +34,7 @@ def record(s: dict, how: dict | None = None) -> dict:
     spec = {'id': s['id'], 'project_id': s['project_id'], 'title': s['title'], 'preconditions': s['preconditions'],
             'steps': steps, 'priority': s['priority'].lower(), 'type': s['test_type'].lower(),
             'status': 'automated' if linked else STATUS_WORDS.get(s['lifecycle_status'], 'draft'),
+            'lifecycle_status': s['lifecycle_status'],
             'lifecycle_status': s['lifecycle_status'], 'version': s['version'],
             'source': (s.get('source') or 'MANUAL').lower(), 'custom_fields': attributes,
             'input_template_id': s['schema_ref'], 'criteria_ids': list(s['criterion_ids']),

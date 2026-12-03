@@ -18,7 +18,9 @@ TABS, BESIDE = 'tabs', 'split'
 class _Viewer:
     def __init__(self, project_id: str, kind: str, record_id: str, back: str, back_label: str) -> None:
         self.project_id, self.kind, self.record_id = project_id, kind, record_id
-        self.choices = report_export.options([d for d in report_export.documents(project_id, kind) if not d['design']])
+        found = report_export.documents(project_id, kind)
+        self.designs = {d['key'] for d in found if d['design']}    # drawn whole, with this record's data
+        self.choices = report_export.options(found)
         self.document = report_export.preferred(self.choices, 'detallada')
         self.compact, self.set_compact = remembered('spec_viewer_compact', default=True)
         self.mode, self.set_mode = remembered('spec_viewer_mode', default=TABS)
@@ -48,7 +50,8 @@ class _Viewer:
 
     def _read(self) -> dict:
         return session.invoke('representation.specification_reports.pages', {
-            'kind': self.kind, 'record_id': self.record_id, 'document_key': self.document}, project_id=self.project_id)
+            'kind': self.kind, 'record_id': self.record_id,
+            'document_key': None if self.document in self.designs else self.document}, project_id=self.project_id)
 
     def _mode_button(self) -> None:
         ui.button(icon='vertical_split' if self.mode == TABS else 'view_column', on_click=self._toggle_mode) \
@@ -77,6 +80,11 @@ class _Viewer:
                 # every dynamic value is escaped by the renderer; sanitizing again would drop the links' target
                 ui.html(live_doc_html(found['html'], typography), sanitize=False).classes('w-full')
             return Panel(key=f'page{number}', label=found['label'], icon='tab' if number else 'description', render=draw)
+        if self.document in self.designs:
+            shown = session.invoke('representation.reports.view', {
+                'kind': self.kind, 'ids': [self.record_id], 'document_key': self.document}, project_id=self.project_id)
+            ui.element('iframe').props(f'src="/evidence/{shown["record_id"]}/{shown["file"]}"')                 .classes('w-full border rounded').style('height:calc(100vh - 170px);min-height:600px')                 .mark('viewer-design')
+            return
         with ui.element('div').classes('w-full').style('height:calc(100vh - 170px)' if self.compact else ''):
             pages_view([page(n, p) for n, p in enumerate(self._read()['pages'])], side_by_side=self.mode == BESIDE,
                        fill_height=self.compact)

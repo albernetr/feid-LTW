@@ -15,6 +15,7 @@ IDENTIFIERS = (
     ('REQUIREMENT', 'Historias de usuario', 'project-id-prefix-user-story', 'requirements.codes.configure'),
     ('ACCEPTANCE_CRITERION', 'Criterios de aceptación', 'project-id-prefix-criterion', 'requirements.codes.configure'),
     ('TEST_SPECIFICATION', 'Casos de prueba', 'project-id-prefix-test-case', 'test_design.codes.configure'),
+    ('DEFECT', 'Defectos', 'project-id-prefix-defect', 'projects.codes.configure'),
 )
 
 # What the page of a project shows of its contents, and where each kind is managed.
@@ -179,9 +180,10 @@ def projects_list() -> None:
 
 def _identifiers(project: dict) -> None:
     ui.label('Identificadores').classes('text-xs font-semibold text-gray-500 uppercase tracking-wide')
-    ui.label('Prefijo para numerar Historias de usuario, Criterios de aceptación y Casos de prueba de este proyecto '
-             '(ej. «HU-014», «CA-003», «TC-003»). Lo existente se numera retroactivo por orden de creación al '
-             'definirlo. No se puede cambiar una vez que ya se generó algún identificador con ese prefijo.') \
+    ui.label('Prefijo para numerar Historias de usuario, Criterios de aceptación, Casos de prueba y Defectos de este '
+             'proyecto (ej. «HU-014», «CA-003», «TC-003», «BUG-007»). Lo existente se numera retroactivo por orden '
+             'de creación al definirlo. No se puede cambiar una vez que ya se generó algún identificador con ese prefijo; '
+             'los defectos usan «DEF» si no defines otro antes del primero.') \
         .classes('text-sm text-gray-500 mb-1')
     counters = {c['artifact_type']: c for c in project['codes']}
     with ui.row().classes('gap-4 items-center flex-wrap mt-1'):
@@ -196,7 +198,7 @@ def _identifiers(project: dict) -> None:
 
             def save_prefix(artifact_type=artifact_type, capability=capability, field=field):
                 payload = {'prefix': field.value or ''}
-                if capability.startswith('requirements.'):
+                if not capability.startswith('test_design.'):
                     payload['artifact_type'] = artifact_type
                 session.invoke(capability, payload, project_id=project['id'])
                 session.notify_next('Prefijo guardado', type='positive')

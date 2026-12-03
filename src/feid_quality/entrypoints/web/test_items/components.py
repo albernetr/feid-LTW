@@ -30,6 +30,18 @@ def _detail(pid, component_id):
     return _invoke('test_items.components.get', {'test_item_id': component_id}, pid)
 
 
+def _served_at(detail) -> str:
+    """The environment a request of the component starts in: the first of its own that serves its API."""
+    backend = [e for e in detail['environments'] if e['exposes_backend']]
+    return backend[0]['id'] if backend else ''
+
+
+def _new_case_url(pid, module_id, op=None) -> str:
+    """«Crear caso»: a new request of the component (of one of its operations), in an environment where it is served."""
+    return (f'/cases/edit?module={module_id}' + (f'&op={op}' if op is not None else '')
+            + f'&environment={_served_at(_detail(pid, module_id))}')
+
+
 def _record(view):
     """What the page draws of a component: its catalog (operations, views, contract) with its id and name."""
     item = view['item']
@@ -168,9 +180,8 @@ def _operations_catalog_table(module, pid, detail, operations, marked=True, refr
             <q-btn flat dense round size="sm" icon="delete" color="negative" @click="$parent.$emit('deleteOp', props.row)" />
         </q-td>
     ''')
-    backend_envs = [e for e in detail['environments'] if e['exposes_backend']]
-    try_env = backend_envs[0]['id'] if backend_envs else ''
-    op_table.on('createCase', lambda e: ui.navigate.to(f'/cases/edit?module={module["id"]}&op={e.args["index"]}'))
+    try_env = _served_at(detail)
+    op_table.on('createCase', lambda e: ui.navigate.to(_new_case_url(pid, module['id'], e.args['index'])))
     op_table.on('tryOp', lambda e: ui.navigate.to(
         f'/workbench?method={quote(e.args["method"])}&path={quote(e.args["path"], safe="")}&environment={try_env}&module={module["id"]}', new_tab=True))
 
@@ -258,7 +269,7 @@ def _manual_operations_card(module, pid, operations=None, refreshers=None, count
                         if op.get('summary'):
                             ui.label(op['summary']).classes('text-xs text-gray-500')
                         ui.button('Crear caso', icon='add', on_click=lambda _, idx=i: ui.navigate.to(
-                            f'/cases/edit?module={module["id"]}&op={idx}')).props('flat dense size=sm no-caps')
+                            _new_case_url(pid, module['id'], idx))).props('flat dense size=sm no-caps')
 
                         def edit_op(idx=i, current_op=op):
                             with ui.dialog() as edit_dialog, ui.card().classes('w-96'):
@@ -868,7 +879,7 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                     ui.icon('info', color='grey')
                                     ui.label('Este componente no tiene un contrato todavía: la exploración automática no aplica hasta que lo tenga. '
                                              'Lo que agregues a mano se conserva al importarlo.').classes('text-sm text-gray-600')
-                                ui.button('Crear un caso API a mano', icon='add', on_click=lambda: ui.navigate.to(f'/cases/edit?module={module["id"]}')).props('flat dense no-caps')
+                                ui.button('Crear un caso API a mano', icon='add', on_click=lambda: ui.navigate.to(_new_case_url(pid, module['id']))).props('flat dense no-caps')
 
                             _manual_operations_card(module, pid)
 
@@ -914,8 +925,10 @@ def module_detail(id: str = '', tab: str = '', subtab: str = ''):
                                     return base + ('/' + path.lstrip('/') if path else '')
 
                                 def finish_attach(attached):
-                                    count = len(attached['item']['definition'].get('operations') or [])
-                                    session.notify_next(f'Contrato importado: {count} operaciones.{_env_note(attached["environment"])}', type='positive', multi_line=True)
+                                    found = attached['item']['definition'].get('operations') or []
+                                    by_hand = sum(1 for op in found if op.get('manual'))
+                                    kept = f' (y {by_hand} agregada(s) a mano, conservadas)' if by_hand else ''
+                                    session.notify_next(f'Contrato importado: {len(found) - by_hand} operaciones{kept}.{_env_note(attached["environment"])}', type='positive', multi_line=True)
                                     ui.navigate.to(f'{EDIT_ROUTE}?id={module["id"]}')
 
                                 def attaching(raw, source_url, tags):

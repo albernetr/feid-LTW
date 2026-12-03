@@ -24,7 +24,15 @@ def _text_of(value) -> str:
     return value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
 
 
-def _step(step: dict, depth: int = 0) -> dict:
+def _image(ref, label: str, evidence_path) -> dict:
+    """A capture of the evidence inside the document when its file is on this machine; its name otherwise."""
+    path = evidence_path(ref) if isinstance(ref, dict) else None
+    if path:
+        return rd.file('', label, image=True, path=path)
+    return rd.text(f'{label}: {ref["filename"] if isinstance(ref, dict) else ref} (el archivo ya no está)')
+
+
+def _step(step: dict, depth: int = 0, evidence_path=lambda ref: None) -> dict:
     children = [rd.heading(step.get('name') or 'Paso', level=2 + depth), _badge(step.get('status'))]
     if step.get('duration_ms') is not None:
         children.append(rd.text(f'{step["duration_ms"]} ms'))
@@ -45,14 +53,16 @@ def _step(step: dict, depth: int = 0) -> dict:
                                        for a in step['assertions']]))
     if step.get('ui_steps'):
         children.append(rd.checks([{'label': u['label'], 'ok': u['passed']} for u in step['ui_steps']]))
+        children += [_image(u['screenshot'], f'Paso {n}: {u["label"]}', evidence_path)
+                     for n, u in enumerate(step['ui_steps'], 1) if u.get('screenshot')]
     if step.get('screenshot'):
-        children.append(rd.text(f'Captura: {step["screenshot"]}'))
+        children.append(_image(step['screenshot'], 'Captura', evidence_path))
     if step.get('substeps'):
-        children.append(rd.group([_step(s, depth + 1) for s in step['substeps']], indent=True))
+        children.append(rd.group([_step(s, depth + 1, evidence_path) for s in step['substeps']], indent=True))
     return rd.group(children)
 
 
-def _resolve(field: str, data: dict):
+def _resolve(field: str, data: dict, evidence_path):
     verdict = data.get('llm_verdict')
     if field == 'evidence_verdict' and verdict:
         title = '✅ El modelo considera que pasa' if verdict['pass'] else '❌ El modelo considera que no pasa'
@@ -64,10 +74,11 @@ def _resolve(field: str, data: dict):
         return {'kind': 'cards', 'items': [{'value': s['total'], 'label': 'Pasos'}, {'value': s['passed'], 'label': 'Pasaron'},
                                            {'value': s['failed'], 'label': 'Fallaron'}, {'value': s['skipped'], 'label': 'Omitidos'}]}
     if field == 'evidence_steps' and data['steps']:
-        return {'kind': 'blocks', 'items': [_step(s) for s in data['steps']]}
+        return {'kind': 'blocks', 'items': [_step(s, 0, evidence_path) for s in data['steps']]}
     return None
 
 
-def blocks(data: dict, body=None, file_path=lambda ref: None) -> list:
-    sections = rendering.build_sections(body or DEFAULT_BODY, lambda f: _resolve(f, data), None)
+def blocks(data: dict, body=None, file_path=lambda ref: None, evidence_path=lambda ref: None) -> list:
+    """`evidence_path`: where an evidence file ({id, filename}) is on this machine, or None."""
+    sections = rendering.build_sections(body or DEFAULT_BODY, lambda f: _resolve(f, data, evidence_path), None)
     return rendering.sections_to_blocks(sections, file_path=file_path)

@@ -11,10 +11,11 @@ from feid_quality.entrypoints.web.design_system.components import badge, local_t
 from feid_quality.entrypoints.web.design_system.components.documents import doc_typography, live_doc_html
 from feid_quality.entrypoints.web.design_system.components.schema_form import placed_keys
 
+from feid_quality.shared_kernel.artifacts import LIFECYCLE_LABELS
+
 from . import people
 
-STATUS_LABELS = {'DRAFT': 'Borrador', 'IN_REVIEW': 'En revisión', 'APPROVED': 'Aprobado', 'ACTIVE': 'Activo',
-                 'DEPRECATED': 'Obsoleto', 'ARCHIVED': 'Archivado'}
+STATUS_LABELS = LIFECYCLE_LABELS
 STATUS_TONES = {'DRAFT': 'neutral', 'IN_REVIEW': 'warning', 'APPROVED': 'positive', 'ACTIVE': 'primary',
                 'DEPRECATED': 'attention', 'ARCHIVED': 'neutral'}
 FREE_STATUSES = ('DRAFT', 'IN_REVIEW', 'ACTIVE', 'DEPRECATED')

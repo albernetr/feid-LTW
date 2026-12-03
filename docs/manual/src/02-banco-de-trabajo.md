@@ -117,7 +117,7 @@ Escribe `{{nombre}}` en la URL, los headers, la query o el body.
 |---|---|
 | `{{nombre}}` | De la pestaña **Variables**, del ambiente o del flujo. |
 | `{{secret:NOMBRE}}` | Del almacén seguro. El valor no se guarda con la petición y se oculta en los resultados. |
-| `{{now_date}}` `{{now_time}}` `{{now_iso}}` `{{now_epoch}}` | Fecha y hora del envío. |
+| `{{now_date}}` `{{now_time}}` `{{now_iso}}` `{{now_epoch}}` | Fecha y hora del envío, en la hora local del equipo donde corre LTW (`now_iso` incluye su desfase). |
 | `{{uuid}}` | Identificador único. |
 | `{{seq}}` | Consecutivo global; avanza con cada envío que lo usa. |
 | `{{seq:nombre}}` | Consecutivo con nombre del proyecto. |

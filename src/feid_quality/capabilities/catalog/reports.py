@@ -22,7 +22,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound
 from ..context import CapabilityContext
 from ..descriptor import Capability
 from .health_reports import HealthReports
-from .history import MEDIA, entries, evidence_meta, record_view
+from .history import MEDIA, entries, evidence_meta, evidence_path, record_view
 from .representation import Photos, file_path
 from .specification_reports import SpecificationReports
 
@@ -147,7 +147,7 @@ class _Sources:
         return self._evidence(data, f'{len(ids)} ejecuciones · generada {representation.local_time(data["generated_at"])}')
 
     def _evidence(self, data: dict, meta: str) -> dict:
-        return rd.doc(data['title'], representation.evidence_document.blocks(data, self.body, file_path), meta=meta)
+        return rd.doc(data['title'], representation.evidence_document.blocks(data, self.body, file_path, evidence_path), meta=meta)
 
     def title(self, kind: str, record_id: str) -> str:
         """How a record is called in a document of several."""

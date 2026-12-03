@@ -36,5 +36,5 @@ def start(installation: Installation) -> None:
     register(installation)
     port = int(os.environ.get('LTW_PORT') or PORT)
     execution.log_event('app.started', host=HOST, port=port)
-    ui.run(title=TITLE, host=HOST, port=port, show=os.environ.get('LTW_SHOW', '1') != '0', reload=False,
+    ui.run(title=TITLE, host=HOST, port=port, show=os.environ.get('LTW_SHOW', '1') != '0', reload=False, language='es',
            storage_secret=os.environ.get('LTW_STORAGE_SECRET', 'local-workspace-only'))

@@ -27,7 +27,7 @@ Más abajo, **Contenido del proyecto** muestra cuántos módulos, componentes, a
 
 ### Identificadores
 
-En **Identificadores** defines un prefijo para numerar **Historias de usuario**, **Criterios de aceptación** y **Casos de prueba** (por ejemplo, `HU` da `HU-001`). Admite de 1 a 10 letras, números o guiones, y se guarda en mayúsculas. Al guardarlo se numera también lo que ya existe, por orden de creación. Una vez generado el primer identificador, ese prefijo no cambia. El código de un registro tampoco cambia, aunque cambies su título.
+En **Identificadores** defines un prefijo para numerar **Historias de usuario**, **Criterios de aceptación**, **Casos de prueba** y **Defectos** (por ejemplo, `HU` da `HU-001`). Los defectos usan `DEF` si no eliges otro antes del primero. Admite de 1 a 10 letras, números o guiones, y se guarda en mayúsculas. Al guardarlo se numera también lo que ya existe, por orden de creación. Una vez generado el primer identificador, ese prefijo no cambia. El código de un registro tampoco cambia, aunque cambies su título.
 
 > **Consejo.** Usa **un proyecto por producto o iniciativa**: los ambientes, casos y flujos no se comparten entre proyectos.
 
@@ -215,7 +215,7 @@ Para otros campos (por ejemplo **Definición de Listo**, **Definición de Hecho*
 
 ### Lo que captura una Historia
 
-- **Criterios de aceptación**: **Agregar criterio** y elige **Texto** o **Gherkin** (Dado, Cuando, Entonces). Incluye al menos un escenario negativo o de borde.
+- **Criterios de aceptación**: **Agregar criterio** y elige **Texto** o **Gherkin** (Dado, Cuando, Entonces, con un **Resumen** opcional que acompaña al criterio en los documentos). Incluye al menos un escenario negativo o de borde.
 - **Depende de**: otras Historias del mismo proyecto.
 - **Tipo de requisito** (panel Ficha): Negocio, Funcional, No funcional, Técnico, Regulatorio o Restricción.
 - **Casos de prueba**: los ligados, con el resultado de su última corrida (o su estado, si no han corrido) y cuántos de los automatizados pasan. **Nuevo caso de prueba desde este requisito** crea uno ya ligado.
@@ -305,7 +305,7 @@ En el panel **Exportar** de una Historia o un Caso de prueba guardado eliges la 
 
 ### Visor
 
-El visor muestra en pantalla el documento de una Historia o un Caso de prueba. Las secciones que la plantilla marca como **Pestaña en el visor** aparecen aparte, en pestañas o lado a lado. Arriba cambias la **Plantilla de salida**, la vista, el ajuste a la ventana y la letra.
+El visor muestra en pantalla el documento de una Historia o un Caso de prueba. Las secciones que la plantilla marca como **Pestaña en el visor** aparecen aparte, en pestañas o lado a lado. Un **(diseño visual)** se muestra entero, dibujado con los datos del registro. Arriba cambias la **Plantilla de salida**, la vista, el ajuste a la ventana y la letra.
 
 ## 7.8 El Diseñador de plantillas
 

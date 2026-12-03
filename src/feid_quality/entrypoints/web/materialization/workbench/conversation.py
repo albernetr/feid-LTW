@@ -1400,7 +1400,7 @@ def build(tab, bench):
             try:
                 await do_capture_screenshot(client=the_client)
                 _assistant_say('📸 Captura guardada y abierta en una pestaña nueva — también queda en Resultados → '
-                                'Historial (y en tu carpeta, si configuraste una).')
+                                'Historial.')
             except ValueError as exc:
                 _assistant_say(f'No pude tomar la captura: {exc}')
             return

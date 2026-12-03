@@ -12,11 +12,12 @@ from typing import Callable
 
 from feid_quality.capabilities import CapabilityError
 from feid_quality.entrypoints.worker.runs import run_to_end
+from feid_quality.platform.observability.installation import product_version
 
 Invoke = Callable[..., dict]
 SPEC, REPORT, BUNDLE = 'ltw.spec/1', 'ltw.report/1', 'ltw.spec_bundle/1'
 PROJECT = 'Agente'      # where a spec goes when it does not say
-TOOL = {'name': 'local-test-workspace', 'version': '1.0.0'}
+TOOL = {'name': 'local-test-workspace', 'version': product_version()}
 
 
 class Rejected(Exception):

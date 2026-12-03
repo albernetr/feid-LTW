@@ -62,8 +62,11 @@ def update(repository, schedule_id: str, *, by: str, at: dt.datetime, **values) 
     current = get(repository, schedule_id)
     updated = dataclasses.replace(current, updated_by=by, updated_at=at, **_clean(values))
     rule = ('frequency', 'time', 'weekday', 'run_at', 'interval_minutes', 'timezone')
-    if any(k in values for k in rule) and updated.frequency is not Frequency.ONCE:
-        updated.due_after()   # a changed rule must still be computable
+    if any(k in values for k in rule):
+        if updated.frequency is not Frequency.ONCE:
+            updated.due_after()   # a changed rule must still be computable
+        if 'next_run_at' not in values and updated.enabled:   # it runs by the new rule, from now
+            updated = dataclasses.replace(updated, next_run_at=updated.due_after(at))
     repository.update(updated)
     return updated
 

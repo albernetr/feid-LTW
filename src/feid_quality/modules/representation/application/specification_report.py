@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 
+from feid_quality.shared_kernel.artifacts import LIFECYCLE_LABELS
+
 from ..domain import document_blocks as rd
 from . import rendering
 
@@ -55,12 +57,25 @@ FIELDS = {'story': STORY_FIELDS, 'test_case': frozenset({'preconditions', 'prior
           'matrix': frozenset({'criteria', 'test_cases', 'traceability', 'matrix', 'coverage', 'summary', 'risks'})}
 
 
+def _story_status(story: dict) -> str:
+    """A story's state in the words its screen uses."""
+    return LIFECYCLE_LABELS.get(story.get('lifecycle_status')) \
+        or _STORY_STATUS_ES.get(story.get('status'), story.get('status', ''))
+
+
+def _spec_status(spec: dict) -> str:
+    """A test case never run: automated, or its state in the words its screen uses."""
+    if spec.get('status') == 'automated' or not spec.get('lifecycle_status'):
+        return _SPEC_STATUS_ES.get(spec.get('status'), spec.get('status', ''))
+    return LIFECYCLE_LABELS[spec['lifecycle_status']]
+
+
 def _matrix_rows(ctx):
     rows = []
     for row in ctx['rows']:
         spec, last_run = row['spec'], row.get('last_run')
         story = row.get('story') or ctx['story']
-        status = RUN_STATUS_ES.get(last_run['status'], last_run['status']) if last_run else _SPEC_STATUS_ES.get(spec.get('status'), spec.get('status', ''))
+        status = RUN_STATUS_ES.get(last_run['status'], last_run['status']) if last_run else _spec_status(spec)
         rows.append({'story': story['title'] if story else '', 'case': spec['title'],
                      'type': TYPE_ES.get(spec.get('type'), spec.get('type', '')),
                      'priority': PRIORITY_ES.get(spec.get('priority'), spec.get('priority', '')), 'status': status})
@@ -78,7 +93,7 @@ def _resolve_field(field, ctx):
             return None
         return {'title': story['title'], 'as_a': story.get('as_a', ''), 'i_want': story.get('i_want', ''), 'so_that': story.get('so_that', ''),
                 'priority': PRIORITY_ES.get(story.get('priority'), story.get('priority', '')),
-                'status': _STORY_STATUS_ES.get(story.get('status'), story.get('status', ''))}
+                'status': _story_status(story)}
     if field == 'criteria':
         if story:
             return story.get('criteria') or []

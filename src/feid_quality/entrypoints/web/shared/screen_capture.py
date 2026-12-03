@@ -17,6 +17,17 @@ def _run_js(client, code: str, timeout: float):
     return client.run_javascript(code, timeout=timeout) if client is not None else ui.run_javascript(code, timeout=timeout)
 
 
+NO_LIBRARY = 'no-library'
+_NEEDS_LIBRARY = 'if (typeof html2canvas === "undefined") return %s; ' % json.dumps(NO_LIBRARY)
+
+
+def _library_missing(answer) -> None:
+    """html2canvas is loaded from the internet (frame.HTML2CANVAS_SCRIPT): without it nothing can be captured."""
+    if answer == NO_LIBRARY:
+        raise ValueError('La captura usa html2canvas, que se carga de internet (cdn.jsdelivr.net) y no se pudo '
+                         'cargar: revisa la conexión o el proxy y recarga la página')
+
+
 def _keep(kind: str, name: str, content_base64: str, project_id: str | None) -> dict:
     """{id, <kind>: file, execution, saved}: the capture as the history keeps it."""
     out = session.invoke('execution.captures.record', {'kind': kind, 'name': name or '', 'content_base64': content_base64},
@@ -27,8 +38,9 @@ def _keep(kind: str, name: str, content_base64: str, project_id: str | None) -> 
 async def screenshot(selector: str, name: str, project_id: str | None, client=None) -> dict:
     """The panel matching `selector` (CSS), as a picture."""
     data_url = await _run_js(client,
-        'const el = document.querySelector(%s); if (!el) return null; '
+        _NEEDS_LIBRARY + 'const el = document.querySelector(%s); if (!el) return null; '
         'const canvas = await html2canvas(el); return canvas.toDataURL("image/png");' % json.dumps(selector), 15.0)
+    _library_missing(data_url)
     if not data_url:
         raise ValueError('No se encontró el panel a capturar')
     return _keep('screenshot', name, data_url.split(',', 1)[1], project_id)
@@ -37,7 +49,7 @@ async def screenshot(selector: str, name: str, project_id: str | None, client=No
 async def start_recording(selector: str, client=None) -> None:
     """Starts the slideshow; its state stays in `window.__ltwVideo` until `stop_recording` (same page)."""
     ok = await _run_js(client,
-        'const el = document.querySelector(%s); if (!el) return false; '
+        _NEEDS_LIBRARY + 'const el = document.querySelector(%s); if (!el) return false; '
         'if (window.__ltwVideo) return false; '
         'const w = el.offsetWidth || 800, h = el.offsetHeight || 600; '
         'const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h; '
@@ -54,6 +66,7 @@ async def start_recording(selector: str, client=None) -> None:
         'const interval = setInterval(tick, 1000); '
         'window.__ltwVideo = {recorder, chunks, interval}; '
         'return true;' % json.dumps(selector), 15.0)
+    _library_missing(ok)
     if not ok:
         raise ValueError('No se encontró el panel a grabar, o ya había una grabación en curso')
 

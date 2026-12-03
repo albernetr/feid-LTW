@@ -4,6 +4,7 @@ person reads of the answer. The engine is `http_engine.run_http`."""
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import json
 from typing import Callable, Protocol
 from urllib.parse import parse_qsl, urlsplit
@@ -108,7 +109,11 @@ BUILTIN_VARIABLES = {'now_date': 'fecha de hoy', 'now_time': 'hora actual', 'now
 
 def builtin_values(now, new_id: Callable[[], str]) -> dict:
     """Values nobody writes by hand: the date and time now and a unique id (the sequences are taken only by who uses
-    them: `resolve_dynamic`). Lowest precedence."""
+    them: `resolve_dynamic`). Lowest precedence. The date and the time are those of this machine (`now_iso` says its
+    offset): «today» for whoever runs it, not in UTC."""
+    if now.tzinfo is None:          # a naive moment is UTC
+        now = now.replace(tzinfo=dt.timezone.utc)
+    now = now.astimezone()
     return {'now_date': now.strftime('%Y-%m-%d'), 'now_time': now.strftime('%H:%M:%S'), 'now_iso': now.isoformat(),
             'now_epoch': str(int(now.timestamp())), 'uuid': new_id()}
 

@@ -89,7 +89,7 @@ Errores: `400` el cuerpo no es JSON · `401` sin/ con token incorrecto · `403` 
 ## `ltw.report/1`
 
 ```json
-{"format": "ltw.report/1", "generated_at": "...", "tool": {"name": "local-test-workspace", "version": "1.0.0"},
+{"format": "ltw.report/1", "generated_at": "...", "tool": {"name": "local-test-workspace", "version": "2.0.0.dev0"},
  "spec": {"name": "...", "digest": "ab12…"}, "project": "Integración",
  "summary": {"status": "failed", "total": 4, "passed": 3, "failed": 1, "error": 0, "duration_ms": 412.5},
  "results": [{"case": "login", "alias": "login", "suite": "flujo", "status": "passed", "http_status": 200,

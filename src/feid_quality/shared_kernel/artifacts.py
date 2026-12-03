@@ -42,6 +42,10 @@ class LifecycleStatus(str, enum.Enum):
     ARCHIVED = 'ARCHIVED'
 
 
+LIFECYCLE_LABELS = {'DRAFT': 'Borrador', 'IN_REVIEW': 'En revisión', 'APPROVED': 'Aprobado', 'ACTIVE': 'Activo',
+                    'DEPRECATED': 'Obsoleto', 'ARCHIVED': 'Archivado'}   # the same words on screens and in documents
+
+
 class Priority(str, enum.Enum):
     CRITICAL = 'CRITICAL'
     HIGH = 'HIGH'

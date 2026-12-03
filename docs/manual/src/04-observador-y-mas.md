@@ -131,6 +131,7 @@ Cada una muestra su flujo y su regla, si está **Activa** o **Pausada**, la **Pr
 | Botón | Acción |
 |---|---|
 | **Pausar / Activar** | La detiene o la reanuda; al activarla se recalcula la próxima ejecución. |
+| ✏ **Editar** | Abre la programación con sus valores (flujo, frecuencia, hora, zona…) para cambiarla; al guardar se recalcula la próxima ejecución. |
 | ▶ **Ejecutar ahora** | Corre el flujo sin esperar. Un cuadro muestra cada paso al terminar, con **Cancelar tras el paso en curso**; al final se abre el detalle. |
 | 🗑 **Eliminar** | La quita. No afecta al flujo. |
 
@@ -236,7 +237,7 @@ El detalle de un caso, un flujo o una suite ofrece:
 | **HTML**, **PDF**, **Word**, **Markdown** | La descarga en ese formato, con el mismo contenido. |
 | **Enviar a Jira/Azure DevOps** | La adjunta a un ticket: elige la **Integración**, el **Ticket** o work item y el **Formato** (PDF por defecto). |
 
-La evidencia lleva el veredicto (si lo pediste), el estado, un resumen y cada paso: petición, respuesta (hasta 4000 caracteres), aserciones y pasos de UI. De la captura lleva el nombre del archivo, no la imagen. Un flujo dentro de una suite anida sus pasos.
+La evidencia lleva el veredicto (si lo pediste), el estado, un resumen y cada paso: petición, respuesta (hasta 4000 caracteres), aserciones y pasos de UI. Las capturas van dentro, como imagen: la final de una prueba UI, la de cada paso si la prueba las toma, y las del Banco de trabajo; en Markdown, como enlace. Si una captura ya se borró, lo dice. Un flujo dentro de una suite anida sus pasos.
 
 Para enviarla, el proyecto debe estar conectado a un gestor, y tanto la instalación como el proyecto deben **dejar salir la evidencia** (ver [15.9](#s-15-9)).
 
@@ -254,7 +255,7 @@ Un **defecto** guarda lo que falló con su evidencia, sigue su corrección y se 
 - el **Banco de trabajo**: el icono 🐞 de la barra, con lo último que probó la pestaña;
 - **Resultados → Defectos**: **Reportar a mano**, sin evidencia.
 
-Indica **Qué está mal**, **Severidad** y **Prioridad** (Crítica, Alta, Media o Baja) y, si quieres, una **Descripción**. Si esa prueba ya tiene defectos abiertos, se listan primero: puede ser uno de ellos. Cada defecto recibe un código (`DEF-001`…).
+Indica **Qué está mal**, **Severidad** y **Prioridad** (Crítica, Alta, Media o Baja) y, si quieres, una **Descripción**. Si esa prueba ya tiene defectos abiertos, se listan primero: puede ser uno de ellos. Cada defecto recibe un código (`DEF-001`…); el prefijo se elige en el proyecto, en **Identificadores**, antes del primer defecto.
 
 ![Lista de defectos](img/82-defectos-lista.png)
 
@@ -404,7 +405,7 @@ Un elemento es el mismo si tiene el mismo identificador; los módulos, funcional
 
 ## 14.4 Reiniciar el workspace
 
-En la **Zona de peligro**, **Reiniciar workspace (borra todo)** borra **todo**: proyectos, historial, defectos, usuarios, modelos de IA, la memoria del asistente y la configuración. Pide escribir `REINICIAR` y no se puede deshacer; al terminar se crea la primera cuenta de nuevo. Con **Conservar evidencias** quedan las capturas, trazas y videos. Los secretos guardados no se tocan. Por línea de comandos: `python run.py --reset-workspace --yes [--keep-evidence]`.
+En la **Zona de peligro**, **Reiniciar workspace (borra todo)** borra **todo**: proyectos, historial, defectos, usuarios, modelos de IA, la memoria del asistente y la configuración. Pide escribir `REINICIAR` y no se puede deshacer; al terminar se crea la primera cuenta de nuevo. Con **Conservar evidencias** quedan las capturas, trazas y videos. Los secretos guardados no se tocan. Si la instalación usa la base compartida del equipo (Azure SQL), la tarjeta lo advierte: reiniciar la borra para todas las personas que la usan. Por línea de comandos: `python run.py --reset-workspace --yes [--keep-evidence]`.
 
 > **Atención.** Borra la base en uso. Si es compartida, la de todo el equipo.
 
