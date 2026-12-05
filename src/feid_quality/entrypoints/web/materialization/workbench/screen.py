@@ -43,7 +43,8 @@ from feid_quality.entrypoints.web.shared.timeline_view import draw_timeline
 from feid_quality.entrypoints.web.shared.widgets import assertion_rows
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
-from . import collections_view, composite_editor, conversation, cookies_view, drafts, header, panels, ui_editor
+from . import (collections_view, composite_editor, conversation, cookies_view, drafts, header, panels, search_view,
+               ui_editor)
 from .context import WorkbenchContext
 from feid_quality.shared_kernel.auth import describe as describe_auth
 from feid_quality.shared_kernel.http import HTTP_METHODS as _HTTP_METHODS
@@ -69,8 +70,8 @@ RAIL_WIDTH = 56          # px of the inspector's icon rail, as in workspace_layo
 COLLAPSED_SPLIT = 95     # % of the editor when the inspector shows only its rail
 TABS_SCROLLER = 'wb-tabs-scroller'
 # Ctrl+N / Ctrl+W / Ctrl+Tab belong to the browser (a page cannot take them): Alt for the tabs of the workbench.
-SHORTCUTS = (('Enviar', 'Ctrl + Enter'), ('Guardar', 'Ctrl + S'), ('Pestaña nueva', 'Alt + N'),
-             ('Cerrar la pestaña', 'Alt + W'))
+SHORTCUTS = (('Enviar', 'Ctrl + Enter'), ('Guardar', 'Ctrl + S'), ('Buscar en todo', 'Ctrl + K'),
+             ('Pestaña nueva', 'Alt + N'), ('Cerrar la pestaña', 'Alt + W'))
 # The star of a tab shows on hover (always when it is a favorite); the strip hides its own scrollbar (‹ › scroll it).
 TAB_CSS = '''
 .wb-tab .wb-star{visibility:hidden} .wb-tab:hover .wb-star, .wb-tab .wb-star.pinned{visibility:visible}
@@ -802,6 +803,8 @@ class _Workbench:
             return guard(self.try_tab)()
         if event.action.keydown and (event.modifiers.ctrl or event.modifiers.meta) and event.key.code == 'KeyS':
             return guard(self.save)()
+        if event.action.keydown and (event.modifiers.ctrl or event.modifiers.meta) and event.key.code == 'KeyK':
+            return search_view.search_dialog(self)
         if event.action.keydown and event.modifiers.alt and event.key.code == 'KeyN':
             return self.new_tab()
         if event.action.keydown and event.modifiers.alt and event.key.code == 'KeyW':
@@ -999,7 +1002,7 @@ class _Workbench:
         ui.keyboard(on_key=self._key, ignore=[])
         # Ctrl+S saves the tab: the browser's own «save page» must not open over it.
         ui.add_body_html('<script>document.addEventListener("keydown", e => { if (((e.ctrlKey || e.metaKey) && '
-                         'e.code === "KeyS") || (e.altKey && (e.code === "KeyN" || e.code === "KeyW"))) '
+                         '(e.code === "KeyS" || e.code === "KeyK")) || (e.altKey && (e.code === "KeyN" || e.code === "KeyW"))) '
                          'e.preventDefault(); });</script>')
         ui.add_css(TAB_CSS)
         with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
@@ -1061,8 +1064,13 @@ class _Workbench:
             ui.toggle({'saved': 'Pruebas', 'collections': 'Colecciones', 'history': 'Historial'}, value=self.tree_mode,
                       on_change=lambda e: set_mode(e.value)).props('dense no-caps spread').classes('w-full') \
                 .mark('wb-tree-mode')
-            ui.input(placeholder='Buscar').props('outlined dense clearable').classes('w-full').mark('wb-search') \
-                .on_value_change(lambda e: (setattr(self, 'query', e.value or ''), self.tree_list.refresh()))
+            with ui.row().classes('w-full items-center gap-1 no-wrap'):
+                ui.input(placeholder='Filtrar').props('outlined dense clearable').classes('grow').mark('wb-search') \
+                    .on_value_change(lambda e: (setattr(self, 'query', e.value or ''), self.tree_list.refresh()))
+                ui.button(icon='search', on_click=lambda: search_view.search_dialog(self)) \
+                    .props('flat round dense size=sm color=primary') \
+                    .tooltip('Buscar en todo: pruebas, flujos, suites, colecciones e historial (Ctrl+K)') \
+                    .mark('wb-search-all')
             self.tree_list()
 
     def _draw_tree_list(self):

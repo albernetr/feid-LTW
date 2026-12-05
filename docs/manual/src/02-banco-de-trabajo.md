@@ -49,6 +49,8 @@ Junto al nombre, un distintivo dice de dónde viene lo que ves:
 
 ## 6.3 El panel izquierdo
 
+**Buscar en todo** (lupa junto a **Filtrar**, o **Ctrl + K** desde cualquier parte del banco) abre un buscador que encuentra a la vez las **pruebas**, **flujos** y **suites** del proyecto, los elementos de las **colecciones** que ves y tu **historial**: por nombre, método, dirección, carpeta o colección. Primero lo que empieza con lo que escribes, después lo que lo tiene en el nombre y luego el resto, agrupado por tipo. **↑/↓** elige, **Enter** (o un clic) lo abre en una pestaña y **Esc** cierra. **Filtrar** sigue filtrando solo la sección que tienes abierta.
+
 ### Pruebas
 
 ![Pruebas del proyecto agrupadas por componente](img/14-izquierda-guardados.png)

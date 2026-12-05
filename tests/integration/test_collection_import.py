@@ -218,3 +218,23 @@ def test_folders_nest_move_rename_and_go_without_deleting_anything(project):
     project('exploration.collections.folders.delete', collection_id=cid, path='Usuarios')
     folders, items = state()
     assert sorted(items) == [('a', ''), ('b', ''), ('c', 'Órdenes / Vacía')] and 'Usuarios' not in folders
+
+
+def test_one_search_finds_tests_flows_collections_and_history(project, call, sample_app):
+    """WB-19 (Ctrl+K): by name, method, address, folder or collection; the name first."""
+    env = project.environment(sample_app.url)
+    test = project.http('Listar pedidos', 'GET', '/api/orders', {'type': 'status', 'expected': 200}, environment=env)
+    project.flow('Flujo de pedidos', {'alias': 'a', 'implementation_id': test}, environment=env)
+    collection = project('exploration.collections.create', title='Integración', shared=True)['collection']
+    project('exploration.collections.items.add', collection_id=collection['id'], title='Crear pedido', folder='Pedidos',
+            request={'method': 'POST', 'url': '/api/orders'})
+    project('exploration.records.add', kind='HTTP', request={'method': 'GET', 'url': '/health'}, response={},
+            summary={'key': f'GET {sample_app.url}/health', 'name': '', 'status': 'passed'})
+    hits = project('exploration.search', query='pedido')['hits']
+    assert [(h['kind'], h['title']) for h in hits] == [('test', 'Listar pedidos'), ('flow', 'Flujo de pedidos'),
+                                                       ('collection_item', 'Crear pedido')]
+    assert project('exploration.search', query='flujo')['hits'][0]['title'] == 'Flujo de pedidos'   # name first
+    by_address = project('exploration.search', query='api/orders')['hits']
+    assert {h['title'] for h in by_address} == {'Listar pedidos', 'Crear pedido'}
+    [record] = project('exploration.search', query='health')['hits']
+    assert record['kind'] == 'record' and record['record']['id']
