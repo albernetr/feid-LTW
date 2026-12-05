@@ -500,7 +500,7 @@ Decisiones (2026-12-05):
 | WB-6 | 1 | Auth por petición: heredar del ambiente (omisión), ninguna, Bearer, Basic, API Key, OAuth2 (client credentials y password, con renovación) | |
 | WB-7 | 1 | Ajustes por petición: seguir redirecciones (no por omisión), verificar TLS, tiempo de espera | 🟡 redirecciones ✅ (2026-12-05): `follow_redirects` en el paso, el motor y `ltw.spec/1`; cada salto en historial, detalle, evidencia y brief (curl `-L`); aviso ámbar y etiqueta visibles; máx. 10; Authorization no cruza de origen. Falta verificar TLS |
 | WB-8 | 1 | Parámetros de ruta: `/users/:id` con su tabla | |
-| WB-9 | 1 | Descripción por fila en Params, Headers y Variables | |
+| WB-9 | 1 | Descripción por fila en Params, Headers y Variables | ✅ (2026-12-05): `technical.descriptions` (solo lo que dice algo, de nombres presentes; lo existente no cambia), columna en la tabla compacta, `ltw.spec/1` |
 | WB-10 | 2 · Interoperabilidad | Importar Postman v2.1, Bruno, Insomnia v4 y HAR a Colecciones (carpetas, variables, auth, cuerpo); lo intraducible se reporta | |
 | WB-11 | 2 | Exportar colecciones o pruebas a Postman y Bruno | |
 | WB-12 | 2 | Generar código (`</>`): curl, Python, JavaScript, C#, Java…; reemplaza «Copiar como curl» | |
@@ -519,5 +519,7 @@ Decisiones (2026-12-05):
 | WB-26 | 7 · Cierre | Capturas del manual nuevas; capítulos 6, 8 y 10, KNOWN_LIMITATIONS, madurez del README, CHANGELOG | |
 | WB-27 | 7 | Recorrido completo en vivo, con un Postman y un HAR reales importados | |
 | WB-28 | 7 | Batería en verde y commit de cierre; se pasa al asistente de IA | |
+
+Decisiones de la fase 1 (2026-12-05): los archivos de multipart se guardan en la base (adjuntos de `materialization`, hasta 5 MB por archivo) para que viajen con la prueba en una base compartida y con Importar/Exportar; OAuth2 con *client credentials* y *password* (*authorization code*, después); un solo `AuthSpec` en `execution` para el ambiente y la petición (el ambiente también gana Basic y OAuth2); parámetros de ruta con `:nombre`, además de las `{{variables}}`.
 
 Fuera de este cierre: WB-23 Mock servers (desde el contrato OpenAPI, las interfaces observadas y las respuestas fijadas), después del asistente de IA.

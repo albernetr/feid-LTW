@@ -57,6 +57,7 @@ Reglas:
 - **Variables**: `{{nombre}}` en ruta/headers/query/body; `{{secret:NOMBRE}}` toma el valor del almacén de credenciales del sistema o de una variable de entorno con ese nombre. La validación avisa si pones un valor literal en un header sensible.
 - **Flujos entre módulos**: una suite puede cambiar de ambiente por paso (`environment`) y **enriquecer** el request con datos de pasos anteriores (`enrich`): acciones `set | remove | merge`, destinos `body | headers | query | path`, orígenes `literal | step | var | template` (`{{@alias:$.ruta}}`). Una regla solo puede apuntar a pasos *anteriores*; si el dato no existe, el paso termina en error **sin enviar nada**.
 - Los casos que no pertenecen a ninguna suite se ejecutan sueltos, contra `environment` o `default_environment`.
+- **Descripciones**: `"descriptions": {"headers": {"X-Tenant": "el cliente"}, "query": {…}, "variables": {…}}` dice para qué sirve cada uno; solo se guardan las de nombres que el caso tiene.
 - **Redirecciones**: por omisión no se siguen (un `302` se prueba tal cual, con su `Location`). Con `"follow_redirects": true` se siguen hasta 10; las aserciones evalúan la respuesta final y cada salto queda en `ltw.failure/1` (`response.redirects`, `response.final_url`) y en el `curl` de reproducción (`-L`).
 
 ## Línea de comandos

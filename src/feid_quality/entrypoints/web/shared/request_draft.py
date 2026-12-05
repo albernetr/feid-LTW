@@ -9,6 +9,17 @@ def rows_to_dict(rows: list) -> dict:
     return {r['key'].strip(): str(r['value']) for r in rows if r.get('on', True) and (r.get('key') or '').strip()}
 
 
+def descriptions_of(draft: dict) -> dict:
+    """The description of each named row of headers, query and variables (the domain keeps only what says something)."""
+    found = {}
+    for section in ('headers', 'query', 'variables'):
+        texts = {r['key'].strip(): r['description'].strip() for r in draft.get(section) or []
+                 if (r.get('key') or '').strip() and (r.get('description') or '').strip()}
+        if texts:
+            found[section] = texts
+    return found
+
+
 def request_of(draft: dict) -> dict:
     """A request draft (API or conversation) as `execution.requests.*` and `execution.conversations.*` take it."""
     return {'name': draft.get('name') or '', 'method': draft.get('method') or 'GET', 'url': draft.get('url') or '',
@@ -17,4 +28,5 @@ def request_of(draft: dict) -> dict:
             'body': draft.get('body') or '', 'variables': rows_to_dict(draft.get('variables') or []),
             'assertions': copy.deepcopy(draft.get('assertions') or []), 'extract': copy.deepcopy(draft.get('extract') or []),
             'timeout': draft.get('timeout') or 20, 'follow_redirects': bool(draft.get('follow_redirects')),
+            'descriptions': descriptions_of(draft),
             'chat': copy.deepcopy(draft.get('chat'))}

@@ -1264,12 +1264,12 @@ class _Workbench:
         with ui.tab_panels(tabs, value=chosen).classes('w-full').props('keep-alive'):
             with ui.tab_panel('Params').classes('p-2'):
                 ui.label('Se combinan con los que escribas en la URL.').classes('text-xs text-gray-500')
-                key_value_rows(lambda: draft['query'], 'Parámetro', 'Valor', lambda: self.chips_view.refresh())
+                key_value_rows(lambda: draft['query'], 'Parámetro', 'Valor', lambda: self.chips_view.refresh(), described=True)
             with ui.tab_panel('Headers').classes('p-2'):
                 ui.label('Las filas desactivadas se conservan pero no se envían. La autenticación del ambiente se '
                          'agrega sola.').classes('text-xs text-gray-500')
                 key_value_rows(lambda: draft['headers'], 'Header', 'Valor', lambda: self.chips_view.refresh(),
-                               HEADER_SUGGESTIONS)
+                               HEADER_SUGGESTIONS, described=True)
             with ui.tab_panel('Body').classes('p-2'):
                 self._draw_body(tab)
             with ui.tab_panel('Pruebas').classes('p-2'):
@@ -1385,7 +1385,7 @@ class _Workbench:
         draft = tab['draft']
         ui.label('Usa {{nombre}} en URL, headers, query o body. {{secret:NOMBRE}} toma el valor del almacén seguro.') \
             .classes('text-xs text-gray-500')
-        key_value_rows(lambda: draft['variables'], 'Variable', 'Valor', lambda: self.chips_view.refresh())
+        key_value_rows(lambda: draft['variables'], 'Variable', 'Valor', lambda: self.chips_view.refresh(), described=True)
         ui.separator()
         ui.label('Extraer de la respuesta (para encadenar en un flujo)').classes('font-medium text-sm')
 

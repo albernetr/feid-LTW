@@ -62,7 +62,32 @@ def _http(technical: dict) -> dict:
         cleaned['timeout'] = int(timeout) if timeout == int(timeout) else timeout
     if technical.get('follow_redirects'):   # kept only when on: what already exists does not change
         cleaned['follow_redirects'] = True
+    descriptions = _descriptions(technical.get('descriptions'), cleaned)
+    if descriptions:
+        cleaned['descriptions'] = descriptions
     return cleaned
+
+
+DESCRIBED = ('headers', 'query', 'variables')
+
+
+def _descriptions(value, cleaned: dict) -> dict:
+    """What each header, query field or variable is for: {section: {name: text}}, only for names the request has
+    and texts that say something (kept apart from the values, which the engine sends as they are)."""
+    if value in (None, ''):
+        return {}
+    if not isinstance(value, dict):
+        raise InvalidValue('descriptions: se esperaba un objeto {headers|query|variables: {nombre: texto}}')
+    found = {}
+    for section in DESCRIBED:
+        texts = value.get(section) or {}
+        if not isinstance(texts, dict):
+            raise InvalidValue(f'descriptions.{section}: se esperaba un objeto de nombre → texto')
+        kept = {name: str(text).strip()[:500] for name, text in texts.items()
+                if name in cleaned[section] and str(text or '').strip()}
+        if kept:
+            found[section] = kept
+    return found
 
 
 def _ui(technical: dict) -> dict:

@@ -47,6 +47,7 @@ class RequestIn(_Model):
     extract: list = []
     timeout: float = Field(20, gt=0, le=600)
     follow_redirects: bool = Field(False, description='Seguir las redirecciones (cada salto queda registrado); por omisión no')
+    descriptions: dict = Field({}, description='Para qué sirve cada header, query o variable: {headers|query|variables: {nombre: texto}}')
     chat: dict | None = None
 
 

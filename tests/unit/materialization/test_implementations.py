@@ -116,3 +116,14 @@ def test_saving_what_did_not_change_keeps_the_version(rt):
     assert again['version'] == 1      # Guardar (or Ctrl+S) on an unchanged test is not a new version
     changed = call(rt, 'materialization.implementations.update', {'implementation_id': request['id'], 'title': 'Salud 2'})
     assert changed['implementation']['version'] == 2
+
+
+def test_a_request_says_what_each_header_query_and_variable_is_for(rt):
+    request = create(rt, title='Con descripciones', steps=[{'technical': {
+        'method': 'GET', 'path': '/items', 'headers': {'X-Tenant': 'acme'}, 'query': {'page': '1'},
+        'descriptions': {'headers': {'X-Tenant': 'el cliente', 'Otro': 'no está en la petición'},
+                         'query': {'page': '  '}}}}])
+    technical = request['steps'][0]['technical']
+    assert technical['descriptions'] == {'headers': {'X-Tenant': 'el cliente'}}   # only what says something, of what is there
+    plain = create(rt, title='Sin descripciones', steps=[{'technical': {'method': 'GET', 'path': '/x'}}])
+    assert 'descriptions' not in plain['steps'][0]['technical']                   # what already exists does not change

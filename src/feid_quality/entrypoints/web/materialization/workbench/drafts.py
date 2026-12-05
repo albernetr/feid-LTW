@@ -18,7 +18,7 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
-FINGERPRINT_VERSION = 6       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
+FINGERPRINT_VERSION = 7       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')
 TEST_SOURCES = ('implementation', 'workflow', 'suite')        # what counts when it runs
@@ -142,8 +142,10 @@ def pretty(text) -> str:
         return text or ''
 
 
-def dict_to_rows(data: dict | None) -> list:
-    return [row(str(k), v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)) for k, v in (data or {}).items()]
+def dict_to_rows(data: dict | None, descriptions: dict | None = None) -> list:
+    descriptions = descriptions or {}
+    return [row(str(k), v if isinstance(v, str) else json.dumps(v, ensure_ascii=False), description=descriptions.get(str(k), ''))
+            for k, v in (data or {}).items()]
 
 
 def browser_test_of(draft: dict) -> dict:
@@ -201,8 +203,9 @@ def from_spec_case(item: dict, environment: dict | None = None) -> dict:
                   'follow_redirects': bool(item.get('follow_redirects')),
                   'url': (environment['base_url'].rstrip('/') if environment else '') + item['path'],
                   'body': json.dumps(item['body'], indent=2, ensure_ascii=False) if item.get('body') is not None else '',
-                  'headers': dict_to_rows(item.get('headers')), 'query': dict_to_rows(item.get('query')),
-                  'variables': dict_to_rows(item.get('variables')),
+                  'headers': dict_to_rows(item.get('headers'), (item.get('descriptions') or {}).get('headers')),
+                  'query': dict_to_rows(item.get('query'), (item.get('descriptions') or {}).get('query')),
+                  'variables': dict_to_rows(item.get('variables'), (item.get('descriptions') or {}).get('variables')),
                   'assertions': copy.deepcopy(item.get('assertions') or []),
                   'extract': copy.deepcopy(item.get('extract') or [])})
     if draft['url'].startswith('http://'):
@@ -218,8 +221,9 @@ def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
                   'follow_redirects': bool(technical.get('follow_redirects')),
                   'body': json.dumps(technical['body'], indent=2, ensure_ascii=False)
                   if technical.get('body') is not None else '',
-                  'headers': dict_to_rows(technical.get('headers')), 'query': dict_to_rows(technical.get('query')),
-                  'variables': dict_to_rows(technical.get('variables')),
+                  'headers': dict_to_rows(technical.get('headers'), (technical.get('descriptions') or {}).get('headers')),
+                  'query': dict_to_rows(technical.get('query'), (technical.get('descriptions') or {}).get('query')),
+                  'variables': dict_to_rows(technical.get('variables'), (technical.get('descriptions') or {}).get('variables')),
                   'assertions': copy.deepcopy(technical.get('assertions') or []),
                   'extract': copy.deepcopy(technical.get('extract') or [])})
     return draft

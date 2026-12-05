@@ -28,6 +28,8 @@ _CASE = {'type': 'object', 'required': ['name', 'method', 'path'], 'additionalPr
     'path': {'type': 'string', 'minLength': 1}, 'headers': _STRING_MAP, 'query': _STRING_MAP, 'body': {},
     'variables': {'type': 'object'}, 'environment': {'type': 'string'},
     'timeout': {'type': 'number', 'minimum': 1, 'maximum': 300}, 'follow_redirects': {'type': 'boolean'},
+    'descriptions': {'type': 'object', 'additionalProperties': False, 'properties': {
+        section: _STRING_MAP for section in ('headers', 'query', 'variables')}},
     'assertions': {'type': 'array', 'items': _ASSERTION},
     'extract': {'type': 'array', 'items': {'type': 'object', 'required': ['name'], 'additionalProperties': False,
                                            'properties': {'name': {'type': 'string'},

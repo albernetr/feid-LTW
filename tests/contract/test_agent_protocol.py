@@ -201,3 +201,16 @@ def test_the_document_is_all_or_nothing_and_never_changes_what_a_person_approved
         protocol.import_bundle(agent, {**BUNDLE, 'stories': [{'title': 'Nueva'}, {**BUNDLE['stories'][0], 'priority': 'low'}]})
     assert why.value.errors[0]['path'] == '$.stories[1]'
     assert [r['title'] for r in call('requirements.list', {}, pid)['requirements']] == ['Recuperar']
+
+
+def test_a_spec_carries_what_each_header_is_for_and_whether_to_follow_redirects(agent, call, spec):
+    def describe(s):
+        s['cases'][0].update(descriptions={'headers': {'X-Debe': 'no está: se descarta'}}, follow_redirects=True)
+        s['cases'][0].setdefault('headers', {})['X-Tenant'] = 'acme'
+        s['cases'][0]['descriptions']['headers']['X-Tenant'] = 'el cliente'
+    protocol.run(agent, changed(spec, describe))
+    [project] = call('projects.list')['projects']
+    first = next(i for i in call('materialization.implementations.list', {}, project['id'])['implementations']
+                 if i['title'] == spec['cases'][0]['name'])
+    technical = first['steps'][0]['technical']
+    assert technical['descriptions'] == {'headers': {'X-Tenant': 'el cliente'}} and technical['follow_redirects'] is True

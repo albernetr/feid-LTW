@@ -13,8 +13,8 @@ from nicegui import ui
 from ..tokens import BORDER
 
 
-def row(key: str = '', value: str = '', on: bool = True) -> dict:
-    return {'on': on, 'key': key, 'value': value}
+def row(key: str = '', value: str = '', on: bool = True, description: str = '') -> dict:
+    return {'on': on, 'key': key, 'value': value, 'description': description}
 
 
 def parse_bulk(text: str) -> list:
@@ -36,9 +36,12 @@ def format_bulk(rows: list) -> str:
 
 
 def key_value_rows(get_rows: Callable[[], list], key_label: str = 'Nombre', value_label: str = 'Valor',
-                   on_change: Optional[Callable[[], None]] = None, suggestions: Iterable[tuple] = ()):
+                   on_change: Optional[Callable[[], None]] = None, suggestions: Iterable[tuple] = (),
+                   described: bool = False):
     """Rows with an on/off checkbox (switched-off rows are kept but not sent) and a bulk-text mode. Takes a
-    GETTER so it keeps working when the draft is replaced. `suggestions`: (label, key, value) quick-add buttons."""
+    GETTER so it keeps working when the draft is replaced. `suggestions`: (label, key, value) quick-add buttons.
+    `described`: a third column, what each row is for (as Bruno's Description); the bulk text does not carry it."""
+    key_width = '30%' if described else '40%'
     state = {'bulk': False}
 
     @ui.refreshable
@@ -49,7 +52,8 @@ def key_value_rows(get_rows: Callable[[], list], key_label: str = 'Nombre', valu
                 .props('outlined dense autogrow input-class=font-mono').classes('w-full')
 
             def apply(e=None):
-                rows[:] = parse_bulk(area.value)
+                described_as = {r.get('key'): r.get('description', '') for r in rows}   # the text mode does not carry them
+                rows[:] = [{**r, 'description': described_as.get(r['key'], '')} for r in parse_bulk(area.value)]
                 if on_change:
                     on_change()
             area.on('blur', apply)
@@ -61,8 +65,10 @@ def key_value_rows(get_rows: Callable[[], list], key_label: str = 'Nombre', valu
                 with ui.row().classes('w-full items-center no-wrap gap-0 text-xs font-medium text-gray-600') \
                         .style(f'background:#f9fafb;min-height:30px' + (f';border-bottom:{line}' if rows else '')):
                     ui.element('div').style('width:36px')
-                    ui.label(key_label).classes('px-2').style(f'width:40%;border-left:{line}')
+                    ui.label(key_label).classes('px-2').style(f'width:{key_width};border-left:{line}')
                     ui.label(value_label).classes('px-2 grow').style(f'border-left:{line}')
+                    if described:
+                        ui.label('Descripción').classes('px-2').style(f'width:30%;border-left:{line}')
                     ui.element('div').style('width:32px')
                 for index, item in enumerate(list(rows)):
                     with ui.row().classes('w-full items-center no-wrap gap-0') \
@@ -71,11 +77,17 @@ def key_value_rows(get_rows: Callable[[], list], key_label: str = 'Nombre', valu
                             ui.checkbox(value=item.get('on', True)).props('dense size=xs') \
                                 .on_value_change(lambda e, r=item: (r.__setitem__('on', e.value), on_change and on_change()))
                         ui.input(placeholder=key_label, value=item['key']).props('borderless dense') \
-                            .classes('px-2 text-sm font-mono').style(f'width:40%;border-left:{line}') \
+                            .classes('px-2 text-sm font-mono').style(f'width:{key_width};border-left:{line}') \
                             .on_value_change(lambda e, r=item: (r.__setitem__('key', e.value), on_change and on_change()))
                         ui.input(placeholder=value_label, value=item['value']).props('borderless dense') \
                             .classes('px-2 grow text-sm font-mono').style(f'border-left:{line}') \
                             .on_value_change(lambda e, r=item: (r.__setitem__('value', e.value), on_change and on_change()))
+                        if described:
+                            ui.input(placeholder='Para qué sirve', value=item.get('description', '')).props('borderless dense') \
+                                .classes('px-2 text-sm text-gray-600').style(f'width:30%;border-left:{line}') \
+                                .mark('kv-description') \
+                                .on_value_change(lambda e, r=item: (r.__setitem__('description', e.value or ''),
+                                                                    on_change and on_change()))
                         with ui.element('div').classes('flex justify-center').style('width:32px'):
                             ui.button(icon='close', on_click=lambda _, r=item: (rows.remove(r), view.refresh(), on_change and on_change())) \
                                 .props('flat round dense size=xs color=grey').tooltip('Quitar')
