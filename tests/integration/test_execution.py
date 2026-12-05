@@ -349,3 +349,46 @@ def test_a_multipart_file_is_kept_in_the_project_and_sent_by_its_reference(proje
                                     body=[{'name': 'a', **small}, {'name': 'b', **small}]))
     assert over['status'] == 'error' and 'límite' in over['error']
     assert project('governance.limits.set', attachment_mb=5, request_mb=20) == {'attachment_mb': 5, 'request_mb': 20}
+
+
+@pytest.mark.parametrize('auth, path', [
+    ({'type': 'basic', 'username': 'qa', 'secret': 'QA_PASS'}, '/basic'),
+    ({'type': 'api_key', 'secret': 'QA_TOKEN', 'header': 'api_key', 'in': 'query'}, '/key'),
+    ({'type': 'api_key', 'secret': 'QA_TOKEN'}, '/key'),
+    ({'type': 'oauth2', 'token_url': '{{base}}/oauth/token', 'client_id': 'ltw', 'client_secret': 'QA_CLIENT'},
+     '/api/items'),
+    ({'type': 'oauth2', 'grant': 'password', 'token_url': '{{base}}/oauth/token', 'client_id': 'ltw',
+      'client_secret': 'QA_CLIENT', 'client_auth': 'header', 'username': 'qa', 'secret': 'QA_PASS'}, '/api/items'),
+])
+def test_a_request_authenticates_by_itself_and_no_value_stays(project, call, sample_app, auth, path):
+    """WB-6: the request's own authentication wins over its environment's; secrets and tokens never stay."""
+    for name, value in (('QA_PASS', 'qa-pass'), ('QA_TOKEN', 'tok-abc123'), ('QA_CLIENT', 's3cret')):
+        call('governance.secrets.store', name=name, value=value)
+    env = project.environment(sample_app.url, variables={'base': sample_app.url})
+    record = project.run(project.http('con auth', 'GET', path, STATUS(200), environment=env, auth=auth))
+    assert record['status'] == 'passed', record.get('error') or record['response']
+    stored = json.dumps(record)
+    assert not any(value in stored for value in ('qa-pass', 'tok-abc123', 's3cret'))
+    assert 'de la petición' in record['request']['auth']
+
+
+def test_a_request_inherits_its_environments_authentication_unless_it_says_none(project, call, sample_app):
+    call('governance.secrets.store', name='QA_TOKEN', value='tok-abc123')
+    env = project.environment(sample_app.url, auth={'type': 'bearer', 'secret': 'QA_TOKEN'})
+    assert project.run(project.http('hereda', 'GET', '/api/items', STATUS(200), environment=env))['status'] == 'passed'
+    alone = project.run(project.http('sin', 'GET', '/api/items', STATUS(200), environment=env, auth={'type': 'none'}))
+    assert alone['http_status'] == 401
+    with pytest.raises(Exception, match='usuario'):
+        project.http('mal', 'GET', '/basic', STATUS(200), environment=env, auth={'type': 'basic', 'secret': 'X'})
+
+
+def test_an_environment_authenticates_with_basic_as_a_request_does(project, call, sample_app):
+    call('governance.secrets.store', name='QA_PASS', value='qa-pass')
+    env = project('execution.environments.configure', configuration={
+        'name': 'basic', 'base_url': sample_app.url, 'auth_type': 'basic', 'secret': 'QA_PASS',
+        'auth_details': {'username': 'qa'}})['environment']
+    assert env['auth'] == {'type': 'basic', 'username': 'qa', 'secret': 'QA_PASS'}
+    form = project('execution.environments.form', environment_id=env['id'])['configuration']
+    assert form['auth_type'] == 'basic' and form['auth_details'] == {'username': 'qa'}
+    record = project.run(project.http('hereda basic', 'GET', '/basic', STATUS(200), environment=env['id']))
+    assert record['status'] == 'passed' and 'del ambiente' in record['request']['auth']

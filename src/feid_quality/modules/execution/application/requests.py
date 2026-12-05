@@ -9,6 +9,7 @@ import json
 from typing import Callable, Protocol
 from urllib.parse import parse_qsl, urlsplit
 
+from feid_quality.shared_kernel.auth import clean_auth
 from feid_quality.shared_kernel.errors import InvalidValue
 
 from ..domain.json_paths import json_diff
@@ -93,7 +94,8 @@ def technical_of(request: dict, path: str) -> dict:
             **({'disabled': copy.deepcopy(request['disabled'])} if request.get('disabled') else {}),
             **({'path_params': dict(request['path_params'])} if request.get('path_params') else {}),
             **({'verify_tls': False} if request.get('verify_tls') is False else {}),
-            **({'body_mode': mode} if mode != 'json' else {})}
+            **({'body_mode': mode} if mode != 'json' else {}),
+            **({'auth': auth} if (auth := clean_auth(request.get('auth'), inheritable=True))['type'] != 'inherit' else {})}
 
 
 def request_key(method: str, environment: dict, path: str) -> str:

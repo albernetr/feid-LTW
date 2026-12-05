@@ -58,4 +58,5 @@ def request_of(draft: dict) -> dict:
             'verify_tls': draft.get('verify_tls', True) is not False,
             'descriptions': descriptions_of(draft), 'disabled': disabled_of(draft),
             'path_params': {k: str(v) for k, v in (draft.get('path_params') or {}).items() if str(v or '').strip()},
+            'auth': copy.deepcopy(draft.get('auth') or {'type': 'inherit'}),
             'chat': copy.deepcopy(draft.get('chat'))}

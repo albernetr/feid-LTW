@@ -54,7 +54,9 @@
                 "enum": [
                   "none",
                   "bearer",
-                  "api_key"
+                  "api_key",
+                  "basic",
+                  "oauth2"
                 ]
               },
               "secret": {
@@ -65,7 +67,42 @@
                 "type": "string"
               },
               "header": {
+                "type": "string",
+                "description": "api_key: the header (or the query parameter) it goes in"
+              },
+              "in": {
+                "enum": [
+                  "header",
+                  "query"
+                ]
+              },
+              "username": {
                 "type": "string"
+              },
+              "grant": {
+                "enum": [
+                  "client_credentials",
+                  "password"
+                ]
+              },
+              "token_url": {
+                "type": "string"
+              },
+              "client_id": {
+                "type": "string"
+              },
+              "client_secret": {
+                "type": "string",
+                "description": "NAME of a stored secret / environment variable, never its value"
+              },
+              "scope": {
+                "type": "string"
+              },
+              "client_auth": {
+                "enum": [
+                  "body",
+                  "header"
+                ]
               }
             }
           }
@@ -149,6 +186,67 @@
             "type": "object",
             "additionalProperties": {
               "type": "string"
+            }
+          },
+          "auth": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "enum": [
+                  "inherit",
+                  "none",
+                  "bearer",
+                  "api_key",
+                  "basic",
+                  "oauth2"
+                ]
+              },
+              "secret": {
+                "type": "string",
+                "description": "NAME of a stored secret / environment variable, never its value"
+              },
+              "env_var": {
+                "type": "string"
+              },
+              "header": {
+                "type": "string",
+                "description": "api_key: the header (or the query parameter) it goes in"
+              },
+              "in": {
+                "enum": [
+                  "header",
+                  "query"
+                ]
+              },
+              "username": {
+                "type": "string"
+              },
+              "grant": {
+                "enum": [
+                  "client_credentials",
+                  "password"
+                ]
+              },
+              "token_url": {
+                "type": "string"
+              },
+              "client_id": {
+                "type": "string"
+              },
+              "client_secret": {
+                "type": "string",
+                "description": "NAME of a stored secret / environment variable, never its value"
+              },
+              "scope": {
+                "type": "string"
+              },
+              "client_auth": {
+                "enum": [
+                  "body",
+                  "header"
+                ]
+              }
             }
           },
           "descriptions": {

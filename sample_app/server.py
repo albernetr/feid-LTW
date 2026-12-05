@@ -2,11 +2,15 @@
 
 Run it manually with:  python -m sample_app.server   (http://127.0.0.1:8765)
 API: GET /health, POST /api/login, GET/POST /api/items, GET /api/items/<id>   (Bearer tok-abc123)
+     GET /basic (Basic qa:qa-pass), GET /key (X-API-Key or ?api_key= tok-abc123),
+     POST /oauth/token (form: client_credentials with ltw/s3cret, or password with qa/qa-pass)
      GET /api/users/<1-5> (public; includes a volatile requested_at)
 UI : /login (form), /clientes (list), /con-iframe (an <iframe> wrapping /iframe-inner)
 """
+import base64
 import datetime
 import json
+import urllib.parse
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,6 +60,13 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/health':
             return self._send(200, {'status': 'ok'})
+        if path == '/basic':
+            expected = 'Basic ' + base64.b64encode(b'qa:qa-pass').decode()
+            return self._send(200, {'user': 'qa'}) if self.headers.get('Authorization') == expected                 else self._send(401, {'error': 'unauthorized'})
+        if path == '/key':
+            query = urllib.parse.parse_qs(self.path.partition('?')[2])
+            ok = self.headers.get('X-API-Key') == TOKEN or query.get('api_key') == [TOKEN]
+            return self._send(200, {'ok': True}) if ok else self._send(401, {'error': 'unauthorized'})
         if path in ('/go', '/loop'):      # a redirect to follow (or not), and one that never ends
             self.send_response(302)
             self.send_header('Location', '/health' if path == '/go' else '/loop')
@@ -111,6 +122,21 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(int(self.headers.get('Content-Length', 0)))
             return self._send(200, {'content_type': self.headers.get('Content-Type', ''),
                                     'body': raw.decode('utf-8', 'replace')})
+        if path == '/oauth/token':     # an OAuth 2.0 token endpoint (form), as a real one answers
+            raw = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
+            form = {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
+            client = (form.get('client_id'), form.get('client_secret'))
+            header = self.headers.get('Authorization', '')
+            if header.startswith('Basic '):
+                client = tuple(base64.b64decode(header[6:]).decode().split(':', 1))
+            grant = form.get('grant_type')
+            ok = client == ('ltw', 's3cret') and (grant == 'client_credentials' or (
+                grant == 'password' and (form.get('username'), form.get('password')) == ('qa', 'qa-pass')))
+            if not ok:
+                return self._send(401, {'error': 'invalid_client'})
+            self.server.tokens_issued = getattr(self.server, 'tokens_issued', 0) + 1
+            return self._send(200, {'access_token': TOKEN, 'token_type': 'Bearer', 'expires_in': 3600,
+                                    'scope': form.get('scope', '')})
         data = self._body()
         if data is None:
             return self._send(400, {'error': 'invalid json'})

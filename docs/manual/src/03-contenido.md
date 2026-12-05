@@ -121,13 +121,13 @@ Pulsa **Nuevo ambiente**, completa los campos y pulsa **Guardar ambiente**. En l
 | **URL base de la interfaz** | Opcional. Solo si tu sitio está en otra dirección que la API; la usan los **casos UI**. |
 | **Hosts adicionales de confianza** | Opcional. Otros dominios a los que un Caso UI puede navegar, separados por coma. |
 | **Sirve backend (API)** / **Sirve frontend (UI)** | Las dos marcadas por defecto; deja al menos una. Sin «backend» no se ofrece en la exploración automática. |
-| **Autenticación** | **Sin autenticación**, **Bearer token** o **API Key**. |
+| **Autenticación** | **Sin autenticación**, **Bearer token**, **API Key**, **Basic** u **OAuth 2.0**: los mismos tipos que la pestaña **Auth** de una petición del banco (ver [6.4](#s-6-4)). |
 | **Secreto guardado en el sistema** | Uno de los secretos de la lista (ver abajo). |
 | **…o variable de entorno** | Alternativa: el nombre de una variable del sistema, por ejemplo `QA_TOKEN`. |
-| **Header (solo API Key)** | Dónde viaja la clave. Por defecto `X-API-Key`. |
+| **Header o parámetro (solo API Key)** | Dónde viaja la clave. Por defecto el header `X-API-Key`; **En la query** la manda como parámetro con ese nombre. |
 | **Variables** | Pares nombre/valor, disponibles como `{{nombre}}` en rutas, headers, body y pasos UI. |
 
-Con **Bearer** se envía `Authorization: Bearer <valor del secreto>`; con **API Key**, el header elegido con el valor. Si falta el secreto, el caso termina en **Error** y **no se envía**.
+Con **Bearer** se envía `Authorization: Bearer <valor del secreto>`; con **API Key**, el header (o parámetro) elegido con el valor. **Basic** y **OAuth 2.0** se configuran igual que en la pestaña **Auth** del banco. Si falta un secreto, el caso termina en **Error** y **no se envía**. Una petición o caso usa la del ambiente salvo que tenga la suya.
 
 ### Obtención de token o clave (opcional)
 

@@ -103,7 +103,24 @@ Debajo están las pestañas **Params**, **Headers**, **Body**, **Pruebas** y **V
 - **Agregar** crea una fila. En **Headers** hay atajos: **+ Content-Type**, **+ Accept** y **+ Bearer** (agrega `Authorization: Bearer {{secret:TOKEN}}`).
 - **Texto** cambia a edición masiva: una línea por elemento, `Nombre: valor` o `nombre=valor`. Con `#` al inicio queda desactivada. Se aplica al salir del cuadro.
 - Los parámetros escritos en la URL se combinan con los de **Params**.
-- La autenticación del ambiente se agrega sola.
+- La autenticación (pestaña **Auth**) se agrega sola.
+
+### Auth
+
+Cómo se autentica esta petición. Por omisión **Heredar del ambiente**: usa la del ambiente elegido, y la pestaña dice cuál es. Si eliges otra, la petición usa la suya aunque el ambiente tenga una, y la pestaña lleva un punto (**Auth •**).
+
+| Tipo | Qué se envía |
+|---|---|
+| **Heredar del ambiente** | La del ambiente (ver [7.3](#s-7-3)). Sin ambiente, ninguna. |
+| **Sin autenticación** | Nada, aunque el ambiente tenga una. |
+| **Bearer token** | `Authorization: Bearer <token>`. El token sale de un secreto o de una variable de entorno. |
+| **API Key** | La clave en un header (por omisión `X-API-Key`) o en un parámetro de la query. |
+| **Basic** | `Authorization: Basic` con el usuario y la contraseña (de un secreto). |
+| **OAuth 2.0** | **Client credentials** o **Password**: URL del token, Client ID, el secreto con el client secret (opcional), scope y si las credenciales del cliente van en el body o en un header Basic. Con Password, además el usuario y el secreto con la contraseña. |
+
+Los campos de secreto guardan solo el **nombre** de un secreto (de **Secretos**, o una variable de entorno con ese nombre, que puedes escribir); el valor nunca se guarda en la prueba, el historial, la evidencia ni las exportaciones. Usuario, URL del token, Client ID y scope admiten `{{variables}}`.
+
+Con **OAuth 2.0** el token se pide la primera vez que hace falta y se reutiliza mientras la aplicación está abierta, hasta poco antes de expirar; nunca se guarda. Si el servicio responde **401**, se pide uno nuevo y se reintenta una vez. Si no se puede obtener (URL equivocada, credenciales rechazadas), la ejecución termina en **Error** sin enviar la petición, con la respuesta del servidor de tokens. El detalle de una ejecución y el brief dicen qué autenticación salió («OAuth 2.0 (client credentials) · de la petición»), nunca sus valores.
 
 ### Body
 

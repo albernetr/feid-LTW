@@ -42,6 +42,8 @@ def case_of(data: dict) -> dict:
             case['verify_tls'] = False
         if technical.get('body_mode'):
             case['body_mode'] = technical['body_mode']
+        if technical.get('auth'):
+            case['auth'] = technical['auth']
         if technical.get('chat'):
             case['chat'] = technical['chat']
     updated = data['updated_at']

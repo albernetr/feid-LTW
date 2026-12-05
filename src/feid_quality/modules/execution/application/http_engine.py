@@ -7,6 +7,7 @@ or a test: the HTTP transport, secrets, built-in and dynamic values ({{seq}}, {{
 token renewal of the environment's authentication."""
 from __future__ import annotations
 
+import base64
 import copy
 import json
 from collections.abc import Callable, Iterator
@@ -15,13 +16,15 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from feid_quality.shared_kernel.auth import describe as describe_auth
+
 from ..domain.enrichment import apply_enrichment
 from ..domain.evaluation import check_assertions, run_extractions
 from ..domain.http import HttpRequest, HttpResponse, TransportFailure
 from ..domain.urls import apply_path_parameters
 from ..domain.variables import find_unresolved, is_dynamic, redact_headers, substitute
 
-__all__ = ['HttpSender', 'HttpTransport', 'HttpPorts', 'HttpOutcome', 'run_http', 'dynamic_values']
+__all__ = ['HttpSender', 'HttpTransport', 'HttpPorts', 'HttpOutcome', 'run_http', 'dynamic_values', 'effective_auth']
 
 BODY_LIMIT = 50000
 
@@ -43,6 +46,7 @@ class HttpPorts:
     resolve_dynamic: Callable[[str, str | None], Any] = lambda name, project_id: None
     needs_refresh: Callable[[dict], bool] = lambda environment: False
     refresh: Callable[[dict, dict], None] = lambda environment, variables: None
+    oauth2_token: Callable[[dict, bool], str] = lambda resolved, fresh: ''      # (resolved auth, a new one?) -> token
     attachment: Callable[[str], dict | None] = lambda attachment_id: None    # {filename, content_type, content}
     max_request_bytes: int | None = None                                     # of a multipart body, all together
 
@@ -67,7 +71,8 @@ def _bounded(value, limit=BODY_LIMIT):
 def _sources(technical: dict, environment: dict, enrich) -> Iterator:
     """Everything of the request where a {{variable}} may be written."""
     yield from (environment.get('base_url', ''), technical.get('path', ''), technical.get('headers', {}),
-                technical.get('body'), technical.get('query', {}), technical.get('path_params', {}))
+                technical.get('body'), technical.get('query', {}), technical.get('path_params', {}),
+                technical.get('auth') or {})
     for op in enrich or []:
         source = op.get('source') or {}
         if source.get('type') in ('literal', 'template'):
@@ -133,7 +138,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
                   'request': {'method': technical['method'], 'url': url, 'headers': redact_headers(sent), 'query': query,
                               'body': _bounded(body),
                               **({'verify_tls': False} if technical.get('verify_tls') is False else {}),
-                              **({'body_mode': technical['body_mode']} if technical.get('body_mode') else {})},
+                              **({'body_mode': technical['body_mode']} if technical.get('body_mode') else {}),
+                              **_auth_used(technical, environment)},
                   'enriched': enriched,
                   'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT],
                                'size': len(response.text)}}
@@ -170,48 +176,112 @@ def _with_files(parts, ports: HttpPorts) -> list:
     return resolved
 
 
+def _auth_used(technical: dict, environment: dict) -> dict:
+    """Which authentication went, for the history and the brief (never a value)."""
+    auth, inherited = effective_auth(technical, environment)
+    if (auth.get('type') or 'none') == 'none':
+        return {}
+    return {'auth': describe_auth(auth) + (' · del ambiente' if inherited else ' · de la petición')}
+
+
+def effective_auth(technical: dict, environment: dict) -> tuple[dict, bool]:
+    """(the authentication a request sends, whether it is its environment's): its own, unless it inherits."""
+    own = technical.get('auth') or {}
+    if (own.get('type') or 'inherit') == 'inherit':
+        return environment.get('auth') or {'type': 'none'}, True
+    return own, False
+
+
 def _send(technical, environment, ports, values, secrets, url, headers, query, body) -> HttpResponse:
-    auth = environment.get('auth') or {'type': 'none'}
+    auth, inherited = effective_auth(technical, environment)
     kind = auth.get('type', 'none')
-    secret_name = auth.get('secret') or auth.get('env_var', '')
-    auto_refresh = False
+    resolve = ports.resolve_secret
+    query = dict(query or {})
+    again = None        # after a 401: authenticates once more with a new token, or None when there is no new one
+
+    def secret(name: str, what: str) -> str:
+        value = resolve(name) if name else None
+        if not value:
+            raise ValueError(f'Falta el secreto/variable de entorno {what}{f" «{name}»" if name else ""}.')
+        secrets.add(value)
+        return value
+
+    def text(value: str) -> str:
+        found = substitute(value or '', values, secrets, resolve)
+        missing = find_unresolved(found)
+        if missing:
+            raise ValueError('Variables sin resolver en la autenticación: ' + ', '.join(missing))
+        return found
+
     if kind in ('bearer', 'api_key'):
-        auto_refresh = bool(auth.get('refresh')) and auth['refresh'].get('enabled', True)
+        secret_name = auth.get('secret') or auth.get('env_var', '')
+        # obtaining the token is the environment's: it writes it to its secret and remembers when it expires
+        auto_refresh = inherited and bool(auth.get('refresh')) and auth['refresh'].get('enabled', True)
         if auto_refresh and ports.needs_refresh(environment):
             try:
                 ports.refresh(environment, values)
             except Exception as exc:
                 raise ValueError(f'No se pudo actualizar el token: {exc}')
-        token = ports.resolve_secret(secret_name) if secret_name else None
+        _authenticate(headers, query, kind, auth, secret(secret_name, 'de autenticación'))
+        if auto_refresh:
+            def again():
+                try:
+                    ports.refresh(environment, values)
+                    retried = resolve(secret_name)
+                except Exception:
+                    return False
+                if not retried:
+                    return False
+                secrets.add(retried)
+                _authenticate(headers, query, kind, auth, retried)
+                return True
+    elif kind == 'basic':
+        pair = f'{text(auth.get("username", ""))}:{secret(auth.get("secret", ""), "con la contraseña")}'
+        headers['Authorization'] = 'Basic ' + base64.b64encode(pair.encode('utf-8')).decode('ascii')
+    elif kind == 'oauth2':
+        resolved = {'grant': auth.get('grant') or 'client_credentials', 'token_url': text(auth.get('token_url', '')),
+                    'client_id': text(auth.get('client_id', '')), 'scope': text(auth.get('scope', '')),
+                    'client_auth': auth.get('client_auth') or 'body',
+                    'client_secret': secret(auth['client_secret'], 'del cliente') if auth.get('client_secret') else ''}
+        if resolved['grant'] == 'password':
+            resolved.update(username=text(auth.get('username', '')),
+                            password=secret(auth.get('secret', ''), 'con la contraseña'))
+        token = ports.oauth2_token(resolved, False)
         if not token:
-            raise ValueError('Falta el secreto/variable de entorno de autenticación.')
+            raise ValueError('OAuth 2.0: no se obtuvo un token.')
         secrets.add(token)
-        _authenticate(headers, kind, auth, token)
+        headers['Authorization'] = f'Bearer {token}'
+
+        def again():
+            try:
+                fresh = ports.oauth2_token(resolved, True)
+            except Exception:
+                return False
+            if not fresh:
+                return False
+            secrets.add(fresh)
+            headers['Authorization'] = f'Bearer {fresh}'
+            return True
     elif kind != 'none':
-        raise ValueError('Autenticación no soportada en esta versión.')
+        raise ValueError(f'Autenticación no soportada: {kind}.')
     verify = technical.get('verify_tls', True) is not False
     with ports.transport.session(timeout=technical.get('timeout', 20), **({} if verify else {'verify': False})) as sender:
         follow = bool(technical.get('follow_redirects'))
         mode = technical.get('body_mode') or 'json'
-        request = HttpRequest(technical['method'], url, headers, query or {}, body, technical.get('timeout', 20), follow,
-                              body_mode=mode)
-        response = sender.send(request)
-        if response.status_code == 401 and kind in ('bearer', 'api_key') and auto_refresh:
-            try:
-                ports.refresh(environment, values)
-                retried = ports.resolve_secret(secret_name)
-            except Exception:
-                retried = None
-            if retried:
-                secrets.add(retried)
-                _authenticate(headers, kind, auth, retried)
-                response = sender.send(HttpRequest(technical['method'], url, headers, query or {}, body,
-                                                   technical.get('timeout', 20), follow, body_mode=mode))
+
+        def request():
+            return HttpRequest(technical['method'], url, headers, query, body, technical.get('timeout', 20), follow,
+                               body_mode=mode)
+        response = sender.send(request())
+        if response.status_code == 401 and again is not None and again():
+            response = sender.send(request())
     return response
 
 
-def _authenticate(headers: dict, kind: str, auth: dict, token: str) -> None:
+def _authenticate(headers: dict, query: dict, kind: str, auth: dict, token: str) -> None:
     if kind == 'bearer':
         headers['Authorization'] = f'Bearer {token}'
+    elif auth.get('in') == 'query':
+        query[auth.get('header') or 'api_key'] = token
     else:
-        headers[auth.get('header', 'X-API-Key')] = token
+        headers[auth.get('header') or 'X-API-Key'] = token

@@ -229,7 +229,8 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
         'environment': {'name': environment.get('name'), 'base_url': environment.get('base_url')},
         'request': {'method': request.get('method'), 'url': request.get('url'), 'headers': request.get('headers') or {},
                     'query': request.get('query') or {}, 'body': request.get('body'),
-                    **({'verify_tls': False} if request.get('verify_tls') is False else {})} if request else None,
+                    **({'verify_tls': False} if request.get('verify_tls') is False else {}),
+                    **({'auth': request['auth']} if request.get('auth') else {})} if request else None,
         'enrichment_applied': view['enriched'],
         'expected': {'rules': goal_rules, 'failed': failing, 'passed_count': passing},
         'response': {'status': status, 'duration_ms': view['duration_ms'], 'headers': response.get('headers') or {},
@@ -265,6 +266,8 @@ def brief_markdown(f: dict) -> str:
     if f.get('request'):
         if f['request'].get('verify_tls') is False:
             lines += ['> ⚠ **TLS sin verificar**: no se comprobó el certificado del servidor (el curl lleva `-k`).', '']
+        if f['request'].get('auth'):
+            lines += [f'Autenticación: {f["request"]["auth"]} (sus valores no se muestran).', '']
         lines += ['## Qué se envió', '```http', f'{f["request"]["method"]} {f["request"]["url"]}']
         lines += [f'{k}: {v}' for k, v in (f['request']['headers'] or {}).items()]
         if f['request'].get('body') is not None:

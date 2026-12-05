@@ -38,11 +38,13 @@ from feid_quality.entrypoints.web.design_system.components.preferences import re
 from feid_quality.entrypoints.web.design_system.tokens import BORDER
 from feid_quality.entrypoints.web.shared import execution_detail, report_export, run_follow
 
+from feid_quality.entrypoints.web.shared.auth_editor import auth_editor
 from feid_quality.entrypoints.web.shared.widgets import assertion_rows
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
 from . import collections_view, composite_editor, conversation, drafts, header, panels, ui_editor
 from .context import WorkbenchContext
+from feid_quality.shared_kernel.auth import describe as describe_auth
 from feid_quality.shared_kernel.http import HTTP_METHODS as _HTTP_METHODS
 
 ROUTE = '/workbench'
@@ -209,7 +211,8 @@ class _Workbench:
 
     def environments(self):
         """[{id, name, project_id, base_url}] of every project the person sees: a request can go to any of them."""
-        return [{'id': e['id'], 'name': e['name'], 'project_id': e['project_id'], 'base_url': e['base_url']}
+        return [{'id': e['id'], 'name': e['name'], 'project_id': e['project_id'], 'base_url': e['base_url'],
+                 'auth': e.get('auth') or {}}
                 for project_id in self.projects
                 for e in session.invoke('execution.environments.list', project_id=project_id)['environments']
                 if e.get('name')]
@@ -1275,7 +1278,9 @@ class _Workbench:
         has_body = mode != 'none' and (rows('body_fields') if mode in ('form', 'multipart') else
                                        (draft.get('graphql') or {}).get('query', '').strip() if mode == 'graphql'
                                        else (draft.get('body') or '').strip())
-        counts = {'Params': rows('query') + path_values, 'Headers': rows('headers'), 'Body': '•' if has_body else '',
+        own_auth = (draft.get('auth') or {}).get('type', 'inherit') != 'inherit'
+        counts = {'Params': rows('query') + path_values, 'Headers': rows('headers'), 'Auth': '•' if own_auth else '',
+                  'Body': '•' if has_body else '',
                   'Pruebas': len(draft.get('assertions') or []),
                   'Variables': rows('variables') + len(draft.get('extract') or [])}
         for name, label in labels.items():
@@ -1290,7 +1295,7 @@ class _Workbench:
     def _draw_request(self):
         tab = self.tab
         draft = tab['draft']
-        names = ('Params', 'Headers', 'Body', 'Pruebas', 'Variables')
+        names = ('Params', 'Headers', 'Auth', 'Body', 'Pruebas', 'Variables')
         overflow = ('Ajustes',)          # what is used less, behind «»» (as Bruno does)
         chosen = tab.get('req_tab') if tab.get('req_tab') in names + overflow else 'Params'
         self._req_counts = {}
@@ -1325,10 +1330,12 @@ class _Workbench:
                 self.path_view = ui.refreshable(lambda: self._draw_path_params(tab))
                 self.path_view()
             with ui.tab_panel('Headers').classes('p-2'):
-                ui.label('Las filas desactivadas se conservan pero no se envían. La autenticación del ambiente se '
+                ui.label('Las filas desactivadas se conservan pero no se envían. La autenticación (pestaña Auth) se '
                          'agrega sola.').classes('text-xs text-gray-500')
                 key_value_rows(lambda: draft['headers'], 'Header', 'Valor', lambda: self.chips_view.refresh(),
                                HEADER_SUGGESTIONS, described=True)
+            with ui.tab_panel('Auth').classes('p-2'):
+                self._draw_auth(tab)
             with ui.tab_panel('Body').classes('p-2'):
                 self._draw_body(tab)
             with ui.tab_panel('Pruebas').classes('p-2'):
@@ -1395,6 +1402,19 @@ class _Workbench:
         ui.toggle(BODY_KINDS, value=draft.get('body_mode') or 'json', on_change=lambda e: choose(e.value)) \
             .props('dense no-caps size=sm').mark('wb-body-mode')
         editor_of_kind()
+
+    def _draw_auth(self, tab):
+        """Its own authentication, or its environment's (the default): the same AuthSpec an environment has."""
+        draft = tab['draft']
+        auth = draft.setdefault('auth', {'type': 'inherit'})
+
+        def inherited() -> str:
+            chosen = next((e for e in self.environments() if e['id'] == draft.get('env_id')), None)
+            if chosen is None:
+                return 'sin ambiente elegido, no se envía ninguna'
+            return f'{describe_auth(chosen["auth"])} («{chosen["name"]}»)'
+        names = session.invoke('governance.secrets.list')['names']
+        auth_editor(auth, names, inherited=inherited, on_change=self._update_counts)
 
     def _draw_multipart(self, tab):
         """multipart/form-data: each part is a text field or a file. A file is kept in the database, inside the

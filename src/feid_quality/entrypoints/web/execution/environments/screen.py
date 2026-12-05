@@ -7,11 +7,13 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard, local_time
 from feid_quality.entrypoints.web.design_system.components import dict_editor as kv_editor
+from feid_quality.entrypoints.web.shared.auth_editor import basic_fields, oauth2_fields
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
 
 LIST_ROUTE, EDIT_ROUTE = '/environments', '/environments/edit'
 
-AUTH_LABELS = {'none': 'Sin autenticación', 'bearer': 'Bearer', 'api_key': 'API Key'}
+AUTH_LABELS = {'none': 'Sin autenticación', 'bearer': 'Bearer', 'api_key': 'API Key', 'basic': 'Basic',
+               'oauth2': 'OAuth 2.0'}
 
 
 def _delete_environment(pid, env_id, env_name, on_done):
@@ -20,6 +22,16 @@ def _delete_environment(pid, env_id, env_name, on_done):
         session.notify_next('Ambiente eliminado', type='positive')
         on_done()
     confirm(f'¿Eliminar el ambiente «{env_name}»?', remove)
+
+
+def _auth_fields(kind, secret, env_var, header, key_in, details) -> dict:
+    """What the configuration takes of the authentication chosen: Bearer and API Key keep their own fields here;
+    Basic and OAuth 2.0 come from the shared editor."""
+    if kind in ('basic', 'oauth2'):
+        return {'secret': details.get('secret') or '', 'env_var': '', 'header': '',
+                'auth_details': {k: v for k, v in details.items() if k != 'secret'}}
+    return {'secret': secret or '', 'env_var': env_var or '', 'header': header or '',
+            'auth_details': {'in': key_in} if kind == 'api_key' else {}}
 
 
 def _secret_names():
@@ -139,13 +151,22 @@ def environment_edit(id: str = ''):
                 env_frontend = ui.checkbox('Sirve frontend (UI)', value=current['is_frontend']).mark('env-is-frontend')
             ui.label('P. ej. un servidor de desarrollo de frontend (localhost:4200) normalmente no sirve API: desmarca «backend» para que no se ofrezca '
                      'en la exploración automática de un contrato.').classes('text-xs text-gray-500')
-            auth = ui.select({'none': 'Sin autenticación', 'bearer': 'Bearer token', 'api_key': 'API Key'}, value=current['auth_type'], label='Autenticación').props('outlined dense').classes('w-60')
+            auth = ui.select({'none': 'Sin autenticación', 'bearer': 'Bearer token', 'api_key': 'API Key', 'basic': 'Basic',
+                              'oauth2': 'OAuth 2.0'}, value=current['auth_type'], label='Autenticación')                 .props('outlined dense').classes('w-60').mark('env-auth-type')
             names = _secret_names()
-            with ui.column().classes('w-full gap-2').bind_visibility_from(auth, 'value', lambda v: v != 'none'):
+            # Basic and OAuth 2.0: the same editor a request of the bench has (one AuthSpec for both)
+            details = {**current['auth_details'], 'secret': current['secret']}
+            with ui.column().classes('w-full gap-2').bind_visibility_from(auth, 'value', lambda v: v == 'basic'):
+                basic_fields(details, names)
+            with ui.column().classes('w-full gap-2').bind_visibility_from(auth, 'value', lambda v: v == 'oauth2'):
+                oauth2_fields(details, names)
+            with ui.column().classes('w-full gap-2').bind_visibility_from(auth, 'value', lambda v: v in ('bearer', 'api_key')):
                 with ui.row().classes('gap-3 w-full'):
                     secret = ui.select(names, value=current['secret'] if current['secret'] in names else None, label='Secreto guardado en el sistema', clearable=True).props('outlined dense').classes('w-72')
                     envvar = ui.input('…o variable de entorno', value=current['env_var'], placeholder='QA_TOKEN').props('outlined dense').classes('w-60')
-                    header_name = ui.input('Header (solo API Key)', value=current['header']).props('outlined dense').classes('w-48')
+                    header_name = ui.input('Header o parámetro (solo API Key)', value=current['header']).props('outlined dense').classes('w-48')
+                    key_in = ui.toggle({'header': 'En un header', 'query': 'En la query'},
+                                       value=current['auth_details'].get('in') or 'header')                         .props('dense no-caps size=sm').mark('env-key-in')                         .bind_visibility_from(auth, 'value', lambda v: v == 'api_key')
                 ui.label('El valor nunca se guarda en la base ni en exportaciones. Créalo en «Secretos» desde la lista de ambientes.').classes('text-gray-500 text-sm')
 
                 ui.separator().classes('my-2')
@@ -238,8 +259,9 @@ def environment_edit(id: str = ''):
                     'name': name.value or '', 'base_url': base.value or '', 'ui_base_url': ui_base.value or '',
                     'trusted_hosts': (trusted_hosts.value or '').split(','),
                     'is_backend': env_backend.value, 'is_frontend': env_frontend.value,
-                    'auth_type': auth.value, 'secret': secret.value or '', 'env_var': envvar.value or '',
-                    'header': header_name.value or '', 'token': token_source() if auth.value != 'none' else None,
+                    'auth_type': auth.value, **_auth_fields(auth.value, secret.value, envvar.value, header_name.value,
+                                                            key_in.value, details),
+                    'token': token_source() if auth.value in ('bearer', 'api_key') else None,
                     'variables': variables, 'session_mode': session_mode.value,
                     **({'live_port': int(live_port.value)} if live_port.value else {}),
                     **({'bridge_port': int(mcp_port.value)} if mcp_port.value else {}),

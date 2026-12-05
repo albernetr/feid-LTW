@@ -13,6 +13,7 @@ import dataclasses
 import datetime as dt
 import enum
 
+from feid_quality.shared_kernel.auth import clean_auth
 from feid_quality.shared_kernel.errors import InvalidValue
 from feid_quality.shared_kernel.http import HTTP_METHODS  # noqa: F401  (re-exported)
 
@@ -70,6 +71,9 @@ def _http(technical: dict) -> dict:
     if mode != 'json':     # JSON is what every request had: only another kind is kept
         cleaned['body_mode'] = mode
         cleaned['body'] = _body_of(mode, technical.get('body'))
+    auth = clean_auth(technical.get('auth'), inheritable=True)
+    if auth['type'] != 'inherit':   # its own authentication; inheriting the environment's is the default
+        cleaned['auth'] = auth
     path_params = {k: v for k, v in _pairs(technical.get('path_params'), 'path_params').items() if v.strip()}
     if path_params:   # the values of the :name segments of the path
         cleaned['path_params'] = path_params

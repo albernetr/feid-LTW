@@ -16,6 +16,7 @@ from feid_quality.modules.materialization import api as materialization
 from feid_quality.modules.test_items import api as test_items
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
+from feid_quality.shared_kernel.auth import clean_auth
 from feid_quality.shared_kernel.errors import ApprovalRequired, InvalidValue, PreconditionFailed
 from feid_quality.shared_kernel.model_text import json_object
 
@@ -112,7 +113,7 @@ def _import(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
     environments = {e.name: e.id for e in execution.list_environments(conn, ctx.project_id)}
     for item in spec.get('environments', []):
         url = data.overrides.env_urls.get(item['name']) or data.overrides.base_url or item['base_url']
-        auth = {'type': 'none', 'secret': '', 'env_var': '', 'header': 'X-API-Key', **(item.get('auth') or {})}
+        auth = clean_auth(item.get('auth'), inheritable=False)
         values = {'base_url': url.rstrip('/'), 'auth': auth, 'variables': item.get('variables') or {}}
         existing = _newest(execution.list_environments(conn, ctx.project_id), item['name'], lambda e: e.name)
         if existing is None:
@@ -131,7 +132,8 @@ def _import(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
                      'descriptions': item.get('descriptions') or {}, 'disabled': item.get('disabled') or {},
                      'path_params': item.get('path_params') or {},
                      **({'verify_tls': False} if item.get('verify_tls') is False else {}),
-                     **({'body_mode': item['body_mode']} if item.get('body_mode') not in (None, 'json') else {})}
+                     **({'body_mode': item['body_mode']} if item.get('body_mode') not in (None, 'json') else {}),
+                     **({'auth': item['auth']} if item.get('auth') else {})}
         own = {'notes': item.get('notes', ''), 'code_hints': item.get('code_hints') or {}, 'source': 'agent'}
         environment_id = environments.get(item.get('environment') or default)
         existing = _newest([i for i in materialization.list_implementations(conn, ctx.project_id)

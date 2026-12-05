@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 
+from feid_quality.shared_kernel.auth import clean_auth
 from feid_quality.shared_kernel.errors import InvalidValue
 
 from .environment import Environment
@@ -46,6 +47,7 @@ class EnvironmentConfiguration:
     env_var: str = ''
     header: str = DEFAULT_HEADER
     token: TokenSource | None = None
+    auth_details: dict = dataclasses.field(default_factory=dict)   # what else its AuthSpec says (Basic, OAuth 2.0…)
     variables: dict = dataclasses.field(default_factory=dict)
     session_mode: str = 'captured'
     live_port: int = DEFAULT_LIVE_PORT
@@ -92,10 +94,14 @@ def token_source(source: TokenSource | None, auth_type: str) -> dict | None:
     return {**found, 'target_secret': source.target_secret.strip(), 'enabled': source.enabled}
 
 
+DETAILS = ('in', 'username', 'grant', 'token_url', 'client_id', 'client_secret', 'scope', 'client_auth')
+
+
 def _authentication(wanted: EnvironmentConfiguration, stored: dict) -> dict:
-    auth = {'type': wanted.auth_type, 'secret': wanted.secret, 'env_var': wanted.env_var.strip(),
-            'header': wanted.header or DEFAULT_HEADER}
-    refresh = token_source(wanted.token, wanted.auth_type) if wanted.auth_type != 'none' else None
+    """The same AuthSpec a request has (shared_kernel.auth); a bearer token or an API key may also be obtained."""
+    auth = clean_auth({**{k: v for k, v in wanted.auth_details.items() if k in DETAILS}, 'type': wanted.auth_type,
+                       'secret': wanted.secret, 'env_var': wanted.env_var, 'header': wanted.header}, inheritable=False)
+    refresh = token_source(wanted.token, wanted.auth_type) if wanted.auth_type in ('bearer', 'api_key') else None
     if refresh:
         auth['refresh'] = refresh
         if stored.get('refresh') == refresh:   # obtained the same way: what is known of the current token still holds
@@ -113,8 +119,6 @@ def configuration(wanted: EnvironmentConfiguration, others: list[Environment],
         raise InvalidValue('El nombre es obligatorio')
     if any(e.name.strip().lower() == name.lower() for e in others):
         raise InvalidValue(f'Ya existe un ambiente llamado «{name}» en este proyecto')
-    if wanted.auth_type != 'none' and not (wanted.secret or wanted.env_var.strip()):
-        raise InvalidValue('Elige un secreto o indica una variable de entorno')
     if not wanted.is_backend and not wanted.is_frontend:
         raise InvalidValue('El ambiente debe servir backend, frontend, o ambos')
     auth = _authentication(wanted, current.auth if current else {})
@@ -139,6 +143,7 @@ def configured(found: Environment) -> EnvironmentConfiguration:
         is_backend=bool(attributes.get('is_backend', True)), is_frontend=bool(attributes.get('is_frontend', True)),
         auth_type=auth.get('type') or 'none', secret=auth.get('secret') or '', env_var=auth.get('env_var') or '',
         header=auth.get('header') or DEFAULT_HEADER,
+        auth_details={k: auth[k] for k in DETAILS if auth.get(k)},
         token=TokenSource(**{k: v for k, v in refresh.items() if k in known and v is not None}) if refresh else None,
         variables=dict(found.variables), session_mode=attributes.get('ui_session_mode') or 'captured',
         live_port=int(attributes.get('ui_live_port') or DEFAULT_LIVE_PORT),

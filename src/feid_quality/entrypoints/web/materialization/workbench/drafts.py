@@ -18,7 +18,7 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
-FINGERPRINT_VERSION = 11       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
+FINGERPRINT_VERSION = 12       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')
 TEST_SOURCES = ('implementation', 'workflow', 'suite')        # what counts when it runs
@@ -27,7 +27,7 @@ ITEM_KINDS = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind ->
 STEP_KINDS = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat'}     # implementation kind -> tab kind
 UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
 CHAT_ATTRIBUTES = ('hu_text', 'feature_id', 'context_data')        # what a conversation keeps besides its request
-EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'body_mode', 'body_fields', 'graphql', 'timeout', 'follow_redirects', 'verify_tls', 'path_params', 'headers', 'query', 'variables',
+EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'body_mode', 'body_fields', 'graphql', 'timeout', 'follow_redirects', 'verify_tls', 'path_params', 'auth', 'headers', 'query', 'variables',
             'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS, 'chat', 'hu_text', 'feature_id', 'members',
             'on_failure', 'retries', 'retry_delay_s', 'seq_start', 'draws')
 
@@ -46,7 +46,8 @@ def new_draft(kind: str = 'api') -> dict:
                 'module_id': None}
     draft = {'kind': 'api', 'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '',
              'body_mode': 'json', 'body_fields': [], 'graphql': {'query': '', 'variables': ''},
-             'timeout': 20, 'follow_redirects': False, 'verify_tls': True, 'path_params': {}, 'headers': [], 'query': [], 'variables': [], 'assertions': [],
+             'timeout': 20, 'follow_redirects': False, 'verify_tls': True, 'path_params': {}, 'auth': {'type': 'inherit'},
+             'headers': [], 'query': [], 'variables': [], 'assertions': [],
              'extract': [],
              'source': None, 'chat': None, 'module_id': None}
     if kind == 'chat':
@@ -211,6 +212,7 @@ def from_spec_case(item: dict, environment: dict | None = None) -> dict:
                   'follow_redirects': bool(item.get('follow_redirects')),
                   'verify_tls': item.get('verify_tls', True) is not False,
                   'path_params': dict(item.get('path_params') or {}),
+                  'auth': copy.deepcopy(item.get('auth') or {'type': 'inherit'}),
                   'url': (environment['base_url'].rstrip('/') if environment else '') + item['path'],
                   **body_of(item),
                   'headers': rows_of(item, 'headers'), 'query': rows_of(item, 'query'),
@@ -251,6 +253,7 @@ def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
                   'follow_redirects': bool(technical.get('follow_redirects')),
                   'verify_tls': technical.get('verify_tls', True) is not False,
                   'path_params': dict(technical.get('path_params') or {}),
+                  'auth': copy.deepcopy(technical.get('auth') or {'type': 'inherit'}),
                   **body_of(technical),
                   'headers': rows_of(technical, 'headers'), 'query': rows_of(technical, 'query'),
                   'variables': rows_of(technical, 'variables'),

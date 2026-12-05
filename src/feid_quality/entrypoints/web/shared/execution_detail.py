@@ -87,6 +87,8 @@ def _http(record: dict, project_id: str) -> None:
     sent = record['request']
     if sent:
         ui.label(f'{sent.get("method", "")} {sent.get("url", "")}').classes('font-mono text-sm')
+        if sent.get('auth'):
+            ui.label(f'Autenticación: {sent["auth"]}').classes('text-sm text-gray-600').mark('detail-auth')
         if sent.get('verify_tls') is False:
             ui.label('⚠ TLS sin verificar: no se comprobó el certificado del servidor').classes(
                 'text-sm font-medium text-red-700').mark('detail-tls-unverified')

@@ -321,7 +321,7 @@ from .infrastructure import token_sources as _token_sources  # noqa: E402
 
 __all__ += ['TRANSIENT_ID', 'resolve_target', 'technical_of', 'request_key', 'result_of', 'placeholders',
             'BUILTIN_VARIABLES', 'builtin_values', 'resolve_dynamic', 'random_names', 'dynamic_values', 'execution_payload', 'evidence_size', 
-            'token_needs_refresh', 'refresh_token', 'token_request', 'token_command']
+            'token_needs_refresh', 'refresh_token', 'token_request', 'token_command', 'OAuth2Tokens', 'token_post_form']
 resolve_target = _requests.resolve_target
 technical_of = _requests.technical_of
 request_key = _requests.request_key
@@ -336,6 +336,8 @@ token_needs_refresh = _token_refresh.needs_refresh
 refresh_token = _token_refresh.refresh
 token_request = _token_sources.request
 token_command = _token_sources.run_command
+token_post_form = _token_sources.post_form
+from .application.oauth2 import OAuth2Tokens  # noqa: E402
 
 
 def evidence_size(name: str) -> int | None:

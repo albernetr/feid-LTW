@@ -7,6 +7,9 @@ from __future__ import annotations
 import hashlib
 import json
 
+from feid_quality.shared_kernel.auth import AUTH_TYPES, GRANTS, clean_auth
+from feid_quality.shared_kernel.errors import InvalidValue
+
 from ..domain.assertions import ASSERTION_TYPES, assertion_problem
 from ..domain.workflow import ALIAS_RE, ENRICH_ACTIONS, ENRICH_TARGETS, SOURCE_TYPES, enrichment_problems, slugify_alias
 
@@ -23,12 +26,24 @@ _ENRICH = {'type': 'object', 'required': ['action', 'target'], 'additionalProper
     'action': {'enum': sorted(ENRICH_ACTIONS)}, 'target': {'enum': sorted(ENRICH_TARGETS)}, 'path': {'type': 'string'},
     'source': _SOURCE}}
 _STRING_MAP = {'type': 'object', 'additionalProperties': {'type': 'string'}}
+
+
+def _auth(types) -> dict:
+    """An AuthSpec (shared_kernel.auth): only NAMES of secrets, never their values."""
+    name = {'type': 'string', 'description': 'NAME of a stored secret / environment variable, never its value'}
+    return {'type': 'object', 'additionalProperties': False, 'properties': {
+        'type': {'enum': list(types)}, 'secret': name, 'env_var': {'type': 'string'},
+        'header': {'type': 'string', 'description': 'api_key: the header (or the query parameter) it goes in'},
+        'in': {'enum': ['header', 'query']}, 'username': {'type': 'string'}, 'grant': {'enum': list(GRANTS)},
+        'token_url': {'type': 'string'}, 'client_id': {'type': 'string'}, 'client_secret': name,
+        'scope': {'type': 'string'}, 'client_auth': {'enum': ['body', 'header']}}}
 _CASE = {'type': 'object', 'required': ['name', 'method', 'path'], 'additionalProperties': False, 'properties': {
     'name': {'type': 'string', 'minLength': 1, 'maxLength': 120}, 'method': {'enum': METHODS},
     'path': {'type': 'string', 'minLength': 1}, 'headers': _STRING_MAP, 'query': _STRING_MAP, 'body': {},
     'variables': {'type': 'object'}, 'environment': {'type': 'string'},
     'timeout': {'type': 'number', 'minimum': 1, 'maximum': 300}, 'follow_redirects': {'type': 'boolean'}, 'verify_tls': {'type': 'boolean'},
     'body_mode': {'enum': ['json', 'text', 'xml', 'form', 'multipart', 'graphql', 'none']}, 'path_params': _STRING_MAP,
+    'auth': _auth(AUTH_TYPES),
     'descriptions': {'type': 'object', 'additionalProperties': False, 'properties': {
         section: _STRING_MAP for section in ('headers', 'query', 'variables')}},
     'disabled': {'type': 'object', 'additionalProperties': False, 'properties': {
@@ -46,10 +61,7 @@ _CASE = {'type': 'object', 'required': ['name', 'method', 'path'], 'additionalPr
 _ENV = {'type': 'object', 'required': ['name', 'base_url'], 'additionalProperties': False, 'properties': {
     'name': {'type': 'string', 'minLength': 1}, 'base_url': {'type': 'string', 'pattern': '^https?://'},
     'variables': {'type': 'object'},
-    'auth': {'type': 'object', 'additionalProperties': False, 'properties': {
-        'type': {'enum': ['none', 'bearer', 'api_key']},
-        'secret': {'type': 'string', 'description': 'NAME of a stored secret / environment variable, never its value'},
-        'env_var': {'type': 'string'}, 'header': {'type': 'string'}}}}}
+    'auth': _auth([t for t in AUTH_TYPES if t != 'inherit'])}}
 _STEP = {'type': 'object', 'required': ['case'], 'additionalProperties': False, 'properties': {
     'case': {'type': 'string'}, 'alias': {'type': 'string', 'pattern': ALIAS_RE.pattern}, 'environment': {'type': 'string'},
     'enrich': {'type': 'array', 'items': _ENRICH}}}
@@ -71,6 +83,14 @@ def _path(error) -> str:
     for part in error.absolute_path:
         text += f'[{part}]' if isinstance(part, int) else f'.{part}'
     return text
+
+
+def _check_auth(item: dict, where: str, inheritable: bool, errors: list) -> None:
+    if 'auth' in item:
+        try:
+            clean_auth(item['auth'], inheritable=inheritable)
+        except InvalidValue as exc:
+            errors.append({'path': f'{where}.auth', 'message': exc.message})
 
 
 def validate(spec, known_environments=(), sensitive_headers=()) -> dict:
@@ -95,8 +115,11 @@ def validate(spec, known_environments=(), sensitive_headers=()) -> dict:
             errors.append({'path': f'$.{label}', 'message': f'El nombre «{name}» está repetido'})
     if spec.get('default_environment') and spec['default_environment'] not in known:
         errors.append({'path': '$.default_environment', 'message': f'El ambiente «{spec["default_environment"]}» no existe'})
+    for index, environment in enumerate(spec.get('environments', [])):
+        _check_auth(environment, f'$.environments[{index}]', False, errors)
     for index, case in enumerate(spec['cases']):
         where = f'$.cases[{index}]'
+        _check_auth(case, where, True, errors)
         if case.get('environment') and case['environment'] not in known:
             errors.append({'path': f'{where}.environment',
                            'message': f'El ambiente «{case["environment"]}» no está definido en environments'})

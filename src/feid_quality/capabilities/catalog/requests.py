@@ -57,6 +57,8 @@ class RequestIn(_Model):
     path_params: dict = Field({}, description='Valor de cada segmento :nombre de la ruta (/users/:id)')
     disabled: dict = Field({}, description='Filas apagadas que se conservan sin enviarse: {headers|query|variables: {nombre: valor}}')
     descriptions: dict = Field({}, description='Para qué sirve cada header, query o variable: {headers|query|variables: {nombre: texto}}')
+    auth: dict = Field({}, description='Su autenticación (AuthSpec): vacío o {type: inherit} hereda la del ambiente; '
+                                       'solo nombres de secretos, nunca valores')
     chat: dict | None = None
 
 
@@ -143,8 +145,11 @@ class _Ports:
             builtin_variables=self._builtin, resolve_dynamic=self._dynamic,
             needs_refresh=lambda environment: execution.token_needs_refresh(environment.get('auth') or {},
                                                                            governance.read_secret, _now()),
-            refresh=self.refresh, attachment=attachments.resolver(self._ctx.connection),
+            refresh=self.refresh, oauth2_token=OAUTH2.token, attachment=attachments.resolver(self._ctx.connection),
             max_request_bytes=int(attachments.limits(self._ctx.connection).request_mb * materialization.MB))
+
+
+OAUTH2 = execution.OAuth2Tokens(execution.token_post_form)   # this process's tokens, only in memory
 
 
 def _now() -> dt.datetime:

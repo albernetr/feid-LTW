@@ -143,11 +143,14 @@ class ConfigurationModel(_Input):
     trusted_hosts: list[str] = []
     is_backend: bool = True
     is_frontend: bool = True
-    auth_type: Literal['none', 'bearer', 'api_key'] = 'none'
+    auth_type: Literal['none', 'bearer', 'api_key', 'basic', 'oauth2'] = 'none'
     secret: str = Field('', max_length=64, description='NOMBRE del secreto, nunca su valor')
     env_var: str = Field('', max_length=255)
     header: str = Field('X-API-Key', max_length=255)
     token: TokenSourceModel | None = None
+    auth_details: dict = Field({}, description='Lo demás de su autenticación: in (header|query) de una API Key; username '
+                                               'de Basic; grant, token_url, client_id, client_secret (NOMBRE), scope, '
+                                               'client_auth de OAuth 2.0')
     variables: dict = {}
     session_mode: Literal['captured', 'live', 'mcp'] = 'captured'
     live_port: int = Field(execution.DEFAULT_LIVE_PORT, ge=1024, le=65535)
