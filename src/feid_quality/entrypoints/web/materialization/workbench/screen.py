@@ -643,10 +643,44 @@ class _Workbench:
         tab['resp_tab'] = 'Conectividad'
         self.response_view.refresh()
 
-    def copy_curl(self):
-        ui.clipboard.write(session.invoke('execution.requests.curl', {'request': drafts.request_of(self.tab['draft'])},
-                                         project_id=self.pid)['command'])
-        ui.notify('Comando curl copiado', type='positive')
+    def show_code(self):
+        """«</>»: the request as code in the language chosen (the last one is remembered)."""
+        draft = self.tab['draft']
+        language, remember = remembered('workbench_code_language', 'curl')
+
+        def generate(chosen):
+            return session.invoke('execution.requests.code', {'request': drafts.request_of(draft), 'language': chosen,
+                                                              'collection_id': _collection_of(draft)},
+                                  project_id=self.pid)
+        found = generate(language)
+        with ui.dialog() as dialog, ui.card().classes('w-[820px] max-w-full'):
+            with ui.row().classes('w-full items-center gap-2 no-wrap'):
+                ui.label('Código de la petición').classes('text-lg font-semibold grow')
+                picker = ui.select(found['languages'], value=found['language'])                     .props('outlined dense options-dense').classes('w-60').mark('wb-code-language')
+            ui.label('Como la enviaría el banco: con sus variables y su autenticación. Los secretos nunca van en el '
+                     'código: se leen de variables de entorno.').classes('text-xs text-gray-500')
+            state = {'code': found['code']}
+
+            @ui.refreshable
+            def view():
+                ui.code(state['code'], language=state['highlight']).classes('w-full text-xs')                     .style('max-height:60vh;overflow:auto').mark('wb-code')
+            state['highlight'] = found['highlight']
+            view()
+
+            def change(e):
+                again = generate(e.value)
+                remember(e.value)
+                state.update(code=again['code'], highlight=again['highlight'])
+                view.refresh()
+            picker.on_value_change(lambda e: guard(lambda: change(e))())
+
+            def copy():
+                ui.clipboard.write(state['code'])
+                ui.notify('Código copiado', type='positive')
+            with ui.row().classes('w-full justify-end gap-2'):
+                ui.button('Cerrar', on_click=dialog.close).props('flat')
+                ui.button('Copiar', icon='content_copy', on_click=copy).props('color=primary').mark('wb-code-copy')
+        dialog.open()
 
     def save(self, as_new=False, destination=None):
         """Direct save (P13): updates what the tab came from. A tab never saved (or «Guardar como nuevo») asks only
@@ -1262,7 +1296,7 @@ class _Workbench:
         header.name_row(draft, 'Petición sin nombre', 'http', options, status=self.source_view)
         with self.toolbar_slot:
             ui.button(icon='network_check', on_click=guard(self.probe)).props('flat round dense')                 .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)').mark('wb-probe')
-            ui.button(icon='terminal', on_click=guard(self.copy_curl)).props('flat round dense').tooltip('Copiar como curl')
+            ui.button(icon='code', on_click=guard(self.show_code)).props('flat round dense')                 .tooltip('Código: curl, Python, JavaScript, C#, Java, PowerShell o Go').mark('wb-code-open')
             for extension in self.extensions_for('toolbar'):
                 extension.render(context)
             self.layout_toggle()

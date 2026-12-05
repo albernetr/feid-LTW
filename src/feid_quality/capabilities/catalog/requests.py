@@ -356,25 +356,35 @@ class RequestRef(_Model):
     request: RequestIn
 
 
-class CurlOutput(BaseModel):
-    command: str
-
-
 def _target(ctx: CapabilityContext, request: RequestIn) -> tuple[dict, dict]:
     data = request.model_dump()
     environment, path = execution.resolve_target(data['url'], data['scheme'], environment_record(ctx.connection, data['environment_id']))
     return environment, execution.technical_of(data, path)
 
 
-def _curl(ctx: CapabilityContext, data: RequestRef) -> CurlOutput:
-    """The request as a curl command, as written (its {{variables}} and secret names are left for whoever runs it)."""
+class CodeInput(RequestRef):
+    language: str = Field('curl', pattern='^(curl|python|javascript|csharp|java|powershell|go)$')
+    collection_id: str | None = Field(None, max_length=36, description='La colección del elemento: sus variables valen')
+
+
+class CodeOutput(BaseModel):
+    code: str
+    language: str
+    label: str
+    highlight: str = Field(description='El lenguaje para resaltar el código')
+    languages: dict = Field(description='Los lenguajes que se generan: clave → nombre')
+
+
+def _code(ctx: CapabilityContext, data: CodeInput) -> CodeOutput:
+    """The request as code, as the bench would send it: its variables known, its authentication, no secret value
+    (each one is read from an environment variable)."""
     environment, technical = _target(ctx, data.request)
-    path = execution.apply_path_parameters(technical['path'], technical.get('path_params') or {}, strict=False)
-    return CurlOutput(command=execution.curl_command(technical['method'], environment['base_url'].rstrip('/') + path,
-                                                     technical['headers'], technical['body'], technical['query'],
-                                                     bool(technical.get('follow_redirects')),
-                                                     technical.get('verify_tls') is False,
-                                                     technical.get('body_mode') or 'json'))
+    auth, _ = execution.effective_auth(technical, environment)
+    values = {**(environment.get('variables') or {}), **_collection_variables(ctx, data.collection_id),
+              **(technical.get('variables') or {})}
+    code = execution.request_code(technical, environment['base_url'], auth, values, data.language)
+    return CodeOutput(code=code, language=data.language, label=execution.CODE_LANGUAGES[data.language],
+                      highlight=execution.CODE_HIGHLIGHT[data.language], languages=execution.CODE_LANGUAGES)
 
 
 class ConnectivityOutput(BaseModel):
@@ -898,8 +908,9 @@ CAPABILITIES = [
     Capability('execution.browser.record', 'Graba lo que la persona hace en una ventana de navegador de su '
                'escritorio y lo devuelve como pasos de una prueba UI; espera a que la cierre.', EffectClass.EXECUTE,
                AddressInput, RecordedOutput, _record),
-    Capability('execution.requests.curl', 'Una petición del banco como comando curl.', EffectClass.READ, RequestRef,
-               CurlOutput, _curl),
+    Capability('execution.requests.code', 'Una petición del banco como código: curl, Python, JavaScript, C#, Java, '
+               'PowerShell o Go; ningún secreto en el código (se lee de una variable de entorno).', EffectClass.READ,
+               CodeInput, CodeOutput, _code),
     Capability('execution.requests.connectivity', 'Prueba si la dirección de una petición es alcanzable: DNS, TCP, '
                'TLS y HTTP, paso a paso.', EffectClass.EXECUTE, RequestRef, ConnectivityOutput, _connectivity),
     Capability('execution.responses.query', 'Lo que hay en una ruta JSON de una respuesta (el filtro del banco).',

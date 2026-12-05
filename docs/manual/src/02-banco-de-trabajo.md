@@ -32,7 +32,7 @@ En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peti
 - **＋ Nueva** abre una pestaña nueva. En el banco completo eliges el tipo: **Petición API**, **Prueba UI**, **Conversación**, **Flujo** o **Suite**.
 - **‹ ›** desplazan las pestañas cuando no caben. **Ver todas las pestañas** (⇕) las muestra en varias líneas, para compararlas; vuelve a pulsarlo para una sola fila.
 - La **estrella** de una pestaña (aparece al pasar el ratón) la marca como favorita: las favoritas van primero y se recuerdan.
-- A la derecha de las pestañas están las acciones de la pestaña activa: en una petición API, **Conectividad**, **Copiar como curl**, captura, video y **Reportar un defecto**; en una prueba UI, captura, video y defecto; en una conversación, las suyas (capítulo [10](#cap-10)). El último ícono pone el resultado **al lado** o **debajo** de lo que configuras; se recuerda.
+- A la derecha de las pestañas están las acciones de la pestaña activa: en una petición API, **Conectividad**, **Código** (`</>`), captura, video y **Reportar un defecto**; en una prueba UI, captura, video y defecto; en una conversación, las suyas (capítulo [10](#cap-10)). El último ícono pone el resultado **al lado** o **debajo** de lo que configuras; se recuerda.
 - Todas las pestañas tienen la misma distribución: arriba el nombre con su **Ambiente**; debajo la barra (método, protocolo y dirección) con la acción principal al final (**Enviar**; **Navegar**, **Grabar** y **Ejecutar**; o **Ejecutar** en flujos y suites); luego sus sub-pestañas y el resultado.
 - Si abres algo guardado que ya está abierto, LTW te lleva a su pestaña.
 - El punto **●** indica cambios sin guardar en algo guardado. El marcador indica que viene de una colección.
@@ -85,7 +85,7 @@ El buscador filtra por nombre y, en el historial, también por método y URL.
 | Dirección | Dirección completa o ruta. Admite `{{variables}}`. |
 | **Enviar** | Envía. También **Ctrl+Enter**. |
 | **Conectividad** (junto a las pestañas) | Comprueba la dirección paso a paso. |
-| **Copiar como curl** (junto a las pestañas) | Copia el comando equivalente, con las variables y los nombres de secretos sin resolver. |
+| **Código** `</>` (junto a las pestañas) | La petición como código en **curl**, **Python** (requests), **JavaScript** (fetch, Node.js 18+), **C#** (HttpClient), **Java** (java.net.http), **PowerShell** 7+ o **Go**; el último elegido se recuerda. Es la petición que enviaría el banco: con los `:parámetros` aplicados, las `{{variables}}` que conoce reemplazadas (ambiente < colección < petición; las demás quedan escritas), su autenticación, redirecciones, TLS y tiempo de espera. Los secretos nunca van en el código: se leen de una variable de entorno con su nombre (`os.environ["TOKEN"]`, `$env:TOKEN`…), y un comentario dice cuáles definir. Lo que un lenguaje no hace con su biblioteca estándar (multipart en Java o Go, TLS sin verificar en Java) se dice en un comentario. **Copiar** lo deja en el portapapeles. |
 | **Capturar la pantalla del banco (como evidencia)** y **Capturar video** (junto a las pestañas) | Evidencia de la pantalla. |
 | **Reportar un defecto con la evidencia de esta pestaña** (junto a las pestañas) | Abre el reporte de defecto. |
 | **Guardar** (en el riel del inspector, o **Ctrl+S**) | Guarda la petición. |

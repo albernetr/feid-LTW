@@ -392,3 +392,30 @@ def test_an_environment_authenticates_with_basic_as_a_request_does(project, call
     assert form['auth_type'] == 'basic' and form['auth_details'] == {'username': 'qa'}
     record = project.run(project.http('hereda basic', 'GET', '/basic', STATUS(200), environment=env['id']))
     assert record['status'] == 'passed' and 'del ambiente' in record['request']['auth']
+
+
+@pytest.mark.parametrize('language', ['python', 'curl', 'javascript'])
+def test_the_code_of_a_request_runs_and_never_carries_a_secret(project, call, sample_app, tmp_path, language):
+    """WB-12: the code is the request the bench sends (variables, path parameters, authentication); the secret is
+    read from an environment variable of its name. Run as generated."""
+    import os
+    import shutil
+    import subprocess
+    tool = {'python': sys.executable, 'curl': shutil.which('curl'), 'javascript': shutil.which('node')}[language]
+    if not tool:
+        pytest.skip(f'{language} no está en esta máquina')
+    call('governance.secrets.store', name='CODE_TOKEN', value='tok-abc123')
+    env = project.environment(sample_app.url, variables={'coleccion': 'items'})
+    request = {'name': 'código', 'method': 'GET', 'scheme': 'http', 'url': '/api/{{coleccion}}/:id',
+               'environment_id': env, 'path_params': {'id': '1'}, 'auth': {'type': 'bearer', 'secret': 'CODE_TOKEN'}}
+    found = project('execution.requests.code', request=request, language=language)
+    assert 'tok-abc123' not in found['code'] and 'CODE_TOKEN' in found['code']
+    assert '/api/items/1' in found['code']
+    source = tmp_path / {'python': 'r.py', 'curl': 'r.sh', 'javascript': 'r.mjs'}[language]
+    source.write_text(found['code'], encoding='utf-8')
+    command = {'python': [tool, str(source)], 'javascript': [tool, str(source)],
+               'curl': [shutil.which('bash') or 'bash', str(source)]}[language]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60,
+                          env={**os.environ, 'CODE_TOKEN': 'tok-abc123'})
+    output = done.stdout + done.stderr
+    assert ('Acme' in output) and (language == 'curl' or output.startswith('200')), output
