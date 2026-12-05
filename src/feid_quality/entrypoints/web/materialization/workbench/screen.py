@@ -165,6 +165,12 @@ def _tabs_key(actor_id, focus):
     return f'workbench_tabs:{actor_id}' + (f':{focus}' if focus else '')
 
 
+def _collection_of(draft: dict) -> str | None:
+    """The collection of a tab opened from a collection item: its variables go with what is sent."""
+    source = draft.get('source') or {}
+    return source.get('collection_id') if source.get('type') == 'collection_item' else None
+
+
 def _weight(size: int) -> str:
     """A file's size as a person reads it."""
     if size < 1024:
@@ -535,7 +541,8 @@ class _Workbench:
         counted = self.counted_id(tab)
         try:
             sent = await run.io_bound(session.in_background(
-                'execution.requests.send', {'request': drafts.request_of(draft), 'implementation_id': counted},
+                'execution.requests.send', {'request': drafts.request_of(draft), 'implementation_id': counted,
+                                            'collection_id': _collection_of(draft)},
                 project_id=self.pid))
         finally:
             if button is not None:
@@ -1176,7 +1183,8 @@ class _Workbench:
 
     def _draw_chips(self):
         self._update_counts()      # the chips redraw on every change of params, headers, variables or address
-        found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(self.tab['draft'])},
+        found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(self.tab['draft']),
+                                                                   'collection_id': _collection_of(self.tab['draft'])},
                                project_id=self.pid)
         draft = self.tab['draft']
         names = found.get('path_parameters') or []

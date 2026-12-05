@@ -221,3 +221,20 @@ def observed_modules(connection: Connection, project_id: str) -> list[dict]:
 from .domain import contract_probe  # noqa: E402
 
 __all__ += ['contract_probe']
+
+
+# --------------------------------------------------------------------------- importing other clients' collections (WB-10)
+from .application import importing as _importing  # noqa: E402
+from .domain import importers as _importers  # noqa: E402
+
+__all__ += ['read_import', 'ImportError_', 'ImportedCollection', 'ImportDestination', 'import_destinations', 'import_plan', 'import_summary',
+            'IMPORT_FORMATS', 'REUSE', 'CREATE', 'NONE']
+read_import = _importers.read
+ImportError_ = _importers.ImportError_
+ImportedCollection = _importers.ImportedCollection
+IMPORT_FORMATS = _importers.FORMATS
+ImportDestination = _importing.Destination
+import_destinations = _importing.destinations
+import_plan = _importing.plan
+import_summary = _importing.summary
+REUSE, CREATE, NONE = _importing.REUSE, _importing.CREATE, _importing.NONE

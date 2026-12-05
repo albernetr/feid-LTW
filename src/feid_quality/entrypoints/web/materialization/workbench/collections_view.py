@@ -7,13 +7,14 @@ counts."""
 from __future__ import annotations
 
 import base64
+from urllib.parse import urlsplit
 
 from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard
+from feid_quality.entrypoints.web.design_system.components import badge, confirm, dict_editor, guard
 
-from . import drafts, header
+from . import collection_import_view, drafts, header
 
 KIND_ICONS = {'HTTP': None, 'UI': 'web', 'CONVERSATION': 'forum'}
 EXPORTS = (('md', 'Markdown', 'code'), ('html', 'HTML', 'language'), ('pdf', 'PDF', 'picture_as_pdf'),
@@ -35,6 +36,9 @@ def visible(wb, full=False):
 def draw_tree(wb):
     with ui.row().classes('w-full items-center gap-1 no-wrap'):
         ui.label('Lo que guardas para tenerlo a mano; nunca cuenta.').classes('text-xs text-gray-500 grow')
+        ui.button(icon='upload_file', on_click=lambda: collection_import_view.import_dialog(wb)) \
+            .props('flat round dense size=sm color=primary') \
+            .tooltip('Importar de Postman, Bruno, Insomnia o un HAR').mark('wb-import-collection')
         ui.button(icon='create_new_folder', on_click=lambda: new_collection_dialog(wb)) \
             .props('flat round dense size=sm color=primary').tooltip('Nueva colección').mark('wb-new-collection')
     query = wb.query.strip().lower()
@@ -59,21 +63,27 @@ def draw_tree(wb):
                     with ui.button(icon='more_vert').props('flat round dense size=sm').on('click.stop', lambda: None) \
                             .mark('wb-collection-menu'):
                         _collection_menu(wb, collection)
-            for item in items:
-                _item_row(wb, collection, item, item['id'] == active_id)
+            folder = None
+            for item in sorted(items, key=lambda i: (i.get('folder') or '', i['position'])):   # its folders, in order
+                if (item.get('folder') or '') != folder:
+                    folder = item.get('folder') or ''
+                    if folder:
+                        with ui.row().classes('items-center gap-1 no-wrap px-1 pt-1').mark('wb-collection-folder'):
+                            ui.icon('folder_open', size='xs', color='grey')
+                            ui.label(folder).classes('text-xs text-gray-600 truncate')
+                _item_row(wb, collection, item, item['id'] == active_id, indent=bool(folder))
 
 
-def _item_row(wb, collection, item, active):
+def _item_row(wb, collection, item, active, indent=False):
     row = ui.row().classes('wb-tree-row items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
-                           + (' bg-blue-50' if active else '')).mark('wb-collection-item')
+                           + (' bg-blue-50' if active else '') + (' pl-4' if indent else '')).mark('wb-collection-item')
     row.on('click', lambda _, c=collection, i=item: guard(lambda: open_item(wb, c, i))())
     with row:
         icon = KIND_ICONS.get(item['kind'])
         if icon:
             header.kind_tag(icon)
         else:
-            header.method_tag((item.get('summary') or {}).get('method') or (item.get('request') or {}).get('method')
-                              or 'API')
+            header.method_tag((item.get('summary') or {}).get('method') or item.get('method') or 'API')
         ui.label(item['title']).classes('text-sm grow truncate')
         if item['pinned']:
             ui.icon('push_pin', size='xs', color='grey').tooltip('Con su respuesta fijada')
@@ -91,6 +101,8 @@ def _collection_menu(wb, collection):
         ui.menu_item('Copiar como brief para un agente',
                      on_click=lambda: guard(lambda: copy_brief(wb, collection['id']))()).mark('wb-copy-brief')
         ui.separator()
+        ui.menu_item(f'Variables ({len(collection.get("variables") or {})})',
+                     on_click=lambda: variables_dialog(wb, collection)).mark('wb-collection-variables')
         if collection['mine']:
             ui.menu_item('Renombrar', on_click=lambda: rename_dialog(wb, collection))
             if collection['project_id']:
@@ -142,6 +154,27 @@ def new_collection_dialog(wb, on_created=None):
         with ui.row().classes('w-full justify-end gap-2'):
             ui.button('Cancelar', on_click=dialog.close).props('flat')
             ui.button('Crear', on_click=guard(create)).props('color=primary').mark('wb-collection-create')
+    dialog.open()
+
+
+def variables_dialog(wb, collection):
+    """What all its items share: between the environment's and each request's own."""
+    values = dict(collection.get('variables') or {})
+    with ui.dialog() as dialog, ui.card().classes('w-[560px] max-w-full'):
+        ui.label(f'Variables de «{collection["title"]}»').classes('text-lg font-semibold')
+        ui.label('Valen para todos sus elementos: las del ambiente quedan debajo, las de cada petición encima. Nunca '
+                 'escribas credenciales: usa {{secret:NOMBRE}}.').classes('text-xs text-gray-500')
+        dict_editor(values, 'Variable', 'Valor')
+
+        def save():
+            _invoke('exploration.collections.update', {'collection_id': collection['id'], 'variables': values},
+                    collection['project_id'])
+            dialog.close()
+            ui.notify('Variables guardadas', type='positive')
+            wb.tree_list.refresh()
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancelar', on_click=dialog.close).props('flat')
+            ui.button('Guardar', on_click=guard(save)).props('color=primary').mark('wb-collection-variables-save')
     dialog.open()
 
 
@@ -361,6 +394,7 @@ def convert(wb):
     project_id = source.get('project_id') or wb.pid
     if not project_id:
         raise ValueError('Elige un proyecto activo para convertirla en prueba')
+    suggested = _suggest_component(tab['draft'], project_id)
     tab['draft']['source'] = None
     try:
         wb.save(destination='test')
@@ -370,8 +404,25 @@ def convert(wb):
     implementation_id = (tab['draft'].get('source') or {}).get('id')
     _invoke('exploration.collections.items.update', {'item_id': source['id'], 'converted_to': implementation_id},
             source['project_id'])
-    ui.notify(f'Convertida en prueba del proyecto; sigue en «{source.get("collection_title")}»', type='positive')
+    ui.notify(f'Convertida en prueba del proyecto; sigue en «{source.get("collection_title")}»'
+              + (f'. Componente: «{suggested["name"]}» (llama a {suggested["operation"]})' if suggested else ''),
+              type='positive')
     wb.tree_list.refresh()
+
+
+def _suggest_component(draft, project_id):
+    """Q-024: the component a converted item goes with, by the operation of its contract that it calls (never by its
+    host). Only when the person did not choose one; None when it is not unequivocal."""
+    if draft.get('module_id') or draft.get('kind', 'api') != 'api':
+        return None
+    url = draft.get('url') or ''
+    path = urlsplit(url).path if url.startswith(('http://', 'https://')) else url.partition('?')[0]
+    found = _invoke('test_items.components.suggest', {'method': draft.get('method') or 'GET', 'path': path or '/',
+                                                      'environment_id': draft.get('env_id') or None}, project_id)
+    if not found['component_id']:
+        return None
+    draft['module_id'] = found['component_id']
+    return found
 
 
 def remove_item(wb):

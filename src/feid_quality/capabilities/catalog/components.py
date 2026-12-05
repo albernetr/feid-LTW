@@ -532,7 +532,33 @@ def _move(ctx: CapabilityContext, data: MoveInput) -> MoveOutput:
 
 _REF = dict(requires_project=True)
 _C = 'test_items.components'
+class SuggestInput(_Input):
+    method: str = Field(..., max_length=10)
+    path: str = Field(..., max_length=4000, description='La ruta de la petición (/users/:id, /users/{{id}} o /users/7)')
+    environment_id: str | None = Field(None, max_length=36)
+
+
+class SuggestOutput(BaseModel):
+    component_id: str | None
+    name: str | None
+    operation: str | None = Field(description='La operación del contrato que llama: «GET /users/{id}»')
+
+
+def _suggest(ctx: CapabilityContext, data: SuggestInput) -> SuggestOutput:
+    """The component a request belongs to, by the operation it calls (Q-024): never by its host."""
+    components = test_items.list_items(ctx.connection, ctx.project_id, test_items.TestItemKind.COMPONENT)
+    found = test_items.component_for(components, data.method, data.path, data.environment_id)
+    if found is None:
+        return SuggestOutput(component_id=None, name=None, operation=None)
+    component, operation = found
+    return SuggestOutput(component_id=component.id, name=component.name,
+                         operation=f'{operation.get("method", "").upper()} {operation.get("path", "")}')
+
+
 CAPABILITIES = [
+    Capability('test_items.components.suggest', 'El componente de una petición por la operación de su contrato que '
+               'llama (método y ruta), primero entre los que corren en su ambiente; ninguno si no es inequívoco.',
+               EffectClass.READ, SuggestInput, SuggestOutput, _suggest, requires_project=True),
     Capability(f'{_C}.vocabulary', 'Los estados de un componente, los métodos HTTP de una operación, el tamaño máximo '
                'de un contrato y las etiquetas del semáforo de madurez.', EffectClass.READ, _Input, VocabularyOutput,
                _vocabulary),

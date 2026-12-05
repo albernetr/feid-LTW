@@ -109,7 +109,11 @@ BATCH_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'struc
 
 def _names(context: WorkbenchContext) -> tuple[list[str], str | None]:
     """The {{variables}} of the request, or why it cannot say yet."""
-    found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(context.draft())},
+    draft = context.draft()
+    source = draft.get('source') or {}
+    collection_id = source.get('collection_id') if source.get('type') == 'collection_item' else None
+    found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(draft),
+                                                               'collection_id': collection_id},
                            project_id=context.project_id)
     return found['names'], found['problem']
 

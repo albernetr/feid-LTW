@@ -268,6 +268,7 @@ Una colección guarda lo que quieres tener a mano sin que sea una prueba. Puedes
 |---|---|
 | **Exportar a Markdown**, **HTML**, **PDF** o **Word** | Descarga toda la colección como documento. |
 | **Copiar como brief para un agente** | La copia en Markdown para pegarla en otro agente. |
+| **Variables** | Las de la colección: valen para todos sus elementos. Las del ambiente quedan debajo y las de cada petición encima. Nunca escribas credenciales: usa `{{secret:NOMBRE}}`. |
 | **Renombrar** | Solo quien la creó. |
 | **Compartir con el proyecto** / **Dejar de compartir** | Solo quien la creó y si es de un proyecto. |
 | **Eliminar** | Solo quien la creó. Las pruebas en que se convirtieron sus elementos se conservan. |
@@ -279,9 +280,29 @@ Con un elemento abierto, **Detalles** ofrece:
 | **Nota** y **Guardar la nota** | La anotación del elemento. |
 | **Fijar la respuesta actual** / **Quitar la respuesta fijada** | Guarda o quita la respuesta con el elemento. |
 | **Guardar** (en el riel, o **Ctrl+S**) | Actualiza lo que ejecuta. |
-| **Convertir en prueba** | Crea una prueba del proyecto. El elemento sigue en su colección. |
+| **Convertir en prueba** | Crea una prueba del proyecto. El elemento sigue en su colección. Si no elegiste **Componente**, se propone el que declara en su contrato la operación que llama (método y ruta), primero entre los que corren en su ambiente; si no hay uno solo, queda sin componente. |
 | **Quitar de la colección** | Pide confirmación. |
 | **Exportar esta página** | **Markdown**, **HTML**, **PDF** o **Word**. |
+
+### Importar de Postman, Bruno, Insomnia o un HAR
+
+El botón **Importar** (junto a **Nueva colección**) trae una colección de otro cliente:
+
+| Formato | Qué se elige |
+|---|---|
+| **Postman** v2.1 | El `.json` de la colección, o un `.zip` con la colección y sus ambientes (`.postman_environment.json`). |
+| **Bruno** | La carpeta de la colección comprimida en `.zip` (con `bruno.json`, sus `.bru` y `environments/`). |
+| **Insomnia** v4 | La exportación `.json` («Insomnia v4»). |
+| **HAR** | Lo que guarda el panel de red del navegador o un proxy. |
+
+Primero ves lo que traería, sin que nada cambie:
+
+- **Resumen**: cuántas peticiones y carpetas, y qué ambientes trae el archivo.
+- **A dónde van**: cada URL base de sus peticiones (o de cada ambiente del archivo). Si el proyecto ya tiene un ambiente con esa URL, se propone **Usar** ese; si no, **Crear el ambiente** (puedes cambiarle la URL base o elegir otro ambiente del proyecto) o **Sin ambiente**, y la petición guarda su dirección completa. En un HAR solo se propone el host con más llamadas; los demás (analítica, CDN) quedan sin ambiente.
+- **Secretos a crear**: ningún valor de credencial se importa (tokens, contraseñas, claves, un `Authorization` del tráfico). Cada uno queda como el **nombre** de un secreto, que creas en **Secretos** con su valor del archivo original.
+- **Lo que no se tradujo o cambió**: scripts y tests de Postman o Bruno, archivos de multipart, OAuth 2.0 con *authorization code*, llamadas repetidas de un HAR…
+
+**Importar** lo hace todo de una vez: crea la colección (compartida con el proyecto, si lo marcas), los ambientes nuevos y sus elementos. Nunca crea pruebas ni componentes: una URL dice dónde corre, no qué se prueba. Las carpetas del archivo se conservan, las variables de la colección quedan en **Variables** y las de cada ambiente en su ambiente (a un ambiente existente solo se le agregan las que no tiene). La autenticación de cada petición, o la heredada de su carpeta o colección, queda en su pestaña **Auth**. Sin proyecto activo, entra como colección personal suelta y sin ambientes.
 
 ## 6.11 El detalle de una ejecución
 

@@ -83,6 +83,7 @@ EXPLORATION_COLLECTION_ITEMS = Table(
     Column('note', UnicodeText, nullable=False, server_default=''),
     Column('source_record_id', UUID),                 # a history record; it may be discarded later
     Column('converted_to', UUID),                     # a test_implementations id; it may be deleted later
+    Column('folder', Unicode(1000), nullable=False, server_default=''),   # 'A / B' (WB-10)
     Column('created_by', UUID, nullable=False),
     Column('created_at', UtcTimestamp, nullable=False),
     Column('updated_at', UtcTimestamp, nullable=False),

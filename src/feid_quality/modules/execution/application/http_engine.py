@@ -94,12 +94,13 @@ def dynamic_values(sources, values: dict, resolve: Callable[[str], Any]) -> dict
 
 
 def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables: dict | None = None,
-             context: dict | None = None, enrich=None, project_id: str | None = None) -> HttpOutcome:
-    """Variable precedence (low -> high): built-in values, the environment, the request's own variables, the
-    caller's (a flow or a chained step). `context`/`enrich`: answers of earlier steps of a flow and the rules that
+             context: dict | None = None, enrich=None, project_id: str | None = None,
+             collection_variables: dict | None = None) -> HttpOutcome:
+    """Variable precedence (low -> high): built-in values, the environment, its collection's (an item of a
+    collection), the request's own variables, the caller's (a flow or a chained step). `context`/`enrich`: answers of earlier steps of a flow and the rules that
     change THIS request, applied after substitution; a failing rule stops before anything is sent."""
-    values = {**ports.builtin_variables(), **(environment.get('variables') or {}), **(technical.get('variables') or {}),
-              **(variables or {})}
+    values = {**ports.builtin_variables(), **(environment.get('variables') or {}), **(collection_variables or {}),
+              **(technical.get('variables') or {}), **(variables or {})}
     secrets: set = set()
     try:
         owner = project_id or environment.get('project_id')

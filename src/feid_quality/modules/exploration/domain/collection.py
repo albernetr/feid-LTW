@@ -16,6 +16,7 @@ from feid_quality.shared_kernel.errors import InvalidValue
 from .session import SessionKind, SessionScope, trim_response
 
 MAX_TITLE = 255
+MAX_FOLDER = 1000
 
 
 @dataclasses.dataclass(frozen=True)
@@ -63,12 +64,15 @@ class CollectionItem:
     note: str = ''
     source_record_id: str | None = None           # the history record it came from, if any
     converted_to: str | None = None               # the test of the project it was converted into, if any
+    folder: str = ''                              # 'Usuarios / Admin': where it goes in its collection (WB-10)
 
     def __post_init__(self) -> None:
         if not (self.title or '').strip():
             raise InvalidValue('El elemento necesita un nombre')
         if not isinstance(self.request, dict) or not self.request:
             raise InvalidValue('El elemento necesita lo que se ejecuta')
+        if len(self.folder) > MAX_FOLDER:
+            raise InvalidValue(f'La carpeta admite hasta {MAX_FOLDER} caracteres')
 
     @property
     def pinned(self) -> bool:

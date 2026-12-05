@@ -135,3 +135,35 @@ def with_contract(definition: dict, parsed: dict, tags=None, source_url: str | N
     if source_url:
         changed['source_url'] = source_url
     return changed
+
+
+def _segments(path: str) -> list[str]:
+    return [s for s in (path or '').partition('?')[0].strip('/').split('/') if s]
+
+
+def _is_slot(segment: str) -> bool:
+    """A segment that stands for a value: {id} of a contract, :id of a client, {{id}} of a variable."""
+    return segment.startswith((':', '{')) or (segment.startswith('{{') and segment.endswith('}}'))
+
+
+def serves(definition: dict, method: str, path: str) -> dict | None:
+    """The operation of a component (method and path template) a request calls, if it declares it."""
+    wanted = _segments(path)
+    for operation in definition.get('operations') or []:
+        if str(operation.get('method') or '').upper() != (method or '').upper():
+            continue
+        template = _segments(operation.get('path') or '')
+        if len(template) == len(wanted) and all(
+                t == w or _is_slot(t) or _is_slot(w) for t, w in zip(template, wanted)):
+            return operation
+    return None
+
+
+def component_for(components, method: str, path: str, environment_id: str | None):
+    """(component, operation) that serves a request — those that run in its environment first; None if no component
+    declares that operation, or if more than one does and nothing tells them apart (never a guess)."""
+    found = [(c, op) for c in components if (op := serves(c.definition, method, path))]
+    if environment_id:
+        here = [(c, op) for c, op in found if environment_id in (c.definition.get('environment_ids') or [])]
+        found = here or found
+    return found[0] if len(found) == 1 else None

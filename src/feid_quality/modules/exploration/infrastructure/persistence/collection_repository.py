@@ -10,7 +10,7 @@ from .tables import EXPLORATION_COLLECTION_ITEMS, EXPLORATION_COLLECTIONS
 C, I = EXPLORATION_COLLECTIONS.c, EXPLORATION_COLLECTION_ITEMS.c
 _COLLECTION_FIELDS = ('id', 'owner_id', 'project_id', 'title', 'description', 'created_at', 'updated_at', 'attributes')
 _ITEM_FIELDS = ('id', 'collection_id', 'position', 'title', 'request', 'response', 'summary', 'note',
-                'source_record_id', 'converted_to', 'created_by', 'created_at', 'updated_at')
+                'source_record_id', 'converted_to', 'created_by', 'created_at', 'updated_at', 'folder')
 
 
 class SqlCollectionRepository:
@@ -97,5 +97,5 @@ def _item_row(i: CollectionItem) -> dict:
 def _item(row) -> CollectionItem:
     values = {name: row[name] for name in _ITEM_FIELDS}
     values.update(kind=SessionKind(row['kind']), response=row['response'] or {}, summary=row['summary'] or {},
-                  note=row['note'] or '')
+                  note=row['note'] or '', folder=row['folder'] or '')
     return CollectionItem(**values)

@@ -181,12 +181,13 @@ def resolve_dynamic(name: str, project_id: str | None, ports: DynamicPorts):
     return None
 
 
-def placeholders(technical: dict, environment: dict, has_rows: Callable[[str], bool]) -> dict[str, list[str]]:
+def placeholders(technical: dict, environment: dict, has_rows: Callable[[str], bool],
+                 collection_variables: dict | None = None) -> dict[str, list[str]]:
     """The {{variables}} the request uses: `defined` (a value of its own or of its environment), `automatic` (worked
     out on every send) and `missing`. `has_rows`: whether a {{random:set.column}} has where to take its value from."""
     names = find_unresolved(technical['path'], technical['headers'], technical['query'], technical['body'])
     names = [n for n in names if not n.startswith('secret:') and not n.startswith('@')]
-    given = {**(environment.get('variables') or {}), **technical['variables']}
+    given = {**(environment.get('variables') or {}), **(collection_variables or {}), **technical['variables']}
     defined = [n for n in names if n in given]
     automatic = [n for n in names if n not in given and (
         n in BUILTIN_VARIABLES or n.startswith('seq:') and n[4:].strip() or n.startswith('random:') and has_rows(n))]

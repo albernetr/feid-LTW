@@ -82,7 +82,8 @@ def put(repository, collection: Collection, items: list[CollectionItem]) -> None
 
 
 def update(repository, collection_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
-           title: str | None = None, shared: bool | None = None, description: str | None = None) -> Collection:
+           title: str | None = None, shared: bool | None = None, description: str | None = None,
+           variables: dict | None = None) -> Collection:
     current = collection_for(repository, collection_id, actor_id, project_id)
     fields = {}
     if title is not None and title.strip() != current.title:
@@ -94,6 +95,10 @@ def update(repository, collection_id: str, *, actor_id: str, project_id: str | N
         fields['scope'] = SessionScope.PROJECT if shared else SessionScope.USER
     if description is not None:
         fields['description'] = description
+    if variables is not None:     # what all its items share (environment < collection < request)
+        fields['attributes'] = {**current.attributes,
+                                'variables': {str(k).strip(): '' if v is None else str(v)
+                                              for k, v in variables.items() if str(k).strip()}}
     if not fields:
         return current
     updated = dataclasses.replace(current, updated_at=at, **fields)
@@ -110,13 +115,15 @@ def delete(repository, collection_id: str, *, actor_id: str, project_id: str | N
 
 def add_item(repository, *, collection_id: str, actor_id: str, project_id: str | None, kind, title: str,
              request: dict, at: dt.datetime, response: dict | None = None, summary: dict | None = None,
-             note: str = '', source_record_id: str | None = None, id: str | None = None) -> CollectionItem:
+             note: str = '', source_record_id: str | None = None, id: str | None = None,
+             folder: str = '') -> CollectionItem:
     collection = collection_for(repository, collection_id, actor_id, project_id)
     item = CollectionItem(id=id or str(uuid.uuid4()), collection_id=collection.id,
                           position=repository.next_position(collection.id), kind=_kind(kind),
                           title=(title or '').strip(), request=request, response=pin(response),
                           summary=dict(summary or {}) if response else {}, note=note or '',
-                          source_record_id=source_record_id, created_by=actor_id, created_at=at, updated_at=at)
+                          source_record_id=source_record_id, created_by=actor_id, created_at=at, updated_at=at,
+                          folder=(folder or '').strip())
     repository.add_item(item)
     _touch(repository, collection, at)
     return item
@@ -134,7 +141,7 @@ _UNSET = object()
 
 def update_item(repository, item_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
                 title=None, request=None, note=None, response=_UNSET, summary=None,
-                converted_to=_UNSET) -> CollectionItem:
+                converted_to=_UNSET, folder=None) -> CollectionItem:
     """Only what is given changes; `response={}` (or None) unpins the response."""
     current, collection = item_for(repository, item_id, actor_id, project_id)
     fields = {}
@@ -149,6 +156,8 @@ def update_item(repository, item_id: str, *, actor_id: str, project_id: str | No
         fields['summary'] = dict(summary or {}) if response else {}
     if converted_to is not _UNSET:
         fields['converted_to'] = converted_to or None
+    if folder is not None:
+        fields['folder'] = folder.strip()
     if not fields:
         return current
     updated = dataclasses.replace(current, updated_at=at, **fields)

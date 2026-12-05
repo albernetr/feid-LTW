@@ -501,14 +501,14 @@ Decisiones (2026-12-05):
 | WB-7 | 1 | Ajustes por petición: seguir redirecciones (no por omisión), verificar TLS, tiempo de espera | ✅ redirecciones ✅ (2026-12-05): `follow_redirects` en el paso, el motor y `ltw.spec/1`; cada salto en historial, detalle, evidencia y brief (curl `-L`); aviso ámbar y etiqueta visibles; máx. 10; Authorization no cruza de origen. TLS ✅ (2026-12-05): `verify_tls: false` (solo se guarda si está apagado), cliente sin verificar solo para esa petición, etiqueta roja y aviso, anotado en historial, detalle, evidencia y brief (curl `-k`), `ltw.spec/1` |
 | WB-8 | 1 | Parámetros de ruta: `/users/:id` con su tabla | ✅ (2026-12-05): `technical.path_params`, sección Ruta en Params (la arma `execution.requests.placeholders`), vista previa en color, un `:nombre` sin valor detiene el envío, curl y `ltw.spec/1`. Además: las filas desactivadas se conservan (`technical.disabled`) |
 | WB-9 | 1 | Descripción por fila en Params, Headers y Variables | ✅ (2026-12-05): `technical.descriptions` (solo lo que dice algo, de nombres presentes; lo existente no cambia), columna en la tabla compacta, `ltw.spec/1` |
-| WB-10 | 2 · Interoperabilidad | Importar Postman v2.1, Bruno, Insomnia v4 y HAR a Colecciones (carpetas, variables, auth, cuerpo); lo intraducible se reporta | |
+| WB-10 | 2 · Interoperabilidad | Importar Postman v2.1, Bruno, Insomnia v4 y HAR a Colecciones (carpetas, variables, auth, cuerpo); lo intraducible se reporta | ✅ 2026-12-05 (Q-024: a + ambientes): traductores puros en `exploration/domain/importers` (Postman .json o .zip con ambientes, Bruno .zip, Insomnia v4, HAR sin recursos de página ni ruido del navegador y sin repetidas); vista previa y aplicación todo o nada (`exploration.collections.import_preview` / `import`); destinos = ambientes por URL base (reusa el de la misma URL, crea los del archivo; nunca componentes); credenciales → nombres de secretos a crear; carpeta por elemento (migración 0029); variables de colección (ambiente < colección < petición, también en las {{variables}} sin valor); al convertir se sugiere el componente por la operación que llama (`test_items.components.suggest`) |
 | WB-11 | 2 | Exportar colecciones o pruebas a Postman y Bruno | |
 | WB-12 | 2 | Generar código (`</>`): curl, Python, JavaScript, C#, Java…; reemplaza «Copiar como curl» | |
 | WB-13 | 3 · Ejecución | Timeline: lo enviado, redirecciones y tiempos (DNS, conexión, TLS, primer byte), en la evidencia | |
 | WB-14 | 3 | Cookies de la pestaña o del ambiente: ver, editar, limpiar | |
 | WB-15 | 3 | Respuesta: Headers en tabla con contador, copiar/guardar el cuerpo, vista previa HTML | |
 | WB-16 | 3 | Certificados de cliente (mTLS) y proxy por ambiente, el certificado como secreto | |
-| WB-17 | 4 · Organización | Carpetas anidadas en las colecciones, con arrastrar para mover | |
+| WB-17 | 4 · Organización | Carpetas anidadas en las colecciones, con arrastrar para mover | La carpeta de cada elemento ya se guarda (WB-10) y el árbol la muestra como un nivel; falta anidarla y arrastrar |
 | WB-18 | 4 | Docs en Markdown por prueba, elemento y carpeta; se exportan con los reportes | |
 | WB-19 | 4 | Búsqueda global (Ctrl+K): pruebas, colecciones, historial, flujos, suites | |
 | WB-20 | 4 | Atajos: Ctrl+E (ambiente de la pestaña) y ayuda de atajos (`?`) | |

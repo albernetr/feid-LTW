@@ -65,6 +65,8 @@ class RequestIn(_Model):
 class SendInput(_Model):
     request: RequestIn
     implementation_id: str | None = Field(None, max_length=36, description='La prueba guardada que se ejecuta (cuenta)')
+    collection_id: str | None = Field(None, max_length=36, description='La colección del elemento que se envía: sus '
+                                                                      'variables valen (ambiente < colección < petición)')
 
 
 class SendOutput(BaseModel):
@@ -175,7 +177,7 @@ def run_once(ctx: CapabilityContext, kind: str, spec: dict, environment: dict, s
              saved: materialization.TestImplementation | None = None, project_id: str | None = None,
              executed_by: str | None = None, variables: dict | None = None, context: dict | None = None,
              enrich: list | None = None, meta: dict | None = None,
-             unchecked_passes: bool = False) -> tuple[dict, ExecutionModel]:
+             unchecked_passes: bool = False, collection_variables: dict | None = None) -> tuple[dict, ExecutionModel]:
     """One run of a request (`kind` api: `spec` is its technical part) or of a browser test (ui: `spec` holds its
     steps and settings) against an environment, by its engine. Answers the run as the engines describe it (secrets
     scrubbed) and as an execution; recording it is the caller's decision. `saved`: the test of the project it is
@@ -191,7 +193,7 @@ def run_once(ctx: CapabilityContext, kind: str, spec: dict, environment: dict, s
                                    variables=variables)
     else:
         outcome = execution.run_http(spec, environment, _Ports(ctx).http(), variables=variables, context=context,
-                                     enrich=enrich, project_id=project_id)
+                                     enrich=enrich, project_id=project_id, collection_variables=collection_variables)
     item.update(outcome.fields)
     if unchecked_passes and item.get('status') == 'failed' and not item.get('assertions'):
         item['status'] = 'passed'
@@ -216,6 +218,14 @@ def run_saved(ctx: CapabilityContext, saved: materialization.TestImplementation,
     return execution.record_execution(ctx.connection, found, execution.standalone_run(found, trigger))
 
 
+def _collection_variables(ctx: CapabilityContext, collection_id: str | None) -> dict:
+    """The variables of a collection the person sees (between the environment's and the request's own)."""
+    if not collection_id:
+        return {}
+    found = exploration.get_collection(ctx.connection, collection_id, ctx.actor.id, ctx.project_id)
+    return dict((found.attributes or {}).get('variables') or {})
+
+
 def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
     request = data.request.model_dump()
     chosen = environment_record(ctx.connection, request['environment_id'])
@@ -235,8 +245,9 @@ def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
         snapshot = materialization.case_of(materialization.implementation_data(saved))
         technical = saved.steps[0].technical
     project_id = snapshot.get('project_id') or (saved.project_id if saved else None)
+    shared = _collection_variables(ctx, data.collection_id) if saved is None else {}
     item, model = run_once(ctx, 'api', technical, environment, snapshot, saved=saved, project_id=project_id,
-                           executed_by=ctx.actor.id if saved else None)
+                           executed_by=ctx.actor.id if saved else None, collection_variables=shared)
     if saved is not None:   # an execution of the saved test: it enters the run history and counts
         found = execution_from_model(ctx, model)
         execution.record_execution(ctx.connection, found, execution.standalone_run(found, execution.RunTrigger.MANUAL))
@@ -249,6 +260,7 @@ def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
 
 class PlaceholdersInput(_Model):
     request: RequestIn
+    collection_id: str | None = Field(None, max_length=36, description='La colección del elemento: sus variables valen')
 
 
 class PlaceholdersOutput(BaseModel):
@@ -271,7 +283,8 @@ def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> Placeholde
         return PlaceholdersOutput(problem=str(exc))
     ports, owner = _Ports(ctx), environment.get('project_id')
     found = execution.placeholders(technical, environment,
-                                   lambda name: execution.resolve_dynamic(name, owner, ports) is not None)
+                                   lambda name: execution.resolve_dynamic(name, owner, ports) is not None,
+                                   _collection_variables(ctx, data.collection_id))
     return PlaceholdersOutput(names=sorted(found['defined'] + found['missing']),
                               path_parameters=execution.path_parameters(technical['path']), **found)
 

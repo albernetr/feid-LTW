@@ -309,6 +309,8 @@ class ItemOut(BaseModel):
     pinned: bool
     source_record_id: str | None
     converted_to: str | None = Field(description='La prueba del proyecto en que se convirtió, si se convirtió')
+    folder: str = Field('', description="Su carpeta dentro de la colección ('Usuarios / Admin')")
+    method: str | None = Field(None, description='El método HTTP de lo que ejecuta, también en la lista liviana')
     created_by: str
     created_at: dt.datetime
     updated_at: dt.datetime
@@ -322,6 +324,8 @@ class CollectionOut(BaseModel):
     project_id: str | None
     owner_id: str
     mine: bool
+    variables: dict = Field({}, description='Sus variables: valen para todos sus elementos (ambiente < colección < '
+                                            'petición)')
     created_at: dt.datetime
     updated_at: dt.datetime
     items: list[ItemOut]
@@ -331,13 +335,16 @@ def _item_out(item: exploration.CollectionItem, full: bool = True) -> ItemOut:
     return ItemOut(id=item.id, collection_id=item.collection_id, position=item.position, kind=item.kind.value,
                    title=item.title, request=item.request if full else {}, response=item.response if full else {},
                    summary=item.summary, note=item.note, pinned=item.pinned, source_record_id=item.source_record_id,
-                   converted_to=item.converted_to, created_by=item.created_by, created_at=item.created_at,
+                   converted_to=item.converted_to, folder=item.folder, method=item.request.get('method'),
+                   created_by=item.created_by,
+                   created_at=item.created_at,
                    updated_at=item.updated_at)
 
 
 def _collection_out(ctx: CapabilityContext, c: exploration.Collection, items=(), full=True) -> CollectionOut:
     return CollectionOut(id=c.id, title=c.title, description=c.description, shared=c.shared, project_id=c.project_id,
-                         owner_id=c.owner_id, mine=c.owner_id == ctx.actor.id, created_at=c.created_at,
+                         owner_id=c.owner_id, mine=c.owner_id == ctx.actor.id,
+                         variables=dict((c.attributes or {}).get('variables') or {}), created_at=c.created_at,
                          updated_at=c.updated_at, items=[_item_out(i, full) for i in items])
 
 
@@ -382,12 +389,15 @@ class CollectionUpdateInput(CollectionRef):
     title: str | None = Field(None, max_length=255)
     shared: bool | None = None
     description: str | None = None
+    variables: dict | None = Field(None, description='Sus variables (nombre → valor); nunca credenciales: usa '
+                                                     '{{secret:NOMBRE}}')
 
 
 def _update_collection(ctx: CapabilityContext, data: CollectionUpdateInput) -> CollectionOutput:
     updated = exploration.update_collection(ctx.connection, data.collection_id, actor_id=ctx.actor.id,
                                             project_id=ctx.project_id, at=utc_now(), title=data.title,
-                                            shared=data.shared, description=data.description)
+                                            shared=data.shared, description=data.description,
+                                            variables=data.variables)
     ctx.touch(COLLECTION, updated.id)
     return CollectionOutput(collection=_collection_out(ctx, updated))
 
@@ -412,6 +422,7 @@ class ItemAddInput(CollectionRef):
     summary: dict = {}
     note: str = ''
     source_record_id: str | None = Field(None, max_length=36)
+    folder: str = Field('', max_length=1000)
 
 
 class ItemOutput(BaseModel):
@@ -422,7 +433,7 @@ def _add_item(ctx: CapabilityContext, data: ItemAddInput) -> ItemOutput:
     item = exploration.add_item(ctx.connection, collection_id=data.collection_id, actor_id=ctx.actor.id,
                                 project_id=ctx.project_id, kind=data.kind, title=data.title, request=data.request,
                                 response=data.response, summary=data.summary, note=data.note,
-                                source_record_id=data.source_record_id, at=utc_now())
+                                source_record_id=data.source_record_id, folder=data.folder, at=utc_now())
     ctx.touch(COLLECTION, item.collection_id)
     return ItemOutput(item=_item_out(item))
 
@@ -443,11 +454,12 @@ class ItemUpdateInput(ItemRef):
     response: dict | None = Field(None, description='La respuesta que se fija; {} la quita')
     summary: dict | None = None
     converted_to: str | None = Field(None, max_length=36, description='La prueba en que se convirtió')
+    folder: str | None = Field(None, max_length=1000)
 
 
 def _update_item(ctx: CapabilityContext, data: ItemUpdateInput) -> ItemOutput:
     given = data.model_fields_set
-    fields = {k: getattr(data, k) for k in ('title', 'request', 'note', 'summary') if k in given}
+    fields = {k: getattr(data, k) for k in ('title', 'request', 'note', 'summary', 'folder') if k in given}
     if 'response' in given:
         fields['response'] = data.response or {}
     if 'converted_to' in given:
