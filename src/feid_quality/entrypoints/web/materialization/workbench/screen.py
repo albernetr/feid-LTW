@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
+from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, highlighted_input, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.design_system.tokens import BORDER
 from feid_quality.entrypoints.web.shared import execution_detail, report_export, run_follow
@@ -1033,6 +1033,7 @@ class _Workbench:
                          'if (e.key === "?" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); '
                          'emitEvent("wb-shortcuts"); } });</script>')
         ui.on('wb-shortcuts', lambda: shortcuts_dialog())
+        highlighted_input.install()     # the variables of the address, coloured inside it (WB-22)
         ui.add_css(TAB_CSS)
         with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
             with ui.splitter(value=left, limits=(12, 35), on_change=lambda e: set_left(e.value)) \
@@ -1364,28 +1365,14 @@ class _Workbench:
             if getattr(self, 'path_view', None):
                 self.path_view.refresh()
         defined, automatic, missing = found['defined'], found['automatic'], found['missing']
-        url = draft.get('url') or ''
-        if not defined and not automatic and not missing and not names:
+        valued = {k for k, v in (draft.get('path_params') or {}).items() if str(v or '').strip()}
+        # the address colours its own variables and :parameters: green has a value, grey is computed, red is missing
+        highlighted_input.set_states('wb-url', {**{n: 'ok' for n in defined}, **{n: 'auto' for n in automatic},
+                                                **{n: 'missing' for n in missing}},
+                                     {n: 'ok' if n in valued else 'missing' for n in names})
+        if not defined and not automatic and not missing:
             return
         with ui.row().classes('px-3 gap-1 items-center'):
-            if '{{' in url or names:
-                # the address as it will go, each variable coloured: resolved, computed on each send, or missing
-                def tone(name):
-                    name = name.strip()
-                    return '#16a34a' if name in defined else '#6b7280' if name in automatic else \
-                        '#dc2626' if name in missing else '#2563eb'
-                parts = []
-                valued = {k for k, v in (draft.get('path_params') or {}).items() if str(v or '').strip()}
-                for piece in re.split(r'(\{\{[^}]*\}\}|(?<=/):[A-Za-z_][\w-]*)', url):
-                    if piece.startswith('{{') and piece.endswith('}}'):
-                        parts.append(f'<span style="color:{tone(piece[2:-2])};font-weight:600">{html.escape(piece)}</span>')
-                    elif piece.startswith(':') and piece[1:] in names:      # a path parameter: with a value or not
-                        color = '#16a34a' if piece[1:] in valued else '#dc2626'
-                        parts.append(f'<span style="color:{color};font-weight:600">{html.escape(piece)}</span>')
-                    else:
-                        parts.append(html.escape(piece))
-                ui.html(''.join(parts)).classes('font-mono text-xs text-gray-600 mr-2').mark('wb-url-preview') \
-                    .tooltip('Verde: tiene valor · gris: se calcula en cada envío · rojo: sin valor')
             if defined or automatic or missing:
                 ui.label('Variables:').classes('text-xs text-gray-500')
             for name in defined:
@@ -1432,7 +1419,7 @@ class _Workbench:
         def send_button():
             self.W['send'] = ui.button('Enviar', icon='send', on_click=guard(self.send)).props('color=primary')                 .mark('wb-send')
         url = header.request_bar(draft, 'ejemplo.com/api/recurso  ·  admite {{variables}}  ·  Ctrl+Enter para enviar',
-                                 scheme_follows_env=draft, actions=send_button)
+                                 scheme_follows_env=draft, actions=send_button, highlight_key='wb-url')
 
         def follow(event):
             value = (event.value or '').strip().lower()
