@@ -129,6 +129,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
                   'enriched': enriched,
                   'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT],
                                'size': len(response.text)}}
+        if response.redirects:     # followed on purpose: each hop stays in the history, the evidence and the brief
+            fields['response'].update(redirects=[dict(hop) for hop in response.redirects], final_url=response.final_url)
         if extract_errors:
             fields['error'] = '; '.join(extract_errors)[:500]
     except Exception as exc:
@@ -158,7 +160,8 @@ def _send(technical, environment, ports, values, secrets, url, headers, query, b
     elif kind != 'none':
         raise ValueError('Autenticación no soportada en esta versión.')
     with ports.transport.session(timeout=technical.get('timeout', 20)) as sender:
-        request = HttpRequest(technical['method'], url, headers, query or {}, body, technical.get('timeout', 20))
+        follow = bool(technical.get('follow_redirects'))
+        request = HttpRequest(technical['method'], url, headers, query or {}, body, technical.get('timeout', 20), follow)
         response = sender.send(request)
         if response.status_code == 401 and kind in ('bearer', 'api_key') and auto_refresh:
             try:
@@ -170,7 +173,7 @@ def _send(technical, environment, ports, values, secrets, url, headers, query, b
                 secrets.add(retried)
                 _authenticate(headers, kind, auth, retried)
                 response = sender.send(HttpRequest(technical['method'], url, headers, query or {}, body,
-                                                   technical.get('timeout', 20)))
+                                                   technical.get('timeout', 20), follow))
     return response
 
 

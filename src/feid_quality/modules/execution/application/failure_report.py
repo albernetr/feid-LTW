@@ -33,9 +33,9 @@ class FailurePorts(Protocol):
         """The drift observed in the traffic of that interface: [{kind, where, detail, count}]."""
 
 
-def curl_command(method, url, headers=None, body=None, query=None) -> str:
+def curl_command(method, url, headers=None, body=None, query=None, follow_redirects=False) -> str:
     """Reproduction command. Redacted header values become environment variables to fill in."""
-    parts = ['curl', '-sS', '-i', '-X', method]
+    parts = ['curl', '-sS', '-i', *(['-L'] if follow_redirects else []), '-X', method]
     for key, value in (headers or {}).items():
         shown = f'${{{re.sub(r"[^A-Z0-9]", "_", key.upper())}}}' if value == '[REDACTED]' else value
         parts += ['-H', f'{key}: {shown}']
@@ -221,14 +221,16 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
         'enrichment_applied': view['enriched'],
         'expected': {'rules': goal_rules, 'failed': failing, 'passed_count': passing},
         'response': {'status': status, 'duration_ms': view['duration_ms'], 'headers': response.get('headers') or {},
-                     'body': body_excerpt(response.get('body', ''))} if response else None,
+                     'body': body_excerpt(response.get('body', '')),
+                     'redirects': response.get('redirects') or [], 'final_url': response.get('final_url') or ''}
+        if response else None,
         'error': view['error'] or None,
         'diagnosis': diagnosis,
         'where_to_look': {'code_hints': snapshot.get('code_hints') or {}, 'contract': _contract_hint(view, ports),
                           'observed_drift': _observed_drift(view, ports)},
         'corrected_request_example': _corrected_request_example(view, diagnosis['category'], ports),
         'repro': {'curl': curl_command(request['method'], request['url'], request.get('headers'), request.get('body'),
-                                       request.get('query')) if request else None,
+                                       request.get('query'), bool(response.get('redirects'))) if request else None,
                   'ltw': rerun_command},
         'fix_goal': 'Hacer que la prueba pase sin debilitar sus aserciones: ' +
                     ('; '.join(goal_rules) if goal_rules else 'la petición debe responder correctamente') + '.',
@@ -262,6 +264,11 @@ def brief_markdown(f: dict) -> str:
     lines += [f'- ({f["expected"]["passed_count"]} aserción(es) sí pasaron)', '']
     if f.get('response'):
         body = f['response']['body']
+        if f['response'].get('redirects'):
+            lines += ['## Redirecciones seguidas (la respuesta es la del destino final)']
+            lines += [f'{i}. {hop["method"]} {hop["url"]} → {hop["status"]} → {hop["location"]}'
+                      for i, hop in enumerate(f['response']['redirects'], 1)]
+            lines += [f'Destino final: {f["response"].get("final_url")}', '']
         lines += [f'## Respuesta recibida (HTTP {f["response"]["status"]}, {f["response"]["duration_ms"]} ms)', '```json',
                   body if isinstance(body, str) else json.dumps(body, indent=2, ensure_ascii=False), '```', '']
     lines += ['## Diagnóstico (heurístico, no definitivo)'] + [f'- {h}' for h in f['diagnosis']['hints']] + ['']

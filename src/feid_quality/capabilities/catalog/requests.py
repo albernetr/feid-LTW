@@ -46,6 +46,7 @@ class RequestIn(_Model):
     assertions: list = []
     extract: list = []
     timeout: float = Field(20, gt=0, le=600)
+    follow_redirects: bool = Field(False, description='Seguir las redirecciones (cada salto queda registrado); por omisión no')
     chat: dict | None = None
 
 
@@ -339,7 +340,8 @@ def _curl(ctx: CapabilityContext, data: RequestRef) -> CurlOutput:
     environment, technical = _target(ctx, data.request)
     return CurlOutput(command=execution.curl_command(technical['method'],
                                                      environment['base_url'].rstrip('/') + technical['path'],
-                                                     technical['headers'], technical['body'], technical['query']))
+                                                     technical['headers'], technical['body'], technical['query'],
+                                                     bool(technical.get('follow_redirects'))))
 
 
 class ConnectivityOutput(BaseModel):

@@ -18,7 +18,7 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
-FINGERPRINT_VERSION = 5       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
+FINGERPRINT_VERSION = 6       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')
 TEST_SOURCES = ('implementation', 'workflow', 'suite')        # what counts when it runs
@@ -27,7 +27,7 @@ ITEM_KINDS = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind ->
 STEP_KINDS = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat'}     # implementation kind -> tab kind
 UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
 CHAT_ATTRIBUTES = ('hu_text', 'feature_id', 'context_data')        # what a conversation keeps besides its request
-EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'timeout', 'headers', 'query', 'variables',
+EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'timeout', 'follow_redirects', 'headers', 'query', 'variables',
             'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS, 'chat', 'hu_text', 'feature_id', 'members',
             'on_failure', 'retries', 'retry_delay_s', 'seq_start', 'draws')
 
@@ -45,7 +45,8 @@ def new_draft(kind: str = 'api') -> dict:
                 'timeout_ms': 10000, 'record_video': False, 'record_step_screenshots': False, 'source': None,
                 'module_id': None}
     draft = {'kind': 'api', 'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '',
-             'timeout': 20, 'headers': [], 'query': [], 'variables': [], 'assertions': [], 'extract': [],
+             'timeout': 20, 'follow_redirects': False, 'headers': [], 'query': [], 'variables': [], 'assertions': [],
+             'extract': [],
              'source': None, 'chat': None, 'module_id': None}
     if kind == 'chat':
         draft.update(kind='chat', method='POST', hu_text='', feature_id=None, context_data=None)
@@ -197,6 +198,7 @@ def from_spec_case(item: dict, environment: dict | None = None) -> dict:
     """A case of an ltw.spec/1 as a draft; `environment`: the spec's environment, for the full URL."""
     draft = new_draft()
     draft.update({'name': item['name'], 'method': item['method'], 'timeout': item.get('timeout', 20),
+                  'follow_redirects': bool(item.get('follow_redirects')),
                   'url': (environment['base_url'].rstrip('/') if environment else '') + item['path'],
                   'body': json.dumps(item['body'], indent=2, ensure_ascii=False) if item.get('body') is not None else '',
                   'headers': dict_to_rows(item.get('headers')), 'query': dict_to_rows(item.get('query')),
@@ -213,6 +215,7 @@ def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
     draft = new_draft()
     draft.update({'name': name, 'method': technical.get('method', 'GET'), 'env_id': env_id,
                   'url': technical.get('path', ''), 'timeout': technical.get('timeout', 20),
+                  'follow_redirects': bool(technical.get('follow_redirects')),
                   'body': json.dumps(technical['body'], indent=2, ensure_ascii=False)
                   if technical.get('body') is not None else '',
                   'headers': dict_to_rows(technical.get('headers')), 'query': dict_to_rows(technical.get('query')),

@@ -10,6 +10,8 @@ from feid_quality.platform.http.client import http_client
 
 from ..domain.http import Headers, HttpRequest, HttpResponse, TransportFailure
 
+MAX_REDIRECTS = 10      # as the usual clients do; more is a loop or a misconfiguration
+
 
 class _Sender:
     def __init__(self, client: httpx.Client) -> None:
@@ -19,15 +21,24 @@ class _Sender:
         try:
             response = self._client.request(request.method, request.url, headers=request.headers,
                                             json=request.body if request.body is not None else None,
-                                            params=request.query)
+                                            params=request.query, follow_redirects=request.follow_redirects)
+        except httpx.TooManyRedirects as exc:
+            raise TransportFailure('TooManyRedirects', f'Más de {MAX_REDIRECTS} redirecciones seguidas: {exc}') from exc
         except httpx.TransportError as exc:
             raise TransportFailure(type(exc).__name__, str(exc)) from exc
+        # every hop is kept: following a redirect never hides it (httpx drops Authorization on a change of origin)
+        hops = tuple({'method': hop.request.method, 'url': str(hop.request.url), 'status': hop.status_code,
+                      'location': hop.headers.get('location', ''),
+                      'elapsed_ms': round(hop.elapsed.total_seconds() * 1000, 2)} for hop in response.history)
+        elapsed = response.elapsed.total_seconds() * 1000 + sum(hop['elapsed_ms'] for hop in hops)
         return HttpResponse(status_code=response.status_code, headers=Headers(response.headers.multi_items()),
-                            text=response.text, elapsed_ms=response.elapsed.total_seconds() * 1000)
+                            text=response.text, elapsed_ms=elapsed, redirects=hops,
+                            final_url=str(response.url) if hops else '')
 
 
 class HttpxTransport:
-    """No redirects followed and no proxy settings from the environment: what is tested is exactly the target."""
+    """No proxy settings from the environment, and redirects followed only when a request asks for it (and then
+    every hop is reported): what is tested is exactly the target."""
 
     def __init__(self, client_factory: Callable[..., httpx.Client] = http_client) -> None:
         self._factory = client_factory
@@ -35,7 +46,7 @@ class HttpxTransport:
     @contextmanager
     def session(self, timeout: float) -> Iterator[_Sender]:
         try:
-            client = self._factory(timeout=timeout, follow_redirects=False, trust_env=False)
+            client = self._factory(timeout=timeout, follow_redirects=False, trust_env=False, max_redirects=MAX_REDIRECTS)
         except httpx.TransportError as exc:
             raise TransportFailure(type(exc).__name__, str(exc)) from exc
         with client:

@@ -87,6 +87,16 @@ def _http(record: dict, project_id: str) -> None:
     sent = record['request']
     if sent:
         ui.label(f'{sent.get("method", "")} {sent.get("url", "")}').classes('font-mono text-sm')
+        hops = (record['response'] or {}).get('redirects') or []
+        if hops:     # followed on purpose: never silent
+            with ui.column().classes('w-full gap-0 px-2 py-1 rounded').style(
+                    'background:#fffbeb;border:1px solid #f59e0b').mark('detail-redirects'):
+                ui.label(f'↪ Se siguieron {len(hops)} redirección(es); la respuesta es la del destino final') \
+                    .classes('text-sm font-medium text-amber-900')
+                for index, hop in enumerate(hops, 1):
+                    ui.label(f'{index}. {hop.get("method", "")} {hop.get("url", "")} → {hop.get("status")} → '
+                             f'{hop.get("location", "")}').classes('font-mono text-xs')
+                ui.label(f'Destino final: {(record["response"] or {}).get("final_url", "")}').classes('font-mono text-xs')
         for line in record['enriched']:
             ui.label('✎ ' + line).classes('text-sm text-blue-800')
         if sent.get('body') is not None or sent.get('query'):

@@ -225,3 +225,21 @@ def test_the_workbench_filter_shows_the_part_of_an_answer_at_a_json_path(call):
     missing = call('execution.responses.query', body=body, path='$.nada')
     assert not missing['found'] and 'nada' in missing['problem']
     assert call('execution.responses.query', body='<html/>', path='$.a')['problem'] == 'La respuesta no es JSON'
+
+
+def test_a_redirect_is_followed_only_when_asked_and_every_hop_is_kept(project, sample_app):
+    env = project.environment(sample_app.url)
+    stays = project.run(project.http('no sigue', 'GET', '/go', STATUS(302), environment=env))
+    assert stays['status'] == 'passed' and stays['http_status'] == 302 and not stays['response'].get('redirects')
+    follows = project.http('sigue', 'GET', '/go', STATUS(200), environment=env, follow_redirects=True)
+    record = project.run(follows)
+    assert record['status'] == 'passed' and record['http_status'] == 200
+    hops = record['response']['redirects']
+    assert [(h['status'], h['location']) for h in hops] == [(302, '/health')] and hops[0]['url'].endswith('/go')
+    assert record['response']['final_url'].endswith('/health')
+    failure = project('execution.failure.get', record_id=project.run(project.http(
+        'sigue y falla', 'GET', '/go', STATUS(201), environment=env, follow_redirects=True))['id'])['failure']
+    assert failure['response']['redirects'] and ' -L ' in failure['repro']['curl']
+    assert 'Redirecciones seguidas' in failure['brief_markdown']
+    endless = project.run(project.http('bucle', 'GET', '/loop', STATUS(200), environment=env, follow_redirects=True))
+    assert endless['status'] == 'error' and 'redirecciones' in endless['error']

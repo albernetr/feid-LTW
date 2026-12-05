@@ -56,6 +56,12 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/health':
             return self._send(200, {'status': 'ok'})
+        if path in ('/go', '/loop'):      # a redirect to follow (or not), and one that never ends
+            self.send_response(302)
+            self.send_header('Location', '/health' if path == '/go' else '/loop')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return None
         if path == '/login':
             return self._send(200, PAGE.format(title='Login', body=LOGIN), 'text/html')
         if path == '/clientes':

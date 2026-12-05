@@ -25,6 +25,7 @@ def leaf(view: dict, name: str | None = None) -> dict:
                            'query': sent.get('query') or {}, 'body': sent.get('body')}
         step['http_status'] = view['http_status']
         step['response'] = {'body': (view['response'] or {}).get('body', '')}
+        step['redirects'] = list((view['response'] or {}).get('redirects') or [])   # followed: each hop is evidence
         step['assertions'] = [{'label': _label(a['rule'], a['label']), 'passed': a['passed'], 'actual': a['actual']}
                               for a in view['assertions']]
     elif view['kind'] == 'ui':

@@ -65,7 +65,8 @@ def technical_of(request: dict, path: str) -> dict:
             'headers': dict(request.get('headers') or {}), 'variables': dict(request.get('variables') or {}),
             'assertions': copy.deepcopy(request.get('assertions') or []),
             'extract': copy.deepcopy(request.get('extract') or []), 'timeout': request.get('timeout') or 20,
-            'chat': copy.deepcopy(request.get('chat'))}
+            'chat': copy.deepcopy(request.get('chat')),
+            **({'follow_redirects': True} if request.get('follow_redirects') else {})}
 
 
 def request_key(method: str, environment: dict, path: str) -> str:
@@ -80,6 +81,7 @@ def result_of(fields: dict, body_limit: int) -> dict:
     return {'status': fields.get('status'), 'http_status': fields.get('http_status'),
             'duration_ms': fields.get('duration_ms'), 'error': fields.get('error'),
             'headers': response.get('headers') or {}, 'body': body[:body_limit], 'size': response.get('size', len(body)),
+            'redirects': response.get('redirects') or [], 'final_url': response.get('final_url') or '',
             'assertions': [{'passed': a['passed'], 'actual': a['actual'], 'rule': a['rule']}
                            for a in fields.get('assertions', [])]}
 

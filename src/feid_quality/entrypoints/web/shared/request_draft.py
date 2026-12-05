@@ -16,4 +16,5 @@ def request_of(draft: dict) -> dict:
             'headers': rows_to_dict(draft.get('headers') or []), 'query': rows_to_dict(draft.get('query') or []),
             'body': draft.get('body') or '', 'variables': rows_to_dict(draft.get('variables') or []),
             'assertions': copy.deepcopy(draft.get('assertions') or []), 'extract': copy.deepcopy(draft.get('extract') or []),
-            'timeout': draft.get('timeout') or 20, 'chat': copy.deepcopy(draft.get('chat'))}
+            'timeout': draft.get('timeout') or 20, 'follow_redirects': bool(draft.get('follow_redirects')),
+            'chat': copy.deepcopy(draft.get('chat'))}

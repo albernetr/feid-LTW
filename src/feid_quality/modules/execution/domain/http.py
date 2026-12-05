@@ -40,6 +40,7 @@ class HttpRequest:
     query: dict = field(default_factory=dict)
     body: Any = None             # sent as JSON when not None
     timeout: float = 20
+    follow_redirects: bool = False   # off: what is tested is exactly what the target answers
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,9 @@ class HttpResponse:
     status_code: int
     headers: Headers
     text: str
-    elapsed_ms: float
+    elapsed_ms: float                # the whole exchange, every redirect included
+    redirects: tuple = ()            # each hop that was followed: {method, url, status, location, elapsed_ms}
+    final_url: str = ''              # where the answer came from, when redirects were followed
 
     def json(self):
         return json.loads(self.text)

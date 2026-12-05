@@ -128,6 +128,9 @@
             "minimum": 1,
             "maximum": 300
           },
+          "follow_redirects": {
+            "type": "boolean"
+          },
           "assertions": {
             "type": "array",
             "items": {

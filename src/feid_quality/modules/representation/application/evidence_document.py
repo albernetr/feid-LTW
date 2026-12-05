@@ -42,6 +42,10 @@ def _step(step: dict, depth: int = 0, evidence_path=lambda ref: None) -> dict:
         sent = step['request']
         children.append(rd.text(f'{sent.get("method") or ""} {sent.get("url") or ""}'
                                 + (f' · HTTP {step["http_status"]}' if step.get('http_status') else '')))
+        if step.get('redirects'):
+            children.append(rd.text('Redirecciones seguidas (la respuesta es la del destino final):'))
+            children += [rd.text(f'{i}. {hop.get("method", "")} {hop.get("url", "")} → {hop.get("status")} → '
+                                 f'{hop.get("location", "")}') for i, hop in enumerate(step['redirects'], 1)]
         if sent.get('query'):
             children += [rd.text('Query:'), rd.code(_text_of(sent['query']), 'json')]
         if sent.get('body') is not None:

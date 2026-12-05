@@ -196,7 +196,7 @@ LTW **no incluye ningún modelo**. Lo conectas tú en **Modelos de IA → Nuevo 
 | **Importación de paquetes** | Validación estricta, vista previa y todo o nada. |
 | **Grabador** | Lee el script de Codegen como texto; nunca lo ejecuta. |
 | **Pruebas UI** | Solo navegan al host del ambiente y a sus hosts de confianza. Con la sesión **Extensión de Chrome (MCP)** se comprueba después de navegar, no antes. |
-| **Peticiones** | No siguen redirecciones ni usan el proxy del sistema: se prueba exactamente el destino. |
+| **Peticiones** | No usan el proxy del sistema y, salvo que se active **Seguir redirecciones** (en **Ajustes**, con cada salto registrado), no siguen redirecciones: se prueba exactamente el destino. |
 | **API de agentes** | Solo local y con token. |
 | **Tap** | Solo local; reenvía sin modificar y enmascara campos sensibles por su nombre. |
 | **Evidencias** | Solo se sirven desde su carpeta. |
@@ -236,7 +236,7 @@ LTW **no incluye ningún modelo**. Lo conectas tú en **Modelos de IA → Nuevo 
 | «Variables sin resolver: x» | La petición usa `{{x}}` sin valor. | Define `x` en **Variables** de la prueba, en el ambiente o en el flujo. |
 | «Falta el secreto/variable de entorno de autenticación» | El ambiente apunta a un secreto que no existe. | Créalo en **Ambientes → Secretos** con el mismo nombre o define la variable de entorno. |
 | Respuesta **401 / 403** | Credenciales ausentes, vencidas o de otro ambiente. | Revisa la autenticación del ambiente y el secreto. |
-| Respuesta **301 / 302** | El destino redirige y LTW no sigue redirecciones. | Usa la URL final. |
+| Respuesta **301 / 302** | El destino redirige y la petición no sigue redirecciones. | Usa la URL final, o activa **Ajustes → Seguir redirecciones**. |
 | `[SSL: WRONG_VERSION_NUMBER]` | Usaste **https** contra un servidor que habla **http**. | Cambia **Proto.** a **http**. |
 | «URL inválida (use http:// o https://…)» | La URL está mal escrita o lleva usuario y clave. | Escribe la URL completa, sin credenciales. |
 | «Con «URL completa» escribe una URL http(s) completa…» | Escribiste solo una ruta sin elegir ambiente. | Elige un ambiente o escribe la URL completa. |

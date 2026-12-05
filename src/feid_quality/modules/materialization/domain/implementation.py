@@ -60,6 +60,8 @@ def _http(technical: dict) -> dict:
         if timeout <= 0:
             raise InvalidValue('El tiempo de espera debe ser mayor que cero')
         cleaned['timeout'] = int(timeout) if timeout == int(timeout) else timeout
+    if technical.get('follow_redirects'):   # kept only when on: what already exists does not change
+        cleaned['follow_redirects'] = True
     return cleaned
 
 

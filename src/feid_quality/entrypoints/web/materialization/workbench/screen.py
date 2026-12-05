@@ -742,6 +742,33 @@ class _Workbench:
         self.persist()
         self.strip_view.refresh()
 
+    def _draw_redirects(self, result):
+        """Redirects are never silent: the hops that were followed, or the one that was not."""
+        hops = result.get('redirects') or []
+        if hops:
+            with ui.column().classes('mx-3 mt-2 px-3 py-2 gap-1 rounded').style(
+                    'background:#fffbeb;border:1px solid #f59e0b').mark('wb-redirects'):
+                with ui.row().classes('items-center gap-2 no-wrap'):
+                    ui.icon('alt_route', color='amber-9', size='sm')
+                    ui.label(f'Se siguieron {len(hops)} redirección(es): la respuesta y las pruebas son las del '
+                             'destino final').classes('text-sm font-medium text-amber-900')
+                for index, hop in enumerate(hops, 1):
+                    with ui.row().classes('items-center gap-2 no-wrap pl-7 text-xs font-mono'):
+                        ui.label(f'{index}.').classes('text-gray-500')
+                        header.method_tag(hop.get('method'))
+                        ui.label(hop.get('url', '')).classes('truncate')
+                        ui.label(f'→ {hop.get("status")} →').classes('text-amber-800 font-semibold shrink-0')
+                        ui.label(hop.get('location', '')).classes('truncate')
+                ui.label(f'Destino final: {result.get("final_url")}').classes('text-xs font-mono pl-7 text-gray-700')
+            return
+        status = result.get('http_status') or 0
+        location = next((v for k, v in (result.get('headers') or {}).items() if k.lower() == 'location'), '')
+        if 300 <= status < 400 and location:
+            with ui.row().classes('mx-3 mt-2 items-center gap-2 no-wrap text-xs').mark('wb-redirect-not-followed'):
+                ui.icon('info', color='grey-7', size='xs')
+                ui.label(f'Redirección no seguida → {location}. Para seguirla: » Ajustes → «Seguir redirecciones».') \
+                    .classes('text-gray-600')
+
     def _draw_body_viewer(self, tab, body, parsed):
         """The body with line numbers and folding (or as a tree), and a JSONPath filter — the same paths as the
         rules in «Pruebas»."""
@@ -1229,6 +1256,10 @@ class _Workbench:
                 with ui.menu().props('auto-close'):
                     for name in overflow:
                         ui.menu_item(name, on_click=lambda _, n=name: choose(n)).mark(f'wb-req-more-{name.lower()}')
+            # always in sight: Ajustes is behind «»»
+            badge('Sigue redirecciones', 'warning', classes='text-xs ml-2').mark('wb-follows-redirects') \
+                .tooltip('Cada salto queda registrado; la respuesta es la del destino final (» Ajustes)') \
+                .bind_visibility_from(draft, 'follow_redirects')
         self._update_counts()
         with ui.tab_panels(tabs, value=chosen).classes('w-full').props('keep-alive'):
             with ui.tab_panel('Params').classes('p-2'):
@@ -1251,6 +1282,12 @@ class _Workbench:
                     .mark('wb-timeout')
                 ui.label('Si el servicio no responde en ese tiempo, el envío termina en error.') \
                     .classes('text-xs text-gray-500')
+                ui.checkbox('Seguir redirecciones').bind_value(draft, 'follow_redirects').classes('mt-2') \
+                    .mark('wb-follow-redirects')
+                ui.label('Por omisión no se siguen: se prueba exactamente lo que responde este servicio (un 301/302 '
+                         'con su Location). Si las sigues, cada salto queda registrado en el historial, la evidencia y '
+                         'el brief; la respuesta y las aserciones son las del destino final, y Authorization no viaja '
+                         'a otro origen. Máximo 10 saltos.').classes('text-xs text-gray-500')
 
     def _draw_body(self, tab):
         draft = tab['draft']
@@ -1411,6 +1448,7 @@ class _Workbench:
                 ui.label('Lo que envías queda en tu historial; «Guardar» lo conserva en el proyecto.').classes('text-xs')
             return
         if result is not None:
+            self._draw_redirects(result)
             with ui.row().classes('items-center gap-3 px-3 py-2'):
                 if result.get('status') == 'error':
                     _status_chip(result.get('http_status'), True).classes('text-base')

@@ -30,6 +30,8 @@ def case_of(data: dict) -> dict:
                     assertions=technical.get('assertions') or [], extract=technical.get('extract') or [])
         if 'timeout' in technical:
             case['timeout'] = technical['timeout']
+        if technical.get('follow_redirects'):
+            case['follow_redirects'] = True
         if technical.get('chat'):
             case['chat'] = technical['chat']
     updated = data['updated_at']
