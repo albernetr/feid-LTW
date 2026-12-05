@@ -57,7 +57,6 @@ GENERATE_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'st
                   'status': 'Solo código HTTP'}
 HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('+ Accept', 'Accept', 'application/json'),
                       ('+ Bearer', 'Authorization', 'Bearer {{secret:TOKEN}}'))
-METHOD_TONE = {'GET': 'positive', 'POST': 'primary', 'PUT': 'attention', 'PATCH': 'accent', 'DELETE': 'negative'}
 KIND_ICONS = {'UI': 'web', 'CONVERSATION': 'forum'}
 NO_MODULE = 'Sin componente'
 RAIL_WIDTH = 56          # px of the inspector's icon rail, as in workspace_layout
@@ -77,10 +76,6 @@ EXTRACTION_SOURCES = {'json': 'Body (JSONPath)', 'header': 'Header', 'status': '
                       'regex': 'Body (regex)'}
 EXTRACTION_PATHS = {'json': 'Ruta ($.token)', 'header': 'Nombre del header',
                     'regex': 'Expresión (el primer grupo, o todo)'}
-
-
-def _method_badge(method):
-    return badge(method or '—', METHOD_TONE.get(method, 'neutral'), classes='w-14 justify-center text-xs')
 
 
 def _status_line(http_status):
@@ -945,10 +940,10 @@ class _Workbench:
         kind = implementation['kind']
         with row:
             if kind in KIND_ICONS:
-                ui.icon(KIND_ICONS[kind], color='primary', size='sm')
+                header.kind_tag(KIND_ICONS[kind])
             else:
                 technical = (implementation.get('steps') or [{}])[0].get('technical') or {}
-                _method_badge(technical.get('method', 'GET'))
+                header.method_tag(technical.get('method', 'GET'))
             ui.label(implementation['title']).classes('text-sm grow truncate' + (' font-medium' if is_open else ''))
             if implementation.get('specification_id'):
                 ui.icon('link', size='xs', color='grey').tooltip('Implementa un caso de prueba')
@@ -981,9 +976,9 @@ class _Workbench:
             is_chat = record.get('kind') == 'CONVERSATION'
             with row:
                 if is_ui or is_chat:
-                    ui.icon('forum' if is_chat else 'web', color='primary', size='sm')
+                    header.kind_tag('forum' if is_chat else 'web')
                 else:
-                    _method_badge((record['request'] or {}).get('method'))
+                    header.method_tag((record['request'] or {}).get('method'))
                 with ui.column().classes('gap-0 grow').style('min-width:0'):
                     if is_chat:
                         ui.label(summary.get('name') or 'Conversación').classes('text-sm truncate').style('max-width:100%')
@@ -1077,8 +1072,7 @@ class _Workbench:
                 ui.icon(KIND_ICONS_OF_TAB[drafts.kind_of(draft)], size='xs', color='primary')
             else:
                 method = draft.get('method') or 'GET'
-                ui.label(method).classes('text-xs font-semibold').style(
-                    f'color:var(--q-{METHOD_TONE.get(method, "grey")}, #6b7280)')
+                ui.label(method).classes('text-xs font-semibold').style(f'color:{header.method_color(method)}')
             ui.label(drafts.title_of(draft)).classes('text-sm truncate')
             if self._dirty(tab) and drafts.is_saved(draft.get('source')):
                 ui.label('●').classes('text-xs text-amber-600').tooltip('Cambios sin guardar')

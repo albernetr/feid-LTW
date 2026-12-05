@@ -13,7 +13,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard
 
-from . import drafts
+from . import drafts, header
 
 KIND_ICONS = {'HTTP': None, 'UI': 'web', 'CONVERSATION': 'forum'}
 EXPORTS = (('md', 'Markdown', 'code'), ('html', 'HTML', 'language'), ('pdf', 'PDF', 'picture_as_pdf'),
@@ -70,11 +70,10 @@ def _item_row(wb, collection, item, active):
     with row:
         icon = KIND_ICONS.get(item['kind'])
         if icon:
-            ui.icon(icon, color='primary', size='sm')
+            header.kind_tag(icon)
         else:
-            method = ((item.get('summary') or {}).get('method')
-                      or (item.get('request') or {}).get('method') or 'API')
-            badge(method, 'neutral', classes='w-14 justify-center text-xs')
+            header.method_tag((item.get('summary') or {}).get('method') or (item.get('request') or {}).get('method')
+                              or 'API')
         ui.label(item['title']).classes('text-sm grow truncate')
         if item['pinned']:
             ui.icon('push_pin', size='xs', color='grey').tooltip('Con su respuesta fijada')

@@ -10,6 +10,8 @@ from typing import Callable, Iterable, Optional
 
 from nicegui import ui
 
+from ..tokens import BORDER
+
 
 def row(key: str = '', value: str = '', on: bool = True) -> dict:
     return {'on': on, 'key': key, 'value': value}
@@ -52,14 +54,31 @@ def key_value_rows(get_rows: Callable[[], list], key_label: str = 'Nombre', valu
                     on_change()
             area.on('blur', apply)
         else:
-            for item in list(rows):
-                with ui.row().classes('w-full items-center gap-1 no-wrap'):
-                    ui.checkbox(value=item.get('on', True)).props('dense').on_value_change(lambda e, r=item: (r.__setitem__('on', e.value), on_change and on_change()))
-                    ui.input(placeholder=key_label, value=item['key']).props('outlined dense').classes('w-2/5') \
-                        .on_value_change(lambda e, r=item: (r.__setitem__('key', e.value), on_change and on_change()))
-                    ui.input(placeholder=value_label, value=item['value']).props('outlined dense').classes('grow') \
-                        .on_value_change(lambda e, r=item: (r.__setitem__('value', e.value), on_change and on_change()))
-                    ui.button(icon='close', on_click=lambda _, r=item: (rows.remove(r), view.refresh(), on_change and on_change())).props('flat round dense size=sm color=grey')
+            # A compact table, as in the API clients people already know: a header, thin lines, borderless cells.
+            line = f'1px solid {BORDER}'
+            with ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
+                    .mark('kv-table'):
+                with ui.row().classes('w-full items-center no-wrap gap-0 text-xs font-medium text-gray-600') \
+                        .style(f'background:#f9fafb;min-height:30px' + (f';border-bottom:{line}' if rows else '')):
+                    ui.element('div').style('width:36px')
+                    ui.label(key_label).classes('px-2').style(f'width:40%;border-left:{line}')
+                    ui.label(value_label).classes('px-2 grow').style(f'border-left:{line}')
+                    ui.element('div').style('width:32px')
+                for index, item in enumerate(list(rows)):
+                    with ui.row().classes('w-full items-center no-wrap gap-0') \
+                            .style(f'border-bottom:{line}' if index < len(rows) - 1 else ''):
+                        with ui.element('div').classes('flex justify-center').style('width:36px'):
+                            ui.checkbox(value=item.get('on', True)).props('dense size=xs') \
+                                .on_value_change(lambda e, r=item: (r.__setitem__('on', e.value), on_change and on_change()))
+                        ui.input(placeholder=key_label, value=item['key']).props('borderless dense') \
+                            .classes('px-2 text-sm font-mono').style(f'width:40%;border-left:{line}') \
+                            .on_value_change(lambda e, r=item: (r.__setitem__('key', e.value), on_change and on_change()))
+                        ui.input(placeholder=value_label, value=item['value']).props('borderless dense') \
+                            .classes('px-2 grow text-sm font-mono').style(f'border-left:{line}') \
+                            .on_value_change(lambda e, r=item: (r.__setitem__('value', e.value), on_change and on_change()))
+                        with ui.element('div').classes('flex justify-center').style('width:32px'):
+                            ui.button(icon='close', on_click=lambda _, r=item: (rows.remove(r), view.refresh(), on_change and on_change())) \
+                                .props('flat round dense size=xs color=grey').tooltip('Quitar')
         with ui.row().classes('items-center gap-2'):
             if not state['bulk']:
                 ui.button('Agregar', icon='add', on_click=lambda: (rows.append(row()), view.refresh())).props('flat dense color=primary size=sm')

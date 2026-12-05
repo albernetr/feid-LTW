@@ -18,6 +18,23 @@ def method_color(method: str) -> str:
     return METHOD_COLORS.get(method, '#6b7280')
 
 
+TAG_WIDTH = 'width:46px'     # the same column for a method or a kind icon, so the names line up (as in Bruno)
+
+
+def method_tag(method: str | None) -> ui.label:
+    """The method as coloured text in a list (tree, history, collections): no box, less space."""
+    method = (method or '—').upper()
+    return ui.label(method).classes('text-xs font-semibold shrink-0') \
+        .style(f'{TAG_WIDTH};color:{method_color(method)};letter-spacing:.02em')
+
+
+def kind_tag(icon: str) -> ui.element:
+    """A kind (browser test, conversation) in the same column as the methods."""
+    with ui.element('div').classes('shrink-0 flex items-center').style(TAG_WIDTH) as box:
+        ui.icon(icon, color='primary', size='xs')
+    return box
+
+
 def name_row(draft: dict, placeholder: str, icon: str, env_options: dict | None, *, env_label: str = 'Ambiente',
              env_tip: str = ENV_TIP, extras: Callable[[], None] | None = None,
              status: Callable[[], None] | None = None, name_mark: str = 'wb-name', env_mark: str = 'wb-env') -> None:
