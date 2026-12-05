@@ -109,7 +109,18 @@ Debajo están las pestañas **Params**, **Headers**, **Body**, **Pruebas** y **V
 
 ![Editor de body JSON](img/17-inspector-body.png)
 
-Solo JSON. El distintivo dice **vacío**, **JSON válido** o **JSON inválido** (pasa el ratón para ver el error). Botones: **Formatear**, **Minificar** y **Usar la última respuesta** (copia lo recibido como body).
+Arriba eliges el tipo de cuerpo:
+
+| Tipo | Cómo se edita y cómo se envía |
+|---|---|
+| **JSON** (por omisión) | El distintivo dice **vacío**, **JSON válido** o **JSON inválido** (pasa el ratón para ver el error). Botones: **Formatear**, **Minificar** y **Usar la última respuesta** (copia lo recibido como body). |
+| **Texto** / **XML** | Un editor de texto. Sin un header `Content-Type`, se envía `text/plain` o `application/xml`. |
+| **Formulario** | Una tabla de campos; se envía `application/x-www-form-urlencoded`. |
+| **Multipart** | Una tabla de campos; se envía `multipart/form-data`. |
+| **GraphQL** | **Query** y **Variables (JSON)**; se envía como JSON `{query, variables}`. |
+| **Ninguno** | Sin cuerpo. |
+
+Todos admiten `{{variables}}`.
 
 ## 6.5 Variables y secretos
 

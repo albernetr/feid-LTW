@@ -18,7 +18,7 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
-FINGERPRINT_VERSION = 10       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
+FINGERPRINT_VERSION = 11       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')
 TEST_SOURCES = ('implementation', 'workflow', 'suite')        # what counts when it runs
@@ -27,7 +27,7 @@ ITEM_KINDS = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind ->
 STEP_KINDS = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat'}     # implementation kind -> tab kind
 UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
 CHAT_ATTRIBUTES = ('hu_text', 'feature_id', 'context_data')        # what a conversation keeps besides its request
-EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'timeout', 'follow_redirects', 'verify_tls', 'path_params', 'headers', 'query', 'variables',
+EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'body_mode', 'body_fields', 'graphql', 'timeout', 'follow_redirects', 'verify_tls', 'path_params', 'headers', 'query', 'variables',
             'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS, 'chat', 'hu_text', 'feature_id', 'members',
             'on_failure', 'retries', 'retry_delay_s', 'seq_start', 'draws')
 
@@ -45,6 +45,7 @@ def new_draft(kind: str = 'api') -> dict:
                 'timeout_ms': 10000, 'record_video': False, 'record_step_screenshots': False, 'source': None,
                 'module_id': None}
     draft = {'kind': 'api', 'name': '', 'method': 'GET', 'scheme': 'https', 'env_id': '', 'url': '', 'body': '',
+             'body_mode': 'json', 'body_fields': [], 'graphql': {'query': '', 'variables': ''},
              'timeout': 20, 'follow_redirects': False, 'verify_tls': True, 'path_params': {}, 'headers': [], 'query': [], 'variables': [], 'assertions': [],
              'extract': [],
              'source': None, 'chat': None, 'module_id': None}
@@ -211,7 +212,7 @@ def from_spec_case(item: dict, environment: dict | None = None) -> dict:
                   'verify_tls': item.get('verify_tls', True) is not False,
                   'path_params': dict(item.get('path_params') or {}),
                   'url': (environment['base_url'].rstrip('/') if environment else '') + item['path'],
-                  'body': json.dumps(item['body'], indent=2, ensure_ascii=False) if item.get('body') is not None else '',
+                  **body_of(item),
                   'headers': rows_of(item, 'headers'), 'query': rows_of(item, 'query'),
                   'variables': rows_of(item, 'variables'),
                   'assertions': copy.deepcopy(item.get('assertions') or []),
@@ -219,6 +220,27 @@ def from_spec_case(item: dict, environment: dict | None = None) -> dict:
     if draft['url'].startswith('http://'):
         draft['scheme'] = 'http'
     return draft
+
+
+def body_of(source: dict) -> dict:
+    """The body of a technical step (or a spec case) as the tab edits it, by its kind."""
+    mode, body = source.get('body_mode') or 'json', source.get('body')
+    found = {'body_mode': mode, 'body': '', 'body_fields': [], 'graphql': {'query': '', 'variables': ''}}
+    if mode == 'json' and body is not None:
+        found['body'] = json.dumps(body, indent=2, ensure_ascii=False)
+    elif mode in ('text', 'xml'):
+        found['body'] = body or ''
+    elif mode == 'form':
+        found['body_fields'] = dict_to_rows(body)
+    elif mode == 'multipart':
+        found['body_fields'] = [{**row(part['name'], str(part.get('value', ''))),
+                                 **({'file': {k: part[k] for k in ('attachment_id', 'filename', 'content_type') if k in part}}
+                                    if part.get('attachment_id') else {})} for part in body or []]
+    elif mode == 'graphql' and isinstance(body, dict):
+        variables = body.get('variables') or {}
+        found['graphql'] = {'query': body.get('query') or '',
+                            'variables': json.dumps(variables, indent=2, ensure_ascii=False) if variables else ''}
+    return found
 
 
 def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
@@ -229,8 +251,7 @@ def from_technical(name: str, technical: dict, env_id: str = '') -> dict:
                   'follow_redirects': bool(technical.get('follow_redirects')),
                   'verify_tls': technical.get('verify_tls', True) is not False,
                   'path_params': dict(technical.get('path_params') or {}),
-                  'body': json.dumps(technical['body'], indent=2, ensure_ascii=False)
-                  if technical.get('body') is not None else '',
+                  **body_of(technical),
                   'headers': rows_of(technical, 'headers'), 'query': rows_of(technical, 'query'),
                   'variables': rows_of(technical, 'variables'),
                   'assertions': copy.deepcopy(technical.get('assertions') or []),

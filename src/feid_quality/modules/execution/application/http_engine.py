@@ -129,7 +129,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
                   'duration_ms': duration_ms, 'assertions': assertions, 'extracted': extracted,
                   'request': {'method': technical['method'], 'url': url, 'headers': redact_headers(sent), 'query': query,
                               'body': _bounded(body),
-                              **({'verify_tls': False} if technical.get('verify_tls') is False else {})},
+                              **({'verify_tls': False} if technical.get('verify_tls') is False else {}),
+                              **({'body_mode': technical['body_mode']} if technical.get('body_mode') else {})},
                   'enriched': enriched,
                   'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT],
                                'size': len(response.text)}}
@@ -166,7 +167,9 @@ def _send(technical, environment, ports, values, secrets, url, headers, query, b
     verify = technical.get('verify_tls', True) is not False
     with ports.transport.session(timeout=technical.get('timeout', 20), **({} if verify else {'verify': False})) as sender:
         follow = bool(technical.get('follow_redirects'))
-        request = HttpRequest(technical['method'], url, headers, query or {}, body, technical.get('timeout', 20), follow)
+        mode = technical.get('body_mode') or 'json'
+        request = HttpRequest(technical['method'], url, headers, query or {}, body, technical.get('timeout', 20), follow,
+                              body_mode=mode)
         response = sender.send(request)
         if response.status_code == 401 and kind in ('bearer', 'api_key') and auto_refresh:
             try:
@@ -178,7 +181,7 @@ def _send(technical, environment, ports, values, secrets, url, headers, query, b
                 secrets.add(retried)
                 _authenticate(headers, kind, auth, retried)
                 response = sender.send(HttpRequest(technical['method'], url, headers, query or {}, body,
-                                                   technical.get('timeout', 20), follow))
+                                                   technical.get('timeout', 20), follow, body_mode=mode))
     return response
 
 

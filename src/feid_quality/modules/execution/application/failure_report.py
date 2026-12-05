@@ -33,7 +33,8 @@ class FailurePorts(Protocol):
         """The drift observed in the traffic of that interface: [{kind, where, detail, count}]."""
 
 
-def curl_command(method, url, headers=None, body=None, query=None, follow_redirects=False, insecure=False) -> str:
+def curl_command(method, url, headers=None, body=None, query=None, follow_redirects=False, insecure=False,
+                 body_mode='json') -> str:
     """Reproduction command. Redacted header values become environment variables to fill in."""
     parts = ['curl', '-sS', '-i', *(['-L'] if follow_redirects else []), *(['-k'] if insecure else []), '-X', method]
     for key, value in (headers or {}).items():
@@ -42,7 +43,17 @@ def curl_command(method, url, headers=None, body=None, query=None, follow_redire
     target = url
     if query:
         target += ('&' if '?' in url else '?') + urlencode(query)
-    if body is not None:
+    if body is not None and body_mode in ('text', 'xml'):
+        has_type = any(k.lower() == 'content-type' for k in (headers or {}))
+        parts += ([] if has_type else ['-H', 'Content-Type: ' + ('application/xml' if body_mode == 'xml' else 'text/plain')])
+        parts += ['--data-raw', str(body)]
+    elif body is not None and body_mode == 'form':
+        for key, value in body.items():
+            parts += ['--data-urlencode', f'{key}={value}']
+    elif body is not None and body_mode == 'multipart':
+        for part in body:
+            parts += ['-F', f'{part["name"]}=@{part["filename"]}' if part.get('filename') else f'{part["name"]}={part.get("value", "")}']
+    elif body is not None and body_mode != 'none':     # json and graphql
         parts += ['-H', 'Content-Type: application/json', '--data-raw', json.dumps(body, ensure_ascii=False)]
     parts.append(target)
     return ' '.join(part if re.fullmatch(r"[\w@%+=:,./${}-]+", part) else "'" + part.replace("'", "'\\''") + "'"
@@ -232,7 +243,8 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
         'corrected_request_example': _corrected_request_example(view, diagnosis['category'], ports),
         'repro': {'curl': curl_command(request['method'], request['url'], request.get('headers'), request.get('body'),
                                        request.get('query'), bool(response.get('redirects')),
-                                       request.get('verify_tls') is False) if request else None,
+                                       request.get('verify_tls') is False,
+                                       request.get('body_mode') or 'json') if request else None,
                   'ltw': rerun_command},
         'fix_goal': 'Hacer que la prueba pase sin debilitar sus aserciones: ' +
                     ('; '.join(goal_rules) if goal_rules else 'la petición debe responder correctamente') + '.',

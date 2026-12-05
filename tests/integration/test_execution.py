@@ -304,3 +304,21 @@ def test_a_certificate_is_checked_unless_a_request_says_otherwise_and_then_it_is
     assert record['http_status'] == 200 and record['request']['verify_tls'] is False
     failure = project('execution.failure.get', record_id=record['id'])['failure']
     assert ' -k ' in failure['repro']['curl'] and 'TLS sin verificar' in failure['brief_markdown']
+
+
+@pytest.mark.parametrize('mode, body, sent_type, arrives', [
+    ('text', 'hola {{quien}}', 'text/plain', 'hola mundo'),
+    ('xml', '<a>{{quien}}</a>', 'application/xml', '<a>mundo</a>'),
+    ('form', {'nombre': '{{quien}}', 'n': '1'}, 'application/x-www-form-urlencoded', 'nombre=mundo'),
+    ('multipart', [{'name': 'nombre', 'value': '{{quien}}'}], 'multipart/form-data', 'name="nombre"'),
+    ('graphql', {'query': 'query { yo }', 'variables': {'q': '{{quien}}'}}, 'application/json', '"variables":{"q":"mundo"}'),
+    ('none', None, '', ''),
+])
+def test_each_kind_of_body_arrives_as_it_should(project, sample_app, mode, body, sent_type, arrives):
+    env = project.environment(sample_app.url)
+    record = project.run(project.http(f'cuerpo {mode}', 'POST', '/echo', STATUS(200), environment=env,
+                                      body_mode=mode, body=body, variables={'quien': 'mundo'}))
+    assert record['response'], record.get('error')
+    echoed = json.loads(record['response']['body'])
+    assert echoed['content_type'].startswith(sent_type) and arrives in echoed['body']
+    assert record['request'].get('body_mode') == mode

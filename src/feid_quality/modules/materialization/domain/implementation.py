@@ -64,6 +64,12 @@ def _http(technical: dict) -> dict:
         cleaned['follow_redirects'] = True
     if technical.get('verify_tls') is False:   # the certificate is not checked: kept only when so
         cleaned['verify_tls'] = False
+    mode = str(technical.get('body_mode') or 'json')
+    if mode not in BODY_MODES:
+        raise InvalidValue(f'Tipo de cuerpo no admitido: {mode}')
+    if mode != 'json':     # JSON is what every request had: only another kind is kept
+        cleaned['body_mode'] = mode
+        cleaned['body'] = _body_of(mode, technical.get('body'))
     path_params = {k: v for k, v in _pairs(technical.get('path_params'), 'path_params').items() if v.strip()}
     if path_params:   # the values of the :name segments of the path
         cleaned['path_params'] = path_params
@@ -78,6 +84,31 @@ def _http(technical: dict) -> dict:
 
 
 DESCRIBED = ('headers', 'query', 'variables')
+BODY_MODES = ('json', 'text', 'xml', 'form', 'multipart', 'graphql', 'none')
+
+
+def _body_of(mode: str, body):
+    """The body in the shape of its kind: text for text and XML, name → value for a form, parts for multipart,
+    {query, variables} for GraphQL, nothing for none."""
+    if mode == 'none' or body in (None, ''):
+        return None
+    if mode in ('text', 'xml'):
+        if not isinstance(body, str):
+            raise InvalidValue('El cuerpo de texto debe ser texto')
+        return body
+    if mode == 'form':
+        return _pairs(body, 'body')
+    if mode == 'multipart':
+        if not isinstance(body, list) or not all(isinstance(p, dict) and str(p.get('name') or '').strip() for p in body):
+            raise InvalidValue('multipart: se esperaba una lista de partes {name, value} o {name, attachment_id}')
+        return [{k: v for k, v in part.items() if k in ('name', 'value', 'attachment_id', 'filename', 'content_type')}
+                for part in body]
+    if not isinstance(body, dict) or not isinstance(body.get('query', ''), str):
+        raise InvalidValue('GraphQL: se esperaba {query, variables}')
+    variables = body.get('variables') or {}
+    if not isinstance(variables, dict):
+        raise InvalidValue('GraphQL: las variables deben ser un objeto JSON')
+    return {'query': body.get('query') or '', 'variables': variables}
 
 
 def _descriptions(value, cleaned: dict) -> dict:

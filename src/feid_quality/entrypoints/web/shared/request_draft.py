@@ -20,6 +20,19 @@ def descriptions_of(draft: dict) -> dict:
     return found
 
 
+def parts_of(draft: dict) -> list:
+    """The multipart parts of a tab: a text field, or a file kept as an attachment (by its reference)."""
+    parts = []
+    for r in draft.get('body_fields') or []:
+        if not r.get('on', True) or not (r.get('key') or '').strip():
+            continue
+        file = r.get('file') or {}
+        parts.append({'name': r['key'].strip(), **({k: file[k] for k in ('attachment_id', 'filename', 'content_type')
+                                                    if k in file} if file.get('attachment_id')
+                                                   else {'value': str(r.get('value') or '')})})
+    return parts
+
+
 def disabled_of(draft: dict) -> dict:
     """The rows switched off, kept with the test and never sent."""
     found = {}
@@ -36,7 +49,10 @@ def request_of(draft: dict) -> dict:
     return {'name': draft.get('name') or '', 'method': draft.get('method') or 'GET', 'url': draft.get('url') or '',
             'scheme': draft.get('scheme') or 'https', 'environment_id': draft.get('env_id') or None,
             'headers': rows_to_dict(draft.get('headers') or []), 'query': rows_to_dict(draft.get('query') or []),
-            'body': draft.get('body') or '', 'variables': rows_to_dict(draft.get('variables') or []),
+            'body': draft.get('body') or '', 'body_mode': draft.get('body_mode') or 'json',
+            'body_form': rows_to_dict(draft.get('body_fields') or []), 'body_parts': parts_of(draft),
+            'graphql': dict(draft.get('graphql') or {}),
+            'variables': rows_to_dict(draft.get('variables') or []),
             'assertions': copy.deepcopy(draft.get('assertions') or []), 'extract': copy.deepcopy(draft.get('extract') or []),
             'timeout': draft.get('timeout') or 20, 'follow_redirects': bool(draft.get('follow_redirects')),
             'verify_tls': draft.get('verify_tls', True) is not False,

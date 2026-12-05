@@ -38,9 +38,10 @@ class HttpRequest:
     url: str
     headers: dict = field(default_factory=dict)
     query: dict = field(default_factory=dict)
-    body: Any = None             # sent as JSON when not None
+    body: Any = None             # sent according to body_mode (JSON when not None, by default)
     timeout: float = 20
     follow_redirects: bool = False   # off: what is tested is exactly what the target answers
+    body_mode: str = 'json'      # json · text · xml · form · multipart · graphql · none
 
 
 @dataclass(frozen=True)

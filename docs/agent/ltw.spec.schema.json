@@ -134,6 +134,17 @@
           "verify_tls": {
             "type": "boolean"
           },
+          "body_mode": {
+            "enum": [
+              "json",
+              "text",
+              "xml",
+              "form",
+              "multipart",
+              "graphql",
+              "none"
+            ]
+          },
           "path_params": {
             "type": "object",
             "additionalProperties": {

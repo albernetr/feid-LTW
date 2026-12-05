@@ -50,17 +50,39 @@ def resolve_target(raw: str, scheme: str, environment: dict | None) -> tuple[dic
     return environment, url if url.startswith('/') else '/' + url
 
 
+def _body_of(mode: str, request: dict):
+    """The body of a request as the technical step keeps it, by its kind."""
+    if mode == 'json':
+        text = (request.get('body') or '').strip()
+        try:
+            return json.loads(text) if text else None
+        except ValueError as exc:
+            raise InvalidValue(f'El body no es JSON válido: {exc}')
+    if mode in ('text', 'xml'):
+        return request.get('body') or None
+    if mode == 'form':
+        return dict(request.get('body_form') or {}) or None
+    if mode == 'multipart':
+        return [dict(part) for part in request.get('body_parts') or [] if str(part.get('name') or '').strip()] or None
+    if mode == 'graphql':
+        graphql = request.get('graphql') or {}
+        variables = (graphql.get('variables') or '').strip()
+        try:
+            parsed = json.loads(variables) if variables else {}
+        except ValueError as exc:
+            raise InvalidValue(f'Las variables de GraphQL no son JSON válido: {exc}')
+        return {'query': graphql.get('query') or '', 'variables': parsed}
+    return None
+
+
 def technical_of(request: dict, path: str) -> dict:
     """The request as the technical step of an HTTP test: its path without the query (which joins the query
     fields), its body parsed as JSON."""
     path, _, qs = path.partition('?')
     query = dict(request.get('query') or {})
     query.update(dict(parse_qsl(qs, keep_blank_values=True)))
-    body_text = (request.get('body') or '').strip()
-    try:
-        body = json.loads(body_text) if body_text else None
-    except ValueError as exc:
-        raise InvalidValue(f'El body no es JSON válido: {exc}')
+    mode = request.get('body_mode') or 'json'
+    body = _body_of(mode, request)
     return {'method': request['method'], 'path': path, 'query': query, 'body': body,
             'headers': dict(request.get('headers') or {}), 'variables': dict(request.get('variables') or {}),
             'assertions': copy.deepcopy(request.get('assertions') or []),
@@ -70,7 +92,8 @@ def technical_of(request: dict, path: str) -> dict:
             **({'descriptions': copy.deepcopy(request['descriptions'])} if request.get('descriptions') else {}),
             **({'disabled': copy.deepcopy(request['disabled'])} if request.get('disabled') else {}),
             **({'path_params': dict(request['path_params'])} if request.get('path_params') else {}),
-            **({'verify_tls': False} if request.get('verify_tls') is False else {})}
+            **({'verify_tls': False} if request.get('verify_tls') is False else {}),
+            **({'body_mode': mode} if mode != 'json' else {})}
 
 
 def request_key(method: str, environment: dict, path: str) -> str:

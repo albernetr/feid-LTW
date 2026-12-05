@@ -41,7 +41,12 @@ class RequestIn(_Model):
     environment_id: str | None = Field(None, max_length=36)
     headers: dict = {}
     query: dict = {}
-    body: str = Field('', description='JSON (o vacío)')
+    body: str = Field('', description='JSON (o vacío); el texto, con body_mode text o xml')
+    body_mode: str = Field('json', pattern='^(json|text|xml|form|multipart|graphql|none)$',
+                           description='Tipo de cuerpo; json por omisión')
+    body_form: dict = Field({}, description='Campos de un formulario (body_mode form)')
+    body_parts: list = Field([], description='Partes de multipart: {name, value} o {name, attachment_id}')
+    graphql: dict = Field({}, description='{query, variables (texto JSON)} con body_mode graphql')
     variables: dict = {}
     assertions: list = []
     extract: list = []
@@ -348,7 +353,8 @@ def _curl(ctx: CapabilityContext, data: RequestRef) -> CurlOutput:
     return CurlOutput(command=execution.curl_command(technical['method'], environment['base_url'].rstrip('/') + path,
                                                      technical['headers'], technical['body'], technical['query'],
                                                      bool(technical.get('follow_redirects')),
-                                                     technical.get('verify_tls') is False))
+                                                     technical.get('verify_tls') is False,
+                                                     technical.get('body_mode') or 'json'))
 
 
 class ConnectivityOutput(BaseModel):

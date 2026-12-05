@@ -138,3 +138,17 @@ def test_a_row_switched_off_is_kept_with_the_test_and_never_sent(rt):
     assert technical['headers'] == {'Accept': 'application/json'}           # what is sent
     assert technical['disabled'] == {'headers': {'X-Debug': '1'}}           # kept apart, only known sections
     assert technical['descriptions'] == {'headers': {'X-Debug': 'solo para depurar'}}
+
+
+def test_a_body_keeps_its_kind_and_json_stays_as_it_was(rt):
+    def technical(**fields):
+        return create(rt, title=str(fields), steps=[{'technical': {'method': 'POST', 'path': '/x', **fields}}])['steps'][0]['technical']
+    assert technical(body={'a': 1}) == technical(body={'a': 1}, body_mode='json') and 'body_mode' not in technical(body={'a': 1})
+    assert technical(body_mode='form', body={'a': 1})['body'] == {'a': '1'}
+    assert technical(body_mode='xml', body='<a/>')['body'] == '<a/>'
+    assert technical(body_mode='graphql', body={'query': '{ yo }'})['body'] == {'query': '{ yo }', 'variables': {}}
+    assert technical(body_mode='none', body='ignorado')['body'] is None
+    for wrong in ({'body_mode': 'soap'}, {'body_mode': 'text', 'body': {'no': 'texto'}},
+                  {'body_mode': 'multipart', 'body': [{'value': 'sin nombre'}]}):
+        with pytest.raises(CapabilityError):
+            technical(**wrong)

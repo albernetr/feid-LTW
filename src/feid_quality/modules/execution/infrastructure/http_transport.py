@@ -13,6 +13,32 @@ from ..domain.http import Headers, HttpRequest, HttpResponse, TransportFailure
 MAX_REDIRECTS = 10      # as the usual clients do; more is a loop or a misconfiguration
 
 
+CONTENT_TYPES = {'text': 'text/plain; charset=utf-8', 'xml': 'application/xml; charset=utf-8'}
+
+
+def _payload(request: HttpRequest) -> dict:
+    """What httpx takes for the body of each kind (it sets the Content-Type of a form and of multipart itself)."""
+    body, mode = request.body, request.body_mode
+    if body is None or mode == 'none':
+        return {}
+    if mode in CONTENT_TYPES:
+        if not any(k.lower() == 'content-type' for k in request.headers):
+            request.headers['Content-Type'] = CONTENT_TYPES[mode]
+        return {'content': str(body).encode('utf-8')}
+    if mode == 'form':
+        return {'data': {k: str(v) for k, v in body.items()}}
+    if mode == 'multipart':
+        # a text field goes as (None, value); a file, as (filename, content, content type) — its content is resolved
+        # by the engine before sending (the test keeps only a reference to it)
+        parts = []
+        for part in body:
+            file = part.get('file')
+            parts.append((part['name'], (file['filename'], file['content'], file['content_type']) if file
+                          else (None, str(part.get('value', '')))))
+        return {'files': parts}
+    return {'json': body}      # json and graphql ({query, variables})
+
+
 class _Sender:
     def __init__(self, client: httpx.Client) -> None:
         self._client = client
@@ -20,8 +46,8 @@ class _Sender:
     def send(self, request: HttpRequest) -> HttpResponse:
         try:
             response = self._client.request(request.method, request.url, headers=request.headers,
-                                            json=request.body if request.body is not None else None,
-                                            params=request.query, follow_redirects=request.follow_redirects)
+                                            params=request.query, follow_redirects=request.follow_redirects,
+                                            **_payload(request))
         except httpx.TooManyRedirects as exc:
             raise TransportFailure('TooManyRedirects', f'Más de {MAX_REDIRECTS} redirecciones seguidas: {exc}') from exc
         except httpx.TransportError as exc:

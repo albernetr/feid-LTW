@@ -59,6 +59,8 @@ HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('
                       ('+ Bearer', 'Authorization', 'Bearer {{secret:TOKEN}}'))
 KIND_ICONS = {'UI': 'web', 'CONVERSATION': 'forum'}
 NO_MODULE = 'Sin componente'
+BODY_KINDS = {'json': 'JSON', 'text': 'Texto', 'xml': 'XML', 'form': 'Formulario', 'multipart': 'Multipart',
+              'graphql': 'GraphQL', 'none': 'Ninguno'}
 RAIL_WIDTH = 56          # px of the inspector's icon rail, as in workspace_layout
 COLLAPSED_SPLIT = 95     # % of the editor when the inspector shows only its rail
 TABS_SCROLLER = 'wb-tabs-scroller'
@@ -1261,7 +1263,11 @@ class _Workbench:
         def rows(key):
             return sum(1 for r in draft.get(key) or [] if (r.get('key') or '').strip() and r.get('on', True))
         path_values = sum(1 for v in (draft.get('path_params') or {}).values() if str(v or '').strip())
-        counts = {'Params': rows('query') + path_values, 'Headers': rows('headers'), 'Body': '•' if (draft.get('body') or '').strip() else '',
+        mode = draft.get('body_mode') or 'json'
+        has_body = mode != 'none' and (rows('body_fields') if mode in ('form', 'multipart') else
+                                       (draft.get('graphql') or {}).get('query', '').strip() if mode == 'graphql'
+                                       else (draft.get('body') or '').strip())
+        counts = {'Params': rows('query') + path_values, 'Headers': rows('headers'), 'Body': '•' if has_body else '',
                   'Pruebas': len(draft.get('assertions') or []),
                   'Variables': rows('variables') + len(draft.get('extract') or [])}
         for name, label in labels.items():
@@ -1340,6 +1346,48 @@ class _Workbench:
                          'a otro origen. Máximo 10 saltos.').classes('text-xs text-gray-500')
 
     def _draw_body(self, tab):
+        """The body by its kind (as Bruno): JSON, text, XML, a form, multipart, GraphQL or none."""
+        draft = tab['draft']
+
+        @ui.refreshable
+        def editor_of_kind():
+            mode = draft.get('body_mode') or 'json'
+            if mode == 'json':
+                self._draw_json_body(tab)
+            elif mode in ('text', 'xml'):
+                ui.codemirror(draft.get('body') or '', language='XML' if mode == 'xml' else None, line_wrapping=True,
+                              on_change=lambda e: draft.__setitem__('body', e.value)) \
+                    .classes('w-full').style('height:260px').mark('wb-body')
+                ui.label('Si no pones un header Content-Type, se envía ' +
+                         ('application/xml.' if mode == 'xml' else 'text/plain.')).classes('text-xs text-gray-500')
+            elif mode in ('form', 'multipart'):
+                ui.label('Se envía como application/x-www-form-urlencoded.' if mode == 'form' else
+                         'Se envía como multipart/form-data (los archivos llegan en WB-5b).').classes('text-xs text-gray-500')
+                key_value_rows(lambda: draft.setdefault('body_fields', []), 'Campo', 'Valor',
+                               lambda: self.chips_view.refresh())
+            elif mode == 'graphql':
+                graphql = draft.setdefault('graphql', {'query': '', 'variables': ''})
+                ui.label('Query').classes('text-xs font-medium text-gray-600')
+                ui.codemirror(graphql.get('query') or '', line_wrapping=True,
+                              on_change=lambda e: graphql.__setitem__('query', e.value)) \
+                    .classes('w-full').style('height:180px').mark('wb-graphql-query')
+                ui.label('Variables (JSON)').classes('text-xs font-medium text-gray-600 mt-2')
+                ui.codemirror(graphql.get('variables') or '', language='JSON', line_wrapping=True,
+                              on_change=lambda e: graphql.__setitem__('variables', e.value)) \
+                    .classes('w-full').style('height:120px').mark('wb-graphql-variables')
+                ui.label('Se envía como JSON {query, variables} (application/json).').classes('text-xs text-gray-500')
+            else:
+                ui.label('Esta petición no lleva cuerpo.').classes('text-sm text-gray-500')
+
+        def choose(mode):
+            draft['body_mode'] = mode
+            editor_of_kind.refresh()
+            self._update_counts()
+        ui.toggle(BODY_KINDS, value=draft.get('body_mode') or 'json', on_change=lambda e: choose(e.value)) \
+            .props('dense no-caps size=sm').mark('wb-body-mode')
+        editor_of_kind()
+
+    def _draw_json_body(self, tab):
         draft = tab['draft']
 
         @ui.refreshable
@@ -1367,7 +1415,6 @@ class _Workbench:
             draft['body'] = drafts.pretty((tab['result'] or {}).get('body'))
             editor.set_value(draft['body'])
         with ui.row().classes('w-full items-center gap-1'):
-            ui.label('Body JSON').classes('font-medium')
             body_status()
             ui.space()
             ui.button('Formatear', on_click=guard(lambda: reformat(2))).props('flat dense size=sm no-caps')
