@@ -69,6 +69,15 @@ SHORTCUTS = (('Enviar', 'Ctrl + Enter'), ('Guardar', 'Ctrl + S'), ('Pestaña nue
 TAB_CSS = '''
 .wb-tab .wb-star{visibility:hidden} .wb-tab:hover .wb-star, .wb-tab .wb-star.pinned{visibility:visible}
 .wb-tabs::-webkit-scrollbar{display:none}
+/* the tree: one line per test, no gaps between them (NiceGUI spaces the content of an expansion) */
+.wb-tree .q-expansion-item__content, .wb-tree .q-expansion-item__content > * {gap:0 !important;row-gap:0 !important;padding-top:0 !important;padding-bottom:0 !important}
+.wb-tree .q-expansion-item .q-item {min-height:28px;padding-top:0;padding-bottom:0}
+.wb-tree .wb-tree-row {min-height:26px}
+/* the fields of the workbench: thin grey lines (as its tables) and a smaller text */
+.wb-compact .q-field--outlined .q-field__control:before {border-color:#e5e7eb}
+.wb-compact .q-field--outlined:hover .q-field__control:before {border-color:#9ca3af}
+.wb-compact .q-field--outlined .q-field__native, .wb-compact .q-field--outlined .q-field__input {font-size:13px}
+.wb-compact .q-field--outlined.q-field--dense .q-field__label {font-size:12px}
 '''
 
 
@@ -824,7 +833,7 @@ class _Workbench:
                             .classes('w-full').style('height:100%') as inner:
                         self.inner_split = inner
                         with inner.before:
-                            with ui.column().classes('w-full no-wrap gap-0 ltw-capture-pane').style('height:100%'):
+                            with ui.column().classes('wb-compact w-full no-wrap gap-0 ltw-capture-pane').style('height:100%'):
                                 # The tabs and the active tab's actions share one line; each editor draws its
                                 # actions in `toolbar_slot` (see _draw_editor).
                                 with ui.row().classes('w-full items-start no-wrap gap-0') \
@@ -861,7 +870,7 @@ class _Workbench:
             self.tree_mode = value
             self._set_tree_mode(value)
             self.tree_list.refresh()
-        with ui.column().classes('w-full gap-1 p-2 no-wrap'):
+        with ui.column().classes('wb-tree w-full gap-1 p-2 no-wrap'):
             with ui.row().classes('w-full items-center gap-1 no-wrap'):
                 if self.focus:
                     badge(FOCUS_LABELS[self.focus][0], 'primary', classes='text-xs').mark('wb-focus')
@@ -921,7 +930,7 @@ class _Workbench:
             with ui.expansion(f'{label} ({len(items)})', icon=icon, value=True) \
                     .props('dense header-class="text-xs text-gray-600 px-1"').classes('w-full'):
                 for item in items:
-                    row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded '
+                    row = ui.row().classes('wb-tree-row items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded '
                                            'hover:bg-gray-100' + (' bg-blue-50' if item['id'] == active_id else '')) \
                         .mark(f'wb-tree-{kind}')
                     row.on('click', lambda _, k=kind, i=item['id']: guard(lambda: self.open_saved_composite(k, i))())
@@ -934,7 +943,7 @@ class _Workbench:
                                 .tooltip('Agregar a la suite abierta').mark('wb-tree-add')
 
     def _saved_row(self, implementation, is_open, is_active):
-        row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
+        row = ui.row().classes('wb-tree-row items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
                                + (' bg-blue-50' if is_active else '')).mark(f'wb-saved-{implementation["id"]}')
         row.on('click', lambda _, i=implementation: guard(lambda: self.open_implementation(i))())
         kind = implementation['kind']
@@ -969,7 +978,7 @@ class _Workbench:
                 last = label
             summary = record['summary'] or {}
             path, target = _short_target(summary.get('key'))
-            row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
+            row = ui.row().classes('wb-tree-row items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
                                    + (' bg-blue-50' if selected == record['id'] else '')).mark('wb-history-item')
             row.on('click', lambda _, r=record: guard(lambda: self.open_record(r))())
             is_ui = record.get('kind') == 'UI'
@@ -1501,7 +1510,7 @@ class _Workbench:
         # The panel on the left, the icon rail on the right (as workspace_layout does): every panel is one click
         # away, and clicking the active icon again leaves only the rail (VS Code style).
         with ui.row().classes('w-full no-wrap gap-0').style('height:100%'):
-            with ui.column().classes('gap-0 min-w-0 layout-pane').style('flex:1 1 0;height:100%;overflow:auto') as body:
+            with ui.column().classes('wb-compact gap-0 min-w-0 layout-pane').style('flex:1 1 0;height:100%;overflow:auto') as body:
                 title = next(label for key, label, _ in tabs if key == chosen)
                 ui.label(title).classes('text-base font-semibold px-3 pt-3').mark('wb-inspector-title')
                 with ui.tab_panels(None, value=chosen).classes('w-full'):

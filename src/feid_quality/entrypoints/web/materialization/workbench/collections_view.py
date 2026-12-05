@@ -64,7 +64,7 @@ def draw_tree(wb):
 
 
 def _item_row(wb, collection, item, active):
-    row = ui.row().classes('items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
+    row = ui.row().classes('wb-tree-row items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
                            + (' bg-blue-50' if active else '')).mark('wb-collection-item')
     row.on('click', lambda _, c=collection, i=item: guard(lambda: open_item(wb, c, i))())
     with row:
