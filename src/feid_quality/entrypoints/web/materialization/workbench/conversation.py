@@ -458,16 +458,9 @@ def build(tab, bench):
 
     @ui.refreshable
     def top_actions():
+        # Beside the tabs, always visible (the workbench toolbar), as the actions of an API or UI tab.
         with ui.row().classes('items-center gap-1 no-wrap'):
-            # Sin guard(): un toggle simple (mismo patrón que `toggle_panel` en turn_actions_row) no necesita
-            # programarse como tarea en segundo plano — eso solo demoraba el refresh un tick, invisible a simple
-            # vista pero suficiente para que un clic inmediatamente siguiente en un test no encontrara nada.
-            ui.button(icon='close' if ui_state['actions_expanded'] else 'add', on_click=toggle_actions) \
-                .props('flat dense round size=sm color=grey-8').mark('chat-actions-toggle') \
-                .tooltip('Ocultar acciones de la conversación' if ui_state['actions_expanded']
-                         else 'Más acciones de la conversación (guardar, evidencia, reproducir)')
-            if ui_state['actions_expanded']:
-                conversation_action_buttons()
+            conversation_action_buttons()
     W['top_actions'] = top_actions
 
     @ui.refreshable
@@ -1556,6 +1549,10 @@ def build(tab, bench):
                     .tooltip('Edítalo para continuar un hilo puntual o forzar uno nuevo antes de enviar')
             W['thread_label'] = thread_label
             thread_label()
+            suite_name = ui.input('Nombre del flujo', value='Conversación de prueba').props('outlined dense').classes('w-56') \
+                .mark('chat-suite-name') \
+                .tooltip('Con este nombre se guarda como flujo; cada intercambio se guarda por separado con el botón '
+                         'que aparece debajo de cada respuesta')
             ui.space()
 
             def reset_conversation():
@@ -1564,10 +1561,12 @@ def build(tab, bench):
                 refresh_all()
             ui.button('Reiniciar conversación', icon='restart_alt', on_click=guard(reset_conversation)) \
                 .props('flat dense size=sm no-caps').tooltip('Borra los mensajes y el hilo; conserva la configuración')
-        with ui.row().classes('items-center gap-2 w-full px-3 pb-1 no-wrap'):
-            suite_name = ui.input('Nombre del flujo', value='Conversación de prueba').props('outlined dense').classes('w-56').mark('chat-suite-name')
+        toolbar = bench.get('toolbar')
+        if toolbar is not None:
+            with toolbar:
+                top_actions()
+        else:
             top_actions()
-            ui.label('Guarda cada intercambio por separado con el botón que aparece debajo de cada respuesta.').classes('text-xs text-gray-500')
         chat_view()
         debug_view()
         with ui.row().classes('items-center gap-1 w-full px-3 py-2 no-wrap bg-white').style('position:sticky;bottom:0;border-top:1px solid #e5e7eb'):
@@ -1598,7 +1597,7 @@ def draw(context):
     """The whole editor of a conversation tab; each live turn is exploration."""
     build(tab={'draft': context.draft(), 'state': context.state()},
           bench={'saved': context.mark_saved, 'explore': context.explore, 'refresh': context.refresh,
-                 'open': context.open_saved})
+                 'open': context.open_saved, 'toolbar': context.toolbar})
 
 
 def _panel(name):

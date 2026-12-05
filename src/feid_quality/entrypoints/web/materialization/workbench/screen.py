@@ -4,8 +4,9 @@ each with the editor of its kind (an API request, a browser test) and its result
 the panels of the tab's kind).
 
 Two ways in (soft focus): the full workbench (`/workbench`) mixes every kind — where mixed flows are built — and
-«Casos API» / «Casos UI» open it focused on one kind: the tree, the new tabs and the panels are only of that kind,
-with «Abrir en el banco completo» to widen it without losing what is open. Each way in remembers its own tabs, per
+«Casos API» / «Casos UI» / «Conversaciones» open it focused on one kind: the tree, the new tabs and the panels are
+only of that kind. A selector above the tree moves between the full workbench and each focus, taking along what is
+open that fits there. Each way in remembers its own tabs, per
 person, in the browser session (not in the database).
 
 Trying a tab: a saved test without unsaved changes runs as an execution of that test (it counts); anything else is
@@ -23,6 +24,7 @@ import copy
 import datetime as dt
 import json
 import uuid
+from http import HTTPStatus
 from urllib.parse import urlencode
 
 from nicegui import run, ui
@@ -30,6 +32,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
+from feid_quality.entrypoints.web.design_system.tokens import BORDER
 from feid_quality.entrypoints.web.shared import execution_detail, report_export, run_follow
 
 from feid_quality.entrypoints.web.shared.widgets import assertion_rows
@@ -44,6 +47,7 @@ FOCUS = {'': ('Banco de trabajo', ROUTE), 'api': ('Casos API', '/cases'), 'ui': 
          'chat': ('Conversaciones', '/chat')}
 FOCUS_LABELS = {'api': ('Solo peticiones API', 'Nueva petición API'), 'ui': ('Solo pruebas UI', 'Nueva prueba UI'),
                 'chat': ('Solo conversaciones', 'Nueva conversación')}
+VIEW_OPTIONS = {'': 'Banco completo', 'api': 'Peticiones API', 'chat': 'Conversaciones', 'ui': 'Pruebas UI'}
 KIND_OF_STEP = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind -> implementation / session kind
 KIND_ICONS_OF_TAB = {'ui': 'web', 'chat': 'forum', 'flow': 'account_tree', 'suite': 'folder_special'}
 HTTP_METHODS = list(_HTTP_METHODS)
@@ -54,6 +58,17 @@ HEADER_SUGGESTIONS = (('+ Content-Type', 'Content-Type', 'application/json'), ('
 METHOD_TONE = {'GET': 'positive', 'POST': 'primary', 'PUT': 'attention', 'PATCH': 'accent', 'DELETE': 'negative'}
 KIND_ICONS = {'UI': 'web', 'CONVERSATION': 'forum'}
 NO_MODULE = 'Sin componente'
+RAIL_WIDTH = 56          # px of the inspector's icon rail, as in workspace_layout
+COLLAPSED_SPLIT = 95     # % of the editor when the inspector shows only its rail
+TABS_SCROLLER = 'wb-tabs-scroller'
+# Ctrl+N / Ctrl+W / Ctrl+Tab belong to the browser (a page cannot take them): Alt for the tabs of the workbench.
+SHORTCUTS = (('Enviar', 'Ctrl + Enter'), ('Guardar', 'Ctrl + S'), ('Pestaña nueva', 'Alt + N'),
+             ('Cerrar la pestaña', 'Alt + W'))
+# The star of a tab shows on hover (always when it is a favorite); the strip hides its own scrollbar (‹ › scroll it).
+TAB_CSS = '''
+.wb-tab .wb-star{visibility:hidden} .wb-tab:hover .wb-star, .wb-tab .wb-star.pinned{visibility:visible}
+.wb-tabs::-webkit-scrollbar{display:none}
+'''
 
 
 EXTRACTION_SOURCES = {'json': 'Body (JSONPath)', 'header': 'Header', 'status': 'Código HTTP',
@@ -64,6 +79,35 @@ EXTRACTION_PATHS = {'json': 'Ruta ($.token)', 'header': 'Nombre del header',
 
 def _method_badge(method):
     return badge(method or '—', METHOD_TONE.get(method, 'neutral'), classes='w-14 justify-center text-xs')
+
+
+METHOD_COLORS = {'GET': '#16a34a', 'POST': '#2563eb', 'PUT': '#d97706', 'PATCH': '#7c3aed', 'DELETE': '#dc2626'}
+
+
+def _method_color(method):
+    return METHOD_COLORS.get(method, '#6b7280')
+
+
+def _status_line(http_status):
+    """«200 OK», as the status line of the response says it."""
+    try:
+        return f'{http_status} {HTTPStatus(int(http_status)).phrase}'
+    except (TypeError, ValueError):
+        return str(http_status or '—')
+
+
+def _duration(ms):
+    if ms is None:
+        return '—'
+    return f'{ms:.0f} ms' if ms < 1000 else f'{ms / 1000:.2f}'.rstrip('0').rstrip('.').replace('.', ',') + ' s'
+
+
+def _size(n):
+    units = ('B', 'KB', 'MB', 'GB')
+    value, unit = float(n or 0), 0
+    while value >= 1024 and unit < len(units) - 1:
+        value, unit = value / 1024, unit + 1
+    return (f'{value:.0f}' if unit == 0 else f'{value:.2f}'.rstrip('0').rstrip('.')).replace('.', ',') + ' ' + units[unit]
 
 
 def _status_chip(http_status, error=False):
@@ -134,13 +178,17 @@ class _Workbench:
                     and (not focus or drafts.kind_of(saved['draft']) == focus):
                 if not same_version and drafts.kind_of(saved['draft']) in drafts.COMPOSITES:
                     continue    # a flow or suite remembered in another shape reopens from the tree instead
-                self.tabs.append(self._tab(saved['draft'], saved.get('clean') if same_version else None, saved.get('id')))
+                restored = self._tab(saved['draft'], saved.get('clean') if same_version else None, saved.get('id'))
+                restored['pinned'] = bool(saved.get('pinned'))
+                self.tabs.append(restored)
         if not self.tabs:
             self.tabs.append(self._tab(drafts.new_draft(self.default_kind)))
         active = (stored or {}).get('active')
         self.active = active if any(t['id'] == active for t in self.tabs) else self.tabs[0]['id']
         self.tree_mode, self._set_tree_mode = remembered('workbench_tree_mode', 'saved')
         self.inspector_tab, self._set_inspector_tab = remembered('workbench_inspector_tab', 'details')
+        self.inspector_collapsed, self._set_inspector_collapsed = remembered('workbench_inspector_collapsed', False)
+        self.tabs_wrapped, self._set_tabs_wrapped = remembered('workbench_tabs_wrapped', False)
         self.query = ''
         self.extensions = panels.EXTENSIONS + conversation.EXTENSIONS
         self._persisted = None
@@ -207,7 +255,8 @@ class _Workbench:
         return drafts.fingerprint(tab['draft']) != tab['clean']
 
     def persist(self):
-        state = {'tabs': [{'id': t['id'], 'draft': t['draft'], 'clean': t['clean']} for t in self.tabs],
+        state = {'tabs': [{'id': t['id'], 'draft': t['draft'], 'clean': t['clean'], 'pinned': t.get('pinned', False)}
+                          for t in self.tabs],
                  'active': self.active, 'version': drafts.FINGERPRINT_VERSION}
         text = json.dumps(state, sort_keys=True, default=str)
         if text != self._persisted:
@@ -218,6 +267,7 @@ class _Workbench:
         """Every few seconds: remember the drafts and redraw the tab strip when a tab became (un)changed — never
         on each keystroke, which would recreate the input being typed in."""
         self.persist()
+        self._update_counts()
         dirty = tuple(self._dirty(t) for t in self.tabs)
         if dirty != self._dirty_seen:
             self._dirty_seen = dirty
@@ -262,21 +312,29 @@ class _Workbench:
         self.tabs.append(tab)
         self.focus_tab(tab['id'])
 
-    def widen(self):
-        """«Abrir en el banco completo»: the focused tabs join the full workbench's (none is duplicated)."""
+    def switch_view(self, focus):
+        """Moves to the full workbench ('') or to one focused on a kind, taking along the open tabs that fit
+        there (none is duplicated): every tab to the full one, only those of its kind to a focused one."""
+        if focus == self.focus:
+            return
         self.persist()
-        full, set_full = remembered(_tabs_key(self.actor, ''), {})
-        tabs = list((full or {}).get('tabs') or [])
+        stored, set_stored = remembered(_tabs_key(self.actor, focus), {})
+        tabs = list((stored or {}).get('tabs') or [])
         known = {((t.get('draft') or {}).get('source') or {}).get('id') for t in tabs} - {None}
+        active = (stored or {}).get('active')
         for tab in self.tabs:
+            if focus and drafts.kind_of(tab['draft']) != focus:
+                continue
             source_id = (tab['draft'].get('source') or {}).get('id')
             if source_id and source_id in known:
                 continue
             if not source_id and not self._dirty(tab) and tab['result'] is None:
                 continue     # an untouched blank tab is not worth carrying
-            tabs.append({'id': tab['id'], 'draft': tab['draft'], 'clean': tab['clean']})
-        set_full(json.loads(json.dumps({'tabs': tabs, 'active': self.active}, default=str)))
-        ui.navigate.to(ROUTE)
+            tabs.append({'id': tab['id'], 'draft': tab['draft'], 'clean': tab['clean'], 'pinned': tab.get('pinned', False)})
+            if tab['id'] == self.active:
+                active = tab['id']
+        set_stored(json.loads(json.dumps({'tabs': tabs, 'active': active}, default=str)))
+        ui.navigate.to(ROUTE + (f'?focus={focus}' if focus else ''))
 
     def close_tab(self, tab_id):
         tab = next(t for t in self.tabs if t['id'] == tab_id)
@@ -318,7 +376,8 @@ class _Workbench:
                                 refresh=lambda: self.tree_list.refresh(),
                                 state=lambda: tab['state'], mark_saved=lambda i, clean: self.mark_saved(tab, i, clean),
                                 record=lambda: tab.get('record_id'),
-                                explore=explore, open_saved=self.open_conversation)
+                                explore=explore, open_saved=self.open_conversation,
+                                toolbar=getattr(self, 'toolbar_slot', None))
 
     def mark_saved(self, tab, implementation_id, clean):
         """An editor saved the tab's test by itself (a conversation keeps its transcript in the test): the tab now
@@ -663,6 +722,23 @@ class _Workbench:
     def _key(self, event):
         if event.action.keydown and event.key.enter and event.modifiers.ctrl:
             return guard(self.try_tab)()
+        if event.action.keydown and (event.modifiers.ctrl or event.modifiers.meta) and event.key.code == 'KeyS':
+            return guard(self.save)()
+        if event.action.keydown and event.modifiers.alt and event.key.code == 'KeyN':
+            return self.new_tab()
+        if event.action.keydown and event.modifiers.alt and event.key.code == 'KeyW':
+            return self.close_tab(self.active)
+
+    def toggle_pin(self, tab_id):
+        tab = next(t for t in self.tabs if t['id'] == tab_id)
+        tab['pinned'] = not tab.get('pinned')
+        self.persist()
+        self.strip_view.refresh()
+
+    def toggle_wrap(self):
+        self.tabs_wrapped = not self.tabs_wrapped
+        self._set_tabs_wrapped(self.tabs_wrapped)
+        self.strip_view.refresh()
 
     # ------------------------------------------------------------------ build
 
@@ -677,7 +753,19 @@ class _Workbench:
         self.source_view = ui.refreshable(self._draw_source)
         left, set_left = remembered('workbench_left', 20)
         right, set_right = remembered('workbench_right', 72)
+        self._inspector_width = right
+
+        def on_right_change(e):
+            # Never remember the width forced by collapsing: the next visit would open the inspector too narrow.
+            if not self.inspector_collapsed and e.value:
+                self._inspector_width = e.value
+                set_right(e.value)
         ui.keyboard(on_key=self._key, ignore=[])
+        # Ctrl+S saves the tab: the browser's own «save page» must not open over it.
+        ui.add_body_html('<script>document.addEventListener("keydown", e => { if (((e.ctrlKey || e.metaKey) && '
+                         'e.code === "KeyS") || (e.altKey && (e.code === "KeyN" || e.code === "KeyW"))) '
+                         'e.preventDefault(); });</script>')
+        ui.add_css(TAB_CSS)
         with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
             with ui.splitter(value=left, limits=(12, 35), on_change=lambda e: set_left(e.value)) \
                     .classes('w-full').style('height:100%') as outer:
@@ -685,15 +773,24 @@ class _Workbench:
                     with ui.element('div').classes('layout-pane'):
                         self._draw_tree()
                 with outer.after:
-                    with ui.splitter(value=right, limits=(45, 85), on_change=lambda e: set_right(e.value)) \
+                    with ui.splitter(value=COLLAPSED_SPLIT if self.inspector_collapsed else right, limits=(45, COLLAPSED_SPLIT),
+                                     on_change=on_right_change) \
                             .classes('w-full').style('height:100%') as inner:
+                        self.inner_split = inner
                         with inner.before:
                             with ui.column().classes('w-full no-wrap gap-0 ltw-capture-pane').style('height:100%'):
-                                self.strip_view()
+                                # The tabs and the active tab's actions share one line; each editor draws its
+                                # actions in `toolbar_slot` (see _draw_editor).
+                                with ui.row().classes('w-full items-start no-wrap gap-0') \
+                                        .style(f'border-bottom:1px solid {BORDER}'):
+                                    with ui.element('div').style('flex:1 1 0;min-width:0'):
+                                        self.strip_view()
+                                    self.toolbar_slot = ui.row().classes('items-center gap-0 no-wrap shrink-0 px-2 pt-1') \
+                                        .mark('wb-toolbar')
                                 with ui.column().classes('w-full grow no-wrap gap-0').style('min-height:0'):
                                     self.editor_view()
                         with inner.after:
-                            with ui.element('div').classes('layout-pane'):
+                            with ui.element('div').classes('w-full').style('height:100%;overflow:hidden'):
                                 self.inspector_view()
         ui.timer(2.0, self._tick)
         if item:
@@ -719,14 +816,12 @@ class _Workbench:
             self._set_tree_mode(value)
             self.tree_list.refresh()
         with ui.column().classes('w-full gap-1 p-2 no-wrap'):
-            if self.focus:
-                with ui.row().classes('w-full items-center gap-1 no-wrap'):
+            with ui.row().classes('w-full items-center gap-1 no-wrap'):
+                if self.focus:
                     badge(FOCUS_LABELS[self.focus][0], 'primary', classes='text-xs').mark('wb-focus')
-                    ui.space()
-                    ui.button('Banco completo', icon='open_in_full', on_click=self.widen) \
-                        .props('flat dense size=sm no-caps').mark('wb-widen') \
-                        .tooltip('Abrir en el banco completo: todos los tipos de prueba y los flujos, con lo que '
-                                 'tienes abierto')
+                ui.space()
+                ui.select(VIEW_OPTIONS, value=self.focus, on_change=lambda e: self.switch_view(e.value or '')) \
+                    .props('dense borderless options-dense').classes('text-sm').mark('wb-view')
             ui.toggle({'saved': 'Pruebas', 'collections': 'Colecciones', 'history': 'Historial'}, value=self.tree_mode,
                       on_change=lambda e: set_mode(e.value)).props('dense no-caps spread').classes('w-full') \
                 .mark('wb-tree-mode')
@@ -879,37 +974,65 @@ class _Workbench:
     # ------------------------------------------------------------------ center: tabs, request and response
 
     def _draw_strip(self):
-        with ui.row().classes('w-full items-end gap-0 no-wrap px-1 pt-1').style(
-                'overflow-x:auto;border-bottom:1px solid #e5e7eb;min-height:38px'):
-            for tab in self.tabs:
-                draft, active = tab['draft'], tab['id'] == self.active
-                chip = ui.row().classes('items-center gap-1 no-wrap px-2 py-1 cursor-pointer rounded-t').style(
-                    'max-width:220px;' + ('background:#fff;border:1px solid #e5e7eb;border-bottom-color:#fff;'
-                                          'margin-bottom:-1px' if active else 'color:#6b7280')).mark('wb-tab')
-                chip.on('click', lambda _, i=tab['id']: self.focus_tab(i))
-                with chip:
-                    if (draft.get('source') or {}).get('type') == 'collection_item':
-                        ui.icon('bookmark', size='xs', color='accent').tooltip('De una colección')
-                    if drafts.kind_of(draft) in KIND_ICONS_OF_TAB:
-                        ui.icon(KIND_ICONS_OF_TAB[drafts.kind_of(draft)], size='xs', color='primary')
-                    else:
-                        method = draft.get('method') or 'GET'
-                        ui.label(method).classes('text-xs font-semibold').style(
-                            f'color:var(--q-{METHOD_TONE.get(method, "grey")}, #6b7280)')
-                    ui.label(drafts.title_of(draft)).classes('text-sm truncate')
-                    if self._dirty(tab) and drafts.is_saved(draft.get('source')):
-                        ui.label('●').classes('text-xs text-amber-600').tooltip('Cambios sin guardar')
-                    ui.button(icon='close').props('flat round dense size=xs color=grey') \
-                        .on('click.stop', lambda _, i=tab['id']: self.close_tab(i)).mark('wb-tab-close')
+        """The open tabs (favorites first) with ‹ › to scroll them, or wrapped on several lines to see them all;
+        then «Nueva» and the wrap toggle."""
+        wrapped = self.tabs_wrapped
+        ordered = [t for t in self.tabs if t.get('pinned')] + [t for t in self.tabs if not t.get('pinned')]
+
+        def scroll(by):
+            ui.run_javascript(f'document.getElementById("{TABS_SCROLLER}")?.scrollBy({{left: {by}, behavior: "smooth"}})')
+        with ui.row().classes('w-full items-end gap-0 no-wrap px-1 pt-1').style('min-height:38px'):
+            if not wrapped:
+                ui.button(icon='chevron_left', on_click=lambda: scroll(-300)).props('flat round dense size=sm color=grey') \
+                    .classes('mb-1 shrink-0').mark('wb-tabs-left')
+            scroller = ui.element('div').props(f'id={TABS_SCROLLER}').classes('wb-tabs').style(
+                'display:flex;align-items:flex-end;flex:1 1 0;min-width:0;' +
+                ('flex-wrap:wrap;row-gap:2px' if wrapped else 'overflow-x:auto;overflow-y:hidden;scrollbar-width:none'))
+            with scroller:
+                for tab in ordered:
+                    self._draw_tab_chip(tab)
+            if not wrapped:
+                ui.button(icon='chevron_right', on_click=lambda: scroll(300)).props('flat round dense size=sm color=grey') \
+                    .classes('mb-1 shrink-0').mark('wb-tabs-right')
             if self.focus:
-                ui.button(icon='add', on_click=lambda: self.new_tab()).props('flat round dense size=sm') \
-                    .classes('ml-1 mb-1').tooltip(FOCUS_LABELS[self.focus][1]).mark('wb-new-tab')
+                ui.button(FOCUS_LABELS[self.focus][1].split(' ', 1)[0], icon='add', on_click=lambda: self.new_tab()) \
+                    .props('flat dense no-caps color=primary').classes('ml-1 mb-1 shrink-0') \
+                    .tooltip(FOCUS_LABELS[self.focus][1]).mark('wb-new-tab')
             else:
-                with ui.button(icon='add').props('flat round dense size=sm').classes('ml-1 mb-1') \
-                        .tooltip('Nueva pestaña').mark('wb-new-tab'):
+                with ui.button('Nueva', icon='add').props('flat dense no-caps color=primary icon-right=arrow_drop_down') \
+                        .classes('ml-1 mb-1 shrink-0').mark('wb-new-tab'):
                     with ui.menu():
                         for kind, label in drafts.KINDS.items():
                             ui.menu_item(label, on_click=lambda _, k=kind: self.new_tab(k)).mark(f'wb-new-{kind}')
+            ui.button(icon='unfold_less' if wrapped else 'unfold_more', on_click=self.toggle_wrap) \
+                .props('flat round dense size=sm color=grey').classes('mb-1 shrink-0').mark('wb-tabs-wrap') \
+                .tooltip('Una sola fila de pestañas' if wrapped else 'Ver todas las pestañas')
+
+    def _draw_tab_chip(self, tab):
+        draft, active, pinned = tab['draft'], tab['id'] == self.active, bool(tab.get('pinned'))
+        chip = ui.row().classes('wb-tab items-center gap-1 no-wrap px-2 py-1 cursor-pointer rounded-t shrink-0').style(
+            'max-width:220px;' + (f'background:#fff;border:1px solid {BORDER};border-bottom-color:#fff;margin-bottom:-1px'
+                                  if active else 'color:#6b7280')).mark('wb-tab')
+        chip.on('click', lambda _, i=tab['id']: self.focus_tab(i))
+        with chip:
+            ui.button(icon='star' if pinned else 'star_outline') \
+                .props(f'flat round dense size=xs color={"amber-8" if pinned else "grey"}') \
+                .classes('wb-star' + (' pinned' if pinned else '')) \
+                .tooltip('Quitar de favoritas' if pinned else 'Favorita: aparece primero') \
+                .on('click.stop', lambda _, i=tab['id']: self.toggle_pin(i)).mark('wb-tab-pin')
+            if (draft.get('source') or {}).get('type') == 'collection_item':
+                ui.icon('bookmark', size='xs', color='accent').tooltip('De una colección')
+            if drafts.kind_of(draft) in KIND_ICONS_OF_TAB:
+                ui.icon(KIND_ICONS_OF_TAB[drafts.kind_of(draft)], size='xs', color='primary')
+            else:
+                method = draft.get('method') or 'GET'
+                ui.label(method).classes('text-xs font-semibold').style(
+                    f'color:var(--q-{METHOD_TONE.get(method, "grey")}, #6b7280)')
+            ui.label(drafts.title_of(draft)).classes('text-sm truncate')
+            if self._dirty(tab) and drafts.is_saved(draft.get('source')):
+                ui.label('●').classes('text-xs text-amber-600').tooltip('Cambios sin guardar')
+            ui.button(icon='close').props('flat round dense size=xs color=grey') \
+                .on('click.stop', lambda _, i=tab['id']: self.close_tab(i)).mark('wb-tab-close')
 
     def _draw_source(self):
         source = self.tab['draft'].get('source') or {}
@@ -925,6 +1048,7 @@ class _Workbench:
             badge('Sin guardar', 'neutral', classes='text-xs')
 
     def _draw_chips(self):
+        self._update_counts()      # the chips redraw on every change of params, headers, variables or address
         found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(self.tab['draft'])},
                                project_id=self.pid)
         defined, automatic, missing = found['defined'], found['automatic'], found['missing']
@@ -941,6 +1065,7 @@ class _Workbench:
                     .tooltip('Defínela en la pestaña Variables o en el ambiente')
 
     def _draw_editor(self):
+        self.toolbar_slot.clear()
         if drafts.kind_of(self.tab['draft']) == 'ui':
             ui_editor.draw(self)
             return
@@ -958,29 +1083,36 @@ class _Workbench:
         draft = tab['draft']
         context = self.context()
         environments = self.environments()
+        options = {'': 'URL completa', **{e['id']: f'{self.projects.get(e.get("project_id"), "sin proyecto")} · '
+                                                    f'{e["name"]}' for e in environments}}
+        if draft.get('env_id') not in options:
+            draft['env_id'] = ''
         with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-2'):
-            ui.input(placeholder='Petición sin nombre').props('borderless dense').classes('text-lg font-medium grow') \
-                .bind_value(draft, 'name').mark('wb-name')
+            ui.input(placeholder='Petición sin nombre').props('borderless dense').classes('text-lg font-medium') \
+                .style('flex:0 1 auto;width:40%;min-width:160px').bind_value(draft, 'name').mark('wb-name')
+            # The environment belongs to the tab: it decides where the request runs and whether a run counts.
+            ui.select(options, label='Ambiente').props('dense options-dense borderless').classes('text-sm') \
+                .style('min-width:160px;max-width:260px').bind_value(draft, 'env_id').mark('wb-env') \
+                .tooltip('Dónde se ejecuta esta pestaña. Una prueba guardada cuenta solo en un ambiente de su proyecto.')
+            ui.space()
             self.source_view()
-            ui.button('Conectividad', icon='network_check', on_click=guard(self.probe)).props('flat dense no-caps') \
-                .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)')
+        with self.toolbar_slot:
+            ui.button(icon='network_check', on_click=guard(self.probe)).props('flat round dense') \
+                .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)').mark('wb-probe')
             ui.button(icon='terminal', on_click=guard(self.copy_curl)).props('flat round dense').tooltip('Copiar como curl')
             for extension in self.extensions_for('toolbar'):
                 extension.render(context)
-            ui.button('Guardar', icon='save', on_click=guard(self.save)).props('outline dense no-caps color=primary') \
-                .mark('wb-save').tooltip('Actualiza lo abierto, o lo crea en el proyecto activo')
-        with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
-            options = {'': 'URL completa', **{e['id']: f'{self.projects.get(e.get("project_id"), "sin proyecto")} · '
-                                                        f'{e["name"]}' for e in environments}}
-            if draft.get('env_id') not in options:
-                draft['env_id'] = ''
-            ui.select(options, label='Ambiente').props('outlined dense options-dense').classes('w-40') \
-                .bind_value(draft, 'env_id').mark('wb-env')
-            ui.select(HTTP_METHODS, label='Método').props('outlined dense').classes('w-24').bind_value(draft, 'method')
-            ui.select(['https', 'http'], label='Proto.').props('outlined dense').classes('w-20') \
-                .bind_value(draft, 'scheme').bind_visibility_from(draft, 'env_id', backward=lambda v: not v)
-            url = ui.input(placeholder='ejemplo.com/api/recurso  ·  admite {{variables}}  ·  Ctrl+Enter para enviar') \
-                .props('outlined dense').classes('grow').bind_value(draft, 'url').mark('wb-url')
+        with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-1'):
+            # One bar, as in the API clients people already know: the method as coloured text, then the address.
+            with ui.row().classes('items-center gap-0 no-wrap grow rounded').style(
+                    f'border:1px solid {BORDER};min-height:40px;padding-left:4px'):
+                self._draw_method(draft)
+                ui.select(['https', 'http']).props('dense borderless options-dense').classes('text-sm text-gray-500') \
+                    .style('width:64px').bind_value(draft, 'scheme') \
+                    .bind_visibility_from(draft, 'env_id', backward=lambda v: not v).tooltip('Protocolo (sin ambiente)')
+                url = ui.input(placeholder='ejemplo.com/api/recurso  ·  admite {{variables}}  ·  Ctrl+Enter para enviar') \
+                    .props('dense borderless').classes('grow px-2 font-mono text-sm').bind_value(draft, 'url') \
+                    .mark('wb-url')
 
             def follow(event):
                 value = (event.value or '').strip().lower()
@@ -999,15 +1131,67 @@ class _Workbench:
                 with ui.column().classes('w-full no-wrap gap-0').style('height:100%;overflow:auto'):
                     self.response_view()
 
+    def _update_counts(self):
+        """How many params, headers, tests and variables the request has, beside each tab name (as Bruno does);
+        a dot on Body when it has one."""
+        labels = getattr(self, '_req_counts', None) or {}
+        if not labels or drafts.kind_of(self.tab['draft']) != 'api':
+            return
+        draft = self.tab['draft']
+
+        def rows(key):
+            return sum(1 for r in draft.get(key) or [] if (r.get('key') or '').strip() and r.get('on', True))
+        counts = {'Params': rows('query'), 'Headers': rows('headers'), 'Body': '•' if (draft.get('body') or '').strip() else '',
+                  'Pruebas': len(draft.get('assertions') or []),
+                  'Variables': rows('variables') + len(draft.get('extract') or [])}
+        for name, label in labels.items():
+            value = counts.get(name) or ''
+            text = str(value)
+            try:
+                if label.text != text:
+                    label.set_text(text)
+            except Exception:
+                pass      # a label of a tab already redrawn
+
+    def _draw_method(self, draft):
+        """The method as coloured text inside the request bar; a click opens the list to change it."""
+        @ui.refreshable
+        def view():
+            method = draft.get('method') or 'GET'
+            with ui.button(method) \
+                    .props('flat dense no-caps icon-right=arrow_drop_down').classes('font-semibold text-sm px-1') \
+                    .style(f'color:{_method_color(method)} !important').mark('wb-method'):
+                with ui.menu().props('auto-close'):
+                    for name in HTTP_METHODS:
+                        ui.menu_item(name, on_click=lambda _, m=name: (draft.__setitem__('method', m), view.refresh())) \
+                            .classes('font-semibold text-sm').style(f'color:{_method_color(name)}') \
+                            .mark(f'wb-method-{name}')
+        view()
+
     def _draw_request(self):
         tab = self.tab
         draft = tab['draft']
-        names = ('Params', 'Headers', 'Body', 'Pruebas', 'Variables', 'Ajustes')
-        chosen = tab.get('req_tab') if tab.get('req_tab') in names else 'Params'
-        with ui.tabs(value=chosen, on_change=lambda e: tab.__setitem__('req_tab', e.value)) \
-                .props('dense align=left no-caps').classes('px-2') as tabs:
-            for name in names:
-                ui.tab(name).mark(f'wb-req-{name.lower()}')
+        names = ('Params', 'Headers', 'Body', 'Pruebas', 'Variables')
+        overflow = ('Ajustes',)          # what is used less, behind «»» (as Bruno does)
+        chosen = tab.get('req_tab') if tab.get('req_tab') in names + overflow else 'Params'
+        self._req_counts = {}
+
+        def choose(name):
+            tab['req_tab'] = name
+            self.request_view.refresh()
+        with ui.row().classes('items-center gap-0 no-wrap px-2'):
+            with ui.tabs(value=chosen, on_change=lambda e: tab.__setitem__('req_tab', e.value)) \
+                    .props('dense align=left no-caps') as tabs:
+                for name in names + tuple(n for n in overflow if n == chosen):
+                    with ui.tab(name).mark(f'wb-req-{name.lower()}'):
+                        self._req_counts[name] = ui.label('').classes('text-xs text-gray-500') \
+                            .style('position:absolute;top:2px;right:0').mark(f'wb-req-count-{name.lower()}')
+            with ui.button(icon='keyboard_double_arrow_right').props('flat round dense size=sm color=grey') \
+                    .tooltip('Más').mark('wb-req-more'):
+                with ui.menu().props('auto-close'):
+                    for name in overflow:
+                        ui.menu_item(name, on_click=lambda _, n=name: choose(n)).mark(f'wb-req-more-{name.lower()}')
+        self._update_counts()
         with ui.tab_panels(tabs, value=chosen).classes('w-full').props('keep-alive'):
             with ui.tab_panel('Params').classes('p-2'):
                 ui.label('Se combinan con los que escribas en la URL.').classes('text-xs text-gray-500')
@@ -1180,19 +1364,31 @@ class _Workbench:
             ui.label('RESPUESTA').classes('text-xs font-semibold text-gray-400 tracking-wide')
             self.draw_counted(tab)
         if result is None and not tab['conn']:
-            with ui.column().classes('w-full items-center justify-center text-gray-400 gap-1').style('min-height:200px'):
+            with ui.column().classes('w-full items-center justify-center text-gray-400 gap-3').style('min-height:200px'):
                 ui.icon('send', size='xl')
-                ui.label('Escribe una URL y pulsa Enviar (Ctrl+Enter).')
-                ui.label('Lo que envías queda en tu historial; «Guardar» lo conserva en el proyecto.').classes('text-sm')
+                with ui.grid(columns=2).classes('gap-x-4 gap-y-1 text-sm').mark('wb-shortcuts'):
+                    for action, keys in SHORTCUTS:
+                        ui.label(action).classes('text-right')
+                        ui.label(keys).classes('text-gray-500')
+                ui.label('Lo que envías queda en tu historial; «Guardar» lo conserva en el proyecto.').classes('text-xs')
             return
         if result is not None:
             with ui.row().classes('items-center gap-3 px-3 py-2'):
-                _status_chip(result.get('http_status'), result.get('status') == 'error').classes('text-base')
                 if result.get('status') == 'error':
+                    _status_chip(result.get('http_status'), True).classes('text-base')
                     ui.label(result.get('error') or 'Error').classes('text-red-700 text-sm')
                 else:
-                    ui.label(f'{result.get("duration_ms")} ms · {result.get("size", 0)} caracteres') \
-                        .classes('text-sm text-gray-600')
+                    code = result.get('http_status') or 0
+                    tone = '#16a34a' if code < 300 else '#d97706' if code < 400 else '#dc2626'
+                    ui.label(_status_line(code)).classes('text-sm font-semibold').style(f'color:{tone}') \
+                        .mark('wb-status-line')
+                    ui.label(_duration(result.get('duration_ms'))).classes('text-sm text-gray-600') \
+                        .tooltip('Tiempo de respuesta')
+                    body = result.get('body') or ''
+                    complete = (result.get('size') or 0) <= len(body)
+                    size = len(body.encode('utf-8')) if complete else (result.get('size') or 0)
+                    ui.label(('' if complete else '≈ ') + _size(size)).classes('text-sm text-gray-600') \
+                        .tooltip('Tamaño del cuerpo' + ('' if complete else ' (aproximado: se guardó recortado)'))
                 rules = result.get('assertions') or []
                 if rules:
                     ok = sum(1 for a in rules if a['passed'])
@@ -1285,23 +1481,71 @@ class _Workbench:
         tabs = [('details', 'Detalles', 'info'), ('links', 'Vínculos', 'link')] + \
                [(e.id, e.label, e.icon) for e in panels]
         chosen = self.inspector_tab if any(t[0] == self.inspector_tab for t in tabs) else 'details'
-
-        def pick(value):
-            self.inspector_tab = value
-            self._set_inspector_tab(value)
-        with ui.tabs(value=chosen, on_change=lambda e: pick(e.value)) \
-                .props('dense no-caps align=left outside-arrows mobile-arrows').classes('w-full') as strip:
-            for key, label, icon in tabs:
-                ui.tab(key, label, icon).mark(f'wb-inspector-{key}')
+        collapsed = self.inspector_collapsed
         context = self.context()
-        with ui.tab_panels(strip, value=chosen).classes('w-full'):
-            with ui.tab_panel('details').classes('p-3 gap-2'):
-                self._draw_details()
-            with ui.tab_panel('links').classes('p-3 gap-2'):
-                self._draw_links()
-            for extension in panels:
-                with ui.tab_panel(extension.id).classes('p-3 gap-2'):
-                    extension.render(context)
+        # The panel on the left, the icon rail on the right (as workspace_layout does): every panel is one click
+        # away, and clicking the active icon again leaves only the rail (VS Code style).
+        with ui.row().classes('w-full no-wrap gap-0').style('height:100%'):
+            with ui.column().classes('gap-0 min-w-0 layout-pane').style('flex:1 1 0;height:100%;overflow:auto') as body:
+                title = next(label for key, label, _ in tabs if key == chosen)
+                ui.label(title).classes('text-base font-semibold px-3 pt-3').mark('wb-inspector-title')
+                with ui.tab_panels(None, value=chosen).classes('w-full'):
+                    with ui.tab_panel('details').classes('p-3 gap-2'):
+                        self._draw_details()
+                    with ui.tab_panel('links').classes('p-3 gap-2'):
+                        self._draw_links()
+                    for extension in panels:
+                        with ui.tab_panel(extension.id).classes('p-3 gap-2'):
+                            extension.render(context)
+            body.set_visibility(not collapsed)
+            with ui.column().classes('shrink-0 gap-0').style(f'width:{RAIL_WIDTH}px;height:100%;border-left:1px solid {BORDER}'):
+                with ui.tabs(value=None if collapsed else chosen).props('vertical dense no-caps').classes('w-full') \
+                        .style('flex:0 0 auto;height:auto'):
+                    for key, label, icon in tabs:
+                        ui.tab(key, label='', icon=icon).tooltip(label).mark(f'wb-inspector-{key}') \
+                            .on('click', lambda k=key: self._rail_click(k))
+                ui.separator()
+                with ui.column().classes('w-full items-center gap-1 py-2'):
+                    self._draw_rail_actions()
+
+    def _draw_rail_actions(self):
+        """What can be done with what the tab shows (as the rails of Historias and Casos de prueba do): always
+        reachable, also with the inspector collapsed."""
+        draft = self.tab['draft']
+        source = draft.get('source') or {}
+
+        def action(icon, tip, on_click, mark, color='primary'):
+            return ui.button(icon=icon, on_click=on_click).props(f'flat round dense color={color}').tooltip(tip).mark(mark)
+        action('save', 'Guardar (Ctrl+S): actualiza lo abierto, o lo crea en el proyecto activo', guard(self.save), 'wb-save')
+        if source.get('type') == 'collection_item':
+            return      # the rest of what a collection item allows is in its Detalles
+        saved = drafts.is_saved(source)
+        if saved:
+            action('content_copy', 'Guardar como nueva', guard(lambda: self.save(as_new=True)), 'wb-save-as-new')
+        if drafts.kind_of(draft) in drafts.ITEM_KINDS:
+            action('bookmark_add', 'Agregar a una colección: una copia a mano, con su respuesta fijada si quieres; '
+                                   'nunca cuenta', guard(lambda: collections_view.add_tab(self)), 'wb-keep-tab')
+        kind = {'implementation': 'case', 'suite': 'suite'}.get(source.get('type')) if saved else None
+        if kind:
+            with action('assessment', 'Reporte: cómo le ha ido', None, 'wb-report'), \
+                    ui.menu().props('auto-close'), ui.column().classes('p-2 gap-1'):
+                report_export.menu_items(source.get('project_id'), {'kind': kind, 'ids': [source['id']]})
+        if saved:
+            action('delete', 'Eliminar del proyecto', self.delete, 'wb-delete', color='negative')
+
+    def _rail_click(self, key):
+        """The active icon collapses or expands the inspector; another icon opens it on that panel."""
+        if key == self.inspector_tab and not self.inspector_collapsed:
+            self.inspector_collapsed = True
+            self.inner_split.set_value(COLLAPSED_SPLIT)
+        else:
+            if self.inspector_collapsed:
+                self.inspector_collapsed = False
+                self.inner_split.set_value(self._inspector_width)
+            self.inspector_tab = key
+            self._set_inspector_tab(key)
+        self._set_inspector_collapsed(self.inspector_collapsed)
+        self.inspector_view.refresh()
 
     def extensions_for(self, placement):
         kind = drafts.kind_of(self.tab['draft'])
@@ -1332,23 +1576,6 @@ class _Workbench:
             ui.select({None: NO_MODULE, **modules}, label='Componente').props('outlined dense options-dense') \
                 .classes('w-full').bind_value(draft, 'module_id').mark('wb-module')
             ui.label('Agrupa la prueba en el árbol, junto a las de su componente.').classes('text-xs text-gray-500')
-        with ui.row().classes('gap-1 mt-2'):
-            ui.button('Guardar', icon='save', on_click=guard(self.save)).props('color=primary dense no-caps') \
-                .mark('wb-details-save')
-            if saved:
-                ui.button('Guardar como nueva', icon='content_copy', on_click=guard(lambda: self.save(as_new=True))) \
-                    .props('outline dense no-caps').mark('wb-save-as-new')
-                ui.button(icon='delete', on_click=self.delete).props('flat dense color=negative') \
-                    .tooltip('Eliminar del proyecto').mark('wb-delete')
-                kind = {'implementation': 'case', 'suite': 'suite'}.get(source['type'])
-                if kind:
-                    with ui.button(icon='assessment').props('flat dense').tooltip('Reporte: cómo le ha ido')                             .mark('wb-report'), ui.menu().props('auto-close'), ui.column().classes('p-2 gap-1'):
-                        report_export.menu_items(project_id, {'kind': kind, 'ids': [source['id']]})
-        if drafts.kind_of(draft) in drafts.ITEM_KINDS:
-            ui.button('Agregar a una colección', icon='bookmark_add',
-                      on_click=guard(lambda: collections_view.add_tab(self))).props('flat dense no-caps') \
-                .tooltip('Una copia para tenerla a mano, con su respuesta fijada si quieres; nunca cuenta') \
-                .mark('wb-keep-tab')
 
     def _draw_links(self):
         source = self.tab['draft'].get('source') or {}

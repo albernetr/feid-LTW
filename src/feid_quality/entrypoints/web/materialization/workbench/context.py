@@ -27,6 +27,7 @@ class WorkbenchContext:
     explore: Callable[[str, dict, dict, dict, str | None], str] = lambda kind, request, response, summary, project_id: ''
     record: Callable[[], str | None] = lambda: None   # the exploration record of the tab's last try, if any
     open_saved: Callable[[str, bool], None] = lambda implementation_id, resume: None
+    toolbar: object = None                  # the element where the editor draws its actions, beside the tabs
     # ^ opens a saved conversation in its tab (resume=False: with a blank conversation, as a template starts one)
     # ^ records a try that does not count in the person's own history (kind, request, response, summary, project)
 

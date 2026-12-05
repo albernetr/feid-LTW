@@ -341,8 +341,6 @@ def draw_item_details(wb):
                 update(response={}), ui.notify('Ya no tiene respuesta fijada', type='positive')))) \
                 .props('flat dense no-caps').mark('wb-item-unpin')
     with ui.row().classes('gap-1 mt-2'):
-        ui.button('Guardar', icon='save', on_click=guard(wb.save)).props('color=primary dense no-caps') \
-            .mark('wb-details-save')
         if drafts.kind_of(draft) in ('api', 'ui', 'chat'):
             ui.button('Convertir en prueba', icon='task_alt', on_click=guard(lambda: convert(wb))) \
                 .props('outline dense no-caps color=positive').mark('wb-convert') \

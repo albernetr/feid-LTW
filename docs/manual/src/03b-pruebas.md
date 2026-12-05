@@ -8,7 +8,7 @@ Un **caso API** es una petición HTTP guardada en el proyecto con las pruebas qu
 
 | Desde | Cómo |
 |---|---|
-| **Casos API** | Botón **+** (**Nueva petición API**), arma la petición, agrega pruebas y **Guardar → Como prueba del proyecto**. |
+| **Casos API** | **＋ Nueva** (**Nueva petición API**), arma la petición, agrega pruebas y **Guardar → Como prueba del proyecto**. |
 | El historial | Abre un envío anterior y guárdalo. |
 | Un componente con contrato | **Probar** y **Crear caso** abren la operación con su método, su ruta y un ejemplo de query y body (capítulo [7](#cap-7)). |
 | Una colección | **Detalles → Convertir en prueba**. |
@@ -184,7 +184,7 @@ Cada tarjeta muestra el nombre, su último resultado, la funcionalidad, cuántos
 | **Política de fallo** | **Continuar tras un fallo** o **Detener al primer fallo** (el resto queda omitido). |
 | **Reintentos por paso** | De 0 a 5. |
 | **Espera entre reintentos (s)** | De 0 a 300. |
-| **Guardar**, **Ejecutar** y **Guardar y ejecutar** | **Ejecutar** usa lo guardado; con cambios pendientes pide guardar. |
+| **Ejecutar** y **Guardar y ejecutar** (y **Guardar** en el riel del inspector, o **Ctrl+S**) | **Ejecutar** usa lo guardado; con cambios pendientes pide guardar. |
 
 ### Pasos
 
@@ -257,7 +257,7 @@ Al editarla en el banco:
 - **Ambiente (para las pruebas sueltas)**: obligatorio si las hay. Los flujos usan sus propios ambientes.
 - **Política de fallo**: igual que en un flujo.
 - Agrega miembros con **Agregar un flujo o una prueba API** → **Agregar**, o con el **+** del árbol. Ordénalos o quítalos. Una prueba UI entra por medio de un flujo.
-- **Guardar**, **Ejecutar** y **Guardar y ejecutar**.
+- **Ejecutar** y **Guardar y ejecutar**; **Guardar** está en el riel del inspector (o **Ctrl+S**).
 
 La suite pasa si pasan todos sus miembros.
 
@@ -303,7 +303,7 @@ Un `.md` o `.txt` se suma a la historia de usuario. Un `.csv` pregunta: **Solo e
 
 ### Acciones de la conversación
 
-El **+** (arriba y junto a la caja de escribir) muestra:
+Están siempre a la derecha de las pestañas, y también tras el **+** junto a la caja de escribir:
 
 | Acción | Función |
 |---|---|

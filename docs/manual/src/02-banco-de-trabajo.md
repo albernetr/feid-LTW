@@ -25,11 +25,14 @@ Arrastra los separadores para cambiar el tamaño de las zonas. LTW recuerda tu d
 | **Casos UI** | Solo pruebas de navegador (capítulo [9](#cap-9)). |
 | **Conversaciones** | Solo conversaciones (capítulo [10](#cap-10)). |
 
-En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peticiones API**) y ofrece **Banco completo**: abre el banco con todos los tipos y conserva lo que tienes abierto. Cada entrada recuerda sus propias pestañas.
+En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peticiones API**). Arriba del árbol, un selector cambia de vista desde cualquiera de ellas: **Banco completo**, **Peticiones API**, **Conversaciones** o **Pruebas UI**. Lo que tienes abierto te acompaña: al banco completo van todas las pestañas; a una vista de un tipo, solo las de ese tipo. Cada vista recuerda sus propias pestañas.
 
 ## 6.2 Las pestañas
 
-- El botón **+** abre una pestaña nueva. En el banco completo eliges el tipo: **Petición API**, **Prueba UI**, **Conversación**, **Flujo** o **Suite**.
+- **＋ Nueva** abre una pestaña nueva. En el banco completo eliges el tipo: **Petición API**, **Prueba UI**, **Conversación**, **Flujo** o **Suite**.
+- **‹ ›** desplazan las pestañas cuando no caben. **Ver todas las pestañas** (⇕) las muestra en varias líneas, para compararlas; vuelve a pulsarlo para una sola fila.
+- La **estrella** de una pestaña (aparece al pasar el ratón) la marca como favorita: las favoritas van primero y se recuerdan.
+- A la derecha de las pestañas están las acciones de la pestaña activa: en una petición API, **Conectividad**, **Copiar como curl**, captura, video y **Reportar un defecto**; en una prueba UI, captura, video y defecto; en una conversación, las suyas (capítulo [10](#cap-10)).
 - Si abres algo guardado que ya está abierto, LTW te lleva a su pestaña.
 - El punto **●** indica cambios sin guardar en algo guardado. El marcador indica que viene de una colección.
 - La **✕** cierra la pestaña. Si tiene algo escrito que no está guardado (cambios en algo guardado, o un borrador nunca guardado), pide confirmación. Lo que enviaste queda en el historial de todos modos.
@@ -74,22 +77,22 @@ El buscador filtra por nombre y, en el historial, también por método y URL.
 | Control | Función |
 |---|---|
 | **Petición sin nombre** | El nombre de la petición. Opcional para enviar. |
-| **Ambiente** | **URL completa** o un ambiente de cualquiera de tus proyectos. Con ambiente escribes solo la ruta; su URL base, sus variables y su autenticación se aplican solas. En una prueba guardada, elegir otro ambiente no es un cambio de la prueba: es dónde corre esta vez. |
-| **Método** | GET, POST, PUT, PATCH, DELETE, HEAD u OPTIONS. |
-| **Proto.** | **https** o **http**. Solo sin ambiente. Si pegas una URL con protocolo, el selector la sigue. |
+| **Ambiente** (junto al nombre) | Es **de la pestaña**: **URL completa** o un ambiente de cualquiera de tus proyectos. Con ambiente escribes solo la ruta; su URL base, sus variables y su autenticación se aplican solas. En una prueba guardada, elegir otro ambiente no es un cambio de la prueba: es dónde corre esta vez. |
+| **Método** (al inicio de la barra, en color) | GET, POST, PUT, PATCH, DELETE, HEAD u OPTIONS. Un clic abre la lista. |
+| Protocolo (en la barra) | **https** o **http**. Solo sin ambiente. Si pegas una URL con protocolo, el selector la sigue. |
 | Dirección | Dirección completa o ruta. Admite `{{variables}}`. |
 | **Enviar** | Envía. También **Ctrl+Enter**. |
-| **Conectividad** | Comprueba la dirección paso a paso. |
-| **Copiar como curl** | Copia el comando equivalente, con las variables y los nombres de secretos sin resolver. |
-| **Capturar la pantalla del banco (como evidencia)** y **Capturar video** | Evidencia de la pantalla. |
-| **Reportar un defecto con la evidencia de esta pestaña** | Abre el reporte de defecto. |
-| **Guardar** | Guarda la petición. |
+| **Conectividad** (junto a las pestañas) | Comprueba la dirección paso a paso. |
+| **Copiar como curl** (junto a las pestañas) | Copia el comando equivalente, con las variables y los nombres de secretos sin resolver. |
+| **Capturar la pantalla del banco (como evidencia)** y **Capturar video** (junto a las pestañas) | Evidencia de la pantalla. |
+| **Reportar un defecto con la evidencia de esta pestaña** (junto a las pestañas) | Abre el reporte de defecto. |
+| **Guardar** (en el riel del inspector, o **Ctrl+S**) | Guarda la petición. |
 
 Con un ambiente elegido, una URL completa solo se acepta si es de ese ambiente.
 
 Bajo la barra, **Variables:** lista las `{{variables}}` que usa la petición: en verde las que tienen valor, en gris las que se calculan solas y en ámbar las que están **sin valor**. Si falta alguna, la petición **no se envía** y el error dice cuáles.
 
-Debajo están las pestañas **Params**, **Headers**, **Body**, **Pruebas**, **Variables** y **Ajustes**. **Pruebas** define lo que debe cumplir la respuesta y se explica en el capítulo [8](#cap-8). **Ajustes** tiene el **Tiempo de espera (s)** de la petición (20 por omisión, hasta 600): si el servicio no responde en ese tiempo, el envío termina en error.
+Debajo están las pestañas **Params**, **Headers**, **Body**, **Pruebas** y **Variables**, cada una con cuántos elementos tiene (Body muestra un punto si tiene contenido); **»** abre **Ajustes**. **Pruebas** define lo que debe cumplir la respuesta y se explica en el capítulo [8](#cap-8). **Ajustes** tiene el **Tiempo de espera (s)** de la petición (20 por omisión, hasta 600): si el servicio no responde en ese tiempo, el envío termina en error.
 
 ### Params y Headers
 
@@ -138,7 +141,7 @@ En la misma pestaña, **Extraer de la respuesta (para encadenar en un flujo)** g
 
 ## 6.6 La respuesta
 
-Al enviar ves el código HTTP, el tiempo, el tamaño y, si hay pruebas, cuántas pasaron (`n/m pruebas`). Si no hubo respuesta, el motivo aparece en rojo. **Ver detalle y evidencia** abre el detalle completo; solo está para lo recién enviado.
+Al enviar ves la línea de estado (por ejemplo **200 OK · 1,4 s · 12,3 KB**, en verde, ámbar o rojo según el código) y, si hay pruebas, cuántas pasaron (`n/m pruebas`). Sin respuesta todavía, la zona muestra los atajos del banco. Si no hubo respuesta, el motivo aparece en rojo. **Ver detalle y evidencia** abre el detalle completo; solo está para lo recién enviado.
 
 | Pestaña | Contenido |
 |---|---|
@@ -194,22 +197,25 @@ Los flujos y las suites se guardan siempre en el proyecto activo, sin preguntar.
 
 | Panel | Aparece en | Contenido |
 |---|---|---|
-| **Detalles** | Todas | Dónde está guardado y las acciones de guardar. |
+| **Detalles** | Todas | Dónde está guardado y su componente. |
 | **Vínculos** | Todas | Caso de prueba que implementa y dónde se usa. |
 | **Lote** | Petición API | La misma petición con varias entradas (capítulo [8](#cap-8)). |
 | **Agente** y **Asistente IA** | Petición API | Trabajo con agentes y con un modelo de IA (más abajo). |
 | **Parámetros**, **Asistente de IA** y **Háblale al Asistente** | Conversación | Capítulo [10](#cap-10). |
 
-**Detalles**
+Los paneles son íconos en un riel vertical a la derecha (su nombre aparece al pasar el ratón). Pulsar el ícono del panel abierto lo **colapsa** y deja solo el riel; cualquier ícono lo vuelve a abrir. Se recuerda si lo dejaste abierto o colapsado.
 
-| Control | Función |
+**Detalles** muestra dónde está guardado y el **Componente**, que agrupa la prueba en el árbol (se aplica al guardar; no está en flujos ni suites).
+
+Debajo de los paneles, el riel tiene las **acciones** de lo que muestra la pestaña, visibles también con el inspector colapsado:
+
+| Acción | Función |
 |---|---|
-| **Componente** | Agrupa la prueba en el árbol. Se aplica al guardar. No está en flujos ni suites. |
-| **Guardar** | Guarda la pestaña. Una conversación se guarda aquí o con **Guardar configuración**. |
-| **Guardar como nueva** | Crea otra y deja la original como estaba. |
-| **Eliminar del proyecto** | Pide confirmación. El historial de ejecuciones se conserva y la pestaña queda abierta sin guardar. Un flujo no se elimina si lo usa una programación o una suite, ni una prueba si la usa un flujo o una suite: el mensaje dice cuáles. |
-| **Reporte: cómo le ha ido** | En pruebas y suites: **Vista previa**, **HTML**, **PDF**, **Word** o **Markdown**. |
+| **Guardar** (también **Ctrl+S**) | Guarda la pestaña. Una conversación se guarda aquí o con **Guardar configuración**. |
+| **Guardar como nueva** | Crea otra y deja la original como estaba. Solo en algo guardado. |
 | **Agregar a una colección** | Una copia para tenerla a mano. La pestaña queda como está. No está en flujos ni suites. |
+| **Reporte: cómo le ha ido** | En pruebas y suites guardadas: **Vista previa**, **HTML**, **PDF**, **Word** o **Markdown**. |
+| **Eliminar del proyecto** | Pide confirmación. El historial de ejecuciones se conserva y la pestaña queda abierta sin guardar. Un flujo no se elimina si lo usa una programación o una suite, ni una prueba si la usa un flujo o una suite: el mensaje dice cuáles. |
 
 Para eliminar una prueba que usa un flujo, quítala antes de él: **Vínculos** dice qué flujos la usan.
 
@@ -239,7 +245,7 @@ Con un elemento abierto, **Detalles** ofrece:
 |---|---|
 | **Nota** y **Guardar la nota** | La anotación del elemento. |
 | **Fijar la respuesta actual** / **Quitar la respuesta fijada** | Guarda o quita la respuesta con el elemento. |
-| **Guardar** | Actualiza lo que ejecuta. |
+| **Guardar** (en el riel, o **Ctrl+S**) | Actualiza lo que ejecuta. |
 | **Convertir en prueba** | Crea una prueba del proyecto. El elemento sigue en su colección. |
 | **Quitar de la colección** | Pide confirmación. |
 | **Exportar esta página** | **Markdown**, **HTML**, **PDF** o **Word**. |
@@ -287,9 +293,11 @@ Necesita un modelo conectado. Si no lo hay, **Ir a Modelos de IA** te lleva a co
 | Acción | Cómo |
 |---|---|
 | Enviar o ejecutar la pestaña | **Ctrl+Enter** (en una conversación, **Enter** en la caja de escribir) |
+| Guardar la pestaña | **Ctrl+S** |
+| Pestaña nueva / cerrar la pestaña | **Alt+N** / **Alt+W** (Ctrl+N y Ctrl+W son del navegador) |
 | Repetir algo anterior | Clic en el historial → **Enviar** |
 | Comparar con la respuesta anterior | Pestaña **Diff** |
 | Reenviar lo recibido con cambios | **Body → Usar la última respuesta** |
 | Desactivar un header sin borrarlo | Quita su casilla (o `#` en modo **Texto**) |
-| Duplicar una prueba | **Detalles → Guardar como nueva** |
+| Duplicar una prueba | **Guardar como nueva**, en el riel del inspector |
 | Expandir el menú | Pasa el ratón por el borde izquierdo |

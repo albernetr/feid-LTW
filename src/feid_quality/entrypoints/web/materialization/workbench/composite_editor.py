@@ -78,8 +78,6 @@ def _header(wb, draft, kind):
         ui.input(placeholder=f'{drafts.KINDS[kind]} sin nombre').props('borderless dense') \
             .classes('text-lg font-medium grow').bind_value(draft, 'name').mark('wb-name')
         wb.source_view()
-        ui.button('Guardar', icon='save', on_click=guard(wb.save)).props('outline dense no-caps color=primary') \
-            .mark('wb-save')
         ui.button('Ejecutar', icon='play_arrow', on_click=guard(wb.run_composite)).props('color=primary') \
             .mark('wb-run').tooltip('Ejecuta lo guardado: cuenta para cobertura, reportes y defectos')
         ui.button('Guardar y ejecutar', icon='playlist_play', on_click=guard(wb.save_and_run)) \

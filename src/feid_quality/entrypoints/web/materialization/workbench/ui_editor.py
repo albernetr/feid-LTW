@@ -45,10 +45,9 @@ def draw(wb):
         ui.input(placeholder='Prueba UI sin nombre').props('borderless dense').classes('text-lg font-medium grow') \
             .bind_value(draft, 'name').mark('wb-name')
         wb.source_view()
+    with wb.toolbar_slot:
         for extension in wb.extensions_for('toolbar'):
             extension.render(context)
-        ui.button('Guardar', icon='save', on_click=guard(wb.save)).props('outline dense no-caps color=primary') \
-            .mark('wb-save').tooltip('Actualiza lo abierto, o lo crea en el proyecto activo')
     with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
         options = {e['id']: f'{wb.projects.get(e.get("project_id"), "sin proyecto")} · {e["name"]}' for e in environments}
         if draft.get('env_id') not in options:
