@@ -11,6 +11,7 @@ from feid_quality.platform.http.client import http_client
 
 from ..domain.http import Headers, HttpRequest, HttpResponse, TransportFailure
 from ..domain.timeline import Tracer
+from .client_tls import tls_context
 
 MAX_REDIRECTS = 10      # as the usual clients do; more is a loop or a misconfiguration
 
@@ -103,9 +104,17 @@ class HttpxTransport:
         self._factory = client_factory
 
     @contextmanager
-    def session(self, timeout: float, verify: bool = True) -> Iterator[_Sender]:
-        """`verify=False` only when a request asks for it: its certificate is not checked (and it is reported)."""
-        extra = {} if verify else {'verify': False}
+    def session(self, timeout: float, verify: bool = True, connection: dict | None = None) -> Iterator[_Sender]:
+        """`verify=False` only when a request asks for it: its certificate is not checked (and it is reported).
+        `connection`: its environment's client certificate {cert, key, password} and proxy {url, username, password}."""
+        connection = connection or {}
+        extra = {}
+        if connection.get('cert') is not None or not verify:
+            extra['verify'] = tls_context(verify, connection.get('cert'))
+        if connection.get('proxy'):
+            proxy = connection['proxy']
+            auth = (proxy['username'], proxy.get('password') or '') if proxy.get('username') else None
+            extra['proxy'] = httpx.Proxy(proxy['url'], auth=auth)
         try:
             client = self._factory(timeout=timeout, follow_redirects=False, trust_env=False, max_redirects=MAX_REDIRECTS,
                                    **extra)

@@ -34,9 +34,12 @@ class FailurePorts(Protocol):
 
 
 def curl_command(method, url, headers=None, body=None, query=None, follow_redirects=False, insecure=False,
-                 body_mode='json') -> str:
-    """Reproduction command. Redacted header values become environment variables to fill in."""
-    parts = ['curl', '-sS', '-i', *(['-L'] if follow_redirects else []), *(['-k'] if insecure else []), '-X', method]
+                 body_mode='json', client_certificate=False, proxy='') -> str:
+    """Reproduction command. Redacted header values become environment variables to fill in; the environment's
+    client certificate and proxy, as placeholders to fill in too."""
+    parts = ['curl', '-sS', '-i', *(['-L'] if follow_redirects else []), *(['-k'] if insecure else []),
+             *(['--cert', '${CLIENT_CERT}', '--key', '${CLIENT_KEY}'] if client_certificate else []),
+             *(['--proxy', proxy, '--proxy-user', '${PROXY_USER}'] if proxy else []), '-X', method]
     for key, value in (headers or {}).items():
         shown = f'${{{re.sub(r"[^A-Z0-9]", "_", key.upper())}}}' if value == '[REDACTED]' else value
         parts += ['-H', f'{key}: {shown}']
@@ -230,7 +233,8 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
         'request': {'method': request.get('method'), 'url': request.get('url'), 'headers': request.get('headers') or {},
                     'query': request.get('query') or {}, 'body': request.get('body'),
                     **({'verify_tls': False} if request.get('verify_tls') is False else {}),
-                    **({'auth': request['auth']} if request.get('auth') else {})} if request else None,
+                    **({'auth': request['auth']} if request.get('auth') else {}),
+                    **{k: request[k] for k in ('client_certificate', 'proxy') if request.get(k)}} if request else None,
         'enrichment_applied': view['enriched'],
         'expected': {'rules': goal_rules, 'failed': failing, 'passed_count': passing},
         'response': {'status': status, 'duration_ms': view['duration_ms'], 'headers': response.get('headers') or {},
@@ -246,7 +250,8 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
         'repro': {'curl': curl_command(request['method'], request['url'], request.get('headers'), request.get('body'),
                                        request.get('query'), bool(response.get('redirects')),
                                        request.get('verify_tls') is False,
-                                       request.get('body_mode') or 'json') if request else None,
+                                       request.get('body_mode') or 'json', bool(request.get('client_certificate')),
+                                       request.get('proxy') or '') if request else None,
                   'ltw': rerun_command},
         'fix_goal': 'Hacer que la prueba pase sin debilitar sus aserciones: ' +
                     ('; '.join(goal_rules) if goal_rules else 'la petición debe responder correctamente') + '.',
@@ -269,6 +274,10 @@ def brief_markdown(f: dict) -> str:
             lines += ['> ⚠ **TLS sin verificar**: no se comprobó el certificado del servidor (el curl lleva `-k`).', '']
         if f['request'].get('auth'):
             lines += [f'Autenticación: {f["request"]["auth"]} (sus valores no se muestran).', '']
+        if f['request'].get('client_certificate') or f['request'].get('proxy'):
+            lines += ['Conexión: ' + ' · '.join(
+                (['con el certificado de cliente del ambiente'] if f['request'].get('client_certificate') else [])
+                + ([f'por el proxy {f["request"]["proxy"]}'] if f['request'].get('proxy') else [])) + '.', '']
         lines += ['## Qué se envió', '```http', f'{f["request"]["method"]} {f["request"]["url"]}']
         lines += [f'{k}: {v}' for k, v in (f['request']['headers'] or {}).items()]
         if f['request'].get('body') is not None:

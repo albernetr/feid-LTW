@@ -152,6 +152,9 @@ class ConfigurationModel(_Input):
                                                'de Basic; grant, token_url, client_id, client_secret (NOMBRE), scope, '
                                                'client_auth de OAuth 2.0')
     variables: dict = {}
+    connection: dict = Field({}, description='Certificado de cliente (mTLS) y proxy: client_cert, client_key, '
+                                             'client_cert_password, proxy_password (NOMBRES de secretos), proxy_url, '
+                                             'proxy_username')
     session_mode: Literal['captured', 'live', 'mcp'] = 'captured'
     live_port: int = Field(execution.DEFAULT_LIVE_PORT, ge=1024, le=65535)
     bridge_port: int = Field(execution.DEFAULT_BRIDGE_PORT, ge=1024, le=65535)

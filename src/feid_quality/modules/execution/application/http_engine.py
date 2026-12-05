@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 from feid_quality.shared_kernel.auth import describe as describe_auth
 
+from ..domain.connection import describe_connection
 from ..domain.enrichment import apply_enrichment
 from ..domain.evaluation import check_assertions, run_extractions
 from ..domain.http import HttpRequest, HttpResponse, TransportFailure
@@ -36,7 +37,8 @@ class HttpSender(Protocol):
 
 
 class HttpTransport(Protocol):
-    def session(self, timeout: float, verify: bool = True) -> AbstractContextManager[HttpSender]:
+    def session(self, timeout: float, verify: bool = True,
+                connection: dict | None = None) -> AbstractContextManager[HttpSender]:
         """One client for a request and its possible retry. Raises TransportFailure when nothing answers."""
 
 
@@ -161,7 +163,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
                               'body': _bounded(body),
                               **({'verify_tls': False} if technical.get('verify_tls') is False else {}),
                               **({'body_mode': technical['body_mode']} if technical.get('body_mode') else {}),
-                              **_auth_used(technical, environment)},
+                              **_auth_used(technical, environment),
+                              **describe_connection(environment.get('connection'))},
                   'enriched': enriched,
                   'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT],
                                'size': len(response.text)}}
@@ -294,7 +297,9 @@ def _send(technical, environment, ports, values, secrets, url, headers, query, b
     elif kind != 'none':
         raise ValueError(f'Autenticación no soportada: {kind}.')
     verify = technical.get('verify_tls', True) is not False
-    with ports.transport.session(timeout=technical.get('timeout', 20), **({} if verify else {'verify': False})) as sender:
+    reach = _connection(environment, ports, secrets)
+    with ports.transport.session(timeout=technical.get('timeout', 20), **({} if verify else {'verify': False}),
+                                 **({'connection': reach} if reach else {})) as sender:
         follow = bool(technical.get('follow_redirects'))
         mode = technical.get('body_mode') or 'json'
 
@@ -305,6 +310,30 @@ def _send(technical, environment, ports, values, secrets, url, headers, query, b
         if response.status_code == 401 and again is not None and again():
             response = sender.send(request())
     return response
+
+
+def _connection(environment: dict, ports: HttpPorts, secrets: set) -> dict:
+    """Its environment's client certificate and proxy (WB-16), with their secrets read; a named one that is missing
+    stops before anything is sent."""
+    spec = environment.get('connection') or {}
+
+    def read(name: str, what: str) -> str:
+        value = ports.resolve_secret(name)
+        if not value:
+            raise ValueError(f'Falta el secreto/variable de entorno {what} «{name}».')
+        secrets.add(value)
+        return value
+    found = {}
+    if spec.get('client_cert'):
+        found['cert'] = {'cert': read(spec['client_cert'], 'del certificado de cliente'),
+                         'key': read(spec['client_key'], 'de la clave del certificado') if spec.get('client_key') else None,
+                         'password': read(spec['client_cert_password'], 'con la contraseña del certificado')
+                         if spec.get('client_cert_password') else None}
+    if spec.get('proxy_url'):
+        found['proxy'] = {'url': spec['proxy_url'], 'username': spec.get('proxy_username') or '',
+                          'password': read(spec['proxy_password'], 'con la contraseña del proxy')
+                          if spec.get('proxy_password') else ''}
+    return found
 
 
 def _authenticate(headers: dict, query: dict, kind: str, auth: dict, token: str) -> None:

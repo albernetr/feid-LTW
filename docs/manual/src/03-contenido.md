@@ -129,6 +129,20 @@ Pulsa **Nuevo ambiente**, completa los campos y pulsa **Guardar ambiente**. En l
 
 Con **Bearer** se envía `Authorization: Bearer <valor del secreto>`; con **API Key**, el header (o parámetro) elegido con el valor. **Basic** y **OAuth 2.0** se configuran igual que en la pestaña **Auth** del banco. Si falta un secreto, el caso termina en **Error** y **no se envía**. Una petición o caso usa la del ambiente salvo que tenga la suya.
 
+### Conexión: certificado de cliente (mTLS) y proxy
+
+En **Conexión: certificado de cliente (mTLS) y proxy** dices cómo llegan las peticiones API de este ambiente a su servicio. Vale para el banco, las ejecuciones, los flujos y las suites; no para las pruebas UI con navegador.
+
+| Campo | Contenido |
+|---|---|
+| **Secreto del certificado** | El nombre del secreto cuyo valor es la **ruta del archivo** en esta máquina (`.pem`, `.pfx` o `.p12`) o el **PEM** mismo. El almacén de credenciales de Windows no admite valores tan largos como un PEM: guarda ahí la ruta, o pon el PEM en una variable de entorno con ese nombre. |
+| **Secreto de la clave** | Solo si la clave privada va aparte del certificado (ruta o PEM). |
+| **Secreto con su contraseña** | Si la clave o el `.pfx` la tienen. |
+| **URL del proxy** | `http://` o `https://`, con su puerto. Sin usuario ni contraseña en la URL. |
+| **Usuario** y **Secreto con su contraseña** | Si el proxy pide autenticación. |
+
+En la base y en las exportaciones solo quedan nombres. Si falta un secreto, la ejecución termina en **Error** sin enviar nada. El historial anota que se usó el certificado y por qué proxy salió (sin credenciales), y el `curl` del brief de un fallo lleva `--cert`/`--proxy` para completar.
+
 ### Obtención de token o clave (opcional)
 
 Con **Bearer** o **API Key** puedes describir cómo se consigue el valor. Si lo dejas en blanco, no se usa.

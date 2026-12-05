@@ -458,3 +458,122 @@ def test_the_bench_keeps_its_cookies_by_environment_and_a_run_that_counts_does_n
     assert 'ninguna' in project.run(saved)['response']['body']          # a run that counts starts clean
     project('execution.cookies.put', environment_id=env, cookies=[])
     assert 'ninguna' in send('/whoami')['body']
+
+
+@pytest.fixture
+def mutual_tls(tmp_path):
+    """An HTTPS server that only answers whoever shows a client certificate signed by its CA; that certificate, as
+    PEM files and as a .pfx with a password."""
+    import datetime as _dt
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography.x509.oid import NameOID
+    now = _dt.datetime.now(_dt.timezone.utc)
+
+    def issue(name, key, issuer, issuer_key, ca=False):
+        builder = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]))
+                   .issuer_name(issuer).public_key(key.public_key()).serial_number(x509.random_serial_number())
+                   .not_valid_before(now).not_valid_after(now + _dt.timedelta(days=1)))
+        if ca:
+            builder = builder.add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        return builder.sign(issuer_key, hashes.SHA256())
+    pem = lambda c: c.public_bytes(serialization.Encoding.PEM)                                       # noqa: E731
+    private = lambda k: k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,  # noqa: E731
+                                        serialization.NoEncryption())
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'LTW test CA')])
+    ca = issue('LTW test CA', ca_key, ca_name, ca_key, ca=True)
+    server_key, client_key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
+    server = issue('127.0.0.1', server_key, ca_name, ca_key)
+    client = issue('ltw-client', client_key, ca_name, ca_key)
+    for name, content in (('ca.pem', pem(ca)), ('server.pem', pem(server)), ('server.key', private(server_key)),
+                          ('client.pem', pem(client)), ('client.key', private(client_key))):
+        (tmp_path / name).write_bytes(content)
+    (tmp_path / 'client.pfx').write_bytes(pkcs12.serialize_key_and_certificates(
+        b'ltw', client_key, client, None, serialization.BestAvailableEncryption(b'clave-pfx')))
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            who = self.connection.getpeercert()['subject'][0][0][1]
+            raw = json.dumps({'client': who}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+    httpd = HTTPServer(('127.0.0.1', 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / 'server.pem', tmp_path / 'server.key')
+    context.load_verify_locations(tmp_path / 'ca.pem')
+    context.verify_mode = ssl.CERT_REQUIRED
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f'https://127.0.0.1:{httpd.server_address[1]}', tmp_path
+    httpd.shutdown()
+
+
+@pytest.mark.parametrize('form', ['files', 'pem', 'pfx'])
+def test_an_environment_reaches_a_service_that_asks_for_a_client_certificate(project, call, mutual_tls, form):
+    """WB-16: the certificate is named by a secret (its path, or the PEM itself; a .pfx with its password)."""
+    url, folder = mutual_tls
+    secrets = {'files': {'CLIENT_CERT': str(folder / 'client.pem'), 'CLIENT_KEY': str(folder / 'client.key')},
+               'pem': {'CLIENT_CERT': (folder / 'client.pem').read_text(), 'CLIENT_KEY': (folder / 'client.key').read_text()},
+               'pfx': {'CLIENT_CERT': str(folder / 'client.pfx'), 'CLIENT_CERT_PASS': 'clave-pfx'}}[form]
+    for name, value in secrets.items():
+        call('governance.secrets.store', name=name, value=value)
+    connection = {'client_cert': 'CLIENT_CERT', **({'client_key': 'CLIENT_KEY'} if 'CLIENT_KEY' in secrets else {}),
+                  **({'client_cert_password': 'CLIENT_CERT_PASS'} if form == 'pfx' else {})}
+    env = project('execution.environments.configure', configuration={
+        'name': f'mtls {form}', 'base_url': url, 'connection': connection})['environment']['id']
+    without = project.run(project.http('sin', 'GET', '/', STATUS(200), environment=project.environment(url),
+                                       verify_tls=False))
+    assert without['status'] == 'error'                                    # it asks for a certificate
+    record = project.run(project.http('con', 'GET', '/', STATUS(200), environment=env, verify_tls=False))
+    assert record['status'] == 'passed', record.get('error')
+    assert 'ltw-client' in record['response']['body'] and record['request']['client_certificate'] is True
+    assert 'BEGIN' not in json.dumps(record)
+
+
+def test_an_environment_goes_through_its_proxy(project, call):
+    """WB-16: its requests go through the proxy, with its user; the password is a secret and never stays."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Proxy(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            raw = json.dumps({'via': 'proxy', 'target': self.path,
+                              'auth': self.headers.get('Proxy-Authorization', '')}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+    proxy = ThreadingHTTPServer(('127.0.0.1', 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    try:
+        call('governance.secrets.store', name='PROXY_PASS', value='clave-proxy')
+        env = project('execution.environments.configure', configuration={
+            'name': 'con proxy', 'base_url': 'http://servicio.interno:8080', 'connection': {
+                'proxy_url': f'http://127.0.0.1:{proxy.server_address[1]}', 'proxy_username': 'qa',
+                'proxy_password': 'PROXY_PASS'}})['environment']['id']
+        record = project.run(project.http('por el proxy', 'GET', '/salud', STATUS(200), environment=env))
+        body = json.loads(record['response']['body'])
+        assert body['via'] == 'proxy' and body['target'] == 'http://servicio.interno:8080/salud'
+        assert body['auth'].startswith('Basic ') and record['request']['proxy'].startswith('http://127.0.0.1:')
+        assert 'clave-proxy' not in json.dumps(record)
+        failure = project('execution.failure.get', record_id=project.run(project.http(
+            'falla por el proxy', 'GET', '/salud', STATUS(201), environment=env))['id'])['failure']
+        assert '--proxy' in failure['repro']['curl'] and 'por el proxy' in failure['brief_markdown']
+    finally:
+        proxy.shutdown()

@@ -8,6 +8,7 @@ import dataclasses
 from feid_quality.shared_kernel.auth import clean_auth
 from feid_quality.shared_kernel.errors import InvalidValue
 
+from .connection import clean_connection
 from .environment import Environment
 from .urls import validate_base_url, validate_hostname
 
@@ -48,6 +49,7 @@ class EnvironmentConfiguration:
     header: str = DEFAULT_HEADER
     token: TokenSource | None = None
     auth_details: dict = dataclasses.field(default_factory=dict)   # what else its AuthSpec says (Basic, OAuth 2.0…)
+    connection: dict = dataclasses.field(default_factory=dict)     # client certificate and proxy (WB-16): names only
     variables: dict = dataclasses.field(default_factory=dict)
     session_mode: str = 'captured'
     live_port: int = DEFAULT_LIVE_PORT
@@ -129,7 +131,8 @@ def configuration(wanted: EnvironmentConfiguration, others: list[Environment],
             'attributes': {**kept, 'trusted_hosts': hosts, 'is_backend': wanted.is_backend,
                            'is_frontend': wanted.is_frontend, 'ui_session_mode': wanted.session_mode,
                            'ui_live_port': wanted.live_port, 'ui_mcp_port': wanted.bridge_port,
-                           'ui_mcp_profile': wanted.bridge_profile.strip()}}
+                           'ui_mcp_profile': wanted.bridge_profile.strip(),
+                           'connection': clean_connection(wanted.connection)}}
 
 
 def configured(found: Environment) -> EnvironmentConfiguration:
@@ -148,4 +151,4 @@ def configured(found: Environment) -> EnvironmentConfiguration:
         variables=dict(found.variables), session_mode=attributes.get('ui_session_mode') or 'captured',
         live_port=int(attributes.get('ui_live_port') or DEFAULT_LIVE_PORT),
         bridge_port=int(attributes.get('ui_mcp_port') or DEFAULT_BRIDGE_PORT),
-        bridge_profile=attributes.get('ui_mcp_profile') or '')
+        bridge_profile=attributes.get('ui_mcp_profile') or '', connection=dict(attributes.get('connection') or {}))

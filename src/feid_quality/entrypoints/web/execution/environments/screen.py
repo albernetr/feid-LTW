@@ -34,6 +34,35 @@ def _auth_fields(kind, secret, env_var, header, key_in, details) -> dict:
             'auth_details': {'in': key_in} if kind == 'api_key' else {}}
 
 
+def _connection_fields(connection: dict, names: list) -> None:
+    """How its requests reach the service (WB-16): a client certificate (mTLS) and a proxy, by NAMES of secrets."""
+    def secret(key: str, label: str, mark: str):
+        current = connection.get(key) or None
+        options = names if current in names or current is None else [*names, current]
+        ui.select(options, value=current, label=label, clearable=True, with_input=True, new_value_mode='add-unique',
+                  on_change=lambda e: connection.__setitem__(key, e.value or ''))             .props('outlined dense').classes('w-72').mark(mark)
+
+    def text(key: str, label: str, placeholder: str, mark: str, classes: str = 'w-72'):
+        ui.input(label, value=connection.get(key) or '', placeholder=placeholder,
+                 on_change=lambda e: connection.__setitem__(key, (e.value or '').strip()))             .props('outlined dense').classes(classes).mark(mark)
+    with ui.expansion('Conexión: certificado de cliente (mTLS) y proxy',
+                      value=bool(connection)).classes('w-full').mark('env-connection'):
+        ui.label('Para las peticiones API de este ambiente (banco, ejecuciones, flujos y suites); no para las pruebas '
+                 'UI con navegador.').classes('text-xs text-gray-500')
+        ui.label('Certificado de cliente').classes('text-sm font-medium mt-1')
+        with ui.row().classes('gap-3 w-full'):
+            secret('client_cert', 'Secreto del certificado', 'env-client-cert')
+            secret('client_key', 'Secreto de la clave (si va aparte)', 'env-client-key')
+            secret('client_cert_password', 'Secreto con su contraseña (opcional)', 'env-client-cert-password')
+        ui.label('El valor del secreto es la ruta del archivo en esta máquina (.pem, .pfx o .p12) o el PEM mismo (desde '
+                 'una variable de entorno: el almacén de Windows no admite valores tan largos).')             .classes('text-xs text-gray-500')
+        ui.label('Proxy').classes('text-sm font-medium mt-2')
+        with ui.row().classes('gap-3 w-full'):
+            text('proxy_url', 'URL del proxy', 'http://proxy.empresa.com:8080', 'env-proxy-url', 'w-80')
+            text('proxy_username', 'Usuario (opcional)', '', 'env-proxy-user', 'w-48')
+            secret('proxy_password', 'Secreto con su contraseña', 'env-proxy-password')
+
+
 def _secret_names():
     return session.invoke('governance.secrets.list')['names']
 
@@ -251,6 +280,10 @@ def environment_edit(id: str = ''):
                 auth.on_value_change(lambda e: refresh_test_btn.props(f'label="Obtener {words(e.value)["noun"]} ahora"'))
 
             ui.separator().classes('my-2')
+            connection = dict(current.get('connection') or {})
+            _connection_fields(connection, names)
+
+            ui.separator().classes('my-2')
             ui.label('Variables ({{nombre}} en rutas, headers, body y pasos UI)').classes('font-medium')
             kv_editor(variables, 'Variable', 'Valor')
 
@@ -262,7 +295,7 @@ def environment_edit(id: str = ''):
                     'auth_type': auth.value, **_auth_fields(auth.value, secret.value, envvar.value, header_name.value,
                                                             key_in.value, details),
                     'token': token_source() if auth.value in ('bearer', 'api_key') else None,
-                    'variables': variables, 'session_mode': session_mode.value,
+                    'variables': variables, 'session_mode': session_mode.value, 'connection': connection,
                     **({'live_port': int(live_port.value)} if live_port.value else {}),
                     **({'bridge_port': int(mcp_port.value)} if mcp_port.value else {}),
                     'bridge_profile': mcp_profile.value or ''}}, project_id=pid)
