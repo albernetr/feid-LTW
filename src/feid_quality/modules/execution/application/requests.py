@@ -69,7 +69,8 @@ def technical_of(request: dict, path: str) -> dict:
             **({'follow_redirects': True} if request.get('follow_redirects') else {}),
             **({'descriptions': copy.deepcopy(request['descriptions'])} if request.get('descriptions') else {}),
             **({'disabled': copy.deepcopy(request['disabled'])} if request.get('disabled') else {}),
-            **({'path_params': dict(request['path_params'])} if request.get('path_params') else {})}
+            **({'path_params': dict(request['path_params'])} if request.get('path_params') else {}),
+            **({'verify_tls': False} if request.get('verify_tls') is False else {})}
 
 
 def request_key(method: str, environment: dict, path: str) -> str:
@@ -85,6 +86,7 @@ def result_of(fields: dict, body_limit: int) -> dict:
             'duration_ms': fields.get('duration_ms'), 'error': fields.get('error'),
             'headers': response.get('headers') or {}, 'body': body[:body_limit], 'size': response.get('size', len(body)),
             'redirects': response.get('redirects') or [], 'final_url': response.get('final_url') or '',
+            'tls_unverified': (fields.get('request') or {}).get('verify_tls') is False,
             'assertions': [{'passed': a['passed'], 'actual': a['actual'], 'rule': a['rule']}
                            for a in fields.get('assertions', [])]}
 

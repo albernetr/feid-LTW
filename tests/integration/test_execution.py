@@ -254,3 +254,53 @@ def test_a_path_parameter_fills_its_segment_or_stops_before_sending(project, cal
     assert empty['status'] == 'error' and 'item' in empty['error'] and not empty['request']
     found = call('execution.requests.placeholders', request={'url': 'http://x.test/users/:id/orders/:order'})
     assert found['path_parameters'] == ['id', 'order']
+
+
+@pytest.fixture
+def self_signed(tmp_path):
+    """An HTTPS server whose certificate nobody trusts, as a test server with its own certificate."""
+    import datetime as _dt
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, '127.0.0.1')])
+    now = _dt.datetime.now(_dt.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now).not_valid_after(now + _dt.timedelta(days=1))
+            .sign(key, hashes.SHA256()))
+    (tmp_path / 'c.pem').write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (tmp_path / 'k.pem').write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                       serialization.NoEncryption()))
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(b'{"status": "ok"}')
+    server = HTTPServer(('127.0.0.1', 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / 'c.pem', tmp_path / 'k.pem')
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f'https://127.0.0.1:{server.server_address[1]}'
+    server.shutdown()
+
+
+def test_a_certificate_is_checked_unless_a_request_says_otherwise_and_then_it_is_told(project, self_signed):
+    env = project.environment(self_signed)
+    checked = project.run(project.http('verifica', 'GET', '/salud', STATUS(200), environment=env))
+    assert checked['status'] == 'error' and checked['network_error']
+    unchecked = project.http('sin verificar', 'GET', '/salud', STATUS(201), environment=env, verify_tls=False)
+    record = project.run(unchecked)
+    assert record['http_status'] == 200 and record['request']['verify_tls'] is False
+    failure = project('execution.failure.get', record_id=record['id'])['failure']
+    assert ' -k ' in failure['repro']['curl'] and 'TLS sin verificar' in failure['brief_markdown']

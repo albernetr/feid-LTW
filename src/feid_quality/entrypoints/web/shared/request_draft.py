@@ -39,6 +39,7 @@ def request_of(draft: dict) -> dict:
             'body': draft.get('body') or '', 'variables': rows_to_dict(draft.get('variables') or []),
             'assertions': copy.deepcopy(draft.get('assertions') or []), 'extract': copy.deepcopy(draft.get('extract') or []),
             'timeout': draft.get('timeout') or 20, 'follow_redirects': bool(draft.get('follow_redirects')),
+            'verify_tls': draft.get('verify_tls', True) is not False,
             'descriptions': descriptions_of(draft), 'disabled': disabled_of(draft),
             'path_params': {k: str(v) for k, v in (draft.get('path_params') or {}).items() if str(v or '').strip()},
             'chat': copy.deepcopy(draft.get('chat'))}

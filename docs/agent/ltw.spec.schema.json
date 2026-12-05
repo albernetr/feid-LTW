@@ -131,6 +131,9 @@
           "follow_redirects": {
             "type": "boolean"
           },
+          "verify_tls": {
+            "type": "boolean"
+          },
           "path_params": {
             "type": "object",
             "additionalProperties": {

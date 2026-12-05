@@ -44,9 +44,12 @@ class HttpxTransport:
         self._factory = client_factory
 
     @contextmanager
-    def session(self, timeout: float) -> Iterator[_Sender]:
+    def session(self, timeout: float, verify: bool = True) -> Iterator[_Sender]:
+        """`verify=False` only when a request asks for it: its certificate is not checked (and it is reported)."""
+        extra = {} if verify else {'verify': False}
         try:
-            client = self._factory(timeout=timeout, follow_redirects=False, trust_env=False, max_redirects=MAX_REDIRECTS)
+            client = self._factory(timeout=timeout, follow_redirects=False, trust_env=False, max_redirects=MAX_REDIRECTS,
+                                   **extra)
         except httpx.TransportError as exc:
             raise TransportFailure(type(exc).__name__, str(exc)) from exc
         with client:

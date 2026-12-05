@@ -743,7 +743,13 @@ class _Workbench:
         self.strip_view.refresh()
 
     def _draw_redirects(self, result):
-        """Redirects are never silent: the hops that were followed, or the one that was not."""
+        """Redirects are never silent: the hops that were followed, or the one that was not. Nor is a TLS left
+        unverified."""
+        if result.get('tls_unverified'):
+            with ui.row().classes('mx-3 mt-2 px-3 py-1 items-center gap-2 no-wrap rounded').style(
+                    'background:#fef2f2;border:1px solid #ef4444').mark('wb-tls-warning'):
+                ui.icon('gpp_maybe', color='negative', size='sm')
+                ui.label('TLS sin verificar: no se comprobó el certificado del servidor').classes('text-sm text-red-800')
         hops = result.get('redirects') or []
         if hops:
             with ui.column().classes('mx-3 mt-2 px-3 py-2 gap-1 rounded').style(
@@ -1291,6 +1297,9 @@ class _Workbench:
                     for name in overflow:
                         ui.menu_item(name, on_click=lambda _, n=name: choose(n)).mark(f'wb-req-more-{name.lower()}')
             # always in sight: Ajustes is behind «»»
+            badge('TLS sin verificar', 'negative', classes='text-xs ml-2').mark('wb-tls-unverified') \
+                .tooltip('No se comprueba el certificado del servidor (» Ajustes)') \
+                .bind_visibility_from(draft, 'verify_tls', backward=lambda v: v is False)
             badge('Sigue redirecciones', 'warning', classes='text-xs ml-2').mark('wb-follows-redirects') \
                 .tooltip('Cada salto queda registrado; la respuesta es la del destino final (» Ajustes)') \
                 .bind_visibility_from(draft, 'follow_redirects')
@@ -1318,6 +1327,11 @@ class _Workbench:
                     .mark('wb-timeout')
                 ui.label('Si el servicio no responde en ese tiempo, el envío termina en error.') \
                     .classes('text-xs text-gray-500')
+                ui.checkbox('Verificar el certificado TLS').bind_value(draft, 'verify_tls').classes('mt-2') \
+                    .mark('wb-verify-tls')
+                ui.label('Apágalo solo para un servidor de pruebas con certificado propio o vencido: sin verificar, '
+                         'cualquiera en el camino podría hacerse pasar por él. Queda registrado en el historial, la '
+                         'evidencia y el brief (el curl lleva -k).').classes('text-xs text-gray-500')
                 ui.checkbox('Seguir redirecciones').bind_value(draft, 'follow_redirects').classes('mt-2') \
                     .mark('wb-follow-redirects')
                 ui.label('Por omisión no se siguen: se prueba exactamente lo que responde este servicio (un 301/302 '

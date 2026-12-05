@@ -22,7 +22,8 @@ def leaf(view: dict, name: str | None = None) -> dict:
     if view['kind'] == 'api':
         sent = view['request'] or {}
         step['request'] = {'method': sent.get('method'), 'url': sent.get('url'), 'headers': sent.get('headers') or {},
-                           'query': sent.get('query') or {}, 'body': sent.get('body')}
+                           'query': sent.get('query') or {}, 'body': sent.get('body'),
+                           **({'verify_tls': False} if sent.get('verify_tls') is False else {})}
         step['http_status'] = view['http_status']
         step['response'] = {'body': (view['response'] or {}).get('body', '')}
         step['redirects'] = list((view['response'] or {}).get('redirects') or [])   # followed: each hop is evidence

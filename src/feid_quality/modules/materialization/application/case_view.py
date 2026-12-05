@@ -38,6 +38,8 @@ def case_of(data: dict) -> dict:
             case['disabled'] = technical['disabled']
         if technical.get('path_params'):
             case['path_params'] = technical['path_params']
+        if technical.get('verify_tls') is False:
+            case['verify_tls'] = False
         if technical.get('chat'):
             case['chat'] = technical['chat']
     updated = data['updated_at']

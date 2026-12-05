@@ -60,6 +60,7 @@ Reglas:
 - **Parámetros de ruta**: `"path": "/users/:id"` con `"path_params": {"id": "{{uid}}"}`; un `:nombre` sin valor termina en error sin enviar nada.
 - **Filas apagadas**: `"disabled": {"headers": {"X-Debug": "1"}}` se guardan con el caso y no se envían.
 - **Descripciones**: `"descriptions": {"headers": {"X-Tenant": "el cliente"}, "query": {…}, "variables": {…}}` dice para qué sirve cada uno; solo se guardan las de nombres que el caso tiene.
+- **TLS**: el certificado se verifica siempre; `"verify_tls": false` lo apaga para un servidor de pruebas con certificado propio, y queda en `ltw.failure/1` (`request.verify_tls`, curl con `-k`).
 - **Redirecciones**: por omisión no se siguen (un `302` se prueba tal cual, con su `Location`). Con `"follow_redirects": true` se siguen hasta 10; las aserciones evalúan la respuesta final y cada salto queda en `ltw.failure/1` (`response.redirects`, `response.final_url`) y en el `curl` de reproducción (`-L`).
 
 ## Línea de comandos

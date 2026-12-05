@@ -62,6 +62,8 @@ def _http(technical: dict) -> dict:
         cleaned['timeout'] = int(timeout) if timeout == int(timeout) else timeout
     if technical.get('follow_redirects'):   # kept only when on: what already exists does not change
         cleaned['follow_redirects'] = True
+    if technical.get('verify_tls') is False:   # the certificate is not checked: kept only when so
+        cleaned['verify_tls'] = False
     path_params = {k: v for k, v in _pairs(technical.get('path_params'), 'path_params').items() if v.strip()}
     if path_params:   # the values of the :name segments of the path
         cleaned['path_params'] = path_params

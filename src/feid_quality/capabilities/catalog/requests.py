@@ -47,6 +47,7 @@ class RequestIn(_Model):
     extract: list = []
     timeout: float = Field(20, gt=0, le=600)
     follow_redirects: bool = Field(False, description='Seguir las redirecciones (cada salto queda registrado); por omisión no')
+    verify_tls: bool = Field(True, description='Verificar el certificado del servidor (por omisión sí; apagarlo queda registrado)')
     path_params: dict = Field({}, description='Valor de cada segmento :nombre de la ruta (/users/:id)')
     disabled: dict = Field({}, description='Filas apagadas que se conservan sin enviarse: {headers|query|variables: {nombre: valor}}')
     descriptions: dict = Field({}, description='Para qué sirve cada header, query o variable: {headers|query|variables: {nombre: texto}}')
@@ -346,7 +347,8 @@ def _curl(ctx: CapabilityContext, data: RequestRef) -> CurlOutput:
     path = execution.apply_path_parameters(technical['path'], technical.get('path_params') or {}, strict=False)
     return CurlOutput(command=execution.curl_command(technical['method'], environment['base_url'].rstrip('/') + path,
                                                      technical['headers'], technical['body'], technical['query'],
-                                                     bool(technical.get('follow_redirects'))))
+                                                     bool(technical.get('follow_redirects')),
+                                                     technical.get('verify_tls') is False))
 
 
 class ConnectivityOutput(BaseModel):

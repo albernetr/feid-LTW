@@ -31,7 +31,7 @@ class HttpSender(Protocol):
 
 
 class HttpTransport(Protocol):
-    def session(self, timeout: float) -> AbstractContextManager[HttpSender]:
+    def session(self, timeout: float, verify: bool = True) -> AbstractContextManager[HttpSender]:
         """One client for a request and its possible retry. Raises TransportFailure when nothing answers."""
 
 
@@ -128,7 +128,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
         fields = {'status': 'passed' if ok else 'failed', 'http_status': response.status_code,
                   'duration_ms': duration_ms, 'assertions': assertions, 'extracted': extracted,
                   'request': {'method': technical['method'], 'url': url, 'headers': redact_headers(sent), 'query': query,
-                              'body': _bounded(body)},
+                              'body': _bounded(body),
+                              **({'verify_tls': False} if technical.get('verify_tls') is False else {})},
                   'enriched': enriched,
                   'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT],
                                'size': len(response.text)}}
@@ -162,7 +163,8 @@ def _send(technical, environment, ports, values, secrets, url, headers, query, b
         _authenticate(headers, kind, auth, token)
     elif kind != 'none':
         raise ValueError('Autenticación no soportada en esta versión.')
-    with ports.transport.session(timeout=technical.get('timeout', 20)) as sender:
+    verify = technical.get('verify_tls', True) is not False
+    with ports.transport.session(timeout=technical.get('timeout', 20), **({} if verify else {'verify': False})) as sender:
         follow = bool(technical.get('follow_redirects'))
         request = HttpRequest(technical['method'], url, headers, query or {}, body, technical.get('timeout', 20), follow)
         response = sender.send(request)

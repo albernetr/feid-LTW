@@ -33,9 +33,9 @@ class FailurePorts(Protocol):
         """The drift observed in the traffic of that interface: [{kind, where, detail, count}]."""
 
 
-def curl_command(method, url, headers=None, body=None, query=None, follow_redirects=False) -> str:
+def curl_command(method, url, headers=None, body=None, query=None, follow_redirects=False, insecure=False) -> str:
     """Reproduction command. Redacted header values become environment variables to fill in."""
-    parts = ['curl', '-sS', '-i', *(['-L'] if follow_redirects else []), '-X', method]
+    parts = ['curl', '-sS', '-i', *(['-L'] if follow_redirects else []), *(['-k'] if insecure else []), '-X', method]
     for key, value in (headers or {}).items():
         shown = f'${{{re.sub(r"[^A-Z0-9]", "_", key.upper())}}}' if value == '[REDACTED]' else value
         parts += ['-H', f'{key}: {shown}']
@@ -217,7 +217,8 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
         'suite_step': step, 'previous_steps': previous,
         'environment': {'name': environment.get('name'), 'base_url': environment.get('base_url')},
         'request': {'method': request.get('method'), 'url': request.get('url'), 'headers': request.get('headers') or {},
-                    'query': request.get('query') or {}, 'body': request.get('body')} if request else None,
+                    'query': request.get('query') or {}, 'body': request.get('body'),
+                    **({'verify_tls': False} if request.get('verify_tls') is False else {})} if request else None,
         'enrichment_applied': view['enriched'],
         'expected': {'rules': goal_rules, 'failed': failing, 'passed_count': passing},
         'response': {'status': status, 'duration_ms': view['duration_ms'], 'headers': response.get('headers') or {},
@@ -230,7 +231,8 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
                           'observed_drift': _observed_drift(view, ports)},
         'corrected_request_example': _corrected_request_example(view, diagnosis['category'], ports),
         'repro': {'curl': curl_command(request['method'], request['url'], request.get('headers'), request.get('body'),
-                                       request.get('query'), bool(response.get('redirects'))) if request else None,
+                                       request.get('query'), bool(response.get('redirects')),
+                                       request.get('verify_tls') is False) if request else None,
                   'ltw': rerun_command},
         'fix_goal': 'Hacer que la prueba pase sin debilitar sus aserciones: ' +
                     ('; '.join(goal_rules) if goal_rules else 'la petición debe responder correctamente') + '.',
@@ -249,6 +251,8 @@ def brief_markdown(f: dict) -> str:
                   'Pasos previos: ' + (', '.join(f'{p["alias"]}={p["status"]}' for p in f['previous_steps']) or 'ninguno')
                   + '.', '']
     if f.get('request'):
+        if f['request'].get('verify_tls') is False:
+            lines += ['> ⚠ **TLS sin verificar**: no se comprobó el certificado del servidor (el curl lleva `-k`).', '']
         lines += ['## Qué se envió', '```http', f'{f["request"]["method"]} {f["request"]["url"]}']
         lines += [f'{k}: {v}' for k, v in (f['request']['headers'] or {}).items()]
         if f['request'].get('body') is not None:

@@ -87,6 +87,9 @@ def _http(record: dict, project_id: str) -> None:
     sent = record['request']
     if sent:
         ui.label(f'{sent.get("method", "")} {sent.get("url", "")}').classes('font-mono text-sm')
+        if sent.get('verify_tls') is False:
+            ui.label('⚠ TLS sin verificar: no se comprobó el certificado del servidor').classes(
+                'text-sm font-medium text-red-700').mark('detail-tls-unverified')
         hops = (record['response'] or {}).get('redirects') or []
         if hops:     # followed on purpose: never silent
             with ui.column().classes('w-full gap-0 px-2 py-1 rounded').style(
