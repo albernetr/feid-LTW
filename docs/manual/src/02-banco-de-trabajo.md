@@ -16,7 +16,7 @@ Arrastra los separadores para cambiar el tamaño de las zonas. LTW recuerda tu d
 
 > **Puedes explorar sin proyecto.** Enviar peticiones no necesita proyecto ni ambiente. El proyecto activo (arriba a la derecha) hace falta para guardar pruebas, ver el detalle y la evidencia, capturar la pantalla y reportar defectos.
 
-## 6.1 Banco completo o de un solo tipo
+## 6.1 Banco completo, de un tipo o de varios
 
 | Menú | Qué muestra |
 |---|---|
@@ -25,7 +25,7 @@ Arrastra los separadores para cambiar el tamaño de las zonas. LTW recuerda tu d
 | **Casos UI** | Solo pruebas de navegador (capítulo [9](#cap-9)). |
 | **Conversaciones** | Solo conversaciones (capítulo [10](#cap-10)). |
 
-En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peticiones API**). Arriba del árbol, un selector cambia de vista desde cualquiera de ellas: **Banco completo**, **Peticiones API**, **Conversaciones** o **Pruebas UI**. Lo que tienes abierto te acompaña: al banco completo van todas las pestañas; a una vista de un tipo, solo las de ese tipo. Cada vista recuerda sus propias pestañas.
+En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peticiones API**). Arriba del árbol, un selector elige qué tipos ves: marca **Peticiones API**, **Pruebas UI** y/o **Conversaciones**; la vista cambia al cerrar la lista. Con uno, es esa vista; con varios (por ejemplo API + UI), el árbol, el historial, las colecciones, las pestañas y **Nueva** muestran solo esos tipos; sin ninguno (o con los tres) es el **Banco completo**, el único con flujos y suites, porque mezclan tipos. Lo que tienes abierto te acompaña: al banco completo van todas las pestañas; a otra vista, solo las de sus tipos. Cada vista recuerda sus propias pestañas, y su dirección (`/workbench?focus=api,ui`) se puede guardar como favorito.
 
 ## 6.2 Las pestañas
 

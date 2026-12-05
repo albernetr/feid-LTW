@@ -44,14 +44,14 @@ def draw_tree(wb):
         ui.button(icon='create_new_folder', on_click=lambda: new_collection_dialog(wb)) \
             .props('flat round dense size=sm color=primary').tooltip('Nueva colección').mark('wb-new-collection')
     query = wb.query.strip().lower()
-    kind = drafts.ITEM_KINDS.get(wb.focus)
+    shown = {drafts.ITEM_KINDS[k] for k in wb.kinds} if wb.focus else None     # the kinds of its view (WB-21)
     found = visible(wb)
     if not found:
         ui.label('Todavía no tienes colecciones: guarda algo «En una colección» o créala con el botón de arriba.') \
             .classes('text-gray-500 text-sm')
     active_id = (wb.tab['draft'].get('source') or {}).get('id')
     for collection in found:
-        items = [i for i in collection['items'] if (not kind or i['kind'] == kind)
+        items = [i for i in collection['items'] if (not shown or i['kind'] in shown)
                  and (not query or query in i['title'].lower() or query in collection['title'].lower())]
         if query and not items and query not in collection['title'].lower():
             continue
@@ -67,7 +67,7 @@ def draw_tree(wb):
                             .mark('wb-collection-menu'):
                         _collection_menu(wb, collection)
                 _drop_target(wb, header_row, collection, '')      # its top
-            _draw_folder(wb, collection, '', items, active_id, show_all=not query and not kind)
+            _draw_folder(wb, collection, '', items, active_id, show_all=not query and not shown)
 
 
 def _draw_folder(wb, collection, path: str, items: list, active_id, show_all: bool) -> None:

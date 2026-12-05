@@ -56,6 +56,22 @@ FOCUS_LABELS = {'api': ('Solo peticiones API', 'Nueva petición API'), 'ui': ('S
                 'chat': ('Solo conversaciones', 'Nueva conversación')}
 VIEW_OPTIONS = {'': 'Banco completo', 'api': 'Peticiones API', 'chat': 'Conversaciones', 'ui': 'Pruebas UI'}
 KIND_OF_STEP = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind -> implementation / session kind
+SINGLE_KINDS = ('api', 'ui', 'chat')
+
+
+def parse_focus(value) -> str:
+    """A view of the bench (WB-21): one kind ('api'), several ('api,ui') or every one (''), in a fixed order."""
+    wanted = {k.strip() for k in str(value or '').split(',')}
+    kinds = [k for k in SINGLE_KINDS if k in wanted]
+    return '' if not kinds or len(kinds) == len(SINGLE_KINDS) else ','.join(kinds)
+
+
+def kinds_of(focus: str) -> tuple:
+    return tuple(focus.split(',')) if focus else SINGLE_KINDS
+
+
+def focus_label(focus: str) -> str:
+    return ' + '.join(VIEW_OPTIONS[k] for k in kinds_of(focus)) if focus else VIEW_OPTIONS['']
 KIND_ICONS_OF_TAB = {'ui': 'web', 'chat': 'forum', 'flow': 'account_tree', 'suite': 'folder_special'}
 HTTP_METHODS = list(_HTTP_METHODS)
 GENERATE_MODES = {'exact': 'Respuesta exacta (ignorando campos volátiles)', 'structure': 'Solo estructura (JSON Schema)',
@@ -173,8 +189,8 @@ def _short_target(key):
 
 def workbench_page(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = '',
                    focus: str = '', name: str = '', url: str = '', flow: str = '', suite: str = '', new: str = ''):
-    focus = focus if focus in FOCUS else ''
-    title, route = FOCUS[focus]
+    focus = parse_focus(focus)
+    title, route = FOCUS.get(focus) or (f'Banco · {focus_label(focus)}', ROUTE)
     with frame(title, route, wide=True):
         prefill = None
         if not item and method:
@@ -183,7 +199,7 @@ def workbench_page(item: str = '', method: str = '', path: str = '', environment
             prefill = ('ui', (name, url, module))
         elif flow or suite:
             prefill = ('flow', flow) if flow else ('suite', suite)
-        elif new in drafts.KINDS and (not focus or new == focus):
+        elif new in drafts.KINDS and (not focus or new in kinds_of(focus)):
             prefill = ('new', new)
         _Workbench('' if prefill and prefill[0] in ('flow', 'suite') else focus).build(item, prefill)
 
@@ -231,7 +247,7 @@ class _Workbench:
         same_version = (stored or {}).get('version') == drafts.FINGERPRINT_VERSION
         for saved in (stored or {}).get('tabs') or []:
             if isinstance(saved, dict) and isinstance(saved.get('draft'), dict) \
-                    and (not focus or drafts.kind_of(saved['draft']) == focus):
+                    and (not focus or drafts.kind_of(saved['draft']) in kinds_of(focus)):
                 if not same_version and drafts.kind_of(saved['draft']) in drafts.COMPOSITES:
                     continue    # a flow or suite remembered in another shape reopens from the tree instead
                 restored = self._tab(saved['draft'], saved.get('clean') if same_version else None, saved.get('id'))
@@ -281,8 +297,13 @@ class _Workbench:
     # ------------------------------------------------------------------ tabs
 
     @property
+    def kinds(self) -> tuple:
+        """The kinds this view shows (WB-21): every one in the full bench."""
+        return kinds_of(self.focus)
+
+    @property
     def default_kind(self):
-        return self.focus or 'api'
+        return self.kinds[0] if self.focus else 'api'
 
     @staticmethod
     def _tab(draft, clean=None, tab_id=None):
@@ -373,6 +394,7 @@ class _Workbench:
     def switch_view(self, focus):
         """Moves to the full workbench ('') or to one focused on a kind, taking along the open tabs that fit
         there (none is duplicated): every tab to the full one, only those of its kind to a focused one."""
+        focus = parse_focus(focus)
         if focus == self.focus:
             return
         self.persist()
@@ -381,7 +403,7 @@ class _Workbench:
         known = {((t.get('draft') or {}).get('source') or {}).get('id') for t in tabs} - {None}
         active = (stored or {}).get('active')
         for tab in self.tabs:
-            if focus and drafts.kind_of(tab['draft']) != focus:
+            if focus and drafts.kind_of(tab['draft']) not in kinds_of(focus):
                 continue
             source_id = (tab['draft'].get('source') or {}).get('id')
             if source_id and source_id in known:
@@ -1091,11 +1113,18 @@ class _Workbench:
             self.tree_list.refresh()
         with ui.column().classes('wb-tree w-full gap-1 p-2 no-wrap'):
             with ui.row().classes('w-full items-center gap-1 no-wrap'):
-                if self.focus:
+                if self.focus in FOCUS_LABELS:      # several kinds: the selector already says which
                     badge(FOCUS_LABELS[self.focus][0], 'primary', classes='text-xs').mark('wb-focus')
                 ui.space()
-                ui.select(VIEW_OPTIONS, value=self.focus, on_change=lambda e: self.switch_view(e.value or '')) \
-                    .props('dense borderless options-dense').classes('text-sm').mark('wb-view')
+                # one kind, several or all (WB-21): the view changes when the list closes, not on every click
+                chosen = {'value': list(self.kinds) if self.focus else []}
+                ui.select({k: VIEW_OPTIONS[k] for k in SINGLE_KINDS}, multiple=True, value=chosen['value'],
+                          on_change=lambda e: chosen.__setitem__('value', [e.value] if isinstance(e.value, str)
+                                                                  else list(e.value or []))) \
+                    .props(f'dense borderless options-dense display-value="{focus_label(self.focus)}"') \
+                    .classes('text-sm').mark('wb-view') \
+                    .tooltip('Qué tipos ves: uno, varios o ninguno (el banco completo, con flujos y suites)') \
+                    .on('popup-hide', lambda: self.switch_view(','.join(chosen['value'])))
             ui.toggle({'saved': 'Pruebas', 'collections': 'Colecciones', 'history': 'Historial'}, value=self.tree_mode,
                       on_change=lambda e: set_mode(e.value)).props('dense no-caps spread').classes('w-full') \
                 .mark('wb-tree-mode')
@@ -1122,7 +1151,7 @@ class _Workbench:
                      'tu historial.').classes('text-gray-500 text-sm')
             return
         query = self.query.strip().lower()
-        kinds = {KIND_OF_STEP[self.focus]} if self.focus else {'HTTP', 'UI', 'CONVERSATION'}
+        kinds = {KIND_OF_STEP[k] for k in self.kinds}
         implementations = [i for i in session.invoke('materialization.implementations.list', {'standalone': True},
                                                      project_id=self.pid)['implementations']
                            if i['kind'] in kinds and (not query or query in i['title'].lower())]
@@ -1198,9 +1227,11 @@ class _Workbench:
                     .tooltip('Agregar al flujo o a la suite abierta').mark('wb-tree-add')
 
     def _draw_history(self):
-        records = session.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200,
-                                                             'kind': KIND_OF_STEP.get(self.focus)},
+        single = KIND_OF_STEP[self.kinds[0]] if self.focus and len(self.kinds) == 1 else None
+        records = session.invoke('exploration.records.list', {'query': self.query[:255], 'limit': 200, 'kind': single},
                                 project_id=self.pid)['records']
+        if self.focus:      # several kinds: only theirs
+            records = [r for r in records if r.get('kind') in {KIND_OF_STEP[k] for k in self.kinds}]
         if not records:
             ui.label('Aquí aparecerán tus peticiones (solo las ves tú).').classes('text-gray-500 text-sm p-2')
             return
@@ -1256,8 +1287,8 @@ class _Workbench:
         self.tree_list.refresh()
 
     def _clear(self):
-        removed = session.invoke('exploration.records.clear', {'kind': KIND_OF_STEP.get(self.focus)},
-                                project_id=self.pid)['removed']
+        removed = sum(session.invoke('exploration.records.clear', {'kind': kind}, project_id=self.pid)['removed']
+                      for kind in ([KIND_OF_STEP[k] for k in self.kinds] if self.focus else [None]))
         ui.notify(f'{removed} petición(es) quitadas del historial', type='positive')
         self.tree_list.refresh()
 
@@ -1284,7 +1315,7 @@ class _Workbench:
             if not wrapped:
                 ui.button(icon='chevron_right', on_click=lambda: scroll(300)).props('flat round dense size=sm color=grey') \
                     .classes('mb-1 shrink-0').mark('wb-tabs-right')
-            if self.focus:
+            if self.focus in FOCUS_LABELS:
                 ui.button(FOCUS_LABELS[self.focus][1].split(' ', 1)[0], icon='add', on_click=lambda: self.new_tab()) \
                     .props('flat dense no-caps color=primary').classes('ml-1 mb-1 shrink-0') \
                     .tooltip(FOCUS_LABELS[self.focus][1]).mark('wb-new-tab')
@@ -1293,7 +1324,8 @@ class _Workbench:
                         .classes('ml-1 mb-1 shrink-0').mark('wb-new-tab'):
                     with ui.menu():
                         for kind, label in drafts.KINDS.items():
-                            ui.menu_item(label, on_click=lambda _, k=kind: self.new_tab(k)).mark(f'wb-new-{kind}')
+                            if not self.focus or kind in self.kinds:      # in a view of several kinds, theirs
+                                ui.menu_item(label, on_click=lambda _, k=kind: self.new_tab(k)).mark(f'wb-new-{kind}')
             ui.button(icon='unfold_less' if wrapped else 'unfold_more', on_click=self.toggle_wrap) \
                 .props('flat round dense size=sm color=grey').classes('mb-1 shrink-0').mark('wb-tabs-wrap') \
                 .tooltip('Una sola fila de pestañas' if wrapped else 'Ver todas las pestañas')

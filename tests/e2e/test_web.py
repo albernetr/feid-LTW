@@ -199,5 +199,6 @@ async def test_the_workbench_remembers_a_favourite_tab_and_moves_between_views(s
     await eventually(lambda: any(t.get('pinned') for t in remembered().get('tabs', [])))
     signed_in.find(marker='wb-view').click()
     signed_in.find('Pruebas UI').click()
+    signed_in.find(marker='wb-view').trigger('popupHide')      # the view changes when its list closes (WB-21)
     await signed_in.should_see('Solo pruebas UI')
     await signed_in.should_see(marker='wb-run')       # a new focused view opens with a tab of its kind
