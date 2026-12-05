@@ -11,7 +11,7 @@ python run.py
 
 `install.bat` crea `.venv`, instala `requirements.txt` y Chromium de Playwright. Se requiere Python 3.11 o superior. `python run.py --help` lista los modos de la línea de comandos: la aplicación web, el scheduler (`--scheduler`), el protocolo de agentes (`--run`, `--validate`, `--schema`), el reporte de estatus, la exploración de contratos, la base de datos (`--check-storage`, `--prepare-storage`) y el reinicio (`--reset-workspace`).
 
-Los datos de una instalación van en la carpeta que da `FEID_QUALITY_HOME`; si no está definida, en `data/` junto al programa (si esa carpeta ya existe y se puede escribir, o con `FEID_QUALITY_PORTABLE=1`) o en la carpeta del usuario (`%LOCALAPPDATA%\FEID Quality`). Para probar sin tocar tus datos, apunta `FEID_QUALITY_HOME` a una carpeta vacía.
+Los datos de una instalación van en la carpeta que da `FEID_QUALITY_HOME`; si no está definida, en `data/` junto al programa (la raíz del repo al correr desde el código; junto al ejecutable en `dist/`), que se crea si no existe. Solo si esa carpeta no se puede escribir se usa la del usuario (`%LOCALAPPDATA%\FEID Quality`). Para probar sin tocar tus datos, apunta `FEID_QUALITY_HOME` a una carpeta vacía.
 
 ## Cómo está hecho
 

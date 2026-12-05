@@ -81,7 +81,7 @@ Uno por agregado, en `modules/<contexto>/infrastructure/persistence/`, implement
 
 ## 8. Ubicación de los datos
 
-- Directorio de datos (`platform/config/data_dir`): `FEID_QUALITY_HOME`; si no, una carpeta `data` junto al programa (modo portátil; con `FEID_QUALITY_PORTABLE=1` se crea); si no, el del usuario (en Windows, `%LOCALAPPDATA%\FEID Quality\`).
+- Directorio de datos (`platform/config/data_dir`): `FEID_QUALITY_HOME`; si no, la carpeta `data` junto al programa, ruta relativa a donde se despliega (se crea si no existe); solo si esa carpeta no se puede escribir, el del usuario (en Windows, `%LOCALAPPDATA%\FEID Quality\`).
 - Dentro: `feid_quality.sqlite3`, `evidence/<run_id>/`, `logs/`, `reports/`.
 - La evidencia vive en archivos; la base guarda ruta relativa, tamaño y `sha256`.
 - Los secretos nunca se guardan en la base: keyring o variables de entorno; la base solo guarda **nombres**.

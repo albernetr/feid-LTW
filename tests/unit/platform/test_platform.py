@@ -6,17 +6,15 @@ from feid_quality.platform.llm import transport
 from feid_quality.platform.observability.json_log import JsonLinesLog, redact
 
 
-def test_the_data_folder_is_the_given_one_the_portable_one_or_the_users(tmp_path, monkeypatch):
+def test_the_data_folder_is_the_given_one_else_the_one_next_to_the_program(tmp_path, monkeypatch):
     monkeypatch.setattr(data_dir, 'program_dir', lambda: tmp_path)
     monkeypatch.setattr(data_dir, 'user_data_dir', lambda: tmp_path / 'user')
-    monkeypatch.delenv(data_dir.HOME_ENV)
-    monkeypatch.delenv(data_dir.PORTABLE_ENV, raising=False)
-    assert data_dir.feid_quality_data_dir() == tmp_path / 'user'
-    monkeypatch.setenv(data_dir.PORTABLE_ENV, '1')
-    assert data_dir.feid_quality_data_dir() == tmp_path / 'data'
-    monkeypatch.delenv(data_dir.PORTABLE_ENV)
+    monkeypatch.delenv(data_dir.HOME_ENV, raising=False)
+    assert data_dir.feid_quality_data_dir() == tmp_path / 'data'          # not there yet: it will be made
     (tmp_path / 'data').mkdir()
     assert data_dir.feid_quality_data_dir() == tmp_path / 'data'
+    monkeypatch.setattr(data_dir.os, 'access', lambda path, mode: False)  # read-only install folder
+    assert data_dir.feid_quality_data_dir() == tmp_path / 'user'
     monkeypatch.setenv(data_dir.HOME_ENV, str(tmp_path / 'given'))
     assert data_dir.feid_quality_data_dir() == tmp_path / 'given'
 

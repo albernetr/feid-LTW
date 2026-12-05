@@ -41,7 +41,7 @@ python run.py                # interfaz web
 python run.py --scheduler    # scheduler (un proceso por workspace)
 ```
 
-**Los datos** (base SQLite, `evidence\` y `logs\`) están en `%LOCALAPPDATA%\FEID Quality`. Si junto a la aplicación hay una carpeta `data`, se usa esa: copiar la carpeta de la aplicación copia también el trabajo (con `FEID_QUALITY_PORTABLE=1` se crea sola). Variables opcionales: `FEID_QUALITY_HOME` (otra carpeta de datos) y `LTW_PORT` (puerto, 8080 por defecto). Los secretos no van en la base: están en el Administrador de credenciales de Windows.
+**Los datos** (base SQLite, `evidence\` y `logs\`) están en la carpeta `data` junto a la aplicación, que se crea sola: copiar la carpeta de la aplicación copia también el trabajo. Solo si esa carpeta no se puede escribir (p. ej. en `Program Files`) se usa `%LOCALAPPDATA%\FEID Quality`. Variables opcionales: `FEID_QUALITY_HOME` (otra carpeta de datos) y `LTW_PORT` (puerto, 8080 por defecto). Los secretos no van en la base: están en el Administrador de credenciales de Windows.
 
 ## Qué incluye
 

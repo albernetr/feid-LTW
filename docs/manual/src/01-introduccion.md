@@ -119,7 +119,7 @@ Tu nombre aparece arriba a la derecha. Desde ahí, **Usuarios** lista las cuenta
 
 ## 2.5 Dónde se guardan los datos
 
-Por defecto, en tu perfil: `%LOCALAPPDATA%\FEID Quality`. Si junto a la aplicación hay una carpeta `data`, se usa esa (**modo portátil**; con `FEID_QUALITY_PORTABLE=1` se crea sola). Si defines `FEID_QUALITY_HOME`, se usa esa carpeta. **Inicio** muestra al pie cuál está en uso. Dentro:
+Por defecto, en la carpeta `data` junto a la aplicación (se crea sola la primera vez). Si la carpeta de la aplicación no se puede escribir (por ejemplo, en `Program Files`), en tu perfil: `%LOCALAPPDATA%\FEID Quality`. Si defines `FEID_QUALITY_HOME`, se usa esa carpeta. **Inicio** muestra al pie cuál está en uso. Dentro:
 
 | Ruta | Contenido |
 |---|---|
@@ -128,7 +128,7 @@ Por defecto, en tu perfil: `%LOCALAPPDATA%\FEID Quality`. Si junto a la aplicaci
 | `logs\` | Registro de la aplicación en formato JSON (con secretos ocultos). |
 | `storage_config.json` | La conexión a Azure SQL, si la configuraste (sin la contraseña). |
 
-En modo portátil, copiar la carpeta de la aplicación copia también tu trabajo. Los **secretos** (tokens, claves) **no** están en la base: se guardan en el **Administrador de credenciales de Windows**.
+Copiar la carpeta de la aplicación copia también tu trabajo. Los **secretos** (tokens, claves) **no** están en la base: se guardan en el **Administrador de credenciales de Windows**.
 
 > **Si venías de la versión 1:** sus datos no se leen. Para traerlos, abre una vez esa carpeta de datos con el commit `d0294a3`, que los migra; después actualiza.
 
@@ -139,7 +139,6 @@ En modo portátil, copiar la carpeta de la aplicación copia también tu trabajo
 | `LTW_PORT` | Puerto de la interfaz | `8080` |
 | `LTW_SHOW` | `0`: no abre el navegador al arrancar | `1` |
 | `FEID_QUALITY_HOME` | Carpeta de datos alternativa (por ejemplo, una carpeta compartida) | la de 2.5 |
-| `FEID_QUALITY_PORTABLE` | `1`: crea y usa `data` junto a la aplicación | — |
 | `LTW_AGENT_TOKEN` | Token fijo para la API local de agentes | se genera uno y se guarda |
 | `LTW_STORAGE_SECRET` | Clave de la sesión del navegador | un valor fijo local |
 | `LTW_BACKEND` | `azure_sql` o `sqlite`: manda sobre lo elegido en **Base de datos** | lo elegido ahí (`sqlite`) |
@@ -151,7 +150,7 @@ Ejemplo para usar otro puerto: `set LTW_PORT=8090` y luego `python run.py`.
 
 ## 2.7 Actualizar y desinstalar
 
-- **Actualizar:** descomprime la nueva versión en otra carpeta y ejecuta `scripts\install.bat`. En modo portátil, copia además tu carpeta `data\`.
+- **Actualizar:** descomprime la nueva versión en otra carpeta y ejecuta `scripts\install.bat`. Copia además tu carpeta `data\` desde la versión anterior.
 - **Desinstalar:** cierra la aplicación y borra su carpeta y la de datos. Los secretos quedan en el Administrador de credenciales (servicio `local-test-workspace`); bórralos desde ahí.
 
 ---

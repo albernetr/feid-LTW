@@ -1,5 +1,6 @@
-"""Where an installation keeps its data (docs/architecture/persistence-model.md section 8): `FEID_QUALITY_HOME`; a `data`
-folder next to the program, which makes it portable; or the per-user folder of the operating system."""
+"""Where an installation keeps its data (docs/architecture/persistence-model.md section 8): `FEID_QUALITY_HOME`; otherwise
+the `data` folder next to the program (relative to where it is deployed), made if missing; the per-user folder of the
+operating system only when the program folder cannot be written (e.g. installed under Program Files)."""
 from __future__ import annotations
 
 import os
@@ -8,8 +9,7 @@ from pathlib import Path
 
 APP_FOLDER = 'FEID Quality'
 HOME_ENV = 'FEID_QUALITY_HOME'
-PORTABLE_ENV = 'FEID_QUALITY_PORTABLE'      # 1: the folder next to the program, made if it is not there
-PORTABLE_FOLDER = 'data'
+LOCAL_FOLDER = 'data'
 
 
 def user_data_dir(app_folder: str = APP_FOLDER) -> Path:
@@ -34,7 +34,7 @@ def feid_quality_data_dir() -> Path:
     override = os.environ.get(HOME_ENV, '').strip()
     if override:
         return Path(override)
-    portable = program_dir() / PORTABLE_FOLDER
-    if os.access(portable, os.W_OK) or (os.environ.get(PORTABLE_ENV) == '1' and os.access(program_dir(), os.W_OK)):
-        return portable
+    local = program_dir() / LOCAL_FOLDER
+    if os.access(local, os.W_OK) or (not local.exists() and os.access(program_dir(), os.W_OK)):
+        return local
     return user_data_dir()

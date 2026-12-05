@@ -4,7 +4,7 @@
 
 ### Cambiado
 - La aplicación se rehízo sobre la arquitectura de [docs/architecture](docs/architecture/README.md); la v1 (`app/`) ya no existe.
-- La carpeta de datos se elige con `FEID_QUALITY_HOME` (antes `TEST_WORKSPACE_HOME`); por defecto, `data` junto a la aplicación si existe, o `%LOCALAPPDATA%\FEID Quality`.
+- La carpeta de datos se elige con `FEID_QUALITY_HOME` (antes `TEST_WORKSPACE_HOME`); por defecto, `data` junto a la aplicación (se crea sola); solo si no se puede escribir ahí, `%LOCALAPPDATA%\FEID Quality`. `FEID_QUALITY_PORTABLE` ya no existe.
 - Los datos de la versión 1 no se leen: para traerlos, abre una vez su carpeta con el commit `d0294a3`.
 - Historias de usuario y Casos de prueba se escriben junto al documento como se lee, con los campos en un riel y el asistente donde quieras.
 

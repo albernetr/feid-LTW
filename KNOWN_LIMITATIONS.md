@@ -68,7 +68,7 @@
 
 ## Plataformas y entrega
 - Alcance actual: **Windows con Python 3.11 o superior**. Probado en Windows 11 con Python 3.13; Linux y macOS no se han validado.
-- Los datos van en `FEID_QUALITY_HOME`; si no está definida, en `data/` junto al programa (si existe y se puede escribir) o en `%LOCALAPPDATA%\FEID Quality`. Los secretos **no** viajan con los datos: están en el Administrador de credenciales de cada equipo.
+- Los datos van en `FEID_QUALITY_HOME`; si no está definida, en `data/` junto al programa (se crea sola); solo si esa carpeta no se puede escribir, en `%LOCALAPPDATA%\FEID Quality`. Los secretos **no** viajan con los datos: están en el Administrador de credenciales de cada equipo.
 - El ejecutable de PyInstaller no incluye Chromium: las pruebas UI necesitan `python -m playwright install chromium` en el equipo destino.
 - Requiere NiceGUI 3.x.
 - Azure SQL necesita `pyOpenSSL` 24.x (la 25 rompe `python-tds`); está fijado en `requirements.txt`.
