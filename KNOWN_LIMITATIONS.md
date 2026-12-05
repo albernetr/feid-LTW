@@ -24,7 +24,7 @@
 - El visor de respuestas muestra hasta 200 000 caracteres; el editor JSON no autocompleta.
 - Se conservan los últimos 300 registros del historial de cada tipo por proyecto (los marcados con estrella no se borran).
 - Una ejecución que **cuenta** corre en un ambiente del proyecto de la prueba; en uno de otro proyecto es exploración.
-- Las capturas y el video de pantalla usan html2canvas, que se carga de internet (cdn.jsdelivr.net): sin conexión no se pueden tomar, y la aplicación lo dice.
+- Las capturas y el video de pantalla usan html2canvas, que viene dentro de la aplicación: funcionan sin conexión. El video es una sucesión de fotos, no una grabación fluida.
 
 ## Observador de interfaces
 - Solo JSON: lo que no es JSON se cuenta pero no se analiza; no hay WebSockets ni streaming.

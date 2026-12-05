@@ -104,7 +104,9 @@ body{background:#f3f4f6}
 # página — no depende de qué pantalla lo necesite. «-pro»: el html2canvas original (1.4.1) no sabe parsear
 # oklch() — el color que usa Tailwind/Quasar en esta misma pantalla — y tira la captura entera; el fork
 # mantenido lo soporta, es reemplazo directo (mismo global `html2canvas`, confirmado probando ambos en vivo).
-HTML2CANVAS_SCRIPT = '<script src="https://cdn.jsdelivr.net/npm/html2canvas-pro@2.6.3/dist/html2canvas-pro.min.js"></script>'
+# Va dentro del paquete (web/static, MIT, versión 2.6.3) y lo sirve la propia aplicación: sin internet también hay captura.
+STATIC_ROUTE = '/ltw-static'
+HTML2CANVAS_SCRIPT = f'<script src="{STATIC_ROUTE}/html2canvas-pro.min.js"></script>'
 
 
 def protected_page(route, **kwargs):

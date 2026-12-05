@@ -22,10 +22,10 @@ _NEEDS_LIBRARY = 'if (typeof html2canvas === "undefined") return %s; ' % json.du
 
 
 def _library_missing(answer) -> None:
-    """html2canvas is loaded from the internet (frame.HTML2CANVAS_SCRIPT): without it nothing can be captured."""
+    """html2canvas is served by the application itself (frame.HTML2CANVAS_SCRIPT): without it nothing can be captured."""
     if answer == NO_LIBRARY:
-        raise ValueError('La captura usa html2canvas, que se carga de internet (cdn.jsdelivr.net) y no se pudo '
-                         'cargar: revisa la conexión o el proxy y recarga la página')
+        raise ValueError('La captura usa html2canvas, que la página no pudo cargar desde la aplicación: '
+                         'recarga la página')
 
 
 def _keep(kind: str, name: str, content_base64: str, project_id: str | None) -> dict:

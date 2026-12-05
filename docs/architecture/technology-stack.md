@@ -44,7 +44,7 @@
 
 **Qué es.** Un framework para construir interfaces web escribiendo solo Python. El servidor es FastAPI/Starlette con Uvicorn; el navegador muestra componentes Vue 3 + Quasar; los dos se comunican por WebSocket (socket.io). Cada pantalla se declara en Python y el estado vive en el servidor.
 
-**Frente a la restricción de red.** Los archivos JavaScript y CSS de Vue y Quasar vienen dentro del paquete de Python y se sirven localmente: NiceGUI **no necesita una CDN**. La única dependencia externa encontrada en la v1 es propia: `html2canvas-pro` se carga desde `cdn.jsdelivr.net` (`app/pages/common.py:164`). En un equipo cerrado, esa captura de pantalla falla. Corrección: incluir el archivo dentro del paquete.
+**Frente a la restricción de red.** Los archivos JavaScript y CSS de Vue y Quasar vienen dentro del paquete de Python y se sirven localmente: NiceGUI **no necesita una CDN**. La única dependencia externa encontrada en la v1 es propia: `html2canvas-pro` se carga desde `cdn.jsdelivr.net` (`app/pages/common.py:164`). En un equipo cerrado, esa captura de pantalla falla. Corrección: incluir el archivo dentro del paquete. **Hecho (2026-12-05)**: `entrypoints/web/static/html2canvas-pro.min.js`, servido en `/ltw-static`.
 
 | Alternativa | Frente a NiceGUI |
 |---|---|

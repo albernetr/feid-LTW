@@ -258,7 +258,7 @@ Con un elemento abierto, **Detalles** ofrece:
 
 ## 6.12 Capturas y defectos
 
-**Capturar la pantalla del banco** guarda una foto de la zona central. **Capturar video** toma una foto por segundo hasta que pulsas **Detener grabación**. Cada captura queda en el historial de ejecuciones con su propio detalle. Necesita conexión a internet.
+**Capturar la pantalla del banco** guarda una foto de la zona central. **Capturar video** toma una foto por segundo hasta que pulsas **Detener grabación**. Cada captura queda en el historial de ejecuciones con su propio detalle. Funciona sin conexión a internet.
 
 **Reportar un defecto** pide **Qué está mal**, **Severidad**, **Prioridad** (Crítica, Alta, Media o Baja) y una descripción opcional. Incluye como evidencia lo último que ejecutó la pestaña. Si la prueba ya tiene defectos abiertos, te los muestra antes. Lo encuentras después en **Defectos**.
 

@@ -357,7 +357,7 @@ Dos iconos guardan lo que ves como evidencia. Están en la barra del Banco de tr
 - 📷 **Captura:** una foto del panel.
 - 🎥 **Video:** una foto por segundo, en `.webm`. Pulsa el mismo icono para detenerlo. No es un video fluido, y solo graba ese panel.
 
-Cada una queda en el Historial y al terminar se abre. En el asistente de una conversación, un mensaje con «captura» o «video» hace lo mismo. Necesitan conexión a internet.
+Cada una queda en el Historial y al terminar se abre. En el asistente de una conversación, un mensaje con «captura» o «video» hace lo mismo. Funcionan sin conexión a internet.
 
 ---
 

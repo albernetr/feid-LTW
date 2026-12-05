@@ -40,6 +40,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 # Alembic loads these files itself; the folder is deliberately not a Python package.
 "feid_quality.platform.persistence" = ["migrations/*.py", "migrations/*.mako", "migrations/versions/*.py"]
+# html2canvas-pro, served by the application so screen capture works without internet.
+"feid_quality.entrypoints.web" = ["static/*"]
 
 # >>> generated import-linter contracts (tools/architecture/generate_import_contracts.py)
 [tool.importlinter]
