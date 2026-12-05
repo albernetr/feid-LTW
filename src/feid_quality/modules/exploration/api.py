@@ -244,3 +244,29 @@ REUSE, CREATE, NONE = _importing.REUSE, _importing.CREATE, _importing.NONE
 from .application.exporting import FORMATS as EXPORT_FORMATS, Exporting  # noqa: E402
 
 __all__ += ['Exporting', 'EXPORT_FORMATS']
+
+
+# --------------------------------------------------------------------------- folders of a collection (WB-17)
+from .domain.collection import folders_of  # noqa: E402
+
+__all__ += ['folders_of', 'move_item', 'create_folder', 'rename_folder', 'move_folder', 'delete_folder']
+
+
+def move_item(connection: Connection, item_id: str, **fields) -> CollectionItem:
+    return _collections.move_item(SqlCollectionRepository(connection), item_id, **fields)
+
+
+def create_folder(connection: Connection, collection_id: str, **fields) -> Collection:
+    return _collections.create_folder(SqlCollectionRepository(connection), collection_id, **fields)
+
+
+def rename_folder(connection: Connection, collection_id: str, **fields) -> Collection:
+    return _collections.rename_folder(SqlCollectionRepository(connection), collection_id, **fields)
+
+
+def move_folder(connection: Connection, collection_id: str, **fields) -> Collection:
+    return _collections.move_folder(SqlCollectionRepository(connection), collection_id, **fields)
+
+
+def delete_folder(connection: Connection, collection_id: str, **fields) -> Collection:
+    return _collections.delete_folder(SqlCollectionRepository(connection), collection_id, **fields)

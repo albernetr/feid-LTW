@@ -189,3 +189,32 @@ def test_the_api_tests_of_a_project_go_with_their_rules_as_tests(project, sample
     [collection] = [json.loads(t) for n, t in _unzip(postman['content_base64']).items() if 'collection' in n]
     exec_lines = '\n'.join(collection['item'][0]['event'][0]['script']['exec'])
     assert 'pm.expect(pm.response.code).to.eql(200);' in exec_lines
+
+
+def test_folders_nest_move_rename_and_go_without_deleting_anything(project):
+    """WB-17: nested folders; an item moves into one (and before another); a folder is renamed, moved or removed —
+    what it had goes up, never away."""
+    collection = project('exploration.collections.create', title='Carpetas', shared=True)['collection']
+    cid = collection['id']
+
+    def add(title, folder=''):
+        return project('exploration.collections.items.add', collection_id=cid, title=title, folder=folder,
+                       request={'method': 'GET', 'url': '/x'})['item']['id']
+    a, b, c = add('a', 'Usuarios'), add('b', 'Usuarios / Admin'), add('c')
+
+    def state():
+        found = next(x for x in project('exploration.collections.list')['collections'] if x['id'] == cid)
+        return found['folders'], [(i['title'], i['folder']) for i in sorted(found['items'], key=lambda i: i['position'])]
+    project('exploration.collections.folders.create', collection_id=cid, path='Pedidos / Vacía')
+    assert state()[0] == ['Pedidos', 'Pedidos / Vacía', 'Usuarios', 'Usuarios / Admin']
+    project('exploration.collections.items.move', item_id=c, folder='Pedidos / Vacía')
+    project('exploration.collections.items.move', item_id=b, folder='Usuarios', before_id=a)
+    assert state()[1] == [('b', 'Usuarios'), ('a', 'Usuarios'), ('c', 'Pedidos / Vacía')]
+    project('exploration.collections.folders.rename', collection_id=cid, path='Pedidos', name='Órdenes')
+    project('exploration.collections.folders.move', collection_id=cid, path='Órdenes', into='Usuarios')
+    assert ('c', 'Usuarios / Órdenes / Vacía') in state()[1]
+    with pytest.raises(Exception, match='sí misma'):
+        project('exploration.collections.folders.move', collection_id=cid, path='Usuarios', into='Usuarios / Órdenes')
+    project('exploration.collections.folders.delete', collection_id=cid, path='Usuarios')
+    folders, items = state()
+    assert sorted(items) == [('a', ''), ('b', ''), ('c', 'Órdenes / Vacía')] and 'Usuarios' not in folders

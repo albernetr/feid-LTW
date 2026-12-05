@@ -9,7 +9,8 @@ import uuid
 
 from feid_quality.shared_kernel.errors import Conflict, InvalidValue, NotFound, PreconditionFailed
 
-from ..domain.collection import Collection, CollectionItem, pin
+from ..domain.collection import (MAX_FOLDER, SEPARATOR, Collection, CollectionItem, clean_folder, folders_of, inside,
+                                 moved, parent_of, pin)
 from ..domain.session import SessionKind, SessionScope
 
 
@@ -181,3 +182,91 @@ def delete_for_project(repository, project_id: str) -> int:
 
 def _touch(repository, collection: Collection, at: dt.datetime) -> None:
     repository.update_collection(dataclasses.replace(collection, updated_at=at))
+
+
+# --------------------------------------------------------------------------- folders (WB-17)
+# A folder is the path its items keep ('A / B'); an empty one is kept by its collection until it has something.
+
+def _kept_folders(collection: Collection, folders: list[str]) -> Collection:
+    return dataclasses.replace(collection, attributes={**collection.attributes,
+                                                       'folders': sorted(set(f for f in folders if f))})
+
+
+def _renumbered(repository, ordered: list[CollectionItem], at: dt.datetime) -> None:
+    """Positions 1..n in that order; only what changed is written."""
+    for position, item in enumerate(ordered, start=1):
+        current = repository.get_item(item.id)
+        if current.position != position or current.folder != item.folder:
+            repository.update_item(dataclasses.replace(item, position=position, updated_at=at))
+
+
+def move_item(repository, item_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime, folder: str,
+              before_id: str | None = None) -> CollectionItem:
+    """To a folder of its collection ('' : its top), before another item or at the end."""
+    item, collection = item_for(repository, item_id, actor_id, project_id)
+    folder = clean_folder(folder)
+    others = [i for i in sorted(repository.items([collection.id]), key=lambda i: i.position) if i.id != item.id]
+    target = dataclasses.replace(item, folder=folder, updated_at=at)
+    index = next((n for n, i in enumerate(others) if i.id == before_id), len(others))
+    _renumbered(repository, others[:index] + [target] + others[index:], at)
+    _touch(repository, collection, at)
+    return repository.get_item(item.id)
+
+
+def _folder_change(repository, collection_id: str, actor_id: str, project_id: str | None, at: dt.datetime,
+                   folder: str, to: str) -> Collection:
+    """`folder` (and its subfolders) becomes `to`: its items and the empty ones it keeps."""
+    collection = collection_for(repository, collection_id, actor_id, project_id)
+    items = repository.items([collection.id])
+    if folder not in folders_of(collection, items):
+        raise NotFound(f'La carpeta «{folder}» no existe')
+    for item in items:
+        if inside(item.folder, folder):
+            repository.update_item(dataclasses.replace(item, folder=moved(item.folder, folder, to), updated_at=at))
+    kept = [moved(f, folder, to) for f in collection.attributes.get('folders') or []]
+    updated = _kept_folders(dataclasses.replace(collection, updated_at=at), kept)
+    repository.update_collection(updated)
+    return updated
+
+
+def create_folder(repository, collection_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
+                  path: str) -> Collection:
+    collection = collection_for(repository, collection_id, actor_id, project_id)
+    path = clean_folder(path)
+    if not path:
+        raise InvalidValue('La carpeta necesita un nombre')
+    if len(path) > MAX_FOLDER:
+        raise InvalidValue(f'La carpeta admite hasta {MAX_FOLDER} caracteres')
+    if path in folders_of(collection, repository.items([collection.id])):
+        raise Conflict(f'Ya existe la carpeta «{path}»')
+    updated = _kept_folders(dataclasses.replace(collection, updated_at=at),
+                            [*(collection.attributes.get('folders') or []), path])
+    repository.update_collection(updated)
+    return updated
+
+
+def rename_folder(repository, collection_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
+                  path: str, name: str) -> Collection:
+    name = clean_folder(name)
+    if not name or SEPARATOR in name:
+        raise InvalidValue('Escribe solo el nombre de la carpeta (sin «/»)')
+    parent = parent_of(path)
+    return _folder_change(repository, collection_id, actor_id, project_id, at, path,
+                          f'{parent}{SEPARATOR}{name}' if parent else name)
+
+
+def move_folder(repository, collection_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
+                path: str, into: str) -> Collection:
+    """Into another folder ('' : the top); never into itself or one of its subfolders."""
+    into = clean_folder(into)
+    if inside(into, path):
+        raise InvalidValue('Una carpeta no puede ir dentro de sí misma')
+    name = path.split(SEPARATOR)[-1]
+    return _folder_change(repository, collection_id, actor_id, project_id, at, path,
+                          f'{into}{SEPARATOR}{name}' if into else name)
+
+
+def delete_folder(repository, collection_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
+                  path: str) -> Collection:
+    """The folder goes; what it had goes up to the folder above it (nothing is deleted)."""
+    return _folder_change(repository, collection_id, actor_id, project_id, at, path, parent_of(path))

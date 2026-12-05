@@ -271,11 +271,13 @@ Una colección guarda lo que quieres tener a mano sin que sea una prueba. Puedes
 - **Nueva colección** (botón de carpeta): **Nombre** y **Compartida con el proyecto**. Sin proyecto activo queda personal y **suelta**. Dos colecciones que ves no pueden llamarse igual (sin distinguir mayúsculas).
 - Al agregar un elemento indicas **Nombre**, **Colección** (o **… o una colección nueva**, que puede ser **La nueva, compartida con el proyecto**), **Fijar la respuesta** y **Nota (opcional)**.
 - En la lista, la chincheta indica respuesta fijada, la hoja una nota y la marca verde que ya se convirtió en prueba.
+- **Carpetas**: una colección puede tener carpetas dentro de carpetas, plegables, cada una con cuántos elementos tiene. **Arrastra** un elemento a una carpeta (o al nombre de la colección, para dejarlo arriba) para moverlo, o sobre otro elemento para dejarlo justo antes de él. Una carpeta también se arrastra, con todo lo que tiene, a otra o al nombre de la colección. Solo dentro de la misma colección. El menú ⋮ de una carpeta ofrece **Nueva subcarpeta**, **Renombrar** y **Eliminar la carpeta**: lo que tenía sube a la carpeta de arriba, nunca se borra un elemento. Las carpetas de lo importado de Postman, Bruno o Insomnia se conservan, y viajan al exportar.
 
 | Menú de la colección (⋮) | Función |
 |---|---|
 | **Exportar a Markdown**, **HTML**, **PDF** o **Word** | Descarga toda la colección como documento. |
 | **Exportar a Postman** / **Exportar a Bruno** | La descarga para abrirla en ese cliente (ver abajo). |
+| **Nueva carpeta** | Una carpeta arriba de la colección; aunque esté vacía, se conserva. |
 | **Copiar como brief para un agente** | La copia en Markdown para pegarla en otro agente. |
 | **Variables** | Las de la colección: valen para todos sus elementos. Las del ambiente quedan debajo y las de cada petición encima. Nunca escribas credenciales: usa `{{secret:NOMBRE}}`. |
 | **Renombrar** | Solo quien la creó. |

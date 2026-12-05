@@ -82,3 +82,38 @@ class CollectionItem:
 def pin(response: dict | None) -> dict:
     """A response kept with an item: trimmed like the history's."""
     return trim_response(response) if response else {}
+
+
+# --------------------------------------------------------------------------- folders (WB-17)
+SEPARATOR = ' / '
+
+
+def clean_folder(path: str | None) -> str:
+    """'A/ B //C' -> 'A / B / C': its names, trimmed, without empty ones."""
+    return SEPARATOR.join(p.strip() for p in (path or '').replace(SEPARATOR, '/').split('/') if p.strip())
+
+
+def parent_of(path: str) -> str:
+    return SEPARATOR.join(path.split(SEPARATOR)[:-1]) if path else ''
+
+
+def inside(path: str, folder: str) -> bool:
+    """Whether `path` is `folder` or one of its subfolders."""
+    return bool(folder) and (path == folder or path.startswith(folder + SEPARATOR))
+
+
+def moved(path: str, folder: str, to: str) -> str:
+    """`path`, when `folder` becomes `to` (its subfolders go with it)."""
+    if not inside(path, folder):
+        return path
+    rest = path[len(folder):]
+    return to + rest if to else rest[len(SEPARATOR):]
+
+
+def folders_of(collection: 'Collection', items) -> list[str]:
+    """Every folder of a collection — the empty ones it keeps and those of its items, with their ancestors — in order."""
+    found = set()
+    for path in [*(collection.attributes.get('folders') or []), *(i.folder for i in items)]:
+        parts = path.split(SEPARATOR) if path else []
+        found.update(SEPARATOR.join(parts[:n]) for n in range(1, len(parts) + 1))
+    return sorted(found, key=lambda p: [s.casefold() for s in p.split(SEPARATOR)])

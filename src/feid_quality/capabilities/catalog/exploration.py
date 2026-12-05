@@ -326,6 +326,7 @@ class CollectionOut(BaseModel):
     mine: bool
     variables: dict = Field({}, description='Sus variables: valen para todos sus elementos (ambiente < colección < '
                                             'petición)')
+    folders: list[str] = Field([], description="Sus carpetas, también las vacías, en orden ('A', 'A / B')")
     created_at: dt.datetime
     updated_at: dt.datetime
     items: list[ItemOut]
@@ -344,7 +345,8 @@ def _item_out(item: exploration.CollectionItem, full: bool = True) -> ItemOut:
 def _collection_out(ctx: CapabilityContext, c: exploration.Collection, items=(), full=True) -> CollectionOut:
     return CollectionOut(id=c.id, title=c.title, description=c.description, shared=c.shared, project_id=c.project_id,
                          owner_id=c.owner_id, mine=c.owner_id == ctx.actor.id,
-                         variables=dict((c.attributes or {}).get('variables') or {}), created_at=c.created_at,
+                         variables=dict((c.attributes or {}).get('variables') or {}),
+                         folders=exploration.folders_of(c, items), created_at=c.created_at,
                          updated_at=c.updated_at, items=[_item_out(i, full) for i in items])
 
 
@@ -476,6 +478,44 @@ def _delete_item(ctx: CapabilityContext, data: ItemRef) -> DeleteOutput:
     return DeleteOutput(id=item.id)
 
 
+
+# --------------------------------------------------------------------------- folders (WB-17)
+
+class ItemMoveInput(ItemRef):
+    folder: str = Field('', max_length=1000, description="La carpeta a la que va ('': la raíz de su colección)")
+    before_id: str | None = Field(None, max_length=36, description='El elemento antes del que queda; vacío: al final')
+
+
+def _move_item(ctx: CapabilityContext, data: ItemMoveInput) -> ItemOutput:
+    item = exploration.move_item(ctx.connection, data.item_id, actor_id=ctx.actor.id, project_id=ctx.project_id,
+                                 at=utc_now(), folder=data.folder, before_id=data.before_id)
+    ctx.touch(COLLECTION, item.collection_id)
+    return ItemOutput(item=_item_out(item))
+
+
+class FolderInput(CollectionRef):
+    path: str = Field(..., min_length=1, max_length=1000, description="La carpeta ('A / B')")
+
+
+class FolderRenameInput(FolderInput):
+    name: str = Field(..., min_length=1, max_length=255, description='Su nuevo nombre (solo el último tramo)')
+
+
+class FolderMoveInput(FolderInput):
+    into: str = Field('', max_length=1000, description="La carpeta a la que va ('': la raíz)")
+
+
+def _folder_capability(change, *fields):
+    def run(ctx: CapabilityContext, data) -> CollectionOutput:
+        updated = change(ctx.connection, data.collection_id, actor_id=ctx.actor.id, project_id=ctx.project_id,
+                         at=utc_now(), **{f: getattr(data, f) for f in fields})
+        ctx.touch(COLLECTION, updated.id)
+        items = next((items for c, items in exploration.collections(ctx.connection, actor_id=ctx.actor.id,
+                                                                    project_id=ctx.project_id) if c.id == updated.id), [])
+        return CollectionOutput(collection=_collection_out(ctx, updated, items, full=False))
+    return run
+
+
 CAPABILITIES += [
     Capability('exploration.collections.list', 'Lista las colecciones que ve la persona: las compartidas del proyecto, '
                'las propias y (si se pide) las propias sin proyecto, con sus elementos.', EffectClass.READ,
@@ -500,6 +540,19 @@ CAPABILITIES += [
     Capability('exploration.collections.items.update', 'Cambia un elemento: lo que ejecuta, su nombre, su nota, su '
                'respuesta fijada o la prueba en que se convirtió.', EffectClass.WRITE, ItemUpdateInput, ItemOutput,
                _update_item),
+    Capability('exploration.collections.items.move', 'Mueve un elemento a otra carpeta de su colección (o a su raíz), '
+               'antes de otro o al final.', EffectClass.WRITE, ItemMoveInput, ItemOutput, _move_item),
+    Capability('exploration.collections.folders.create', 'Crea una carpeta (vacía) en una colección.', EffectClass.WRITE,
+               FolderInput, CollectionOutput, _folder_capability(exploration.create_folder, 'path')),
+    Capability('exploration.collections.folders.rename', 'Renombra una carpeta de una colección (sus subcarpetas y '
+               'elementos van con ella).', EffectClass.WRITE, FolderRenameInput, CollectionOutput,
+               _folder_capability(exploration.rename_folder, 'path', 'name')),
+    Capability('exploration.collections.folders.move', 'Mueve una carpeta dentro de otra (o a la raíz) de su colección.',
+               EffectClass.WRITE, FolderMoveInput, CollectionOutput,
+               _folder_capability(exploration.move_folder, 'path', 'into')),
+    Capability('exploration.collections.folders.delete', 'Quita una carpeta: lo que tenía sube a la carpeta de arriba '
+               '(no borra elementos).', EffectClass.WRITE, FolderInput, CollectionOutput,
+               _folder_capability(exploration.delete_folder, 'path')),
     Capability('exploration.collections.items.delete', 'Quita un elemento de su colección.', EffectClass.WRITE, ItemRef,
                DeleteOutput, _delete_item),
 ]

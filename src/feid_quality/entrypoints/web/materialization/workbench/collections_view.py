@@ -16,6 +16,7 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 
 from . import collection_import_view, drafts, header
 
+ui.add_css('.wb-drop { outline: 2px dashed #3b82f6; outline-offset: -2px; background: #eff6ff; }', shared=True)
 KIND_ICONS = {'HTTP': None, 'UI': 'web', 'CONVERSATION': 'forum'}
 CLIENTS = (('postman', 'Postman'), ('bruno', 'Bruno'))
 EXPORTS = (('md', 'Markdown', 'code'), ('html', 'HTML', 'language'), ('pdf', 'PDF', 'picture_as_pdf'),
@@ -56,7 +57,8 @@ def draw_tree(wb):
             continue
         with ui.expansion(value=True).props('dense header-class="px-1"').classes('w-full').mark('wb-collection') as exp:
             with exp.add_slot('header'):
-                with ui.row().classes('items-center gap-1 w-full no-wrap'):
+                header_row = ui.row().classes('items-center gap-1 w-full no-wrap rounded')
+                with header_row:
                     ui.icon('folder_shared' if collection['shared'] else 'folder', color='primary', size='sm')
                     ui.label(f'{collection["title"]} ({len(items)})').classes('text-sm font-medium grow truncate')
                     if not collection['project_id']:
@@ -64,21 +66,115 @@ def draw_tree(wb):
                     with ui.button(icon='more_vert').props('flat round dense size=sm').on('click.stop', lambda: None) \
                             .mark('wb-collection-menu'):
                         _collection_menu(wb, collection)
-            folder = None
-            for item in sorted(items, key=lambda i: (i.get('folder') or '', i['position'])):   # its folders, in order
-                if (item.get('folder') or '') != folder:
-                    folder = item.get('folder') or ''
-                    if folder:
-                        with ui.row().classes('items-center gap-1 no-wrap px-1 pt-1').mark('wb-collection-folder'):
-                            ui.icon('folder_open', size='xs', color='grey')
-                            ui.label(folder).classes('text-xs text-gray-600 truncate')
-                _item_row(wb, collection, item, item['id'] == active_id, indent=bool(folder))
+                _drop_target(wb, header_row, collection, '')      # its top
+            _draw_folder(wb, collection, '', items, active_id, show_all=not query and not kind)
+
+
+def _draw_folder(wb, collection, path: str, items: list, active_id, show_all: bool) -> None:
+    """A folder's subfolders (nested, collapsible) and then its items, in their order."""
+    children = [f for f in collection.get('folders') or [] if f.rpartition(' / ')[0] == path and f != path]
+    for child in children:
+        below = [i for i in items if (i.get('folder') or '') == child or (i.get('folder') or '').startswith(child + ' / ')]
+        if not below and not show_all:
+            continue
+        with ui.expansion(value=True).props('dense header-class="px-1 py-0" expand-icon-class="q-pa-none"') \
+                .classes('w-full pl-2').mark('wb-collection-folder') as box:
+            with box.add_slot('header'):
+                row = ui.row().classes('items-center gap-1 w-full no-wrap rounded').mark('wb-folder-row')
+                with row:
+                    ui.icon('folder_open', size='xs', color='grey')
+                    ui.label(f'{child.rpartition(" / ")[2]} ({len(below)})').classes('text-xs text-gray-700 grow truncate')
+                    with ui.button(icon='more_vert').props('flat round dense size=xs color=grey') \
+                            .on('click.stop', lambda: None).mark('wb-folder-menu'):
+                        _folder_menu(wb, collection, child)
+                _drag_source(wb, row, {'kind': 'folder', 'path': child, 'collection': collection})
+                _drop_target(wb, row, collection, child)
+            _draw_folder(wb, collection, child, below, active_id, show_all)
+    for item in sorted((i for i in items if (i.get('folder') or '') == path), key=lambda i: i['position']):
+        _item_row(wb, collection, item, item['id'] == active_id, indent=bool(path))
+
+
+def _drag_source(wb, element, payload: dict) -> None:
+    """What is dragged is remembered on the server: a drop then knows what came."""
+    element.props('draggable=true')
+    element.on('dragstart', lambda: setattr(wb, 'dragging', payload))
+
+
+def _drop_target(wb, element, collection, folder: str, before: dict | None = None) -> None:
+    element.on('dragover', js_handler='(e) => { e.preventDefault(); e.currentTarget.classList.add("wb-drop"); }')
+    element.on('dragleave', js_handler='(e) => e.currentTarget.classList.remove("wb-drop")')
+    element.on('drop', lambda: guard(lambda: _dropped(wb, collection, folder, before))(),
+               js_handler='(e) => { e.preventDefault(); e.stopPropagation(); '
+                          'e.currentTarget.classList.remove("wb-drop"); emit(); }')
+
+
+def _dropped(wb, collection, folder: str, before: dict | None) -> None:
+    """An item into a folder (or before another item); a folder into another. Only inside its own collection."""
+    dragged, wb.dragging = getattr(wb, 'dragging', None), None
+    if not dragged:
+        return
+    if dragged['collection']['id'] != collection['id']:
+        raise ValueError('Se mueve solo dentro de su colección; para llevarlo a otra, ábrelo y agrégalo allí')
+    if dragged['kind'] == 'item':
+        if before and before['id'] == dragged['item']['id']:
+            return
+        _invoke('exploration.collections.items.move', {'item_id': dragged['item']['id'], 'folder': folder,
+                                                       'before_id': before['id'] if before else None},
+                collection['project_id'])
+    else:
+        if dragged['path'] == folder or dragged['path'].rpartition(' / ')[0] == folder:
+            return
+        _invoke('exploration.collections.folders.move', {'collection_id': collection['id'], 'path': dragged['path'],
+                                                         'into': folder}, collection['project_id'])
+    wb.tree_list.refresh()
+
+
+def _folder_menu(wb, collection, path: str) -> None:
+    with ui.menu():
+        ui.menu_item('Nueva subcarpeta', on_click=lambda: folder_dialog(wb, collection, parent=path)) \
+            .mark('wb-folder-new')
+        ui.menu_item('Renombrar', on_click=lambda: folder_dialog(wb, collection, rename=path)).mark('wb-folder-rename')
+        ui.menu_item('Eliminar la carpeta', on_click=lambda: confirm(
+            f'Se quita la carpeta «{path.rpartition(" / ")[2]}»; lo que tenía sube a la carpeta de arriba (no se borra '
+            'ningún elemento).', guard(lambda: (_invoke('exploration.collections.folders.delete',
+                                                        {'collection_id': collection['id'], 'path': path},
+                                                        collection['project_id']), wb.tree_list.refresh())))) \
+            .mark('wb-folder-delete')
+
+
+def folder_dialog(wb, collection, parent: str = '', rename: str | None = None) -> None:
+    """A new folder (at the top of the collection, or inside `parent`), or a new name for `rename`."""
+    with ui.dialog() as dialog, ui.card().classes('w-96'):
+        ui.label('Renombrar carpeta' if rename else 'Nueva carpeta').classes('text-lg font-semibold')
+        if parent and not rename:
+            ui.label(f'Dentro de «{parent}»').classes('text-xs text-gray-500')
+        name = ui.input('Nombre', value=rename.rpartition(' / ')[2] if rename else '') \
+            .props('outlined dense autofocus').classes('w-full').mark('wb-folder-name')
+
+        def save():
+            text = (name.value or '').strip()
+            if rename:
+                _invoke('exploration.collections.folders.rename', {'collection_id': collection['id'], 'path': rename,
+                                                                   'name': text}, collection['project_id'])
+            else:
+                _invoke('exploration.collections.folders.create', {
+                    'collection_id': collection['id'], 'path': f'{parent} / {text}' if parent else text},
+                    collection['project_id'])
+            dialog.close()
+            wb.tree_list.refresh()
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancelar', on_click=dialog.close).props('flat')
+            ui.button('Guardar' if rename else 'Crear', on_click=guard(save)).props('color=primary') \
+                .mark('wb-folder-save')
+    dialog.open()
 
 
 def _item_row(wb, collection, item, active, indent=False):
     row = ui.row().classes('wb-tree-row items-center w-full no-wrap gap-1 cursor-pointer px-1 rounded hover:bg-gray-100'
                            + (' bg-blue-50' if active else '') + (' pl-4' if indent else '')).mark('wb-collection-item')
     row.on('click', lambda _, c=collection, i=item: guard(lambda: open_item(wb, c, i))())
+    _drag_source(wb, row, {'kind': 'item', 'item': item, 'collection': collection})
+    _drop_target(wb, row, collection, item.get('folder') or '', before=item)
     with row:
         icon = KIND_ICONS.get(item['kind'])
         if icon:
@@ -106,6 +202,7 @@ def _collection_menu(wb, collection):
         ui.menu_item('Copiar como brief para un agente',
                      on_click=lambda: guard(lambda: copy_brief(wb, collection['id']))()).mark('wb-copy-brief')
         ui.separator()
+        ui.menu_item('Nueva carpeta', on_click=lambda: folder_dialog(wb, collection)).mark('wb-collection-new-folder')
         ui.menu_item(f'Variables ({len(collection.get("variables") or {})})',
                      on_click=lambda: variables_dialog(wb, collection)).mark('wb-collection-variables')
         if collection['mine']:
