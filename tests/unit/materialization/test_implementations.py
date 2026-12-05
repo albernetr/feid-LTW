@@ -104,3 +104,15 @@ def test_a_standalone_implementation_may_implement_a_specification_and_outlives_
     assert left[0]['steps'][0]['test_step_id'] is None
     call(rt, 'materialization.implementations.delete', {'implementation_id': request['id']})
     assert call(rt, 'materialization.implementations.list')['implementations'] == []
+
+
+def test_saving_what_did_not_change_keeps_the_version(rt):
+    request = create(rt, title='Salud', steps=[{'technical': {'method': 'GET', 'path': '/health',
+                                                              'assertions': [{'type': 'status', 'expected': 200}]}}])
+    step = request['steps'][0]
+    again = call(rt, 'materialization.implementations.update', {
+        'implementation_id': request['id'], 'title': 'Salud',
+        'steps': [{'id': step['id'], 'technical': step['technical']}]})['implementation']
+    assert again['version'] == 1      # Guardar (or Ctrl+S) on an unchanged test is not a new version
+    changed = call(rt, 'materialization.implementations.update', {'implementation_id': request['id'], 'title': 'Salud 2'})
+    assert changed['implementation']['version'] == 2

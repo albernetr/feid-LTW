@@ -476,3 +476,48 @@ Encontrados el 2026-12-01 al contrastar el manual con el producto y comprobados 
 | CR-34 ✅ | SQL Server de verdad (contenedor local, certificado propio validado con `SSL_CERT_FILE`): las 27 migraciones, `--check-storage`/`--prepare-storage`, la pantalla Base de datos, llevar los datos en los dos sentidos, retención con corridas hijas, borrar un proyecto y el recorrido de la app. Encontrado: el audit guardaba ids de artefacto de 36 caracteres y el de una interfaz observada tiene 40; SQLite no lo notaba y SQL Server rechazaba la operación entera (migración 0027) |
 
 Propuestas, sin hacer: brief para agente de las fallas UI (`ltw.failure/1` hoy es de HTTP); un solo nombre para «Historias de usuario» / «Requisitos».
+
+## Cierre del banco de trabajo (WB, desde el 2026-12-05)
+
+Después del rediseño del banco (`7ba4af3`, `640cd57`, `af5fbae`, `d74c5d7`: riel, selector de vista, pestañas, barra única, misma distribución en API/UI/conversación/flujo/suite, visor con filtro, tablas compactas), lo que falta para darlo por cerrado antes de pasar al asistente de IA. Nace de la comparación con Bruno: adoptar su ergonomía sin perder lo propio (cuenta o exploración, trazabilidad, flujos, defectos, UI, conversaciones, agentes, evidencia).
+
+Reglas para todo el bloque: primero el dominio y la capacidad, después la pantalla; lo que cambie la petición llega a motor, curl, código generado, `ltw.spec/1` (solo se agregan campos), brief de fallo, evidencia y redacción de secretos; los secretos nunca en claro; sin scripts (lo declarativo es lo que permite trazabilidad, agentes e IA). Un commit por fase; la batería al cerrar las fases que tocan el motor (1, 3) y al final.
+
+Decisiones (2026-12-05):
+
+- **Lo importado va a Colecciones**, el espacio libre, desde donde se convierte en prueba. Abierta su relación con Componentes y proyectos: Q-024.
+- **Redirecciones**: por omisión no se siguen (se prueba exactamente lo que responde el servicio); seguirlas es un ajuste por petición; al importar se respeta lo que traía el origen.
+- **Mock servers**: después del asistente de IA (fuera de este cierre).
+- **Modo oscuro**: para toda la aplicación, banco incluido.
+
+| ID | Fase | Qué | Estado |
+|---|---|---|---|
+| WB-1 | 0 · Cierre técnico | Batería completa (4 commits del banco sin pytest) y corregir lo que aparezca || ✅ 274 pruebas en verde (2026-12-05) |
+| WB-2 | 0 | Pruebas mínimas de lo nuevo: `execution.responses.query`, cambio de vista con lo que se lleva, favoritas || ✅ dominio (guardar sin cambios), `execution.responses.query`, favorita y cambio de vista (web) |
+| WB-3 | 0 | Verificar en vivo el editor de aserciones dentro de Casos de prueba (comparte el componente) || ✅ en vivo: una fila por regla también en el diálogo de pasos |
+| WB-4 | 0 | Ctrl+S / Guardar sin cambios: no crea versión nueva, dice «Sin cambios» || ✅ el dominio ya no versionaba; el banco ahora dice «Sin cambios: sigue en la vN» (el v2 visto venía de completar una prueba sembrada a mano) |
+| WB-5 | 1 · Modelo de la petición | Tipos de cuerpo: JSON, texto, XML, formulario (`x-www-form-urlencoded`), multipart con archivos, GraphQL | |
+| WB-6 | 1 | Auth por petición: heredar del ambiente (omisión), ninguna, Bearer, Basic, API Key, OAuth2 (client credentials y password, con renovación) | |
+| WB-7 | 1 | Ajustes por petición: seguir redirecciones (no por omisión), verificar TLS, tiempo de espera | |
+| WB-8 | 1 | Parámetros de ruta: `/users/:id` con su tabla | |
+| WB-9 | 1 | Descripción por fila en Params, Headers y Variables | |
+| WB-10 | 2 · Interoperabilidad | Importar Postman v2.1, Bruno, Insomnia v4 y HAR a Colecciones (carpetas, variables, auth, cuerpo); lo intraducible se reporta | |
+| WB-11 | 2 | Exportar colecciones o pruebas a Postman y Bruno | |
+| WB-12 | 2 | Generar código (`</>`): curl, Python, JavaScript, C#, Java…; reemplaza «Copiar como curl» | |
+| WB-13 | 3 · Ejecución | Timeline: lo enviado, redirecciones y tiempos (DNS, conexión, TLS, primer byte), en la evidencia | |
+| WB-14 | 3 | Cookies de la pestaña o del ambiente: ver, editar, limpiar | |
+| WB-15 | 3 | Respuesta: Headers en tabla con contador, copiar/guardar el cuerpo, vista previa HTML | |
+| WB-16 | 3 | Certificados de cliente (mTLS) y proxy por ambiente, el certificado como secreto | |
+| WB-17 | 4 · Organización | Carpetas anidadas en las colecciones, con arrastrar para mover | |
+| WB-18 | 4 | Docs en Markdown por prueba, elemento y carpeta; se exportan con los reportes | |
+| WB-19 | 4 | Búsqueda global (Ctrl+K): pruebas, colecciones, historial, flujos, suites | |
+| WB-20 | 4 | Atajos: Ctrl+E (ambiente de la pestaña) y ayuda de atajos (`?`) | |
+| WB-21 | 4 | Vista del banco con varios tipos a la vez | |
+| WB-22 | 4 | Variables resaltadas dentro del campo de la dirección, no solo debajo | |
+| WB-24 | 6 · Aspecto | Modo oscuro desde los tokens: claro, oscuro o el del sistema, por persona; toda la aplicación | |
+| WB-25 | 6 | La densidad compacta en las demás pantallas que lo necesiten | |
+| WB-26 | 7 · Cierre | Capturas del manual nuevas; capítulos 6, 8 y 10, KNOWN_LIMITATIONS, madurez del README, CHANGELOG | |
+| WB-27 | 7 | Recorrido completo en vivo, con un Postman y un HAR reales importados | |
+| WB-28 | 7 | Batería en verde y commit de cierre; se pasa al asistente de IA | |
+
+Fuera de este cierre: WB-23 Mock servers (desde el contrato OpenAPI, las interfaces observadas y las respuestas fijadas), después del asistente de IA.

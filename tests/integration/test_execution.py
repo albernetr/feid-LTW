@@ -215,3 +215,13 @@ def test_only_one_scheduler_serves_an_installation(home):
     with pytest.raises(RuntimeError):
         other.acquire()
     one.release()
+
+
+def test_the_workbench_filter_shows_the_part_of_an_answer_at_a_json_path(call):
+    body = '{"items": [{"id": 1, "name": "Acme"}, {"id": 2, "name": "Beta"}], "total": 2}'
+    assert call('execution.responses.query', body=body, path='$.items[0].name') == \
+        {'found': True, 'value': 'Acme', 'problem': None}
+    assert call('execution.responses.query', body=body, path='$.items[*].id')['value'] == [1, 2]
+    missing = call('execution.responses.query', body=body, path='$.nada')
+    assert not missing['found'] and 'nada' in missing['problem']
+    assert call('execution.responses.query', body='<html/>', path='$.a')['problem'] == 'La respuesta no es JSON'

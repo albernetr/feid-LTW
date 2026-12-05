@@ -185,3 +185,19 @@ async def test_the_assistant_answers_remembers_and_forgets(user: User):
     await user.should_see('¿Borrar todo lo hablado')
     user.find(marker='confirm-dialog-accept').click()
     await user.should_not_see('Dijiste: eco hola')
+
+
+async def test_the_workbench_remembers_a_favourite_tab_and_moves_between_views(signed_in: User, account, project, installation):
+    installation.as_(installation.person(account['id']))('projects.active.set', {'project_id': project.id})
+    await signed_in.open('/workbench')
+    await signed_in.should_see(marker='wb-view')
+    signed_in.find(marker='wb-tab-pin').trigger('click.stop')   # .stop: the star does not also select the tab
+
+    def remembered():
+        with signed_in:
+            return app.storage.user.get(f'workbench_tabs:{account["id"]}') or {}
+    await eventually(lambda: any(t.get('pinned') for t in remembered().get('tabs', [])))
+    signed_in.find(marker='wb-view').click()
+    signed_in.find('Pruebas UI').click()
+    await signed_in.should_see('Solo pruebas UI')
+    await signed_in.should_see(marker='wb-run')       # a new focused view opens with a tab of its kind

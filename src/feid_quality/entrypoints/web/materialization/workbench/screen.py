@@ -675,8 +675,12 @@ class _Workbench:
         if not draft.get('name'):
             draft['name'] = saved['title']
         tab['clean'] = drafts.fingerprint(draft)
-        ui.notify(f'«{saved["title"]}» {"guardada" if editing else "guardada en «" + self.projects.get(project_id, "") + "»"}'
-                  f' · v{saved["version"]}', type='positive')
+        if editing and saved['version'] == source.get('version'):
+            # nothing changed: the domain keeps the version (Guardar or Ctrl+S on an unchanged test)
+            ui.notify(f'Sin cambios: «{saved["title"]}» sigue en la v{saved["version"]}', type='info')
+        else:
+            ui.notify(f'«{saved["title"]}» {"guardada" if editing else "guardada en «" + self.projects.get(project_id, "") + "»"}'
+                      f' · v{saved["version"]}', type='positive')
         self.tree_list.refresh()
         self._redraw()
 
@@ -698,7 +702,10 @@ class _Workbench:
         fresh = drafts.from_workflow(found) if kind == 'flow' else drafts.from_suite(found)
         draft['source'] = fresh['source']
         tab['clean'] = drafts.fingerprint(draft)
-        ui.notify(f'«{found["title"]}» guardado · v{found["version"]}', type='positive')
+        if source and found['version'] == source.get('version'):
+            ui.notify(f'Sin cambios: «{found["title"]}» sigue en la v{found["version"]}', type='info')
+        else:
+            ui.notify(f'«{found["title"]}» guardado · v{found["version"]}', type='positive')
         self.tree_list.refresh()
         self._redraw()
 
