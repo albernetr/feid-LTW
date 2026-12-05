@@ -39,6 +39,7 @@ from feid_quality.entrypoints.web.design_system.tokens import BORDER
 from feid_quality.entrypoints.web.shared import execution_detail, report_export, run_follow
 
 from feid_quality.entrypoints.web.shared.auth_editor import auth_editor
+from feid_quality.entrypoints.web.shared.timeline_view import draw_timeline
 from feid_quality.entrypoints.web.shared.widgets import assertion_rows
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
@@ -1817,7 +1818,7 @@ class _Workbench:
                 if tab['run']:   # only for a fresh send, not a response loaded from history
                     ui.button('Ver detalle y evidencia', icon='fact_check', on_click=guard(self.show_execution)) \
                         .props('flat dense size=sm no-caps color=grey-8').mark('wb-evidence')
-        available = ['Cuerpo', 'Headers', 'Pruebas', 'Diff'] if result is not None else []
+        available = ['Cuerpo', 'Headers', 'Pruebas', 'Tiempos', 'Diff'] if result is not None else []
         if tab['conn']:
             available.append('Conectividad')
         if tab['resp_tab'] not in available:
@@ -1861,6 +1862,8 @@ class _Workbench:
                                 text = '\n'.join(actual) if isinstance(actual, list) and all(isinstance(x, str) for x in actual) \
                                     else json.dumps(actual, ensure_ascii=False)
                                 ui.label('→ ' + text[:400]).classes('text-sm text-red-700 whitespace-pre-wrap')
+                with ui.tab_panel('Tiempos').classes('p-2'):
+                    draw_timeline(result.get('timeline') or [])
                 with ui.tab_panel('Diff').classes('p-2'):
                     previous = tab['previous']
                     if previous is None:

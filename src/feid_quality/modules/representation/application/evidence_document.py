@@ -32,6 +32,9 @@ def _image(ref, label: str, evidence_path) -> dict:
     return rd.text(f'{label}: {ref["filename"] if isinstance(ref, dict) else ref} (el archivo ya no está)')
 
 
+_PHASES = (('connect', 'Conexión'), ('tls', 'TLS'), ('send', 'Envío'), ('wait', 'Espera'), ('download', 'Descarga'))
+
+
 def _step(step: dict, depth: int = 0, evidence_path=lambda ref: None) -> dict:
     children = [rd.heading(step.get('name') or 'Paso', level=2 + depth), _badge(step.get('status'))]
     if step.get('duration_ms') is not None:
@@ -48,6 +51,12 @@ def _step(step: dict, depth: int = 0, evidence_path=lambda ref: None) -> dict:
             children.append(rd.text('Redirecciones seguidas (la respuesta es la del destino final):'))
             children += [rd.text(f'{i}. {hop.get("method", "")} {hop.get("url", "")} → {hop.get("status")} → '
                                  f'{hop.get("location", "")}') for i, hop in enumerate(step['redirects'], 1)]
+        for i, row in enumerate(step.get('timeline') or [], 1):     # where the time went (WB-13)
+            phases = row.get('phases') or {}
+            label = ' · '.join(f'{name} {phases[key]:.1f} ms' for key, name in _PHASES if key in phases)
+            children.append(rd.text(f'Tiempos{f" {i}" if len(step["timeline"]) > 1 else ""}: {label} '
+                                    f'(total {row.get("total_ms", 0):.1f} ms)'
+                                    + (' · conexión reusada' if row.get('reused') else '')))
         if sent.get('query'):
             children += [rd.text('Query:'), rd.code(_text_of(sent['query']), 'json')]
         if sent.get('body') is not None:

@@ -111,6 +111,7 @@ def result_of(fields: dict, body_limit: int) -> dict:
             'duration_ms': fields.get('duration_ms'), 'error': fields.get('error'),
             'headers': response.get('headers') or {}, 'body': body[:body_limit], 'size': response.get('size', len(body)),
             'redirects': response.get('redirects') or [], 'final_url': response.get('final_url') or '',
+            'timeline': response.get('timeline') or [],
             'tls_unverified': (fields.get('request') or {}).get('verify_tls') is False,
             'assertions': [{'passed': a['passed'], 'actual': a['actual'], 'rule': a['rule']}
                            for a in fields.get('assertions', [])]}

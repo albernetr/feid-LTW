@@ -1,6 +1,7 @@
 """`HttpTransport` over httpx, with the platform client (operating system trust store)."""
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
@@ -9,6 +10,7 @@ import httpx
 from feid_quality.platform.http.client import http_client
 
 from ..domain.http import Headers, HttpRequest, HttpResponse, TransportFailure
+from ..domain.timeline import Tracer
 
 MAX_REDIRECTS = 10      # as the usual clients do; more is a loop or a misconfiguration
 
@@ -44,22 +46,26 @@ class _Sender:
         self._client = client
 
     def send(self, request: HttpRequest) -> HttpResponse:
+        tracer = Tracer(time.perf_counter)     # where the time goes, hop by hop (a redirect keeps the extension)
         try:
             response = self._client.request(request.method, request.url, headers=request.headers,
                                             params=request.query, follow_redirects=request.follow_redirects,
-                                            **_payload(request))
+                                            extensions={'trace': tracer}, **_payload(request))
         except httpx.TooManyRedirects as exc:
             raise TransportFailure('TooManyRedirects', f'Más de {MAX_REDIRECTS} redirecciones seguidas: {exc}') from exc
         except httpx.TransportError as exc:
             raise TransportFailure(type(exc).__name__, str(exc)) from exc
         # every hop is kept: following a redirect never hides it (httpx drops Authorization on a change of origin)
+        rows = tracer.rows()
+        for row, sent in zip(rows, [*response.history, response]):
+            row.update(method=sent.request.method, url=str(sent.request.url), status=sent.status_code)
         hops = tuple({'method': hop.request.method, 'url': str(hop.request.url), 'status': hop.status_code,
                       'location': hop.headers.get('location', ''),
                       'elapsed_ms': round(hop.elapsed.total_seconds() * 1000, 2)} for hop in response.history)
         elapsed = response.elapsed.total_seconds() * 1000 + sum(hop['elapsed_ms'] for hop in hops)
         return HttpResponse(status_code=response.status_code, headers=Headers(response.headers.multi_items()),
                             text=response.text, elapsed_ms=elapsed, redirects=hops,
-                            final_url=str(response.url) if hops else '')
+                            final_url=str(response.url) if hops else '', timeline=tuple(rows))
 
 
 class HttpxTransport:

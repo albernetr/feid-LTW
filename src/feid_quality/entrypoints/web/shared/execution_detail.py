@@ -11,6 +11,7 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, guard, local_time, source_text
+from feid_quality.entrypoints.web.shared.timeline_view import draw_timeline
 from feid_quality.platform.files import evidence_folder
 
 from .defect_report import report_dialog
@@ -102,6 +103,10 @@ def _http(record: dict, project_id: str) -> None:
                     ui.label(f'{index}. {hop.get("method", "")} {hop.get("url", "")} → {hop.get("status")} → '
                              f'{hop.get("location", "")}').classes('font-mono text-xs')
                 ui.label(f'Destino final: {(record["response"] or {}).get("final_url", "")}').classes('font-mono text-xs')
+        timeline = (record['response'] or {}).get('timeline') or []
+        if timeline:     # where the time went (WB-13)
+            with ui.expansion('Tiempos (dónde se fue el tiempo)').classes('w-full').mark('detail-timeline'):
+                draw_timeline(timeline)
         for line in record['enriched']:
             ui.label('✎ ' + line).classes('text-sm text-blue-800')
         if sent.get('body') is not None or sent.get('query'):

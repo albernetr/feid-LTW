@@ -419,3 +419,18 @@ def test_the_code_of_a_request_runs_and_never_carries_a_secret(project, call, sa
                           env={**os.environ, 'CODE_TOKEN': 'tok-abc123'})
     output = done.stdout + done.stderr
     assert ('Acme' in output) and (language == 'curl' or output.startswith('200')), output
+
+
+def test_where_the_time_of_a_request_went_is_kept_hop_by_hop(project, sample_app, self_signed):
+    """WB-13: connecting, TLS, sending, waiting for the first byte and downloading — per hop of a followed redirect —
+    in the history, the evidence and the brief."""
+    env = project.environment(sample_app.url)
+    record = project.run(project.http('sigue', 'GET', '/go', STATUS(201), environment=env, follow_redirects=True))
+    first, last = record['response']['timeline']
+    assert first['status'] == 302 and last['status'] == 200 and last['url'].endswith('/health')
+    assert {'connect', 'send', 'wait', 'download'} <= set(first['phases']) and first['total_ms'] > 0
+    failure = project('execution.failure.get', record_id=record['id'])['failure']
+    assert failure['response']['timeline'] and 'espera del primer byte' in failure['brief_markdown']
+    secure = project.run(project.http('tls', 'GET', '/salud', STATUS(200), environment=project.environment(self_signed),
+                                      verify_tls=False))
+    assert 'tls' in secure['response']['timeline'][0]['phases']

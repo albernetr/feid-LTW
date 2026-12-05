@@ -182,6 +182,7 @@ Al enviar ves la línea de estado (por ejemplo **200 OK · 1,4 s · 12,3 KB**, e
 | **Cuerpo** | Como **Texto** (con números de línea, plegado y colores de JSON, HTML o XML) o, si es JSON, **Árbol**. **Filtrar con JSONPath** muestra solo una parte (`$.items[0].name`, `$.items[*].id`), con las mismas rutas que las pruebas. Una página HTML se ve también como **Vista previa**, aislada: se dibuja pero nada de ella se ejecuta. A la derecha, **Copiar** el cuerpo y **Guardar** como archivo de su tipo (`.json`, `.html`, `.xml` o `.txt`). Debajo, los **campos que suelen cambiar** (fechas, identificadores). |
 | **Headers (n)** | Los headers recibidos (la pestaña dice cuántos) en una tabla: **Filtrar headers** por nombre o valor, copiar uno con su icono o **Copiar todos** como `Nombre: valor`, uno por línea. |
 | **Pruebas** | Cada prueba con ✓ o ✗ y, si falló, el valor obtenido. |
+| **Tiempos** | Dónde se fue el tiempo, en cascada: una barra por petición enviada (cada redirección seguida es otra) con **Conexión (DNS + TCP)**, **TLS**, **Envío**, **Espera (primer byte)** y **Descarga**, en milisegundos. Una conexión reusada no tiene conexión ni TLS propios, y lo dice. También aparecen en el detalle de la ejecución, la evidencia y el brief de un fallo. |
 | **Diff** | Las diferencias con tu respuesta anterior al mismo método y URL que esté en tu historial. |
 | **Conectividad** | Solo si la comprobaste. |
 

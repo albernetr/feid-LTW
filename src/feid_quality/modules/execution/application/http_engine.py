@@ -144,6 +144,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
                   'enriched': enriched,
                   'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT],
                                'size': len(response.text)}}
+        if response.timeline:      # where the time went, hop by hop (WB-13)
+            fields['response']['timeline'] = [dict(row) for row in response.timeline]
         if response.redirects:     # followed on purpose: each hop stays in the history, the evidence and the brief
             fields['response'].update(redirects=[dict(hop) for hop in response.redirects], final_url=response.final_url)
         if extract_errors:

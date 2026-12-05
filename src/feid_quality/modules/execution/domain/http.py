@@ -52,6 +52,7 @@ class HttpResponse:
     elapsed_ms: float                # the whole exchange, every redirect included
     redirects: tuple = ()            # each hop that was followed: {method, url, status, location, elapsed_ms}
     final_url: str = ''              # where the answer came from, when redirects were followed
+    timeline: tuple = ()             # where the time went, hop by hop (WB-13): {reused, phases, total_ms}
 
     def json(self):
         return json.loads(self.text)

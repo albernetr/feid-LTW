@@ -235,7 +235,8 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
         'expected': {'rules': goal_rules, 'failed': failing, 'passed_count': passing},
         'response': {'status': status, 'duration_ms': view['duration_ms'], 'headers': response.get('headers') or {},
                      'body': body_excerpt(response.get('body', '')),
-                     'redirects': response.get('redirects') or [], 'final_url': response.get('final_url') or ''}
+                     'redirects': response.get('redirects') or [], 'final_url': response.get('final_url') or '',
+                     'timeline': response.get('timeline') or []}
         if response else None,
         'error': view['error'] or None,
         'diagnosis': diagnosis,
@@ -288,6 +289,11 @@ def brief_markdown(f: dict) -> str:
             lines += [f'{i}. {hop["method"]} {hop["url"]} → {hop["status"]} → {hop["location"]}'
                       for i, hop in enumerate(f['response']['redirects'], 1)]
             lines += [f'Destino final: {f["response"].get("final_url")}', '']
+        for row in f['response'].get('timeline') or []:     # where the time went (WB-13)
+            phases = row.get('phases') or {}
+            lines.append('Tiempos: ' + ' · '.join(f'{name} {phases[key]:.1f} ms' for key, name in (
+                ('connect', 'conexión'), ('tls', 'TLS'), ('send', 'envío'), ('wait', 'espera del primer byte'),
+                ('download', 'descarga')) if key in phases) + (' (conexión reusada)' if row.get('reused') else ''))
         lines += [f'## Respuesta recibida (HTTP {f["response"]["status"]}, {f["response"]["duration_ms"]} ms)', '```json',
                   body if isinstance(body, str) else json.dumps(body, indent=2, ensure_ascii=False), '```', '']
     lines += ['## Diagnóstico (heurístico, no definitivo)'] + [f'- {h}' for h in f['diagnosis']['hints']] + ['']
