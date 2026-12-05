@@ -21,6 +21,7 @@ from feid_quality.entrypoints.web import session as web_session
 from feid_quality.entrypoints.web.shared import assistant_memory, execution_detail, screen_capture, variable_hints
 from feid_quality.entrypoints.web.shared.request_draft import request_of
 
+from . import header
 from .context import Extension
 from feid_quality.shared_kernel.http import HTTP_METHODS as _HTTP_METHODS
 
@@ -438,22 +439,22 @@ def build(tab, bench):
 
     def conversation_action_buttons(suffix=''):
         ui.button(icon='playlist_add_check', on_click=guard(lambda: save_all_pending())) \
-            .props('flat dense round size=sm color=primary').mark(f'chat-save-suite{suffix}') \
+            .props('flat dense round').mark(f'chat-save-suite{suffix}') \
             .tooltip('Guardar todo lo pendiente como Flujo')
         ui.button(icon='fact_check', on_click=guard(lambda: conversation_evidence_dialog())) \
-            .props('flat dense round size=sm color=grey-8').mark(f'chat-evidence-all{suffix}') \
+            .props('flat dense round').mark(f'chat-evidence-all{suffix}') \
             .tooltip('Evidencia de la conversación (todos los turnos)')
         ui.button(icon='play_circle', on_click=guard(lambda: replay_dialog())) \
-            .props('flat dense round size=sm color=grey-8').mark(f'chat-replay{suffix}') \
+            .props('flat dense round').mark(f'chat-replay{suffix}') \
             .tooltip('Reproducir conversación')
         ui.button(icon='movie', on_click=guard(lambda: replay_from_suite_dialog())) \
-            .props('flat dense round size=sm color=grey-8').mark(f'chat-replay-suite{suffix}') \
+            .props('flat dense round').mark(f'chat-replay-suite{suffix}') \
             .tooltip('Retomar un Flujo guardado')
         ui.button(icon='photo_camera', on_click=guard(do_capture_screenshot)) \
-            .props('flat dense round size=sm color=grey-8').mark(f'chat-capture-screenshot{suffix}') \
+            .props('flat dense round').mark(f'chat-capture-screenshot{suffix}') \
             .tooltip('Capturar pantalla de la conversación (como evidencia)')
         ui.button(icon='stop_circle' if ui_state['recording'] else 'videocam', on_click=guard(toggle_recording)) \
-            .props(f'flat dense round size=sm color={"negative" if ui_state["recording"] else "grey-8"}').mark(f'chat-record-video{suffix}') \
+            .props(f'flat dense round{" color=negative" if ui_state["recording"] else ""}').mark(f'chat-record-video{suffix}') \
             .tooltip('Detener grabación' if ui_state['recording'] else 'Capturar video (sucesión de fotos) de la conversación')
 
     @ui.refreshable
@@ -1518,27 +1519,19 @@ def build(tab, bench):
     # ------------------------------------------------------------ panel central: todo lo que antes ocupaba toda
     # la pantalla — selector de caso/plantilla, ambiente/método/URL, hilo, conversación y barra de escribir.
     def center_panel():
-        with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-2'):
-            ui.icon('forum', color='primary', size='sm')
-            ui.input(placeholder='Nombre de este chat').props('borderless dense').classes('text-lg font-medium grow').bind_value(d, 'name')
-
-            @ui.refreshable
-            def template_picker():
-                project_id = web_session.active_project_id()
-                found = web_session.invoke('materialization.implementations.list', {'kind': 'CONVERSATION'},
-                                           project_id=project_id)['implementations'] if project_id else []
-                options = {'': 'Elegir plantilla…', **{i['id']: i['title'] for i in found if i['attributes'].get('chat_template')}}
-                ui.select(options, value='', label='Plantilla', on_change=lambda e: start_from_template(e.value) if e.value else None)                     .props('outlined dense options-dense').classes('w-48').mark('chat-template-picker')                     .tooltip('Endpoint configurado una vez (URL, headers, body, mapeo) para arrancar conversaciones nuevas sin recargarlo cada vez')
-            W['template_picker'] = template_picker
-            template_picker()
-
-        with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
-            ui.select({'': 'URL completa', **{e['id']: f'{projects_by_id.get(e.get("project_id"), "sin proyecto")} · {e["name"]}' for e in all_envs}}, label='Ambiente') \
-                .props('outlined dense options-dense').classes('w-48').bind_value(d, 'env_id')
-            ui.select(HTTP_METHODS, label='Método').props('outlined dense').classes('w-24').bind_value(d, 'method').mark('chat-method')
-            scheme = ui.select(['https', 'http'], label='Proto.').props('outlined dense').classes('w-20').bind_value(d, 'scheme')
-            scheme.bind_visibility_from(d, 'env_id', backward=lambda v: not v)
-            ui.input(placeholder='ejemplo.com/api/chat/messages').props('outlined dense').classes('grow').bind_value(d, 'url').mark('chat-url')
+        @ui.refreshable
+        def template_picker():
+            project_id = web_session.active_project_id()
+            found = web_session.invoke('materialization.implementations.list', {'kind': 'CONVERSATION'},
+                                       project_id=project_id)['implementations'] if project_id else []
+            options = {'': 'Elegir plantilla…', **{i['id']: i['title'] for i in found if i['attributes'].get('chat_template')}}
+            ui.select(options, value='', label='Plantilla', on_change=lambda e: start_from_template(e.value) if e.value else None)                 .props('dense borderless options-dense').classes('w-48 text-sm').mark('chat-template-picker')                 .tooltip('Endpoint configurado una vez (URL, headers, body, mapeo) para arrancar conversaciones nuevas sin recargarlo cada vez')
+        W['template_picker'] = template_picker
+        environments = {'': 'URL completa', **{e['id']: f'{projects_by_id.get(e.get("project_id"), "sin proyecto")} · {e["name"]}'
+                                               for e in all_envs}}
+        header.name_row(d, 'Nombre de este chat', 'forum', environments, extras=template_picker)
+        header.request_bar(d, 'ejemplo.com/api/chat/messages', scheme_follows_env=d, url_mark='chat-url',
+                           method_mark='chat-method')
         with ui.row().classes('items-center gap-2 w-full px-3 pt-1 no-wrap'):
             ui.label('Hilo:').classes('text-xs text-gray-500')
 

@@ -9,6 +9,8 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, guard
 
+from . import header
+
 LOCATOR_LABELS = {'label': 'Etiqueta (label)', 'text': 'Texto', 'role': 'Rol ARIA', 'testid': 'data-testid',
                   'placeholder': 'Placeholder'}
 ROLES = ['button', 'link', 'heading', 'textbox', 'checkbox', 'combobox', 'listitem', 'row', 'cell', 'tab', 'dialog', 'img']
@@ -41,44 +43,39 @@ def draw(wb):
     environments = [e for e in wb.environments()
                     if not (draft.get('source') or {}).get('project_id')
                     or e.get('project_id') == draft['source']['project_id'] or e['id'] == draft.get('env_id')]
-    with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-2'):
-        ui.input(placeholder='Prueba UI sin nombre').props('borderless dense').classes('text-lg font-medium grow') \
-            .bind_value(draft, 'name').mark('wb-name')
-        wb.source_view()
+    options = {'': 'Elige un ambiente', **{e['id']: f'{wb.projects.get(e.get("project_id"), "sin proyecto")} · '
+                                                    f'{e["name"]}' for e in environments}}
+    header.name_row(draft, 'Prueba UI sin nombre', 'web', options, status=wb.source_view)
     with wb.toolbar_slot:
         for extension in wb.extensions_for('toolbar'):
             extension.render(context)
-    with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
-        options = {e['id']: f'{wb.projects.get(e.get("project_id"), "sin proyecto")} · {e["name"]}' for e in environments}
-        if draft.get('env_id') not in options:
-            draft['env_id'] = ''
-        ui.select({'': 'Elige un ambiente', **options}, label='Ambiente').props('outlined dense options-dense') \
-            .classes('w-56').bind_value(draft, 'env_id').mark('wb-env')
-        scheme = ui.select(['https', 'http'], value='https', label='Proto.').props('outlined dense').classes('w-20')
-        target = ui.input(placeholder='Dirección a navegar o grabar: ejemplo.com/login').props('outlined dense') \
-            .classes('grow').mark('wb-ui-target')
+        wb.layout_toggle()
+    # where to look or record: not part of the test (its steps say where they go), so it lives only in the tab
+    address_of = tab['state'].setdefault('ui_address', {'scheme': 'https', 'url': ''})
 
-        def address():
-            if not (target.value or '').strip():
-                raise ValueError('Escribe la dirección a navegar o grabar')
-            return {'url': target.value, 'scheme': scheme.value}
+    def address():
+        if not (address_of['url'] or '').strip():
+            raise ValueError('Escribe la dirección a navegar o grabar')
+        return {'url': address_of['url'], 'scheme': address_of['scheme']}
 
-        async def browse():
-            opening = session.in_background('execution.browser.open', address())
-            ui.notify('Se abrirá una ventana de navegador aparte en tu escritorio. Ciérrala al terminar; no se guarda '
-                      'nada.', type='info')
-            await run.io_bound(opening)
+    async def browse():
+        opening = session.in_background('execution.browser.open', address())
+        ui.notify('Se abrirá una ventana de navegador aparte en tu escritorio. Ciérrala al terminar; no se guarda '
+                  'nada.', type='info')
+        await run.io_bound(opening)
 
-        async def record():
-            recording = session.in_background('execution.browser.record', address())
-            ui.notify('Se abrirán, aparte en tu escritorio, el navegador y el Inspector de grabación. Interactúa ahí y '
-                      'cierra el navegador para terminar.', type='info')
-            add_recorded(await run.io_bound(recording))
-        ui.button('Navegar', icon='travel_explore', on_click=guard(browse)).props('outline dense no-caps') \
-            .tooltip('Solo mira: no cambia la prueba')
-        ui.button('Grabar', icon='fiber_manual_record', on_click=guard(record)).props('dense no-caps color=negative') \
-            .tooltip('Agrega al final de los pasos lo que hagas en la ventana')
+    async def record():
+        recording = session.in_background('execution.browser.record', address())
+        ui.notify('Se abrirán, aparte en tu escritorio, el navegador y el Inspector de grabación. Interactúa ahí y '
+                  'cierra el navegador para terminar.', type='info')
+        add_recorded(await run.io_bound(recording))
+
+    def actions_of_bar():
+        ui.button('Navegar', icon='travel_explore', on_click=guard(browse)).props('outline dense no-caps')             .tooltip('Solo mira: no cambia la prueba')
+        ui.button('Grabar', icon='fiber_manual_record', on_click=guard(record)).props('dense no-caps color=negative')             .tooltip('Agrega al final de los pasos lo que hagas en la ventana')
         ui.button('Ejecutar', icon='play_arrow', on_click=guard(wb.run_ui)).props('color=primary').mark('wb-run')
+    header.request_bar(address_of, 'Dirección a navegar o grabar: ejemplo.com/login', method=False,
+                       url_mark='wb-ui-target', actions=actions_of_bar)
     report = ui.column().classes('w-full gap-1 px-3')
 
     def add_recorded(result):
@@ -100,41 +97,39 @@ def draw(wb):
 
     names = ('Pasos', 'Opciones', 'Codegen')
     chosen = tab.get('req_tab') if tab.get('req_tab') in names else 'Pasos'
-    with ui.splitter(horizontal=True, value=62, limits=(20, 90)).classes('w-full grow').style('min-height:0') as split:
-        with split.before:
-            with ui.tabs(value=chosen, on_change=lambda e: tab.__setitem__('req_tab', e.value)) \
-                    .props('dense align=left no-caps').classes('px-2') as tabs:
-                for name in names:
-                    ui.tab(name).mark(f'wb-ui-{name.lower()}')
-            with ui.tab_panels(tabs, value=chosen).classes('w-full').props('keep-alive'):
-                with ui.tab_panel('Pasos').classes('p-2 gap-2'):
-                    ui.label('Cada paso se ejecuta en orden. Los valores admiten {{variables}} del ambiente o del '
-                             'flujo.').classes('text-xs text-gray-500')
-                    steps_view()
-                    ui.button('Agregar paso', icon='add', on_click=lambda: (draft['steps'].append(_blank_step()),
-                                                                             steps_view.refresh())) \
-                        .props('outline dense no-caps color=primary').mark('wb-ui-add-step')
-                with ui.tab_panel('Opciones').classes('p-2 gap-2'):
-                    ui.number('Tiempo de espera por paso (ms)', min=500, max=120000).props('outlined dense') \
-                        .classes('w-64').bind_value(draft, 'timeout_ms')
-                    ui.checkbox('Grabar video de la ejecución').bind_value(draft, 'record_video') \
-                        .tooltip('A demanda: queda como evidencia junto a la captura y la traza. No disponible con '
-                                 '«Navegador en vivo» ni con la sesión MCP.').mark('wb-ui-record-video')
-                    ui.checkbox('Capturar pantalla en cada paso').bind_value(draft, 'record_step_screenshots') \
-                        .tooltip('Una captura después de cada paso, no solo al final.') \
-                        .mark('wb-ui-step-screenshots')
-                with ui.tab_panel('Codegen').classes('p-2 gap-2'):
-                    ui.label('Pega un script de Playwright Codegen para importar sus pasos sin abrir un navegador.') \
-                        .classes('text-xs text-gray-500')
-                    pasted = ui.textarea('Script Python de Codegen').props('outlined autogrow') \
-                        .classes('w-full font-mono').mark('wb-ui-codegen')
-                    ui.button('Importar pasos', icon='playlist_add',
-                              on_click=guard(lambda: add_recorded(session.invoke(
-                                  'materialization.ui_steps.from_codegen', {'script': pasted.value or ''})))) \
-                        .props('outline dense no-caps')
-        with split.after:
-            with ui.column().classes('w-full no-wrap gap-0').style('height:100%;overflow:auto'):
-                wb.response_view()
+
+    def configuration():
+        with ui.tabs(value=chosen, on_change=lambda e: tab.__setitem__('req_tab', e.value)) \
+                .props('dense align=left no-caps').classes('px-2') as tabs:
+            for name in names:
+                ui.tab(name).mark(f'wb-ui-{name.lower()}')
+        with ui.tab_panels(tabs, value=chosen).classes('w-full').props('keep-alive'):
+            with ui.tab_panel('Pasos').classes('p-2 gap-2'):
+                ui.label('Cada paso se ejecuta en orden. Los valores admiten {{variables}} del ambiente o del '
+                         'flujo.').classes('text-xs text-gray-500')
+                steps_view()
+                ui.button('Agregar paso', icon='add', on_click=lambda: (draft['steps'].append(_blank_step()),
+                                                                         steps_view.refresh())) \
+                    .props('outline dense no-caps color=primary').mark('wb-ui-add-step')
+            with ui.tab_panel('Opciones').classes('p-2 gap-2'):
+                ui.number('Tiempo de espera por paso (ms)', min=500, max=120000).props('outlined dense') \
+                    .classes('w-64').bind_value(draft, 'timeout_ms')
+                ui.checkbox('Grabar video de la ejecución').bind_value(draft, 'record_video') \
+                    .tooltip('A demanda: queda como evidencia junto a la captura y la traza. No disponible con '
+                             '«Navegador en vivo» ni con la sesión MCP.').mark('wb-ui-record-video')
+                ui.checkbox('Capturar pantalla en cada paso').bind_value(draft, 'record_step_screenshots') \
+                    .tooltip('Una captura después de cada paso, no solo al final.') \
+                    .mark('wb-ui-step-screenshots')
+            with ui.tab_panel('Codegen').classes('p-2 gap-2'):
+                ui.label('Pega un script de Playwright Codegen para importar sus pasos sin abrir un navegador.') \
+                    .classes('text-xs text-gray-500')
+                pasted = ui.textarea('Script Python de Codegen').props('outlined autogrow') \
+                    .classes('w-full font-mono').mark('wb-ui-codegen')
+                ui.button('Importar pasos', icon='playlist_add',
+                          on_click=guard(lambda: add_recorded(session.invoke(
+                              'materialization.ui_steps.from_codegen', {'script': pasted.value or ''})))) \
+                    .props('outline dense no-caps')
+    wb.result_split(configuration, wb.response_view, 62)
 
 
 def _draw_steps(draft, actions, steps_view):

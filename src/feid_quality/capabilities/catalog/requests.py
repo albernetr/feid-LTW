@@ -353,6 +353,29 @@ def _connectivity(ctx: CapabilityContext, data: RequestRef) -> ConnectivityOutpu
     return ConnectivityOutput(**execution.check_connectivity(environment['base_url'].rstrip('/') + technical['path']))
 
 
+class QueryInput(_Model):
+    body: str = Field('', description='El cuerpo de la respuesta (JSON)')
+    path: str = Field(..., max_length=500, description='Ruta JSON, p. ej. $.items[0].name o $.items[*].id')
+
+
+class QueryOutput(BaseModel):
+    found: bool = Field(description='Si la ruta existe en el cuerpo')
+    value: object = Field(None, description='Lo que hay en la ruta (una lista si la ruta tiene [*])')
+    problem: str | None = Field(None, description='Por qué no se encontró: el cuerpo no es JSON o la ruta no existe')
+
+
+def _query(ctx: CapabilityContext, data: QueryInput) -> QueryOutput:
+    """The part of an answer at a JSON path: the workbench's filter of the response (the same paths as the rules)."""
+    try:
+        parsed = json.loads(data.body)
+    except (TypeError, ValueError):
+        return QueryOutput(found=False, problem='La respuesta no es JSON')
+    try:
+        return QueryOutput(found=True, value=execution.extract_path(parsed, data.path))
+    except execution.PathError:
+        return QueryOutput(found=False, problem=f'No hay nada en {data.path}')
+
+
 class InspectInput(_Model):
     body: str = Field('', description='El cuerpo de la respuesta')
     rules: list[dict] = Field([], description='Las reglas evaluadas, para describirlas')
@@ -844,6 +867,8 @@ CAPABILITIES = [
                CurlOutput, _curl),
     Capability('execution.requests.connectivity', 'Prueba si la dirección de una petición es alcanzable: DNS, TCP, '
                'TLS y HTTP, paso a paso.', EffectClass.EXECUTE, RequestRef, ConnectivityOutput, _connectivity),
+    Capability('execution.responses.query', 'Lo que hay en una ruta JSON de una respuesta (el filtro del banco).',
+               EffectClass.READ, QueryInput, QueryOutput, _query),
     Capability('execution.responses.inspect', 'Lo que el banco muestra de una respuesta: sus rutas JSON, los campos '
                'que suelen cambiar, la descripción de cada regla y qué cambió respecto de una anterior.',
                EffectClass.READ, InspectInput, InspectOutput, _inspect),

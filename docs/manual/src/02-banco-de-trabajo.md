@@ -32,7 +32,8 @@ En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peti
 - **＋ Nueva** abre una pestaña nueva. En el banco completo eliges el tipo: **Petición API**, **Prueba UI**, **Conversación**, **Flujo** o **Suite**.
 - **‹ ›** desplazan las pestañas cuando no caben. **Ver todas las pestañas** (⇕) las muestra en varias líneas, para compararlas; vuelve a pulsarlo para una sola fila.
 - La **estrella** de una pestaña (aparece al pasar el ratón) la marca como favorita: las favoritas van primero y se recuerdan.
-- A la derecha de las pestañas están las acciones de la pestaña activa: en una petición API, **Conectividad**, **Copiar como curl**, captura, video y **Reportar un defecto**; en una prueba UI, captura, video y defecto; en una conversación, las suyas (capítulo [10](#cap-10)).
+- A la derecha de las pestañas están las acciones de la pestaña activa: en una petición API, **Conectividad**, **Copiar como curl**, captura, video y **Reportar un defecto**; en una prueba UI, captura, video y defecto; en una conversación, las suyas (capítulo [10](#cap-10)). El último ícono pone el resultado **al lado** o **debajo** de lo que configuras; se recuerda.
+- Todas las pestañas tienen la misma distribución: arriba el nombre con su **Ambiente**; debajo la barra (método, protocolo y dirección) con la acción principal al final (**Enviar**; **Navegar**, **Grabar** y **Ejecutar**; o **Ejecutar** en flujos y suites); luego sus sub-pestañas y el resultado.
 - Si abres algo guardado que ya está abierto, LTW te lleva a su pestaña.
 - El punto **●** indica cambios sin guardar en algo guardado. El marcador indica que viene de una colección.
 - La **✕** cierra la pestaña. Si tiene algo escrito que no está guardado (cambios en algo guardado, o un borrador nunca guardado), pide confirmación. Lo que enviaste queda en el historial de todos modos.
@@ -90,7 +91,7 @@ El buscador filtra por nombre y, en el historial, también por método y URL.
 
 Con un ambiente elegido, una URL completa solo se acepta si es de ese ambiente.
 
-Bajo la barra, **Variables:** lista las `{{variables}}` que usa la petición: en verde las que tienen valor, en gris las que se calculan solas y en ámbar las que están **sin valor**. Si falta alguna, la petición **no se envía** y el error dice cuáles.
+Bajo la barra, si la dirección tiene variables, se muestra con cada `{{variable}}` en color (verde con valor, gris si se calcula sola, rojo sin valor). **Variables:** lista las `{{variables}}` que usa la petición: en verde las que tienen valor, en gris las que se calculan solas y en ámbar las que están **sin valor**. Si falta alguna, la petición **no se envía** y el error dice cuáles.
 
 Debajo están las pestañas **Params**, **Headers**, **Body**, **Pruebas** y **Variables**, cada una con cuántos elementos tiene (Body muestra un punto si tiene contenido); **»** abre **Ajustes**. **Pruebas** define lo que debe cumplir la respuesta y se explica en el capítulo [8](#cap-8). **Ajustes** tiene el **Tiempo de espera (s)** de la petición (20 por omisión, hasta 600): si el servicio no responde en ese tiempo, el envío termina en error.
 
@@ -145,7 +146,7 @@ Al enviar ves la línea de estado (por ejemplo **200 OK · 1,4 s · 12,3 KB**, e
 
 | Pestaña | Contenido |
 |---|---|
-| **Cuerpo** | Como **Texto** o **Árbol** (plegable). Debajo, los **campos que suelen cambiar** (fechas, identificadores). |
+| **Cuerpo** | Como **Texto** (con números de línea y plegado) o **Árbol**. **Filtrar con JSONPath** muestra solo una parte (`$.items[0].name`, `$.items[*].id`), con las mismas rutas que las pruebas. Debajo, los **campos que suelen cambiar** (fechas, identificadores). |
 | **Headers** | Los headers recibidos. |
 | **Pruebas** | Cada prueba con ✓ o ✗ y, si falló, el valor obtenido. |
 | **Diff** | Las diferencias con tu respuesta anterior al mismo método y URL que esté en tu historial. |

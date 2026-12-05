@@ -14,7 +14,7 @@ from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, dict_editor, guard
 from feid_quality.entrypoints.web.shared import execution_detail, run_follow
 
-from . import drafts, enrichment
+from . import drafts, enrichment, header
 
 POLICIES = {'continue': 'Continuar tras un fallo', 'stop': 'Detener al primer fallo'}
 STATUS_TONES = {'passed': ('Pasó', 'positive'), 'failed': ('Falló', 'negative'), 'error': ('Error', 'negative'),
@@ -72,16 +72,22 @@ def add_member(draft, kind, item_id, environment_id=None):
         draft['env_id'] = environment_id
 
 
-def _header(wb, draft, kind):
-    with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-2'):
-        ui.icon('account_tree' if kind == 'flow' else 'folder_special', color='primary')
-        ui.input(placeholder=f'{drafts.KINDS[kind]} sin nombre').props('borderless dense') \
-            .classes('text-lg font-medium grow').bind_value(draft, 'name').mark('wb-name')
-        wb.source_view()
-        ui.button('Ejecutar', icon='play_arrow', on_click=guard(wb.run_composite)).props('color=primary') \
-            .mark('wb-run').tooltip('Ejecuta lo guardado: cuenta para cobertura, reportes y defectos')
-        ui.button('Guardar y ejecutar', icon='playlist_play', on_click=guard(wb.save_and_run)) \
-            .props('outline dense no-caps color=positive').mark('wb-save-run')
+def _header(wb, draft, kind, envs, env_label, env_mark):
+    """The same top as every editor of the workbench: the name row with the environment; the main actions go at the
+    end of the params row, where Enviar / Ejecutar are in the other editors."""
+    header.name_row(draft, f'{drafts.KINDS[kind]} sin nombre', 'account_tree' if kind == 'flow' else 'folder_special',
+                    {'': 'Elige un ambiente', **envs}, env_label=env_label, env_mark=env_mark,
+                    env_tip='Se toma de la primera prueba que agregas, o se elige aquí', status=wb.source_view)
+    with wb.toolbar_slot:
+        wb.layout_toggle()
+
+
+def _main_actions(wb):
+    ui.space()
+    ui.button('Guardar y ejecutar', icon='playlist_play', on_click=guard(wb.save_and_run)) \
+        .props('outline dense no-caps color=positive').mark('wb-save-run')
+    ui.button('Ejecutar', icon='play_arrow', on_click=guard(wb.run_composite)).props('color=primary') \
+        .mark('wb-run').tooltip('Ejecuta lo guardado: cuenta para cobertura, reportes y defectos')
 
 
 def _environments(wb, project_id):
@@ -94,18 +100,15 @@ def draw_flow(wb):
     project_id = (draft.get('source') or {}).get('project_id') or wb.pid
     tests = tests_of(wb, project_id)
     envs = _environments(wb, project_id)
-    _header(wb, draft, 'flow')
-    with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
-        if draft.get('env_id') not in envs:
-            draft['env_id'] = ''      # taken from the first test added, or chosen here
-        ui.select({'': 'Elige un ambiente', **envs}, label='Ambiente por defecto') \
-            .props('outlined dense options-dense').classes('w-56').bind_value(draft, 'env_id').mark('wb-flow-env')
+    _header(wb, draft, 'flow', envs, 'Ambiente por defecto', 'wb-flow-env')
+    with header.params_row():
         ui.select(POLICIES, label='Política de fallo').props('outlined dense').classes('w-56') \
             .bind_value(draft, 'on_failure')
         ui.number('Reintentos por paso', min=0, max=5, precision=0).props('outlined dense').classes('w-40') \
             .bind_value(draft, 'retries')
         ui.number('Espera entre reintentos (s)', min=0, max=300).props('outlined dense').classes('w-48') \
             .bind_value(draft, 'retry_delay_s')
+        _main_actions(wb)
 
     @ui.refreshable
     def steps_view():
@@ -148,35 +151,33 @@ def draw_flow(wb):
 
     names = ('Pasos', 'Opciones')
     chosen = tab.get('req_tab') if tab.get('req_tab') in names else 'Pasos'
-    with ui.splitter(horizontal=True, value=60, limits=(20, 90)).classes('w-full grow').style('min-height:0') as split:
-        with split.before:
-            with ui.tabs(value=chosen, on_change=lambda e: tab.__setitem__('req_tab', e.value)) \
-                    .props('dense align=left no-caps').classes('px-2') as tabs:
-                for name in names:
-                    ui.tab(name).mark(f'wb-flow-{name.lower()}')
-            with ui.tab_panels(tabs, value=chosen).classes('w-full').props('keep-alive'):
-                with ui.tab_panel('Pasos').classes('p-2 gap-2'):
-                    steps_view()
-                    with ui.row().classes('w-full items-center gap-2 no-wrap'):
-                        picker = ui.select({i: f'{"UI" if t["kind"] == "UI" else "API"} · {t["title"]}'
-                                            for i, t in tests.items()}, label='Agregar una prueba', with_input=True) \
-                            .props('outlined dense options-dense').classes('grow').mark('wb-flow-add')
 
-                        def add():
-                            if not picker.value:
-                                raise ValueError('Elige la prueba que quieres agregar')
-                            add_step(draft, tests[picker.value])
-                            picker.set_value(None)
-                            steps_view.refresh()
-                        ui.button('Agregar', icon='add', on_click=guard(add)).props('outline dense no-caps color=primary') \
-                            .mark('wb-flow-add-button')
-                    ui.label('Un paso solo usa respuestas de pasos anteriores a él; al guardar se vuelve a validar.') \
-                        .classes('text-xs text-gray-500')
-                with ui.tab_panel('Opciones').classes('p-2 gap-2'):
-                    _draw_flow_options(wb, draft, project_id)
-        with split.after:
-            with ui.column().classes('w-full no-wrap gap-0').style('height:100%;overflow:auto'):
-                wb.response_view()
+    def configuration():
+        with ui.tabs(value=chosen, on_change=lambda e: tab.__setitem__('req_tab', e.value)) \
+                .props('dense align=left no-caps').classes('px-2') as tabs:
+            for name in names:
+                ui.tab(name).mark(f'wb-flow-{name.lower()}')
+        with ui.tab_panels(tabs, value=chosen).classes('w-full').props('keep-alive'):
+            with ui.tab_panel('Pasos').classes('p-2 gap-2'):
+                steps_view()
+                with ui.row().classes('w-full items-center gap-2 no-wrap'):
+                    picker = ui.select({i: f'{"UI" if t["kind"] == "UI" else "API"} · {t["title"]}'
+                                        for i, t in tests.items()}, label='Agregar una prueba', with_input=True) \
+                        .props('outlined dense options-dense').classes('grow').mark('wb-flow-add')
+
+                    def add():
+                        if not picker.value:
+                            raise ValueError('Elige la prueba que quieres agregar')
+                        add_step(draft, tests[picker.value])
+                        picker.set_value(None)
+                        steps_view.refresh()
+                    ui.button('Agregar', icon='add', on_click=guard(add)).props('outline dense no-caps color=primary') \
+                        .mark('wb-flow-add-button')
+                ui.label('Un paso solo usa respuestas de pasos anteriores a él; al guardar se vuelve a validar.') \
+                    .classes('text-xs text-gray-500')
+            with ui.tab_panel('Opciones').classes('p-2 gap-2'):
+                _draw_flow_options(wb, draft, project_id)
+    wb.result_split(configuration, wb.response_view, 60)
 
 
 def _draw_flow_options(wb, draft, project_id):
@@ -223,14 +224,11 @@ def draw_suite(wb):
     tests = {i: t for i, t in tests_of(wb, project_id).items() if t['kind'] == 'HTTP'}
     flows = flows_of(wb, project_id)
     envs = _environments(wb, project_id)
-    _header(wb, draft, 'suite')
-    with ui.row().classes('w-full items-center gap-2 no-wrap px-3'):
-        if draft.get('env_id') not in envs:
-            draft['env_id'] = ''      # taken from the first loose test added, or chosen here
-        ui.select({'': 'Elige un ambiente', **envs}, label='Ambiente (para las pruebas sueltas)').props('outlined dense options-dense') \
-            .classes('w-72').bind_value(draft, 'env_id')
+    _header(wb, draft, 'suite', envs, 'Ambiente (pruebas sueltas)', 'wb-env')
+    with header.params_row():
         ui.select(POLICIES, label='Política de fallo').props('outlined dense').classes('w-56') \
             .bind_value(draft, 'on_failure')
+        _main_actions(wb)
 
     @ui.refreshable
     def members_view():
@@ -255,29 +253,27 @@ def draw_suite(wb):
                 ui.button(icon='close', on_click=lambda _, i=index: (draft['members'].pop(i), members_view.refresh())) \
                     .props('flat round dense size=sm color=negative')
     wb.W['composite_refresh'] = members_view.refresh
-    with ui.splitter(horizontal=True, value=60, limits=(20, 90)).classes('w-full grow').style('min-height:0') as split:
-        with split.before:
-            with ui.column().classes('w-full p-2 gap-2'):
-                members_view()
-                options = {f'flow:{i}': f'Flujo · {f["title"]}' for i, f in flows.items()}
-                options.update({f'case:{i}': f'API · {t["title"]}' for i, t in tests.items()})
-                with ui.row().classes('w-full items-center gap-2 no-wrap'):
-                    picker = ui.select(options, label='Agregar un flujo o una prueba API', with_input=True) \
-                        .props('outlined dense options-dense').classes('grow').mark('wb-suite-add')
 
-                    def add():
-                        if not picker.value:
-                            raise ValueError('Elige el flujo o la prueba que quieres agregar')
-                        kind, item_id = picker.value.split(':', 1)
-                        add_member(draft, kind, item_id, (tests.get(item_id) or {}).get('environment_id'))
-                        picker.set_value(None)
-                        members_view.refresh()
-                    ui.button('Agregar', icon='add', on_click=guard(add)).props('outline dense no-caps color=primary')
-                ui.label('Cada flujo usa sus propios ambientes; las pruebas sueltas usan el ambiente de la suite.') \
-                    .classes('text-xs text-gray-500')
-        with split.after:
-            with ui.column().classes('w-full no-wrap gap-0').style('height:100%;overflow:auto'):
-                wb.response_view()
+    def configuration():
+        with ui.column().classes('w-full p-2 gap-2'):
+            members_view()
+            options = {f'flow:{i}': f'Flujo · {f["title"]}' for i, f in flows.items()}
+            options.update({f'case:{i}': f'API · {t["title"]}' for i, t in tests.items()})
+            with ui.row().classes('w-full items-center gap-2 no-wrap'):
+                picker = ui.select(options, label='Agregar un flujo o una prueba API', with_input=True) \
+                    .props('outlined dense options-dense').classes('grow').mark('wb-suite-add')
+
+                def add():
+                    if not picker.value:
+                        raise ValueError('Elige el flujo o la prueba que quieres agregar')
+                    kind, item_id = picker.value.split(':', 1)
+                    add_member(draft, kind, item_id, (tests.get(item_id) or {}).get('environment_id'))
+                    picker.set_value(None)
+                    members_view.refresh()
+                ui.button('Agregar', icon='add', on_click=guard(add)).props('outline dense no-caps color=primary')
+            ui.label('Cada flujo usa sus propios ambientes; las pruebas sueltas usan el ambiente de la suite.') \
+                .classes('text-xs text-gray-500')
+    wb.result_split(configuration, wb.response_view, 60)
 
 
 def draw_result(wb):

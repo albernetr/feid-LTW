@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import html
+import re
 import json
 import uuid
 from http import HTTPStatus
@@ -38,7 +40,7 @@ from feid_quality.entrypoints.web.shared import execution_detail, report_export,
 from feid_quality.entrypoints.web.shared.widgets import assertion_rows
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
-from . import collections_view, composite_editor, conversation, drafts, panels, ui_editor
+from . import collections_view, composite_editor, conversation, drafts, header, panels, ui_editor
 from .context import WorkbenchContext
 from feid_quality.shared_kernel.http import HTTP_METHODS as _HTTP_METHODS
 
@@ -79,13 +81,6 @@ EXTRACTION_PATHS = {'json': 'Ruta ($.token)', 'header': 'Nombre del header',
 
 def _method_badge(method):
     return badge(method or '—', METHOD_TONE.get(method, 'neutral'), classes='w-14 justify-center text-xs')
-
-
-METHOD_COLORS = {'GET': '#16a34a', 'POST': '#2563eb', 'PUT': '#d97706', 'PATCH': '#7c3aed', 'DELETE': '#dc2626'}
-
-
-def _method_color(method):
-    return METHOD_COLORS.get(method, '#6b7280')
 
 
 def _status_line(http_status):
@@ -189,6 +184,7 @@ class _Workbench:
         self.inspector_tab, self._set_inspector_tab = remembered('workbench_inspector_tab', 'details')
         self.inspector_collapsed, self._set_inspector_collapsed = remembered('workbench_inspector_collapsed', False)
         self.tabs_wrapped, self._set_tabs_wrapped = remembered('workbench_tabs_wrapped', False)
+        self.side_by_side, self._set_side_by_side = remembered('workbench_side_by_side', False)
         self.query = ''
         self.extensions = panels.EXTENSIONS + conversation.EXTENSIONS
         self._persisted = None
@@ -735,6 +731,61 @@ class _Workbench:
         self.persist()
         self.strip_view.refresh()
 
+    def _draw_body_viewer(self, tab, body, parsed):
+        """The body with line numbers and folding (or as a tree), and a JSONPath filter — the same paths as the
+        rules in «Pruebas»."""
+        @ui.refreshable
+        def shown():
+            query = (tab.get('resp_filter') or '').strip()
+            content = drafts.pretty(body) if parsed is not None else body
+            if query and parsed is not None:
+                found = session.invoke('execution.responses.query', {'body': body, 'path': query}, project_id=self.pid)
+                if not found['found']:
+                    ui.label(found.get('problem') or 'Sin resultado').classes('text-sm text-amber-700') \
+                        .mark('wb-resp-filter-none')
+                    return
+                content = json.dumps(found['value'], indent=2, ensure_ascii=False)
+            if tab['view'] == 'Árbol' and parsed is not None:
+                value = json.loads(content)
+                ui.json_editor({'content': {'json': value}, 'readOnly': True}).classes('w-full')
+                return
+            ui.codemirror(content[:200000] or '(vacío)', language='JSON' if parsed is not None else None,
+                          line_wrapping=True).classes('w-full').style('border:1px solid ' + BORDER) \
+                .props('readonly').mark('wb-resp-body').disable()
+
+        if parsed is not None:
+            with ui.row().classes('w-full items-center gap-2 no-wrap'):
+                ui.toggle(['Texto', 'Árbol'], value=tab['view'], on_change=lambda e: (
+                    tab.__setitem__('view', e.value), shown.refresh())).props('dense no-caps')
+                ui.input(placeholder='Filtrar con JSONPath: $.items[0].name  ·  $.items[*].id', value=tab.get('resp_filter') or '') \
+                    .props('dense outlined clearable').classes('grow font-mono text-sm').mark('wb-resp-filter') \
+                    .on_value_change(lambda e: (tab.__setitem__('resp_filter', e.value or ''), shown.refresh())) \
+                    .tooltip('Muestra solo esa parte de la respuesta; las mismas rutas que usan las pruebas')
+        shown()
+
+    def layout_toggle(self):
+        """Request and result side by side, or one above the other (remembered per person)."""
+        def toggle():
+            self.side_by_side = not self.side_by_side
+            self._set_side_by_side(self.side_by_side)
+            self.editor_view.refresh()
+        ui.button(icon='view_agenda' if self.side_by_side else 'vertical_split', on_click=toggle) \
+            .props('flat round dense').mark('wb-layout') \
+            .tooltip('Resultado debajo' if self.side_by_side else 'Resultado al lado')
+
+    def result_split(self, before, after, stacked_share):
+        """What the editor configures and its result: side by side or stacked, as the person chose."""
+        side = self.side_by_side
+        with ui.splitter(horizontal=not side, value=50 if side else stacked_share, limits=(15, 85)) \
+                .classes('w-full grow').style('min-height:0').mark('wb-result-split') as split:
+            with split.before:
+                with ui.column().classes('w-full no-wrap gap-0').style('height:100%;overflow:auto'):
+                    before()
+            with split.after:
+                with ui.column().classes('w-full no-wrap gap-0').style(
+                        'height:100%;overflow:auto' + (f';border-left:1px solid {BORDER}' if side else '')):
+                    after()
+
     def toggle_wrap(self):
         self.tabs_wrapped = not self.tabs_wrapped
         self._set_tabs_wrapped(self.tabs_wrapped)
@@ -1054,7 +1105,22 @@ class _Workbench:
         defined, automatic, missing = found['defined'], found['automatic'], found['missing']
         if not defined and not automatic and not missing:
             return
+        url = self.tab['draft'].get('url') or ''
         with ui.row().classes('px-3 gap-1 items-center'):
+            if '{{' in url:
+                # the address as it will go, each variable coloured: resolved, computed on each send, or missing
+                def tone(name):
+                    name = name.strip()
+                    return '#16a34a' if name in defined else '#6b7280' if name in automatic else \
+                        '#dc2626' if name in missing else '#2563eb'
+                parts = []
+                for piece in re.split(r'(\{\{[^}]*\}\})', url):
+                    if piece.startswith('{{') and piece.endswith('}}'):
+                        parts.append(f'<span style="color:{tone(piece[2:-2])};font-weight:600">{html.escape(piece)}</span>')
+                    else:
+                        parts.append(html.escape(piece))
+                ui.html(''.join(parts)).classes('font-mono text-xs text-gray-600 mr-2').mark('wb-url-preview') \
+                    .tooltip('Verde: tiene valor · gris: se calcula en cada envío · rojo: sin valor')
             ui.label('Variables:').classes('text-xs text-gray-500')
             for name in defined:
                 badge('{{' + name + '}}', 'positive', classes='text-xs')
@@ -1085,51 +1151,28 @@ class _Workbench:
         environments = self.environments()
         options = {'': 'URL completa', **{e['id']: f'{self.projects.get(e.get("project_id"), "sin proyecto")} · '
                                                     f'{e["name"]}' for e in environments}}
-        if draft.get('env_id') not in options:
-            draft['env_id'] = ''
-        with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-2'):
-            ui.input(placeholder='Petición sin nombre').props('borderless dense').classes('text-lg font-medium') \
-                .style('flex:0 1 auto;width:40%;min-width:160px').bind_value(draft, 'name').mark('wb-name')
-            # The environment belongs to the tab: it decides where the request runs and whether a run counts.
-            ui.select(options, label='Ambiente').props('dense options-dense borderless').classes('text-sm') \
-                .style('min-width:160px;max-width:260px').bind_value(draft, 'env_id').mark('wb-env') \
-                .tooltip('Dónde se ejecuta esta pestaña. Una prueba guardada cuenta solo en un ambiente de su proyecto.')
-            ui.space()
-            self.source_view()
+        header.name_row(draft, 'Petición sin nombre', 'http', options, status=self.source_view)
         with self.toolbar_slot:
-            ui.button(icon='network_check', on_click=guard(self.probe)).props('flat round dense') \
-                .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)').mark('wb-probe')
+            ui.button(icon='network_check', on_click=guard(self.probe)).props('flat round dense')                 .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)').mark('wb-probe')
             ui.button(icon='terminal', on_click=guard(self.copy_curl)).props('flat round dense').tooltip('Copiar como curl')
             for extension in self.extensions_for('toolbar'):
                 extension.render(context)
-        with ui.row().classes('w-full items-center gap-2 no-wrap px-3 pt-1'):
-            # One bar, as in the API clients people already know: the method as coloured text, then the address.
-            with ui.row().classes('items-center gap-0 no-wrap grow rounded').style(
-                    f'border:1px solid {BORDER};min-height:40px;padding-left:4px'):
-                self._draw_method(draft)
-                ui.select(['https', 'http']).props('dense borderless options-dense').classes('text-sm text-gray-500') \
-                    .style('width:64px').bind_value(draft, 'scheme') \
-                    .bind_visibility_from(draft, 'env_id', backward=lambda v: not v).tooltip('Protocolo (sin ambiente)')
-                url = ui.input(placeholder='ejemplo.com/api/recurso  ·  admite {{variables}}  ·  Ctrl+Enter para enviar') \
-                    .props('dense borderless').classes('grow px-2 font-mono text-sm').bind_value(draft, 'url') \
-                    .mark('wb-url')
+            self.layout_toggle()
 
-            def follow(event):
-                value = (event.value or '').strip().lower()
-                for candidate in ('https', 'http'):
-                    if value.startswith(candidate + '://') and draft['scheme'] != candidate:
-                        draft['scheme'] = candidate
-                self.chips_view.refresh()
-            url.on_value_change(follow)
-            self.W['send'] = ui.button('Enviar', icon='send', on_click=guard(self.send)).props('color=primary') \
-                .mark('wb-send')
+        def send_button():
+            self.W['send'] = ui.button('Enviar', icon='send', on_click=guard(self.send)).props('color=primary')                 .mark('wb-send')
+        url = header.request_bar(draft, 'ejemplo.com/api/recurso  ·  admite {{variables}}  ·  Ctrl+Enter para enviar',
+                                 scheme_follows_env=draft, actions=send_button)
+
+        def follow(event):
+            value = (event.value or '').strip().lower()
+            for candidate in ('https', 'http'):
+                if value.startswith(candidate + '://') and draft['scheme'] != candidate:
+                    draft['scheme'] = candidate
+            self.chips_view.refresh()
+        url.on_value_change(follow)
         self.chips_view()
-        with ui.splitter(horizontal=True, value=42, limits=(15, 85)).classes('w-full grow').style('min-height:0') as split:
-            with split.before:
-                self.request_view()
-            with split.after:
-                with ui.column().classes('w-full no-wrap gap-0').style('height:100%;overflow:auto'):
-                    self.response_view()
+        self.result_split(self.request_view, self.response_view, 42)
 
     def _update_counts(self):
         """How many params, headers, tests and variables the request has, beside each tab name (as Bruno does);
@@ -1152,21 +1195,6 @@ class _Workbench:
                     label.set_text(text)
             except Exception:
                 pass      # a label of a tab already redrawn
-
-    def _draw_method(self, draft):
-        """The method as coloured text inside the request bar; a click opens the list to change it."""
-        @ui.refreshable
-        def view():
-            method = draft.get('method') or 'GET'
-            with ui.button(method) \
-                    .props('flat dense no-caps icon-right=arrow_drop_down').classes('font-semibold text-sm px-1') \
-                    .style(f'color:{_method_color(method)} !important').mark('wb-method'):
-                with ui.menu().props('auto-close'):
-                    for name in HTTP_METHODS:
-                        ui.menu_item(name, on_click=lambda _, m=name: (draft.__setitem__('method', m), view.refresh())) \
-                            .classes('font-semibold text-sm').style(f'color:{_method_color(name)}') \
-                            .mark(f'wb-method-{name}')
-        view()
 
     def _draw_request(self):
         tab = self.tab
@@ -1413,14 +1441,7 @@ class _Workbench:
                         parsed = json.loads(body)
                     except ValueError:
                         parsed = None
-                    if parsed is not None:
-                        ui.toggle(['Texto', 'Árbol'], value=tab['view'], on_change=lambda e: (
-                            tab.__setitem__('view', e.value), self.response_view.refresh())).props('dense no-caps')
-                    if tab['view'] == 'Árbol' and parsed is not None:
-                        ui.json_editor({'content': {'json': parsed}, 'readOnly': True}).classes('w-full')
-                    else:
-                        ui.code((drafts.pretty(body) if parsed is not None else body)[:200000] or '(vacío)',
-                                language='json' if parsed is not None else 'text').classes('w-full').mark('wb-resp-body')
+                    self._draw_body_viewer(tab, body, parsed)
                     if (result.get('size') or 0) > len(body):
                         ui.label(f'Se muestran los primeros {len(body):,} de {result["size"]:,} caracteres: las pruebas '
                                  'se evaluaron con la respuesta completa.'.replace(',', '.')) \
