@@ -116,11 +116,15 @@ Arriba eliges el tipo de cuerpo:
 | **JSON** (por omisión) | El distintivo dice **vacío**, **JSON válido** o **JSON inválido** (pasa el ratón para ver el error). Botones: **Formatear**, **Minificar** y **Usar la última respuesta** (copia lo recibido como body). |
 | **Texto** / **XML** | Un editor de texto. Sin un header `Content-Type`, se envía `text/plain` o `application/xml`. |
 | **Formulario** | Una tabla de campos; se envía `application/x-www-form-urlencoded`. |
-| **Multipart** | Una tabla de campos; se envía `multipart/form-data`. |
+| **Multipart** | Una tabla de partes: cada una es un texto o un archivo (📎 **Adjuntar**). Se envía `multipart/form-data`. |
 | **GraphQL** | **Query** y **Variables (JSON)**; se envía como JSON `{query, variables}`. |
 | **Ninguno** | Sin cuerpo. |
 
 Todos admiten `{{variables}}`.
+
+**Archivos en multipart.** El archivo se guarda en la base, dentro del proyecto, y la prueba lleva solo su referencia (nombre, tipo y tamaño): corre igual en otra máquina o en una base compartida, y viaja con **Exportar/Importar**. El historial, la evidencia y el brief muestran el nombre del archivo, nunca su contenido; el `curl` lo pone como `-F campo=@archivo`. Para cambiarlo, quita el archivo (✕) y adjunta otro. Si el archivo ya no existe, la ejecución termina en error **sin enviar nada**. Borrar el proyecto borra sus archivos.
+
+Por omisión un archivo puede pesar hasta **5 MB** y la petición completa (archivos y campos) **20 MB**. Se cambian en **Configuraciones → Base de datos → Límites** (ver [15.7](#s-15-7)); un archivo más grande se rechaza al adjuntarlo, y una petición más pesada termina en error antes de enviarse.
 
 ## 6.5 Variables y secretos
 

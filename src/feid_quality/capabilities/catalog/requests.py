@@ -24,6 +24,7 @@ from feid_quality.shared_kernel.errors import InvalidValue, NotFound, Preconditi
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
+from . import attachments
 from .execution import ExecutionModel, execution_from_model
 from .history import FailureReportPorts
 
@@ -142,7 +143,8 @@ class _Ports:
             builtin_variables=self._builtin, resolve_dynamic=self._dynamic,
             needs_refresh=lambda environment: execution.token_needs_refresh(environment.get('auth') or {},
                                                                            governance.read_secret, _now()),
-            refresh=self.refresh)
+            refresh=self.refresh, attachment=attachments.resolver(self._ctx.connection),
+            max_request_bytes=int(attachments.limits(self._ctx.connection).request_mb * materialization.MB))
 
 
 def _now() -> dt.datetime:

@@ -20,6 +20,7 @@ not a test: «Guardar» of a never-saved tab asks only where (a test of the proj
 collection item never counts. Talks only to capabilities (R4)."""
 from __future__ import annotations
 
+import base64
 import copy
 import datetime as dt
 import html
@@ -160,6 +161,13 @@ def workbench_page(item: str = '', method: str = '', path: str = '', environment
 
 def _tabs_key(actor_id, focus):
     return f'workbench_tabs:{actor_id}' + (f':{focus}' if focus else '')
+
+
+def _weight(size: int) -> str:
+    """A file's size as a person reads it."""
+    if size < 1024:
+        return f'{size} B'
+    return f'{size / 1024:.1f} KB' if size < 1024 * 1024 else f'{size / 1024 / 1024:.1f} MB'
 
 
 class _Workbench:
@@ -1360,11 +1368,12 @@ class _Workbench:
                     .classes('w-full').style('height:260px').mark('wb-body')
                 ui.label('Si no pones un header Content-Type, se envía ' +
                          ('application/xml.' if mode == 'xml' else 'text/plain.')).classes('text-xs text-gray-500')
-            elif mode in ('form', 'multipart'):
-                ui.label('Se envía como application/x-www-form-urlencoded.' if mode == 'form' else
-                         'Se envía como multipart/form-data (los archivos llegan en WB-5b).').classes('text-xs text-gray-500')
+            elif mode == 'form':
+                ui.label('Se envía como application/x-www-form-urlencoded.').classes('text-xs text-gray-500')
                 key_value_rows(lambda: draft.setdefault('body_fields', []), 'Campo', 'Valor',
                                lambda: self.chips_view.refresh())
+            elif mode == 'multipart':
+                self._draw_multipart(tab)
             elif mode == 'graphql':
                 graphql = draft.setdefault('graphql', {'query': '', 'variables': ''})
                 ui.label('Query').classes('text-xs font-medium text-gray-600')
@@ -1386,6 +1395,86 @@ class _Workbench:
         ui.toggle(BODY_KINDS, value=draft.get('body_mode') or 'json', on_change=lambda e: choose(e.value)) \
             .props('dense no-caps size=sm').mark('wb-body-mode')
         editor_of_kind()
+
+    def _draw_multipart(self, tab):
+        """multipart/form-data: each part is a text field or a file. A file is kept in the database, inside the
+        project (the test keeps only its reference), so it runs the same on any machine."""
+        draft = tab['draft']
+        limits = session.invoke('governance.limits.get')
+        project_id = (draft.get('source') or {}).get('project_id') or self.pid
+        line = f'1px solid {BORDER}'
+
+        @ui.refreshable
+        def parts():
+            rows = draft.setdefault('body_fields', [])
+            with ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
+                    .mark('wb-multipart'):
+                with ui.row().classes('w-full items-center no-wrap gap-0 text-xs font-medium text-gray-600') \
+                        .style('background:#f9fafb;min-height:30px' + (f';border-bottom:{line}' if rows else '')):
+                    ui.element('div').style('width:36px')
+                    ui.label('Campo').classes('px-2').style(f'width:30%;border-left:{line}')
+                    ui.label('Valor o archivo').classes('px-2 grow').style(f'border-left:{line}')
+                    ui.element('div').style('width:68px')
+                for index, item in enumerate(list(rows)):
+                    with ui.row().classes('w-full items-center no-wrap gap-0') \
+                            .style(f'border-bottom:{line}' if index < len(rows) - 1 else ''):
+                        _part(rows, item)
+
+        def _part(rows, item):
+            with ui.element('div').classes('flex justify-center').style('width:36px'):
+                ui.checkbox(value=item.get('on', True)).props('dense size=xs') \
+                    .on_value_change(lambda e, r=item: r.__setitem__('on', e.value))
+            ui.input(placeholder='Campo', value=item['key']).props('borderless dense') \
+                .classes('px-2 text-sm font-mono').style(f'width:30%;border-left:{line}') \
+                .on_value_change(lambda e, r=item: r.__setitem__('key', e.value))
+            file = item.get('file')
+            with ui.row().classes('px-2 grow items-center no-wrap gap-1').style(f'border-left:{line};min-height:32px'):
+                if file:
+                    ui.icon('attach_file', size='16px').classes('text-gray-500')
+                    ui.label(file.get('filename') or 'archivo').classes('text-sm font-mono truncate') \
+                        .mark('wb-multipart-file')
+                    size = file.get('size')
+                    ui.label(_weight(size) if isinstance(size, int) else '') \
+                        .classes('text-xs text-gray-500')
+                    ui.button(icon='close', on_click=lambda _, r=item: (r.pop('file', None), parts.refresh())) \
+                        .props('flat round dense size=xs color=grey').tooltip('Quitar el archivo (vuelve a ser texto)')
+                else:
+                    ui.input(placeholder='Valor', value=item.get('value', '')).props('borderless dense') \
+                        .classes('grow text-sm font-mono') \
+                        .on_value_change(lambda e, r=item: r.__setitem__('value', e.value))
+
+            async def attach(event, r=item):
+                content = await event.file.read()
+                event.sender.reset()
+                try:
+                    found = session.invoke('materialization.attachments.upload', {
+                        'filename': event.file.name, 'content_type': event.file.content_type or 'application/octet-stream',
+                        'content_base64': base64.b64encode(content).decode('ascii')}, project_id=project_id)
+                except Exception as exc:          # too big, or no longer possible: said, nothing kept
+                    ui.notify(str(getattr(exc, 'message', exc)), type='negative')
+                    return
+                r['file'] = found
+                r['key'] = r.get('key') or 'file'
+                parts.refresh()
+            picker = ui.upload(on_upload=attach, auto_upload=True, max_files=1,
+                               max_file_size=int(limits['attachment_mb'] * 1024 * 1024),
+                               on_rejected=lambda: ui.notify(f'El archivo supera {limits["attachment_mb"]:g} MB '
+                                                             '(Configuraciones → Límites)', type='negative')) \
+                .classes('hidden')
+            with ui.row().classes('items-center no-wrap gap-0').style('width:68px'):
+                ui.button(icon='upload_file', on_click=lambda _, u=picker: u.run_method('pickFiles')) \
+                    .props('flat round dense size=xs color=grey').tooltip('Adjuntar un archivo').mark('wb-multipart-attach')
+                ui.button(icon='close', on_click=lambda _, r=item: (rows.remove(r), parts.refresh())) \
+                    .props('flat round dense size=xs color=grey').tooltip('Quitar')
+
+        ui.label(f'Se envía como multipart/form-data. Un archivo puede pesar hasta {limits["attachment_mb"]:g} MB y la '
+                 f'petición completa {limits["request_mb"]:g} MB (Configuraciones → Límites); queda guardado en el '
+                 'proyecto y la prueba lleva solo su referencia.').classes('text-xs text-gray-500')
+        parts()
+        with ui.row().classes('items-center gap-2'):
+            ui.button('Agregar', icon='add', on_click=lambda: (draft.setdefault('body_fields', []).append(
+                {'on': True, 'key': '', 'value': '', 'description': ''}), parts.refresh())) \
+                .props('flat dense color=primary size=sm').mark('wb-multipart-add')
 
     def _draw_json_body(self, tab):
         draft = tab['draft']

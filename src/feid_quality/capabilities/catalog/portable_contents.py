@@ -2,6 +2,7 @@
 its module keeps it, without secrets and without what was received while running."""
 from __future__ import annotations
 
+import base64
 import dataclasses
 import re
 from typing import Any, Callable, Iterable
@@ -42,6 +43,18 @@ class TrackerConnection:
     endpoint: str | None
     secret_ref: str | None
     settings: dict
+
+
+@dataclasses.dataclass(frozen=True)
+class PortableAttachment:
+    """A file a multipart request sends, with its content in base64 (a package is JSON)."""
+    id: str
+    project_id: str
+    filename: str
+    content_type: str
+    size: int
+    content_base64: str
+    created_at: str
 
 
 _adapters: dict[type, TypeAdapter] = {}
@@ -195,6 +208,14 @@ def _runs(connection, project_id):
     return ((r, {}) for r in placed.values())
 
 
+def _attachments(connection, project_id):
+    for found in materialization.list_attachments(connection, project_id):
+        yield PortableAttachment(id=found.id, project_id=project_id, filename=found.filename,
+                                 content_type=found.content_type, size=found.size,
+                                 content_base64=base64.b64encode(found.content).decode('ascii'),
+                                 created_at=found.created_at.isoformat()), {}
+
+
 def _executions(connection, project_id):
     return ((e, {}) for e in execution.list_executions(connection, project_id)
             if e.execution_status is execution.ExecutionStatus.FINISHED)
@@ -228,6 +249,7 @@ KINDS = (
     Kind('datasets', 'Conjuntos de datos', execution.Dataset, _datasets, nested=('rows',)),
     Kind('requirements', 'Historias y requisitos', requirements.Requirement, _requirements, nested=('criteria',)),
     Kind('specifications', 'Casos de prueba', test_design.TestSpecification, _specifications, nested=('steps',)),
+    Kind('attachments', 'Archivos adjuntos', PortableAttachment, _attachments),
     Kind('implementations', 'Casos ejecutables', materialization.TestImplementation,
          _plain(materialization.list_implementations), nested=('steps',), strip=_strip_implementation),
     Kind('workflows', 'Flujos', materialization.TestWorkflow, _plain(materialization.list_workflows), nested=('steps',),
@@ -278,7 +300,7 @@ def of_installation(connection: Connection, *, history: bool) -> Records:
 # --------------------------------------------------------------------------- only some flows or cases
 
 _NEEDED = ('test_items', 'environments', 'features', 'sequences', 'datasets', 'requirements', 'specifications',
-           'implementations', 'workflows')
+           'attachments', 'implementations', 'workflows')
 _TOKEN = re.compile(r'\{\{\s*(seq|random):([^{}]+?)\s*\}\}')
 
 
@@ -304,6 +326,7 @@ def selection(connection: Connection, project_id: str, ids: Iterable[str]) -> Re
 
     def needs(record: dict) -> Iterable[str]:
         yield from (t for t in texts({k: v for k, v in record.items() if k != 'depends_on'}, AS_SENT) if t in kind_of)
+        yield from (t for t in texts(record) if kind_of.get(t) == 'attachments')     # the files it sends
         for text in texts(record):
             for token, name in _TOKEN.findall(text):
                 name = name.casefold()

@@ -155,3 +155,28 @@ from .application import from_specification  # noqa: E402,F401
 from .domain.step_proof import REQUEST_KEYS, is_proven, proof  # noqa: E402
 
 __all__ += ['from_specification', 'REQUEST_KEYS', 'is_proven', 'proof']
+
+
+# --------------------------------------------------------------------------- attachments (WB-5b)
+from .domain.attachment import MB, Attachment, too_big  # noqa: E402
+from .infrastructure.persistence.attachment_repository import SqlAttachmentRepository  # noqa: E402
+
+__all__ += ['Attachment', 'MB', 'too_big', 'add_attachment', 'get_attachment', 'list_attachments',
+            'delete_attachments_for_project']
+
+
+def add_attachment(connection: Connection, attachment: Attachment) -> Attachment:
+    SqlAttachmentRepository(connection).add(attachment)
+    return attachment
+
+
+def get_attachment(connection: Connection, attachment_id: str) -> Attachment | None:
+    return SqlAttachmentRepository(connection).get(attachment_id)
+
+
+def list_attachments(connection: Connection, project_id: str) -> list[Attachment]:
+    return SqlAttachmentRepository(connection).list(project_id)
+
+
+def delete_attachments_for_project(connection: Connection, project_id: str) -> int:
+    return SqlAttachmentRepository(connection).delete_for_project(project_id)

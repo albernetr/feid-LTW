@@ -218,6 +218,33 @@ def _evidence() -> None:
         ui.button('Guardar', icon='save', on_click=guard(save)).props('outline no-caps').mark('evidence-folder-save')
 
 
+# --------------------------------------------------------------------------- how big the files a request sends may be
+
+def _limits() -> None:
+    with ui.card().classes('w-full'):
+        _title('Límites', 'Lo que pueden pesar los archivos que envía una petición multipart del banco. Un archivo se '
+               'guarda en la base, dentro de su proyecto, y viaja con él al exportarlo.')
+        found = session.invoke('governance.limits.get')
+        with ui.row().classes('items-center gap-3'):
+            file = ui.number('Por archivo (MB)', value=found['attachment_mb'], min=0.1, max=1024, step=1)                 .props('outlined dense').classes('w-44').mark('limits-attachment')
+            request = ui.number('Por petición (MB)', value=found['request_mb'], min=0.1, max=1024, step=1)                 .props('outlined dense').classes('w-44').mark('limits-request')
+
+        def save() -> None:
+            done = session.invoke('governance.limits.set', {'attachment_mb': file.value or 0,
+                                                            'request_mb': request.value or 0})
+            file.set_value(done['attachment_mb'])
+            request.set_value(done['request_mb'])
+            ui.notify('Límites guardados', type='positive')
+
+        def defaults() -> None:
+            file.set_value(5)
+            request.set_value(20)
+            save()
+        with ui.row().classes('gap-2'):
+            ui.button('Guardar', icon='save', on_click=guard(save)).props('outline no-caps').mark('limits-save')
+            ui.button('Valores por omisión (5 MB y 20 MB)', on_click=guard(defaults)).props('flat no-caps')
+
+
 # --------------------------------------------------------------------------- what is talked about with the assistant
 
 class _Threads:
@@ -275,6 +302,7 @@ def storage_settings() -> None:
     with frame('Base de datos', ROUTE):
         _Database()
         _evidence()
+        _limits()
         _Threads()
         team_config.card()
 

@@ -234,7 +234,7 @@ def body_of(source: dict) -> dict:
         found['body_fields'] = dict_to_rows(body)
     elif mode == 'multipart':
         found['body_fields'] = [{**row(part['name'], str(part.get('value', ''))),
-                                 **({'file': {k: part[k] for k in ('attachment_id', 'filename', 'content_type') if k in part}}
+                                 **({'file': {k: part[k] for k in ('attachment_id', 'filename', 'content_type', 'size') if k in part}}
                                     if part.get('attachment_id') else {})} for part in body or []]
     elif mode == 'graphql' and isinstance(body, dict):
         variables = body.get('variables') or {}

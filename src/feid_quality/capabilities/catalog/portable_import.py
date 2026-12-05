@@ -3,6 +3,7 @@ or with a new one for a copy. Everything happens in the transaction of the capab
 completely or not at all —and what it would do is known by doing it in a transaction that is rolled back."""
 from __future__ import annotations
 
+import base64
 import dataclasses
 import datetime as dt
 import re
@@ -29,7 +30,7 @@ from feid_quality.shared_kernel.errors import ApprovalRequired, DomainError, Inv
 
 from ..context import CapabilityContext
 from .materialization import link_specification
-from .portable_contents import AS_SENT, KINDS, Kind, TrackerConnection, adapter
+from .portable_contents import AS_SENT, KINDS, Kind, PortableAttachment, TrackerConnection, adapter
 from .representation import DOCUMENT, SCHEMA
 from .requirements import link_depends_on
 from .test_design import Verifies, link_verifies
@@ -48,7 +49,17 @@ def _moved(value, ids: dict[str, str]):
     if isinstance(value, list):
         return [_moved(v, ids) for v in value]
     if isinstance(value, dict):
-        return {k: v if k in AS_SENT else _moved(v, ids) for k, v in value.items()}
+        return {k: _files_moved(v, ids) if k in AS_SENT else _moved(v, ids) for k, v in value.items()}
+    return value
+
+
+def _files_moved(value, ids: dict[str, str]):
+    """What a request sends stays as it was, except the files it refers to (a multipart part's attachment_id)."""
+    if isinstance(value, list):
+        return [_files_moved(v, ids) for v in value]
+    if isinstance(value, dict):
+        return {k: ids.get(v, v) if k == 'attachment_id' and isinstance(v, str) else _files_moved(v, ids)
+                for k, v in value.items()}
     return value
 
 
@@ -140,7 +151,7 @@ class PackageImport:
 
     def _name(self, raw: dict) -> str:
         """How a person knows it; a specification's own implementation goes by the specification."""
-        name = raw.get('title') or raw.get('name') or raw.get('target')
+        name = raw.get('title') or raw.get('name') or raw.get('target') or raw.get('filename')
         if not name and isinstance(raw.get('specification_id'), str):
             found = test_design.get_specification(self.connection, raw['specification_id'])
             name = found.title if found else None
@@ -548,6 +559,19 @@ class PackageImport:
         return outcome
 
     # ------------------------------------------------------------------ with whom it connects, and what it shares
+
+    def _attachments(self, e: PortableAttachment, raw: dict) -> str:
+        """A file never changes: the one already here stays."""
+        if materialization.get_attachment(self.connection, e.id) is not None:
+            return KEPT
+        try:
+            content = base64.b64decode(e.content_base64, validate=True)
+        except ValueError as exc:
+            raise InvalidValue('su contenido no es base64 válido') from exc
+        materialization.add_attachment(self.connection, materialization.Attachment(
+            id=e.id, project_id=e.project_id, filename=e.filename, content_type=e.content_type, size=len(content),
+            content=content, created_by=self.ctx.actor.id, created_at=_aware(dt.datetime.fromisoformat(e.created_at))))
+        return NEW
 
     def _connections(self, e: TrackerConnection, raw: dict) -> str:
         found = governance.connection(self.connection, e.id)

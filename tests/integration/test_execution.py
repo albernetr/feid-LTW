@@ -322,3 +322,30 @@ def test_each_kind_of_body_arrives_as_it_should(project, sample_app, mode, body,
     echoed = json.loads(record['response']['body'])
     assert echoed['content_type'].startswith(sent_type) and arrives in echoed['body']
     assert record['request'].get('body_mode') == mode
+
+
+def test_a_multipart_file_is_kept_in_the_project_and_sent_by_its_reference(project, sample_app):
+    """WB-5b: the test keeps only the file's reference; the engine sends its content, within the limits."""
+    env = project.environment(sample_app.url)
+    file = project('materialization.attachments.upload', filename='saludo.txt', content_type='text/plain',
+                   content_base64=base64.b64encode(b'hola archivo').decode())
+    sent = project.run(project.http('con archivo', 'POST', '/echo', STATUS(200), environment=env, body_mode='multipart',
+                                    body=[{'name': 'nota', 'value': 'x'}, {'name': 'doc', **file}]))
+    echoed = json.loads(sent['response']['body'])['body']
+    assert 'filename="saludo.txt"' in echoed and 'hola archivo' in echoed
+    assert 'hola archivo' not in json.dumps(sent['request'])          # the history keeps the reference only
+
+    gone = project.run(project.http('sin archivo', 'POST', '/echo', STATUS(200), environment=env, body_mode='multipart',
+                                    body=[{'name': 'doc', 'attachment_id': 'no-existe', 'filename': 'x.txt'}]))
+    assert gone['status'] == 'error' and 'ya no existe' in gone['error']
+
+    project('governance.limits.set', attachment_mb=0.1, request_mb=0.1)
+    with pytest.raises(Exception, match='límite'):
+        project('materialization.attachments.upload', filename='grande.bin',
+                content_base64=base64.b64encode(b'x' * 200_000).decode())
+    small = project('materialization.attachments.upload', filename='a.bin',
+                    content_base64=base64.b64encode(b'x' * 90_000).decode())
+    over = project.run(project.http('pesada', 'POST', '/echo', STATUS(200), environment=env, body_mode='multipart',
+                                    body=[{'name': 'a', **small}, {'name': 'b', **small}]))
+    assert over['status'] == 'error' and 'límite' in over['error']
+    assert project('governance.limits.set', attachment_mb=5, request_mb=20) == {'attachment_mb': 5, 'request_mb': 20}

@@ -90,3 +90,19 @@ WORKFLOW_STEPS = Table(
     Index(None, 'workflow_id', 'position'),
     Index(None, 'implementation_id'),
 )
+
+# --------------------------------------------------------------------------- attachments (WB-5b)
+from sqlalchemy import LargeBinary  # noqa: E402
+
+ATTACHMENTS = Table(
+    'attachments', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id')),     # none: a draft outside any project
+    Column('filename', Unicode(255), nullable=False),
+    Column('content_type', Unicode(255), nullable=False),
+    Column('size', Number, nullable=False),
+    Column('content', LargeBinary, nullable=False),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Index(None, 'project_id'),
+)

@@ -27,7 +27,7 @@ def parts_of(draft: dict) -> list:
         if not r.get('on', True) or not (r.get('key') or '').strip():
             continue
         file = r.get('file') or {}
-        parts.append({'name': r['key'].strip(), **({k: file[k] for k in ('attachment_id', 'filename', 'content_type')
+        parts.append({'name': r['key'].strip(), **({k: file[k] for k in ('attachment_id', 'filename', 'content_type', 'size')
                                                     if k in file} if file.get('attachment_id')
                                                    else {'value': str(r.get('value') or '')})})
     return parts

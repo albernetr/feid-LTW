@@ -43,6 +43,8 @@ class HttpPorts:
     resolve_dynamic: Callable[[str, str | None], Any] = lambda name, project_id: None
     needs_refresh: Callable[[dict], bool] = lambda environment: False
     refresh: Callable[[dict, dict], None] = lambda environment, variables: None
+    attachment: Callable[[str], dict | None] = lambda attachment_id: None    # {filename, content_type, content}
+    max_request_bytes: int | None = None                                     # of a multipart body, all together
 
 
 @dataclass
@@ -120,7 +122,8 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
         if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError('URL de destino inválida.')
         sent = dict(headers)   # authentication is added to it
-        response = _send(technical, environment, ports, values, secrets, url, sent, query, body)
+        outgoing = _with_files(body, ports) if technical.get('body_mode') == 'multipart' else body
+        response = _send(technical, environment, ports, values, secrets, url, sent, query, outgoing)
         duration_ms = round(response.elapsed_ms, 2)
         assertions = check_assertions(response, technical.get('assertions') or [], duration_ms)
         extracted, extract_errors = run_extractions(response, technical.get('extract'))
@@ -143,6 +146,28 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
                   'error_type': exc.kind if isinstance(exc, TransportFailure) else type(exc).__name__,
                   'network_error': isinstance(exc, TransportFailure)}
     return HttpOutcome(fields, secrets)
+
+
+def _with_files(parts, ports: HttpPorts) -> list:
+    """The multipart parts with the content of their files: a test keeps only their reference (and so does the
+    history). A file that no longer exists, or a body over the limit, stops before anything is sent."""
+    resolved, total = [], 0
+    for part in parts or []:
+        if part.get('attachment_id'):
+            file = ports.attachment(part['attachment_id'])
+            if file is None:
+                raise ValueError(f'El archivo de «{part.get("name", "")}» ({part.get("filename") or "sin nombre"}) '
+                                 'ya no existe: vuelve a adjuntarlo')
+            total += len(file['content'])
+            part = {**part, 'file': file}
+        else:
+            total += len(str(part.get('value', '')).encode('utf-8'))
+        resolved.append(part)
+    if ports.max_request_bytes is not None and total > ports.max_request_bytes:
+        mb = 1024 * 1024
+        raise ValueError(f'La petición pesa {total / mb:.1f} MB y el límite es {ports.max_request_bytes / mb:g} MB '
+                         '(Configuraciones → Límites)')
+    return resolved
 
 
 def _send(technical, environment, ports, values, secrets, url, headers, query, body) -> HttpResponse:

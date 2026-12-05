@@ -101,7 +101,7 @@ def _body_of(mode: str, body):
     if mode == 'multipart':
         if not isinstance(body, list) or not all(isinstance(p, dict) and str(p.get('name') or '').strip() for p in body):
             raise InvalidValue('multipart: se esperaba una lista de partes {name, value} o {name, attachment_id}')
-        return [{k: v for k, v in part.items() if k in ('name', 'value', 'attachment_id', 'filename', 'content_type')}
+        return [{k: v for k, v in part.items() if k in ('name', 'value', 'attachment_id', 'filename', 'content_type', 'size')}
                 for part in body]
     if not isinstance(body, dict) or not isinstance(body.get('query', ''), str):
         raise InvalidValue('GraphQL: se esperaba {query, variables}')

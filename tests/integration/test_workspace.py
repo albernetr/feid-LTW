@@ -217,3 +217,26 @@ def test_a_defect_is_verified_by_running_its_test_again(project, sample_app):
     project('defects.confirm', defect_id=defect['id'])
     project('defects.resolve', defect_id=defect['id'])
     assert project('defects.verify', defect_id=defect['id'])['verified'] is True
+
+
+def test_the_files_a_test_sends_travel_with_the_project_and_go_with_it(project, call, installation, sample_app):
+    """WB-5b: a copy brings its own files (the test points to them, not to the original's); deleting the project
+    deletes its files."""
+    env = project.environment(sample_app.url)
+    file = project('materialization.attachments.upload', filename='nota.txt', content_type='text/plain',
+                   content_base64=base64.b64encode(b'viaja conmigo').decode())
+    project.http('con archivo', 'POST', '/echo', OK, environment=env, body_mode='multipart', body=[{'name': 'f', **file}])
+    package = call('portable.export', {}, project.id)['content_base64']
+    call('portable.import', {'content_base64': package, 'strategy': 'copy'})
+    copy = next(p['id'] for p in call('projects.list')['projects'] if p['id'] != project.id)
+    [test] = call('materialization.implementations.list', {}, copy)['implementations']
+    found = call('materialization.implementations.get', {'implementation_id': test['id']}, copy)['implementation']
+    [part] = found['steps'][0]['technical']['body']
+    assert part['attachment_id'] != file['attachment_id'] and part['filename'] == 'nota.txt'
+
+    def files() -> int:
+        with installation.runtime.engine.connect() as connection:
+            return connection.exec_driver_sql('SELECT count(*) FROM attachments').scalar()
+    assert files() == 2
+    project('projects.delete', cascade=True)
+    assert files() == 1

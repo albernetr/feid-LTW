@@ -493,11 +493,12 @@ Con una conexión guardada, **Llevar datos de una base a la otra** hace lo mismo
 
 No lleva lo que tampoco lleva un paquete (ver [14.1](#s-14-1)), ni cuentas, modelos de IA o defectos: al pasar a usar la otra base, si no tiene cuentas, la aplicación pide crear la primera. Los contadores de códigos sí viajan, así que un código nunca se repite.
 
-## 15.7 Carpeta de evidencia y memoria del asistente
+## 15.7 Carpeta de evidencia, límites y memoria del asistente
 
 También en **Configuraciones → Base de datos**:
 
 - **Carpeta de evidencia:** la ruta donde dejan archivos los botones **Guardar en mi carpeta**. Debe existir y poder escribirse. Vale para toda la instalación y nunca se usa sola ni pisa archivos.
+- **Límites:** lo que puede pesar un archivo adjunto de una petición multipart (por omisión 5 MB) y la petición completa (por omisión 20 MB). El de la petición no puede ser menor que el de un archivo; el máximo es 1024 MB. **Valores por omisión** los restablece.
 - **Memoria del asistente:** lo que has hablado con el asistente en historias, casos de prueba y conversaciones. Solo lo ves tú. Borra una con 🗑 o todas con **Borrar todas** (pide **CONFIRMAR**).
 
 ## 15.8 Modelos de IA

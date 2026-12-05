@@ -204,6 +204,7 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     test_design.delete_suites_for_project(ctx.connection, ctx.project_id)
     for workflow in materialization.delete_workflows_for_project(ctx.connection, ctx.project_id):
         traceability.remove_links_of(ctx.connection, ArtifactType.TEST_WORKFLOW.value, workflow.id)
+    materialization.delete_attachments_for_project(ctx.connection, ctx.project_id)   # the files its requests send
     for implementation in materialization.delete_for_project(ctx.connection, ctx.project_id):
         traceability.remove_links_of(ctx.connection, ArtifactType.TEST_IMPLEMENTATION.value, implementation.id)
     for specification in specifications:
