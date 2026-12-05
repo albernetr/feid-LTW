@@ -1,7 +1,8 @@
 """Base URLs and hosts of an environment (CR-7): normalize, validate and split."""
 from __future__ import annotations
 
-from urllib.parse import urlparse
+import re
+from urllib.parse import quote, urlparse
 
 
 def normalize_url(value, scheme='https'):
@@ -43,3 +44,29 @@ def split_url(url):
         raise ValueError('URL inválida (use http:// o https:// sin usuario/clave)')
     path = parsed.path or '/'
     return f'{parsed.scheme}://{parsed.netloc}', path + (f'?{parsed.query}' if parsed.query else '')
+
+
+_PATH_PARAMETER = re.compile(r'(?<=/):([A-Za-z_][\w-]*)(?=/|$|\?)')
+
+
+def path_parameters(path: str) -> list[str]:
+    """The names of the `:name` segments of a path, in order and without repeating (as Postman and Bruno write
+    them); `{{variables}}` are another thing and are left alone."""
+    found = []
+    for name in _PATH_PARAMETER.findall((path or '').partition('?')[0]):
+        if name not in found:
+            found.append(name)
+    return found
+
+
+def apply_path_parameters(path: str, values: dict, *, strict: bool = True) -> str:
+    """Each `:name` segment replaced by its value (URL-encoded). `strict`: a segment without a value stops before
+    anything is sent; otherwise it is left as written (a curl to fill in)."""
+    values = values or {}
+    missing = [name for name in path_parameters(path) if str(values.get(name, '')).strip() == '']
+    if missing and strict:
+        raise ValueError('Parámetros de ruta sin valor: ' + ', '.join(missing))
+    head, mark, query = (path or '').partition('?')
+    head = _PATH_PARAMETER.sub(lambda m: quote(str(values[m.group(1)]), safe='{}') if str(values.get(m.group(1), '')).strip()
+                               else m.group(0), head)
+    return head + mark + query

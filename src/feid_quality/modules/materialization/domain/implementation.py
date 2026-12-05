@@ -62,6 +62,13 @@ def _http(technical: dict) -> dict:
         cleaned['timeout'] = int(timeout) if timeout == int(timeout) else timeout
     if technical.get('follow_redirects'):   # kept only when on: what already exists does not change
         cleaned['follow_redirects'] = True
+    path_params = {k: v for k, v in _pairs(technical.get('path_params'), 'path_params').items() if v.strip()}
+    if path_params:   # the values of the :name segments of the path
+        cleaned['path_params'] = path_params
+    disabled = {section: _pairs(rows, f'disabled.{section}') for section, rows in (technical.get('disabled') or {}).items()
+                if section in DESCRIBED and rows}
+    if disabled:   # rows switched off: kept with the test, never sent
+        cleaned['disabled'] = disabled
     descriptions = _descriptions(technical.get('descriptions'), cleaned)
     if descriptions:
         cleaned['descriptions'] = descriptions
@@ -84,7 +91,8 @@ def _descriptions(value, cleaned: dict) -> dict:
         if not isinstance(texts, dict):
             raise InvalidValue(f'descriptions.{section}: se esperaba un objeto de nombre → texto')
         kept = {name: str(text).strip()[:500] for name, text in texts.items()
-                if name in cleaned[section] and str(text or '').strip()}
+                if (name in cleaned[section] or name in (cleaned.get('disabled') or {}).get(section, {}))
+                and str(text or '').strip()}
         if kept:
             found[section] = kept
     return found

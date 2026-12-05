@@ -34,6 +34,10 @@ def case_of(data: dict) -> dict:
             case['follow_redirects'] = True
         if technical.get('descriptions'):
             case['descriptions'] = technical['descriptions']
+        if technical.get('disabled'):
+            case['disabled'] = technical['disabled']
+        if technical.get('path_params'):
+            case['path_params'] = technical['path_params']
         if technical.get('chat'):
             case['chat'] = technical['chat']
     updated = data['updated_at']

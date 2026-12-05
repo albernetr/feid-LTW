@@ -457,10 +457,11 @@ def close_bridge(port: int) -> None:
     _bridge.close_bridge(port)
 
 
-from .domain.urls import normalize_url, split_url  # noqa: E402
+from .domain.urls import apply_path_parameters, normalize_url, path_parameters, split_url  # noqa: E402
 from .domain.environment import environment_flags, environment_kind_label  # noqa: E402
 
-__all__ += ['normalize_url', 'split_url', 'environment_flags', 'environment_kind_label']
+__all__ += ['normalize_url', 'split_url', 'path_parameters', 'apply_path_parameters', 'environment_flags',
+            'environment_kind_label']
 
 
 # --------------------------------------------------------------------------- the response tools of the workbench (CR-3)

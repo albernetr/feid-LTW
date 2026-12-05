@@ -47,6 +47,8 @@ class RequestIn(_Model):
     extract: list = []
     timeout: float = Field(20, gt=0, le=600)
     follow_redirects: bool = Field(False, description='Seguir las redirecciones (cada salto queda registrado); por omisión no')
+    path_params: dict = Field({}, description='Valor de cada segmento :nombre de la ruta (/users/:id)')
+    disabled: dict = Field({}, description='Filas apagadas que se conservan sin enviarse: {headers|query|variables: {nombre: valor}}')
     descriptions: dict = Field({}, description='Para qué sirve cada header, query o variable: {headers|query|variables: {nombre: texto}}')
     chat: dict | None = None
 
@@ -242,6 +244,7 @@ class PlaceholdersOutput(BaseModel):
     defined: list[str] = Field([], description='{{variables}} usadas que tienen valor (en la petición o en su ambiente)')
     automatic: list[str] = Field([], description='Las que se calculan solas en cada envío')
     missing: list[str] = Field([], description='Las que no tienen valor')
+    path_parameters: list[str] = Field([], description='Los segmentos :nombre de la ruta, en orden')
     problem: str | None = Field(None, description='Por qué todavía no se puede decir (una petición incompleta)')
 
 
@@ -256,7 +259,8 @@ def _placeholders(ctx: CapabilityContext, data: PlaceholdersInput) -> Placeholde
     ports, owner = _Ports(ctx), environment.get('project_id')
     found = execution.placeholders(technical, environment,
                                    lambda name: execution.resolve_dynamic(name, owner, ports) is not None)
-    return PlaceholdersOutput(names=sorted(found['defined'] + found['missing']), **found)
+    return PlaceholdersOutput(names=sorted(found['defined'] + found['missing']),
+                              path_parameters=execution.path_parameters(technical['path']), **found)
 
 
 # --------------------------------------------------------------------------- running a browser test
@@ -339,8 +343,8 @@ def _target(ctx: CapabilityContext, request: RequestIn) -> tuple[dict, dict]:
 def _curl(ctx: CapabilityContext, data: RequestRef) -> CurlOutput:
     """The request as a curl command, as written (its {{variables}} and secret names are left for whoever runs it)."""
     environment, technical = _target(ctx, data.request)
-    return CurlOutput(command=execution.curl_command(technical['method'],
-                                                     environment['base_url'].rstrip('/') + technical['path'],
+    path = execution.apply_path_parameters(technical['path'], technical.get('path_params') or {}, strict=False)
+    return CurlOutput(command=execution.curl_command(technical['method'], environment['base_url'].rstrip('/') + path,
                                                      technical['headers'], technical['body'], technical['query'],
                                                      bool(technical.get('follow_redirects'))))
 

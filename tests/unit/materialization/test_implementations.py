@@ -127,3 +127,14 @@ def test_a_request_says_what_each_header_query_and_variable_is_for(rt):
     assert technical['descriptions'] == {'headers': {'X-Tenant': 'el cliente'}}   # only what says something, of what is there
     plain = create(rt, title='Sin descripciones', steps=[{'technical': {'method': 'GET', 'path': '/x'}}])
     assert 'descriptions' not in plain['steps'][0]['technical']                   # what already exists does not change
+
+
+def test_a_row_switched_off_is_kept_with_the_test_and_never_sent(rt):
+    request = create(rt, title='Con filas apagadas', steps=[{'technical': {
+        'method': 'GET', 'path': '/items', 'headers': {'Accept': 'application/json'},
+        'disabled': {'headers': {'X-Debug': '1'}, 'otra': {'x': 'y'}},
+        'descriptions': {'headers': {'X-Debug': 'solo para depurar'}}}}])
+    technical = request['steps'][0]['technical']
+    assert technical['headers'] == {'Accept': 'application/json'}           # what is sent
+    assert technical['disabled'] == {'headers': {'X-Debug': '1'}}           # kept apart, only known sections
+    assert technical['descriptions'] == {'headers': {'X-Debug': 'solo para depurar'}}

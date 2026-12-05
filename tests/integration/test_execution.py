@@ -243,3 +243,14 @@ def test_a_redirect_is_followed_only_when_asked_and_every_hop_is_kept(project, s
     assert 'Redirecciones seguidas' in failure['brief_markdown']
     endless = project.run(project.http('bucle', 'GET', '/loop', STATUS(200), environment=env, follow_redirects=True))
     assert endless['status'] == 'error' and 'redirecciones' in endless['error']
+
+
+def test_a_path_parameter_fills_its_segment_or_stops_before_sending(project, call, sample_app):
+    env = project.environment(sample_app.url)
+    filled = project.run(project.http('uno', 'GET', '/api/items/:item', STATUS(401), environment=env,
+                                      path_params={'item': '{{elegido}}'}, variables={'elegido': '7'}))
+    assert filled['request']['url'].endswith('/api/items/7')
+    empty = project.run(project.http('sin valor', 'GET', '/api/items/:item', STATUS(401), environment=env))
+    assert empty['status'] == 'error' and 'item' in empty['error'] and not empty['request']
+    found = call('execution.requests.placeholders', request={'url': 'http://x.test/users/:id/orders/:order'})
+    assert found['path_parameters'] == ['id', 'order']

@@ -1135,30 +1135,63 @@ class _Workbench:
         else:
             badge('Sin guardar', 'neutral', classes='text-xs')
 
+    def _draw_path_params(self, tab):
+        """Path: one row per :name segment of the address (as Postman and Bruno), with its value."""
+        draft = tab['draft']
+        names = tab.get('path_names') or []
+        if not names:
+            return
+        line = f'1px solid {BORDER}'
+        ui.label('Ruta').classes('text-xs font-medium text-gray-600 mt-3')
+        with ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
+                .mark('wb-path-params'):
+            for index, name in enumerate(names):
+                with ui.row().classes('w-full items-center no-wrap gap-0') \
+                        .style(f'border-bottom:{line}' if index < len(names) - 1 else ''):
+                    ui.label(f':{name}').classes('px-2 text-sm font-mono text-gray-700').style('width:30%')
+                    ui.input(placeholder='Valor (admite {{variables}})', value=(draft.get('path_params') or {}).get(name, '')) \
+                        .props('borderless dense').classes('px-2 grow text-sm font-mono').style(f'border-left:{line}') \
+                        .mark(f'wb-path-{name}') \
+                        .on_value_change(lambda e, n=name: (draft.setdefault('path_params', {}).__setitem__(n, e.value or ''),
+                                                            self.chips_view.refresh()))
+
     def _draw_chips(self):
         self._update_counts()      # the chips redraw on every change of params, headers, variables or address
         found = session.invoke('execution.requests.placeholders', {'request': drafts.request_of(self.tab['draft'])},
                                project_id=self.pid)
+        draft = self.tab['draft']
+        names = found.get('path_parameters') or []
+        if names != (self.tab.get('path_names') or []):
+            # the :name segments of the address changed: the Path rows follow it (values of gone names are dropped)
+            self.tab['path_names'] = names
+            draft['path_params'] = {k: v for k, v in (draft.get('path_params') or {}).items() if k in names}
+            if getattr(self, 'path_view', None):
+                self.path_view.refresh()
         defined, automatic, missing = found['defined'], found['automatic'], found['missing']
-        if not defined and not automatic and not missing:
+        url = draft.get('url') or ''
+        if not defined and not automatic and not missing and not names:
             return
-        url = self.tab['draft'].get('url') or ''
         with ui.row().classes('px-3 gap-1 items-center'):
-            if '{{' in url:
+            if '{{' in url or names:
                 # the address as it will go, each variable coloured: resolved, computed on each send, or missing
                 def tone(name):
                     name = name.strip()
                     return '#16a34a' if name in defined else '#6b7280' if name in automatic else \
                         '#dc2626' if name in missing else '#2563eb'
                 parts = []
-                for piece in re.split(r'(\{\{[^}]*\}\})', url):
+                valued = {k for k, v in (draft.get('path_params') or {}).items() if str(v or '').strip()}
+                for piece in re.split(r'(\{\{[^}]*\}\}|(?<=/):[A-Za-z_][\w-]*)', url):
                     if piece.startswith('{{') and piece.endswith('}}'):
                         parts.append(f'<span style="color:{tone(piece[2:-2])};font-weight:600">{html.escape(piece)}</span>')
+                    elif piece.startswith(':') and piece[1:] in names:      # a path parameter: with a value or not
+                        color = '#16a34a' if piece[1:] in valued else '#dc2626'
+                        parts.append(f'<span style="color:{color};font-weight:600">{html.escape(piece)}</span>')
                     else:
                         parts.append(html.escape(piece))
                 ui.html(''.join(parts)).classes('font-mono text-xs text-gray-600 mr-2').mark('wb-url-preview') \
                     .tooltip('Verde: tiene valor · gris: se calcula en cada envío · rojo: sin valor')
-            ui.label('Variables:').classes('text-xs text-gray-500')
+            if defined or automatic or missing:
+                ui.label('Variables:').classes('text-xs text-gray-500')
             for name in defined:
                 badge('{{' + name + '}}', 'positive', classes='text-xs')
             for name in automatic:
@@ -1221,7 +1254,8 @@ class _Workbench:
 
         def rows(key):
             return sum(1 for r in draft.get(key) or [] if (r.get('key') or '').strip() and r.get('on', True))
-        counts = {'Params': rows('query'), 'Headers': rows('headers'), 'Body': '•' if (draft.get('body') or '').strip() else '',
+        path_values = sum(1 for v in (draft.get('path_params') or {}).values() if str(v or '').strip())
+        counts = {'Params': rows('query') + path_values, 'Headers': rows('headers'), 'Body': '•' if (draft.get('body') or '').strip() else '',
                   'Pruebas': len(draft.get('assertions') or []),
                   'Variables': rows('variables') + len(draft.get('extract') or [])}
         for name, label in labels.items():
@@ -1265,6 +1299,8 @@ class _Workbench:
             with ui.tab_panel('Params').classes('p-2'):
                 ui.label('Se combinan con los que escribas en la URL.').classes('text-xs text-gray-500')
                 key_value_rows(lambda: draft['query'], 'Parámetro', 'Valor', lambda: self.chips_view.refresh(), described=True)
+                self.path_view = ui.refreshable(lambda: self._draw_path_params(tab))
+                self.path_view()
             with ui.tab_panel('Headers').classes('p-2'):
                 ui.label('Las filas desactivadas se conservan pero no se envían. La autenticación del ambiente se '
                          'agrega sola.').classes('text-xs text-gray-500')

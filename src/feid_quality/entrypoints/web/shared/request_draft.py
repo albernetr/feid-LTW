@@ -20,6 +20,17 @@ def descriptions_of(draft: dict) -> dict:
     return found
 
 
+def disabled_of(draft: dict) -> dict:
+    """The rows switched off, kept with the test and never sent."""
+    found = {}
+    for section in ('headers', 'query', 'variables'):
+        rows = {r['key'].strip(): str(r['value']) for r in draft.get(section) or []
+                if not r.get('on', True) and (r.get('key') or '').strip()}
+        if rows:
+            found[section] = rows
+    return found
+
+
 def request_of(draft: dict) -> dict:
     """A request draft (API or conversation) as `execution.requests.*` and `execution.conversations.*` take it."""
     return {'name': draft.get('name') or '', 'method': draft.get('method') or 'GET', 'url': draft.get('url') or '',
@@ -28,5 +39,6 @@ def request_of(draft: dict) -> dict:
             'body': draft.get('body') or '', 'variables': rows_to_dict(draft.get('variables') or []),
             'assertions': copy.deepcopy(draft.get('assertions') or []), 'extract': copy.deepcopy(draft.get('extract') or []),
             'timeout': draft.get('timeout') or 20, 'follow_redirects': bool(draft.get('follow_redirects')),
-            'descriptions': descriptions_of(draft),
+            'descriptions': descriptions_of(draft), 'disabled': disabled_of(draft),
+            'path_params': {k: str(v) for k, v in (draft.get('path_params') or {}).items() if str(v or '').strip()},
             'chat': copy.deepcopy(draft.get('chat'))}

@@ -67,7 +67,9 @@ def technical_of(request: dict, path: str) -> dict:
             'extract': copy.deepcopy(request.get('extract') or []), 'timeout': request.get('timeout') or 20,
             'chat': copy.deepcopy(request.get('chat')),
             **({'follow_redirects': True} if request.get('follow_redirects') else {}),
-            **({'descriptions': copy.deepcopy(request['descriptions'])} if request.get('descriptions') else {})}
+            **({'descriptions': copy.deepcopy(request['descriptions'])} if request.get('descriptions') else {}),
+            **({'disabled': copy.deepcopy(request['disabled'])} if request.get('disabled') else {}),
+            **({'path_params': dict(request['path_params'])} if request.get('path_params') else {})}
 
 
 def request_key(method: str, environment: dict, path: str) -> str:

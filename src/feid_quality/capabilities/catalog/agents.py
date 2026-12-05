@@ -128,7 +128,8 @@ def _import(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
                      'query': item.get('query') or {}, 'body': item.get('body'), 'variables': item.get('variables') or {},
                      'timeout': item.get('timeout', 20), 'assertions': item.get('assertions') or [],
                      'extract': item.get('extract') or [], 'follow_redirects': bool(item.get('follow_redirects')),
-                     'descriptions': item.get('descriptions') or {}}
+                     'descriptions': item.get('descriptions') or {}, 'disabled': item.get('disabled') or {},
+                     'path_params': item.get('path_params') or {}}
         own = {'notes': item.get('notes', ''), 'code_hints': item.get('code_hints') or {}, 'source': 'agent'}
         environment_id = environments.get(item.get('environment') or default)
         existing = _newest([i for i in materialization.list_implementations(conn, ctx.project_id)

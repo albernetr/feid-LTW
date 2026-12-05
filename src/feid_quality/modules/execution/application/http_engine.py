@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 from ..domain.enrichment import apply_enrichment
 from ..domain.evaluation import check_assertions, run_extractions
 from ..domain.http import HttpRequest, HttpResponse, TransportFailure
+from ..domain.urls import apply_path_parameters
 from ..domain.variables import find_unresolved, is_dynamic, redact_headers, substitute
 
 __all__ = ['HttpSender', 'HttpTransport', 'HttpPorts', 'HttpOutcome', 'run_http', 'dynamic_values']
@@ -64,7 +65,7 @@ def _bounded(value, limit=BODY_LIMIT):
 def _sources(technical: dict, environment: dict, enrich) -> Iterator:
     """Everything of the request where a {{variable}} may be written."""
     yield from (environment.get('base_url', ''), technical.get('path', ''), technical.get('headers', {}),
-                technical.get('body'), technical.get('query', {}))
+                technical.get('body'), technical.get('query', {}), technical.get('path_params', {}))
     for op in enrich or []:
         source = op.get('source') or {}
         if source.get('type') in ('literal', 'template'):
@@ -103,9 +104,11 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
         headers = substitute(technical.get('headers') or {}, values, secrets, resolve)
         body = substitute(technical.get('body'), values, secrets, resolve)
         query = substitute(technical.get('query') or {}, values, secrets, resolve)
-        missing = find_unresolved(base, path, headers, body, query)
+        path_params = substitute(technical.get('path_params') or {}, values, secrets, resolve)
+        missing = find_unresolved(base, path, headers, body, query, path_params)
         if missing:
             raise ValueError('Variables sin resolver: ' + ', '.join(missing))
+        path = apply_path_parameters(path, path_params)     # /users/:id: a segment without a value stops here
         enriched = []
         if enrich:
             request = {'path': path, 'headers': dict(headers), 'query': dict(query or {}), 'body': copy.deepcopy(body)}

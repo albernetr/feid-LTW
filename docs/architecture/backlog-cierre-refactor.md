@@ -499,7 +499,7 @@ Decisiones (2026-12-05):
 | WB-5 | 1 · Modelo de la petición | Tipos de cuerpo: JSON, texto, XML, formulario (`x-www-form-urlencoded`), multipart con archivos, GraphQL | |
 | WB-6 | 1 | Auth por petición: heredar del ambiente (omisión), ninguna, Bearer, Basic, API Key, OAuth2 (client credentials y password, con renovación) | |
 | WB-7 | 1 | Ajustes por petición: seguir redirecciones (no por omisión), verificar TLS, tiempo de espera | 🟡 redirecciones ✅ (2026-12-05): `follow_redirects` en el paso, el motor y `ltw.spec/1`; cada salto en historial, detalle, evidencia y brief (curl `-L`); aviso ámbar y etiqueta visibles; máx. 10; Authorization no cruza de origen. Falta verificar TLS |
-| WB-8 | 1 | Parámetros de ruta: `/users/:id` con su tabla | |
+| WB-8 | 1 | Parámetros de ruta: `/users/:id` con su tabla | ✅ (2026-12-05): `technical.path_params`, sección Ruta en Params (la arma `execution.requests.placeholders`), vista previa en color, un `:nombre` sin valor detiene el envío, curl y `ltw.spec/1`. Además: las filas desactivadas se conservan (`technical.disabled`) |
 | WB-9 | 1 | Descripción por fila en Params, Headers y Variables | ✅ (2026-12-05): `technical.descriptions` (solo lo que dice algo, de nombres presentes; lo existente no cambia), columna en la tabla compacta, `ltw.spec/1` |
 | WB-10 | 2 · Interoperabilidad | Importar Postman v2.1, Bruno, Insomnia v4 y HAR a Colecciones (carpetas, variables, auth, cuerpo); lo intraducible se reporta | |
 | WB-11 | 2 | Exportar colecciones o pruebas a Postman y Bruno | |
