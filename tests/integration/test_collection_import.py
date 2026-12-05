@@ -149,3 +149,43 @@ def test_an_imported_item_knows_its_collections_variables_and_finds_its_componen
     suggested = project('test_items.components.suggest', method='GET', path='/api/items', environment_id=env)
     assert suggested['component_id'] == component['id'] and suggested['operation'] == 'GET /api/items'
     assert project('test_items.components.suggest', method='POST', path='/otra')['component_id'] is None
+
+
+# --------------------------------------------------------------------------- WB-11: the other way
+
+def _unzip(content_base64: str) -> dict:
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(content_base64))) as z:
+        return {n: z.read(n).decode('utf-8') for n in z.namelist()}
+
+
+@pytest.mark.parametrize('fmt', ['postman', 'bruno'])
+def test_a_collection_goes_to_another_client_and_comes_back_the_same(project, call, sample_app, fmt):
+    project.environment(sample_app.url, name='Local')
+    done = project('exploration.collections.import', content_base64=_postman(sample_app.url))
+    exported = project('exploration.collections.export_client', collection_id=done['collection_id'], format=fmt)
+    assert exported['requests'] == 2 and exported['filename'].endswith('.zip')
+    files = _unzip(exported['content_base64'])
+    text = json.dumps(files)
+    assert 'tok-abc123' not in text and 'qa-pass' not in text
+    assert sample_app.url in text and '{{baseUrl}}/api/items' in text      # its environment, as a variable
+    back = project('exploration.collections.import_preview', content_base64=exported['content_base64'])
+    assert (back['requests'], back['folders'], back['environments']) == (2, 1, ['Local'])
+    assert {'TOKEN', 'TIENDA_BASICO_PASSWORD'} <= set(back['secrets'])
+
+
+def test_the_api_tests_of_a_project_go_with_their_rules_as_tests(project, sample_app):
+    env = project.environment(sample_app.url, name='Local')
+    project.http('salud', 'GET', '/health', {'type': 'status', 'expected': 200},
+                 {'type': 'json_equals', 'path': '$.status', 'expected': 'ok'},
+                 {'type': 'json_schema', 'schema': {'type': 'object'}}, environment=env,
+                 auth={'type': 'bearer', 'secret': 'TOKEN'})
+    bruno = project('materialization.implementations.export_client', format='bruno')
+    files = _unzip(bruno['content_base64'])
+    [request] = [t for n, t in files.items() if n.endswith('salud.bru')]
+    assert 'expect(res.getStatus()).to.eql(200);' in request and 'expect(res.getBody().status).to.eql("ok");' in request
+    assert 'auth:bearer' in request and 'token: {{TOKEN}}' in request
+    assert any('json_schema' in w for w in bruno['warnings'])
+    postman = project('materialization.implementations.export_client', format='postman')
+    [collection] = [json.loads(t) for n, t in _unzip(postman['content_base64']).items() if 'collection' in n]
+    exec_lines = '\n'.join(collection['item'][0]['event'][0]['script']['exec'])
+    assert 'pm.expect(pm.response.code).to.eql(200);' in exec_lines

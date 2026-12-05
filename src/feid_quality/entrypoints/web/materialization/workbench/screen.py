@@ -965,6 +965,17 @@ class _Workbench:
         flows = [] if self.focus else \
             [w for w in session.invoke('materialization.workflows.list', {}, project_id=self.pid)['workflows']
              if not query or query in w['title'].lower()]
+        if any(i['kind'] == 'HTTP' for i in implementations):
+            with ui.row().classes('w-full items-center no-wrap'):
+                ui.space()
+                with ui.button(icon='ios_share').props('flat round dense size=sm color=primary') \
+                        .tooltip('Exportar las pruebas API a Postman o Bruno').mark('wb-tests-export'):
+                    with ui.menu().props('auto-close'):
+                        for fmt, label in collections_view.CLIENTS:
+                            ui.menu_item(f'Exportar las pruebas API a {label}', on_click=lambda _, f=fmt: guard(
+                                lambda: collections_view.export_client(
+                                    'materialization.implementations.export_client', {'format': f}, self.pid))()) \
+                                .mark(f'wb-tests-export-{fmt}')
         modules = self.modules(self.pid)
         groups = {}
         for implementation in implementations:

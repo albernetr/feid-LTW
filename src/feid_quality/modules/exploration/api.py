@@ -238,3 +238,9 @@ import_destinations = _importing.destinations
 import_plan = _importing.plan
 import_summary = _importing.summary
 REUSE, CREATE, NONE = _importing.REUSE, _importing.CREATE, _importing.NONE
+
+
+# --------------------------------------------------------------------------- exporting to other clients (WB-11)
+from .application.exporting import FORMATS as EXPORT_FORMATS, Exporting  # noqa: E402
+
+__all__ += ['Exporting', 'EXPORT_FORMATS']

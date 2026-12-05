@@ -57,6 +57,7 @@ Muestra lo guardado en el proyecto activo, agrupado por **componente** (o **Sin 
 
 - El icono de enlace indica que la prueba implementa un caso de prueba.
 - Mientras tienes abierto un flujo o una suite, cada elemento que se le puede agregar muestra un **+**.
+- El botón de compartir (arriba a la derecha) **exporta las pruebas API a Postman o a Bruno**, con una carpeta por componente (ver «Exportar a Postman o Bruno» en [6.10](#s-6-10)).
 
 ### Historial
 
@@ -267,6 +268,7 @@ Una colección guarda lo que quieres tener a mano sin que sea una prueba. Puedes
 | Menú de la colección (⋮) | Función |
 |---|---|
 | **Exportar a Markdown**, **HTML**, **PDF** o **Word** | Descarga toda la colección como documento. |
+| **Exportar a Postman** / **Exportar a Bruno** | La descarga para abrirla en ese cliente (ver abajo). |
 | **Copiar como brief para un agente** | La copia en Markdown para pegarla en otro agente. |
 | **Variables** | Las de la colección: valen para todos sus elementos. Las del ambiente quedan debajo y las de cada petición encima. Nunca escribas credenciales: usa `{{secret:NOMBRE}}`. |
 | **Renombrar** | Solo quien la creó. |
@@ -303,6 +305,17 @@ Primero ves lo que traería, sin que nada cambie:
 - **Lo que no se tradujo o cambió**: scripts y tests de Postman o Bruno, archivos de multipart, OAuth 2.0 con *authorization code*, llamadas repetidas de un HAR…
 
 **Importar** lo hace todo de una vez: crea la colección (compartida con el proyecto, si lo marcas), los ambientes nuevos y sus elementos. Nunca crea pruebas ni componentes: una URL dice dónde corre, no qué se prueba. Las carpetas del archivo se conservan, las variables de la colección quedan en **Variables** y las de cada ambiente en su ambiente (a un ambiente existente solo se le agregan las que no tiene). La autenticación de cada petición, o la heredada de su carpeta o colección, queda en su pestaña **Auth**. Sin proyecto activo, entra como colección personal suelta y sin ambientes.
+
+### Exportar a Postman o Bruno
+
+Una colección (menú ⋮) o las pruebas API del proyecto (botón de compartir de **Pruebas**) se descargan para el otro cliente:
+
+- **Postman**: la colección v2.1 (`.json`); si sus peticiones usan ambientes, un `.zip` con la colección y un `.postman_environment.json` por ambiente.
+- **Bruno**: la carpeta de la colección en `.zip` (`bruno.json`, un `.bru` por petición, `environments/`). Descomprímela y ábrela en Bruno.
+
+Qué viaja: peticiones, carpetas (o una por componente), headers y parámetros (también los desactivados), parámetros de ruta, cuerpo de cada tipo, autenticación (la heredada del ambiente queda en cada petición) y las variables. Cada ambiente usado se exporta con su URL como `{{baseUrl}}` (con varios ambientes, `{{baseUrl_<ambiente>}}`, para que elegir uno nunca mande una petición al servicio de otro). Las reglas de **Pruebas** se escriben como tests del otro cliente (`pm.test` en Postman, `tests` en Bruno); las que no tienen equivalente fiel (por ejemplo `json_schema`) se avisan.
+
+Ningún valor de credencial sale: `{{secret:NOMBRE}}` y los secretos de la autenticación van como la variable `{{NOMBRE}}` **sin valor** (secreta en el ambiente), para completarla en el otro cliente. Los archivos de multipart tampoco viajan. Al terminar, si algo no se exportó, se dice qué.
 
 ## 6.11 El detalle de una ejecución
 

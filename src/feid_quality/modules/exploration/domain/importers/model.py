@@ -42,6 +42,9 @@ class ImportedRequest:
     body: object = None                        # json/text/xml: text · form/multipart: [Row] · graphql: {query, variables}
     auth: dict = dataclasses.field(default_factory=lambda: {'type': 'inherit'})
     description: str = ''
+    assertions: list = dataclasses.field(default_factory=list)     # the bench's rules (exporting: as tests)
+    variables: dict = dataclasses.field(default_factory=dict)      # the request's own (exporting)
+    files: dict = dataclasses.field(default_factory=dict)          # multipart part name -> file name (exporting)
 
 
 @dataclasses.dataclass

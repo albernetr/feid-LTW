@@ -17,6 +17,7 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 from . import collection_import_view, drafts, header
 
 KIND_ICONS = {'HTTP': None, 'UI': 'web', 'CONVERSATION': 'forum'}
+CLIENTS = (('postman', 'Postman'), ('bruno', 'Bruno'))
 EXPORTS = (('md', 'Markdown', 'code'), ('html', 'HTML', 'language'), ('pdf', 'PDF', 'picture_as_pdf'),
            ('docx', 'Word', 'description'))
 
@@ -98,6 +99,10 @@ def _collection_menu(wb, collection):
         for fmt, label, icon in EXPORTS:
             ui.menu_item(f'Exportar a {label}', on_click=lambda _, f=fmt: guard(lambda: export(wb, collection['id'], f))()) \
                 .mark(f'wb-export-{fmt}')
+        for fmt, label in CLIENTS:
+            ui.menu_item(f'Exportar a {label}', on_click=lambda _, f=fmt: guard(lambda: export_client(
+                'exploration.collections.export_client', {'collection_id': collection['id'], 'format': f},
+                collection['project_id']))()).mark(f'wb-export-{fmt}')
         ui.menu_item('Copiar como brief para un agente',
                      on_click=lambda: guard(lambda: copy_brief(wb, collection['id']))()).mark('wb-copy-brief')
         ui.separator()
@@ -471,6 +476,20 @@ def _document(collection):
 def _exporting(collection, fmt):
     """The export as a call to run in a thread (a PDF prints with a browser)."""
     return session.in_background('exploration.collections.export', {'collection': _document(collection), 'format': fmt})
+
+
+def export_client(capability, payload, project_id):
+    """To another API client (WB-11): the file, and what did not go."""
+    exported = _invoke(capability, payload, project_id)
+    _download(exported)
+    if exported['warnings']:
+        with ui.dialog() as dialog, ui.card().classes('w-[560px] max-w-full'):
+            ui.label(f'Exportado: {exported["filename"]} ({exported["requests"]} petición(es))')                 .classes('text-lg font-semibold')
+            ui.label('Ten en cuenta:').classes('text-sm font-medium')
+            for text in exported['warnings']:
+                ui.label(f'• {text}').classes('text-xs').mark('wb-export-warning')
+            ui.button('Entendido', on_click=dialog.close).props('color=primary').classes('self-end')
+        dialog.open()
 
 
 def _download(exported):
