@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
 import uuid
 from urllib.parse import urlsplit
 
@@ -140,7 +141,8 @@ class _Ports:
     def _dynamic(self, name: str, project_id: str | None):
         return execution.resolve_dynamic(name, project_id, self)
 
-    def http(self) -> execution.HttpPorts:
+    def http(self, cookies: bool = False) -> execution.HttpPorts:
+        """`cookies`: a send of the bench, that keeps its person's cookies between one and the next (WB-14)."""
         return execution.HttpPorts(
             transport=execution.HttpxTransport(lambda **kwargs: http_client(**kwargs)),
             resolve_secret=governance.read_secret,
@@ -148,10 +150,48 @@ class _Ports:
             needs_refresh=lambda environment: execution.token_needs_refresh(environment.get('auth') or {},
                                                                            governance.read_secret, _now()),
             refresh=self.refresh, oauth2_token=OAUTH2.token, attachment=attachments.resolver(self._ctx.connection),
-            max_request_bytes=int(attachments.limits(self._ctx.connection).request_mb * materialization.MB))
+            max_request_bytes=int(attachments.limits(self._ctx.connection).request_mb * materialization.MB),
+            cookies=COOKIES.of(self._ctx.actor.id) if cookies else None)
 
 
 OAUTH2 = execution.OAuth2Tokens(execution.token_post_form)   # this process's tokens, only in memory
+
+
+class _CookieJars:
+    """The bench's cookies (WB-14): by person and by environment (or origin), only in memory — like the OAuth 2.0
+    tokens, they last while the application is open and never reach the database or the disk."""
+
+    def __init__(self) -> None:
+        self._jars: dict[tuple[str, str], list[dict]] = {}
+        self._lock = threading.Lock()
+
+    def of(self, actor_id: str) -> '_PersonJars':
+        return _PersonJars(self, actor_id)
+
+    def get(self, actor_id: str, key: str) -> list[dict]:
+        with self._lock:
+            return [dict(c) for c in self._jars.get((actor_id, key), [])]
+
+    def put(self, actor_id: str, key: str, cookies: list[dict]) -> None:
+        with self._lock:
+            if cookies:
+                self._jars[(actor_id, key)] = [dict(c) for c in cookies]
+            else:
+                self._jars.pop((actor_id, key), None)
+
+
+class _PersonJars:
+    def __init__(self, jars: _CookieJars, actor_id: str) -> None:
+        self._jars, self._actor = jars, actor_id
+
+    def get(self, key: str) -> list[dict]:
+        return self._jars.get(self._actor, key)
+
+    def put(self, key: str, cookies: list[dict]) -> None:
+        self._jars.put(self._actor, key, cookies)
+
+
+COOKIES = _CookieJars()
 
 
 def _now() -> dt.datetime:
@@ -177,7 +217,8 @@ def run_once(ctx: CapabilityContext, kind: str, spec: dict, environment: dict, s
              saved: materialization.TestImplementation | None = None, project_id: str | None = None,
              executed_by: str | None = None, variables: dict | None = None, context: dict | None = None,
              enrich: list | None = None, meta: dict | None = None,
-             unchecked_passes: bool = False, collection_variables: dict | None = None) -> tuple[dict, ExecutionModel]:
+             unchecked_passes: bool = False, collection_variables: dict | None = None,
+             cookies: bool = False) -> tuple[dict, ExecutionModel]:
     """One run of a request (`kind` api: `spec` is its technical part) or of a browser test (ui: `spec` holds its
     steps and settings) against an environment, by its engine. Answers the run as the engines describe it (secrets
     scrubbed) and as an execution; recording it is the caller's decision. `saved`: the test of the project it is
@@ -192,7 +233,7 @@ def run_once(ctx: CapabilityContext, kind: str, spec: dict, environment: dict, s
         outcome = execution.run_ui(item['id'], spec.get('steps', []), environment, settings, ui_ports(),
                                    variables=variables)
     else:
-        outcome = execution.run_http(spec, environment, _Ports(ctx).http(), variables=variables, context=context,
+        outcome = execution.run_http(spec, environment, _Ports(ctx).http(cookies), variables=variables, context=context,
                                      enrich=enrich, project_id=project_id, collection_variables=collection_variables)
     item.update(outcome.fields)
     if unchecked_passes and item.get('status') == 'failed' and not item.get('assertions'):
@@ -247,7 +288,7 @@ def _send(ctx: CapabilityContext, data: SendInput) -> SendOutput:
     project_id = snapshot.get('project_id') or (saved.project_id if saved else None)
     shared = _collection_variables(ctx, data.collection_id) if saved is None else {}
     item, model = run_once(ctx, 'api', technical, environment, snapshot, saved=saved, project_id=project_id,
-                           executed_by=ctx.actor.id if saved else None, collection_variables=shared)
+                           executed_by=ctx.actor.id if saved else None, collection_variables=shared, cookies=True)
     if saved is not None:   # an execution of the saved test: it enters the run history and counts
         found = execution_from_model(ctx, model)
         execution.record_execution(ctx.connection, found, execution.standalone_run(found, execution.RunTrigger.MANUAL))
@@ -385,6 +426,60 @@ def _code(ctx: CapabilityContext, data: CodeInput) -> CodeOutput:
     code = execution.request_code(technical, environment['base_url'], auth, values, data.language)
     return CodeOutput(code=code, language=data.language, label=execution.CODE_LANGUAGES[data.language],
                       highlight=execution.CODE_HIGHLIGHT[data.language], languages=execution.CODE_LANGUAGES)
+
+
+class CookieScope(_Model):
+    environment_id: str | None = Field(None, max_length=36, description='El ambiente; vacío: el origen de `url`')
+    url: str = Field('', max_length=4000, description='Una URL completa, cuando no hay ambiente')
+
+
+class CookieModel(_Model):
+    name: str = Field(..., min_length=1, max_length=255)
+    value: str = Field('', max_length=8000)
+    domain: str = Field('', max_length=255, description='Vacío: el host del ambiente o de la URL')
+    path: str = Field('/', max_length=1000)
+    expires: int | None = None
+    secure: bool = False
+
+
+class CookiesOutput(BaseModel):
+    key: str
+    label: str = Field(description='De quién son: el ambiente o el origen')
+    host: str
+    cookies: list[dict]
+
+
+class CookiesInput(CookieScope):
+    cookies: list[CookieModel] = Field(description='Todas las cookies de ese ambiente u origen; [] las borra')
+
+
+def _cookie_scope(ctx: CapabilityContext, data: CookieScope) -> tuple[str, str, str]:
+    """(key, label, host) of the jar."""
+    if data.environment_id:
+        environment = environment_record(ctx.connection, data.environment_id)
+        if environment is None:
+            raise NotFound('Ambiente inexistente', environment_id=data.environment_id)
+        return execution.cookie_key(environment), f'Ambiente «{environment["name"]}»', \
+            urlsplit(environment['base_url']).hostname or ''
+    if not data.url.startswith(('http://', 'https://')):
+        raise InvalidValue('Elige un ambiente o escribe una URL completa')
+    parts = urlsplit(data.url)
+    origin = f'{parts.scheme}://{parts.netloc}'
+    return execution.cookie_key({'base_url': origin}), origin, parts.hostname or ''
+
+
+def _cookies(ctx: CapabilityContext, data: CookieScope) -> CookiesOutput:
+    key, label, host = _cookie_scope(ctx, data)
+    return CookiesOutput(key=key, label=label, host=host, cookies=COOKIES.get(ctx.actor.id, key))
+
+
+def _put_cookies(ctx: CapabilityContext, data: CookiesInput) -> CookiesOutput:
+    key, label, host = _cookie_scope(ctx, data)
+    names = [c.name for c in data.cookies]
+    if len(set(names)) != len(names):
+        raise InvalidValue('Hay dos cookies con el mismo nombre')
+    COOKIES.put(ctx.actor.id, key, [{**c.model_dump(), 'domain': c.domain.strip() or host} for c in data.cookies])
+    return CookiesOutput(key=key, label=label, host=host, cookies=COOKIES.get(ctx.actor.id, key))
 
 
 class ConnectivityOutput(BaseModel):
@@ -908,6 +1003,11 @@ CAPABILITIES = [
     Capability('execution.browser.record', 'Graba lo que la persona hace en una ventana de navegador de su '
                'escritorio y lo devuelve como pasos de una prueba UI; espera a que la cierre.', EffectClass.EXECUTE,
                AddressInput, RecordedOutput, _record),
+    Capability('execution.cookies.get', 'Las cookies que el banco guarda para ti en un ambiente (o un origen): '
+               'solo en memoria, mientras la aplicación está abierta.', EffectClass.READ, CookieScope, CookiesOutput,
+               _cookies),
+    Capability('execution.cookies.put', 'Cambia las cookies que el banco guarda para ti en un ambiente (o un origen); '
+               '[] las borra.', EffectClass.WRITE, CookiesInput, CookiesOutput, _put_cookies),
     Capability('execution.requests.code', 'Una petición del banco como código: curl, Python, JavaScript, C#, Java, '
                'PowerShell o Go; ningún secreto en el código (se lee de una variable de entorno).', EffectClass.READ,
                CodeInput, CodeOutput, _code),

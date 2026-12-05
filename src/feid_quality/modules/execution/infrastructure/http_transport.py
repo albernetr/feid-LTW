@@ -41,12 +41,37 @@ def _payload(request: HttpRequest) -> dict:
     return {'json': body}      # json and graphql ({query, variables})
 
 
+def _jar(cookies) -> httpx.Cookies:
+    jar = httpx.Cookies()
+    for cookie in cookies:
+        jar.set(cookie['name'], cookie.get('value', ''), domain=cookie.get('domain') or '', path=cookie.get('path') or '/')
+    return jar
+
+
+def _listed(cookies: httpx.Cookies) -> tuple:
+    return tuple({'name': c.name, 'value': c.value or '', 'domain': c.domain, 'path': c.path,
+                  'expires': c.expires, 'secure': bool(c.secure)} for c in cookies.jar)
+
+
+def _sent(exchanges) -> tuple:
+    """The names of the cookies each request carried (from its Cookie header), without repeating."""
+    names = []
+    for exchange in exchanges:
+        for pair in exchange.request.headers.get('cookie', '').split(';'):
+            name = pair.split('=', 1)[0].strip()
+            if name and name not in names:
+                names.append(name)
+    return tuple(names)
+
+
 class _Sender:
     def __init__(self, client: httpx.Client) -> None:
         self._client = client
 
     def send(self, request: HttpRequest) -> HttpResponse:
         tracer = Tracer(time.perf_counter)     # where the time goes, hop by hop (a redirect keeps the extension)
+        if request.cookies is not None:       # the jar of the bench (WB-14): sent by domain, kept with what comes back
+            self._client.cookies = _jar(request.cookies)
         try:
             response = self._client.request(request.method, request.url, headers=request.headers,
                                             params=request.query, follow_redirects=request.follow_redirects,
@@ -65,7 +90,9 @@ class _Sender:
         elapsed = response.elapsed.total_seconds() * 1000 + sum(hop['elapsed_ms'] for hop in hops)
         return HttpResponse(status_code=response.status_code, headers=Headers(response.headers.multi_items()),
                             text=response.text, elapsed_ms=elapsed, redirects=hops,
-                            final_url=str(response.url) if hops else '', timeline=tuple(rows))
+                            final_url=str(response.url) if hops else '', timeline=tuple(rows),
+                            cookies=_listed(self._client.cookies) if request.cookies is not None else None,
+                            cookies_sent=_sent([*response.history, response]))
 
 
 class HttpxTransport:

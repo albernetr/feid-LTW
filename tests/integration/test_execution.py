@@ -434,3 +434,27 @@ def test_where_the_time_of_a_request_went_is_kept_hop_by_hop(project, sample_app
     secure = project.run(project.http('tls', 'GET', '/salud', STATUS(200), environment=project.environment(self_signed),
                                       verify_tls=False))
     assert 'tls' in secure['response']['timeline'][0]['phases']
+
+
+def test_the_bench_keeps_its_cookies_by_environment_and_a_run_that_counts_does_not(project, call, sample_app):
+    """WB-14: what the service sets is sent next time from the bench; it can be seen, changed and cleared; its value
+    never stays in the history; a test run outside the bench starts clean."""
+    env = project.environment(sample_app.url)
+
+    def send(path):
+        request = {'name': path, 'method': 'GET', 'scheme': 'http', 'url': path, 'environment_id': env}
+        return call('execution.requests.send', {'request': request}, project.id)['result']
+    send('/set-cookie')
+    jar = project('execution.cookies.get', environment_id=env)
+    assert [(c['name'], c['value']) for c in jar['cookies']] == [('session', 'qa-token')]
+    seen = send('/whoami')
+    assert 'session=' in seen['body'] and 'qa-token' not in seen['body']     # it went; its value never stays
+    history = call('exploration.records.list', {}, project.id)
+    assert 'qa-token' not in json.dumps(history)
+
+    project('execution.cookies.put', environment_id=env, cookies=[{'name': 'session', 'value': 'otra'}])
+    assert 'session=' in send('/whoami')['body']
+    saved = project.http('quién', 'GET', '/whoami', STATUS(200), environment=env)
+    assert 'ninguna' in project.run(saved)['response']['body']          # a run that counts starts clean
+    project('execution.cookies.put', environment_id=env, cookies=[])
+    assert 'ninguna' in send('/whoami')['body']

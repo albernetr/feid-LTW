@@ -43,7 +43,7 @@ from feid_quality.entrypoints.web.shared.timeline_view import draw_timeline
 from feid_quality.entrypoints.web.shared.widgets import assertion_rows
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page
 
-from . import collections_view, composite_editor, conversation, drafts, header, panels, ui_editor
+from . import collections_view, composite_editor, conversation, cookies_view, drafts, header, panels, ui_editor
 from .context import WorkbenchContext
 from feid_quality.shared_kernel.auth import describe as describe_auth
 from feid_quality.shared_kernel.http import HTTP_METHODS as _HTTP_METHODS
@@ -1382,8 +1382,12 @@ class _Workbench:
                                                     f'{e["name"]}' for e in environments}}
         header.name_row(draft, 'Petición sin nombre', 'http', options, status=self.source_view)
         with self.toolbar_slot:
-            ui.button(icon='network_check', on_click=guard(self.probe)).props('flat round dense')                 .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)').mark('wb-probe')
-            ui.button(icon='code', on_click=guard(self.show_code)).props('flat round dense')                 .tooltip('Código: curl, Python, JavaScript, C#, Java, PowerShell o Go').mark('wb-code-open')
+            ui.button(icon='network_check', on_click=guard(self.probe)).props('flat round dense') \
+                .tooltip('Probar conectividad de esta URL (DNS/TCP/TLS/HTTP)').mark('wb-probe')
+            ui.button(icon='code', on_click=guard(self.show_code)).props('flat round dense') \
+                .tooltip('Código: curl, Python, JavaScript, C#, Java, PowerShell o Go').mark('wb-code-open')
+            ui.button(icon='cookie', on_click=guard(lambda: cookies_view.cookies_dialog(self))) \
+                .props('flat round dense').tooltip('Cookies de este ambiente (u origen)').mark('wb-cookies-open')
             for extension in self.extensions_for('toolbar'):
                 extension.render(context)
             self.layout_toggle()
@@ -1815,6 +1819,11 @@ class _Workbench:
                 if rules:
                     ok = sum(1 for a in rules if a['passed'])
                     badge(f'{ok}/{len(rules)} pruebas', 'positive' if ok == len(rules) else 'negative', classes='text-xs')
+                sent, received = result.get('cookies_sent') or [], result.get('set_cookies') or []
+                if sent or received:      # by name only (WB-14)
+                    ui.label(f'🍪 {len(sent)} · +{len(received)}').classes('text-xs text-gray-600').mark('wb-resp-cookies') \
+                        .tooltip(('Enviadas: ' + ', '.join(sent) if sent else 'No se enviaron cookies')
+                                 + ('. Recibidas: ' + ', '.join(received) if received else ''))
                 if tab['run']:   # only for a fresh send, not a response loaded from history
                     ui.button('Ver detalle y evidencia', icon='fact_check', on_click=guard(self.show_execution)) \
                         .props('flat dense size=sm no-caps color=grey-8').mark('wb-evidence')

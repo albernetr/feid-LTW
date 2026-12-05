@@ -32,7 +32,7 @@ En las tres últimas, el panel izquierdo indica el tipo (por ejemplo **Solo peti
 - **＋ Nueva** abre una pestaña nueva. En el banco completo eliges el tipo: **Petición API**, **Prueba UI**, **Conversación**, **Flujo** o **Suite**.
 - **‹ ›** desplazan las pestañas cuando no caben. **Ver todas las pestañas** (⇕) las muestra en varias líneas, para compararlas; vuelve a pulsarlo para una sola fila.
 - La **estrella** de una pestaña (aparece al pasar el ratón) la marca como favorita: las favoritas van primero y se recuerdan.
-- A la derecha de las pestañas están las acciones de la pestaña activa: en una petición API, **Conectividad**, **Código** (`</>`), captura, video y **Reportar un defecto**; en una prueba UI, captura, video y defecto; en una conversación, las suyas (capítulo [10](#cap-10)). El último ícono pone el resultado **al lado** o **debajo** de lo que configuras; se recuerda.
+- A la derecha de las pestañas están las acciones de la pestaña activa: en una petición API, **Conectividad**, **Código** (`</>`), **Cookies** (🍪), captura, video y **Reportar un defecto**; en una prueba UI, captura, video y defecto; en una conversación, las suyas (capítulo [10](#cap-10)). El último ícono pone el resultado **al lado** o **debajo** de lo que configuras; se recuerda.
 - Todas las pestañas tienen la misma distribución: arriba el nombre con su **Ambiente**; debajo la barra (método, protocolo y dirección) con la acción principal al final (**Enviar**; **Navegar**, **Grabar** y **Ejecutar**; o **Ejecutar** en flujos y suites); luego sus sub-pestañas y el resultado.
 - Si abres algo guardado que ya está abierto, LTW te lleva a su pestaña.
 - El punto **●** indica cambios sin guardar en algo guardado. El marcador indica que viene de una colección.
@@ -189,6 +189,12 @@ Al enviar ves la línea de estado (por ejemplo **200 OK · 1,4 s · 12,3 KB**, e
 ![Respuesta como árbol plegable](img/12-respuesta-arbol.png)
 
 ![Diferencias con la respuesta anterior](img/28-respuesta-diff.png)
+
+### Cookies
+
+Como en un navegador, las cookies que pone un servicio (`Set-Cookie`, también en las redirecciones seguidas) se guardan y se envían en tus próximas peticiones del banco a ese dominio: por ejemplo, un login que deja una sesión. Se guardan por **ambiente** o, con **URL completa**, por **origen** (`https://host:puerto`). Solo para ti y **solo en memoria**: duran mientras la aplicación está abierta y nunca van a la base ni al disco. Las ejecuciones programadas, los flujos y las suites no las usan: empiezan limpias, para que su resultado no dependa de lo que quedó de una exploración.
+
+Junto al estado de la respuesta, **🍪 n · +m** dice cuántas se enviaron y cuántas nuevas llegaron (sus nombres, al pasar el ratón). El botón **Cookies** (🍪) de la barra de la pestaña abre las de su ambiente u origen: nombre, valor (oculto; el ojo lo muestra), dominio y ruta. Puedes cambiarlas, **Agregar** una, quitar una o **Borrar todas**, y **Guardar**. El historial anota solo los nombres: el valor de una cookie se tapa como un secreto, también si el servicio lo devuelve en el cuerpo.
 
 ## 6.7 Conectividad
 

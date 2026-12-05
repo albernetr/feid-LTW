@@ -535,9 +535,9 @@ __all__ += ['failure_category']
 
 # --------------------------------------------------------------------------- a request as code (WB-12)
 from .application import snippets as _snippets  # noqa: E402
-from .application.http_engine import effective_auth  # noqa: E402
+from .application.http_engine import cookie_key, effective_auth  # noqa: E402
 
-__all__ += ['CODE_LANGUAGES', 'CODE_HIGHLIGHT', 'request_code', 'effective_auth']
+__all__ += ['CODE_LANGUAGES', 'CODE_HIGHLIGHT', 'request_code', 'effective_auth', 'cookie_key']
 CODE_LANGUAGES = _snippets.LANGUAGES
 CODE_HIGHLIGHT = _snippets.HIGHLIGHT
 

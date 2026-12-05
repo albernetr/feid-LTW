@@ -23,8 +23,10 @@ from ..domain.evaluation import check_assertions, run_extractions
 from ..domain.http import HttpRequest, HttpResponse, TransportFailure
 from ..domain.urls import apply_path_parameters
 from ..domain.variables import find_unresolved, is_dynamic, redact_headers, substitute
+from .requests import TRANSIENT_ID
 
-__all__ = ['HttpSender', 'HttpTransport', 'HttpPorts', 'HttpOutcome', 'run_http', 'dynamic_values', 'effective_auth']
+__all__ = ['HttpSender', 'HttpTransport', 'HttpPorts', 'HttpOutcome', 'run_http', 'dynamic_values', 'effective_auth',
+           'CookieJars', 'cookie_key']
 
 BODY_LIMIT = 50000
 
@@ -38,6 +40,19 @@ class HttpTransport(Protocol):
         """One client for a request and its possible retry. Raises TransportFailure when nothing answers."""
 
 
+class CookieJars(Protocol):
+    """Where the cookies of a person's sends are kept between one and the next, by environment or origin."""
+    def get(self, key: str) -> list[dict]: ...
+
+    def put(self, key: str, cookies: list[dict]) -> None: ...
+
+
+def cookie_key(environment: dict) -> str:
+    """The jar of an environment; of its origin, for a full URL without one."""
+    transient = not environment.get('id') or environment.get('id') == TRANSIENT_ID
+    return f'origin:{(environment.get("base_url") or "").rstrip("/")}' if transient else f'env:{environment["id"]}'
+
+
 @dataclass(frozen=True)
 class HttpPorts:
     transport: HttpTransport
@@ -48,6 +63,7 @@ class HttpPorts:
     refresh: Callable[[dict, dict], None] = lambda environment, variables: None
     oauth2_token: Callable[[dict, bool], str] = lambda resolved, fresh: ''      # (resolved auth, a new one?) -> token
     attachment: Callable[[str], dict | None] = lambda attachment_id: None    # {filename, content_type, content}
+    cookies: 'CookieJars | None' = None      # the bench's jars (WB-14); none: no cookie goes from one send to another
     max_request_bytes: int | None = None                                     # of a multipart body, all together
 
 
@@ -129,7 +145,12 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
             raise ValueError('URL de destino inválida.')
         sent = dict(headers)   # authentication is added to it
         outgoing = _with_files(body, ports) if technical.get('body_mode') == 'multipart' else body
-        response = _send(technical, environment, ports, values, secrets, url, sent, query, outgoing)
+        jar = ports.cookies.get(cookie_key(environment)) if ports.cookies is not None else None
+        secrets.update(c['value'] for c in jar or () if c.get('value'))       # their values never stay
+        response = _send(technical, environment, ports, values, secrets, url, sent, query, outgoing, jar)
+        if ports.cookies is not None and response.cookies is not None:
+            ports.cookies.put(cookie_key(environment), [dict(c) for c in response.cookies])
+            secrets.update(c['value'] for c in response.cookies if c.get('value'))
         duration_ms = round(response.elapsed_ms, 2)
         assertions = check_assertions(response, technical.get('assertions') or [], duration_ms)
         extracted, extract_errors = run_extractions(response, technical.get('extract'))
@@ -144,6 +165,11 @@ def run_http(technical: dict, environment: dict, ports: HttpPorts, *, variables:
                   'enriched': enriched,
                   'response': {'headers': redact_headers(dict(response.headers)), 'body': response.text[:BODY_LIMIT],
                                'size': len(response.text)}}
+        if response.cookies_sent:  # by name only: their values are scrubbed as secrets (WB-14)
+            fields['request']['cookies'] = list(response.cookies_sent)
+        received = [c['name'] for c in response.cookies or () if c['name'] not in {x['name'] for x in jar or ()}]
+        if received:
+            fields['response']['set_cookies'] = received
         if response.timeline:      # where the time went, hop by hop (WB-13)
             fields['response']['timeline'] = [dict(row) for row in response.timeline]
         if response.redirects:     # followed on purpose: each hop stays in the history, the evidence and the brief
@@ -195,7 +221,7 @@ def effective_auth(technical: dict, environment: dict) -> tuple[dict, bool]:
     return own, False
 
 
-def _send(technical, environment, ports, values, secrets, url, headers, query, body) -> HttpResponse:
+def _send(technical, environment, ports, values, secrets, url, headers, query, body, jar=None) -> HttpResponse:
     auth, inherited = effective_auth(technical, environment)
     kind = auth.get('type', 'none')
     resolve = ports.resolve_secret
@@ -274,7 +300,7 @@ def _send(technical, environment, ports, values, secrets, url, headers, query, b
 
         def request():
             return HttpRequest(technical['method'], url, headers, query, body, technical.get('timeout', 20), follow,
-                               body_mode=mode)
+                               body_mode=mode, cookies=tuple(jar) if jar is not None else None)
         response = sender.send(request())
         if response.status_code == 401 and again is not None and again():
             response = sender.send(request())

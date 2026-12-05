@@ -42,6 +42,7 @@ class HttpRequest:
     timeout: float = 20
     follow_redirects: bool = False   # off: what is tested is exactly what the target answers
     body_mode: str = 'json'      # json · text · xml · form · multipart · graphql · none
+    cookies: tuple | None = None # a cookie jar to send from and keep in (WB-14): None, none at all
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,8 @@ class HttpResponse:
     redirects: tuple = ()            # each hop that was followed: {method, url, status, location, elapsed_ms}
     final_url: str = ''              # where the answer came from, when redirects were followed
     timeline: tuple = ()             # where the time went, hop by hop (WB-13): {reused, phases, total_ms}
+    cookies: tuple | None = None     # the jar after the exchange, when one was sent (WB-14)
+    cookies_sent: tuple = ()         # the names of the cookies that went
 
     def json(self):
         return json.loads(self.text)

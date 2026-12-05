@@ -112,6 +112,8 @@ def result_of(fields: dict, body_limit: int) -> dict:
             'headers': response.get('headers') or {}, 'body': body[:body_limit], 'size': response.get('size', len(body)),
             'redirects': response.get('redirects') or [], 'final_url': response.get('final_url') or '',
             'timeline': response.get('timeline') or [],
+            'cookies_sent': (fields.get('request') or {}).get('cookies') or [],
+            'set_cookies': response.get('set_cookies') or [],
             'tls_unverified': (fields.get('request') or {}).get('verify_tls') is False,
             'assertions': [{'passed': a['passed'], 'actual': a['actual'], 'rule': a['rule']}
                            for a in fields.get('assertions', [])]}
