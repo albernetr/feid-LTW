@@ -179,8 +179,8 @@ Al enviar ves la línea de estado (por ejemplo **200 OK · 1,4 s · 12,3 KB**, e
 
 | Pestaña | Contenido |
 |---|---|
-| **Cuerpo** | Como **Texto** (con números de línea y plegado) o **Árbol**. **Filtrar con JSONPath** muestra solo una parte (`$.items[0].name`, `$.items[*].id`), con las mismas rutas que las pruebas. Debajo, los **campos que suelen cambiar** (fechas, identificadores). |
-| **Headers** | Los headers recibidos. |
+| **Cuerpo** | Como **Texto** (con números de línea, plegado y colores de JSON, HTML o XML) o, si es JSON, **Árbol**. **Filtrar con JSONPath** muestra solo una parte (`$.items[0].name`, `$.items[*].id`), con las mismas rutas que las pruebas. Una página HTML se ve también como **Vista previa**, aislada: se dibuja pero nada de ella se ejecuta. A la derecha, **Copiar** el cuerpo y **Guardar** como archivo de su tipo (`.json`, `.html`, `.xml` o `.txt`). Debajo, los **campos que suelen cambiar** (fechas, identificadores). |
+| **Headers (n)** | Los headers recibidos (la pestaña dice cuántos) en una tabla: **Filtrar headers** por nombre o valor, copiar uno con su icono o **Copiar todos** como `Nombre: valor`, uno por línea. |
 | **Pruebas** | Cada prueba con ✓ o ✗ y, si falló, el valor obtenido. |
 | **Diff** | Las diferencias con tu respuesta anterior al mismo método y URL que esté en tu historial. |
 | **Conectividad** | Solo si la comprobaste. |

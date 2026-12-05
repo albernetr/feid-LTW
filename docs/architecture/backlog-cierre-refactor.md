@@ -506,7 +506,7 @@ Decisiones (2026-12-05):
 | WB-12 | 2 | Generar código (`</>`): curl, Python, JavaScript, C#, Java…; reemplaza «Copiar como curl» | ✅ 2026-12-05: `execution/application/snippets.py` (puro) para curl, Python, JavaScript, C#, Java, PowerShell y Go; la petición que enviaría el banco (variables conocidas, `:parámetros`, auth efectiva, redirecciones, TLS, tiempo); secretos como variables de entorno, nunca en el código; `execution.requests.code` reemplaza a `execution.requests.curl` (eliminada; el curl del brief de fallos sigue); probado ejecutando el Python, el curl y el JavaScript generados contra el sample_app |
 | WB-13 | 3 · Ejecución | Timeline: lo enviado, redirecciones y tiempos (DNS, conexión, TLS, primer byte), en la evidencia | |
 | WB-14 | 3 | Cookies de la pestaña o del ambiente: ver, editar, limpiar | |
-| WB-15 | 3 | Respuesta: Headers en tabla con contador, copiar/guardar el cuerpo, vista previa HTML | |
+| WB-15 | 3 | Respuesta: Headers en tabla con contador, copiar/guardar el cuerpo, vista previa HTML | ✅ 2026-12-05: «Headers (n)» en tabla compacta con filtro, copiar uno o todos; cuerpo con copiar y guardar según su tipo (json/html/xml/txt, por Content-Type o su forma); HTML como «Vista previa» en un iframe `sandbox` sin scripts; resaltado de HTML y XML |
 | WB-16 | 3 | Certificados de cliente (mTLS) y proxy por ambiente, el certificado como secreto | |
 | WB-17 | 4 · Organización | Carpetas anidadas en las colecciones, con arrastrar para mover | La carpeta de cada elemento ya se guarda (WB-10) y el árbol la muestra como un nivel; falta anidarla y arrastrar |
 | WB-18 | 4 | Docs en Markdown por prueba, elemento y carpeta; se exportan con los reportes | |

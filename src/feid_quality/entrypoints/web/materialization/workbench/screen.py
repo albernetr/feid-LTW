@@ -106,6 +106,22 @@ def _duration(ms):
     return f'{ms:.0f} ms' if ms < 1000 else f'{ms / 1000:.2f}'.rstrip('0').rstrip('.').replace('.', ',') + ' s'
 
 
+_EXTENSIONS = {'json': 'json', 'html': 'html', 'xml': 'xml', 'text': 'txt'}
+
+
+def _content_kind(headers: dict, body: str, parsed) -> str:
+    """json | html | xml | text, by its Content-Type or, without one, by what the body looks like."""
+    if parsed is not None:
+        return 'json'
+    content_type = next((str(v).lower() for k, v in headers.items() if k.lower() == 'content-type'), '')
+    start = (body or '').lstrip()[:200].lower()
+    if 'html' in content_type or start.startswith(('<!doctype html', '<html')):
+        return 'html'
+    if 'xml' in content_type or start.startswith('<?xml'):
+        return 'xml'
+    return 'text'
+
+
 def _size(n):
     units = ('B', 'KB', 'MB', 'GB')
     value, unit = float(n or 0), 0
@@ -829,9 +845,15 @@ class _Workbench:
                 ui.label(f'Redirección no seguida → {location}. Para seguirla: » Ajustes → «Seguir redirecciones».') \
                     .classes('text-gray-600')
 
-    def _draw_body_viewer(self, tab, body, parsed):
+    def _draw_body_viewer(self, tab, body, parsed, headers=None):
         """The body with line numbers and folding (or as a tree), and a JSONPath filter — the same paths as the
-        rules in «Pruebas»."""
+        rules in «Pruebas»; an HTML page can also be seen as a page (isolated: nothing of it runs). Copy it, or save
+        it as a file of its kind."""
+        kind = _content_kind(headers or {}, body, parsed)
+        views = ['Texto', 'Árbol'] if kind == 'json' else ['Texto', 'Vista previa'] if kind == 'html' else ['Texto']
+        if tab['view'] not in views:
+            tab['view'] = 'Texto'
+
         @ui.refreshable
         def shown():
             query = (tab.get('resp_filter') or '').strip()
@@ -847,19 +869,83 @@ class _Workbench:
                 value = json.loads(content)
                 ui.json_editor({'content': {'json': value}, 'readOnly': True}).classes('w-full')
                 return
-            ui.codemirror(content[:200000] or '(vacío)', language='JSON' if parsed is not None else None,
+            if tab['view'] == 'Vista previa':
+                # sandbox without allow-scripts: the page is drawn, nothing of it runs, it reaches nothing of ours
+                frame = ui.element('iframe').classes('w-full') \
+                    .style(f'height:60vh;border:1px solid {BORDER};background:white').mark('wb-resp-preview')
+                frame._props.update(sandbox='', srcdoc=body)
+                frame.update()
+                return
+            ui.codemirror(content[:200000] or '(vacío)', language={'json': 'JSON', 'html': 'HTML', 'xml': 'XML'}.get(kind),
                           line_wrapping=True).classes('w-full').style('border:1px solid ' + BORDER) \
                 .props('readonly').mark('wb-resp-body').disable()
 
-        if parsed is not None:
-            with ui.row().classes('w-full items-center gap-2 no-wrap'):
-                ui.toggle(['Texto', 'Árbol'], value=tab['view'], on_change=lambda e: (
-                    tab.__setitem__('view', e.value), shown.refresh())).props('dense no-caps')
+        def copy():
+            ui.clipboard.write(drafts.pretty(body) if parsed is not None else body)
+            ui.notify('Cuerpo copiado', type='positive')
+
+        def save():
+            name = re.sub(r'[\\/:*?"<>|]+', '-', drafts.title_of(tab['draft'])).strip() or 'respuesta'
+            ui.download((drafts.pretty(body) if parsed is not None else body).encode('utf-8'),
+                        f'{name}.{_EXTENSIONS.get(kind, "txt")}')
+        with ui.row().classes('w-full items-center gap-2 no-wrap'):
+            if len(views) > 1:
+                ui.toggle(views, value=tab['view'], on_change=lambda e: (
+                    tab.__setitem__('view', e.value), shown.refresh())).props('dense no-caps').mark('wb-resp-view')
+            if parsed is not None:
                 ui.input(placeholder='Filtrar con JSONPath: $.items[0].name  ·  $.items[*].id', value=tab.get('resp_filter') or '') \
                     .props('dense outlined clearable').classes('grow font-mono text-sm').mark('wb-resp-filter') \
                     .on_value_change(lambda e: (tab.__setitem__('resp_filter', e.value or ''), shown.refresh())) \
                     .tooltip('Muestra solo esa parte de la respuesta; las mismas rutas que usan las pruebas')
+            else:
+                ui.space()
+            ui.button(icon='content_copy', on_click=copy).props('flat round dense size=sm color=grey-8') \
+                .tooltip('Copiar el cuerpo').mark('wb-resp-copy')
+            ui.button(icon='download', on_click=save).props('flat round dense size=sm color=grey-8') \
+                .tooltip(f'Guardar como .{_EXTENSIONS.get(kind, "txt")}').mark('wb-resp-save')
         shown()
+
+    def _draw_response_headers(self, headers: dict):
+        """The headers received, as a compact table with a filter; one or all can be copied."""
+        line = f'1px solid {BORDER}'
+        state = {'filter': ''}
+
+        @ui.refreshable
+        def rows():
+            wanted = state['filter'].strip().lower()
+            found = [(k, v) for k, v in headers.items() if not wanted or wanted in k.lower() or wanted in str(v).lower()]
+            if not found:
+                ui.label('Ningún header coincide.' if headers else 'La respuesta no trae headers.') \
+                    .classes('text-sm text-gray-500')
+                return
+            with ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
+                    .mark('wb-resp-headers'):
+                with ui.row().classes('w-full items-center no-wrap gap-0 text-xs font-medium text-gray-600') \
+                        .style(f'background:#f9fafb;min-height:28px;border-bottom:{line}'):
+                    ui.label('Nombre').classes('px-2').style('width:35%')
+                    ui.label('Valor').classes('px-2 grow').style(f'border-left:{line}')
+                    ui.element('div').style('width:32px')
+                for index, (key, value) in enumerate(found):
+                    with ui.row().classes('w-full items-start no-wrap gap-0 wb-header-row') \
+                            .style(f'border-bottom:{line}' if index < len(found) - 1 else ''):
+                        ui.label(key).classes('px-2 py-1 font-mono text-xs font-medium break-all').style('width:35%')
+                        ui.label(str(value)).classes('px-2 py-1 grow font-mono text-xs text-gray-700 break-all') \
+                            .style(f'border-left:{line}')
+                        with ui.element('div').classes('flex justify-center').style('width:32px'):
+                            ui.button(icon='content_copy', on_click=lambda _, k=key, v=value: (
+                                ui.clipboard.write(f'{k}: {v}'), ui.notify(f'Copiado: {k}', type='positive'))) \
+                                .props('flat round dense size=xs color=grey').tooltip('Copiar')
+
+        def copy_all():
+            ui.clipboard.write('\n'.join(f'{k}: {v}' for k, v in headers.items()))
+            ui.notify(f'{len(headers)} headers copiados', type='positive')
+        with ui.row().classes('w-full items-center gap-2 no-wrap'):
+            ui.input(placeholder='Filtrar headers', on_change=lambda e: (state.__setitem__('filter', e.value or ''),
+                                                                        rows.refresh())) \
+                .props('dense outlined clearable').classes('grow text-sm').mark('wb-resp-headers-filter')
+            ui.button('Copiar todos', icon='content_copy', on_click=copy_all) \
+                .props('flat dense size=sm no-caps color=grey-8').mark('wb-resp-headers-copy')
+        rows()
 
     def layout_toggle(self):
         """Request and result side by side, or one above the other (remembered per person)."""
@@ -1738,8 +1824,10 @@ class _Workbench:
             tab['resp_tab'] = available[0]
         with ui.tabs(value=tab['resp_tab'], on_change=lambda e: tab.__setitem__('resp_tab', e.value)) \
                 .props('dense align=left no-caps').classes('px-2') as tabs:
+            received = len((result or {}).get('headers') or {})
             for name in available:
-                ui.tab(name).mark(f'wb-resp-{name.lower()}')
+                ui.tab(name, label=f'{name} ({received})' if name == 'Headers' and received else name) \
+                    .mark(f'wb-resp-{name.lower()}')
         with ui.tab_panels(tabs, value=tab['resp_tab']).classes('w-full grow').props('keep-alive'):
             if result is not None:
                 with ui.tab_panel('Cuerpo').classes('p-2'):
@@ -1748,7 +1836,7 @@ class _Workbench:
                         parsed = json.loads(body)
                     except ValueError:
                         parsed = None
-                    self._draw_body_viewer(tab, body, parsed)
+                    self._draw_body_viewer(tab, body, parsed, result.get('headers'))
                     if (result.get('size') or 0) > len(body):
                         ui.label(f'Se muestran los primeros {len(body):,} de {result["size"]:,} caracteres: las pruebas '
                                  'se evaluaron con la respuesta completa.'.replace(',', '.')) \
@@ -1756,10 +1844,7 @@ class _Workbench:
                     if tab['volatile']:
                         ui.label('Campos que suelen cambiar: ' + ', '.join(tab['volatile'])).classes('text-xs text-amber-700')
                 with ui.tab_panel('Headers').classes('p-2'):
-                    for key, value in (result.get('headers') or {}).items():
-                        with ui.row().classes('gap-2 no-wrap'):
-                            ui.label(key).classes('font-mono text-sm font-medium')
-                            ui.label(str(value)).classes('font-mono text-sm text-gray-700')
+                    self._draw_response_headers(result.get('headers') or {})
                 with ui.tab_panel('Pruebas').classes('p-2'):
                     rules = result.get('assertions') or []
                     if not rules:
