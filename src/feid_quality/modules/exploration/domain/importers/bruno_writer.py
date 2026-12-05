@@ -107,7 +107,11 @@ def write(collection: ImportedCollection) -> dict[str, str]:
     files = {f'{root}/bruno.json': json.dumps({'version': '1', 'name': collection.title, 'type': 'collection',
                                                'ignore': ['node_modules', '.git']}, indent=2, ensure_ascii=False)}
     settings = _pairs('vars:pre-request', [(k, v) for k, v in collection.variables.items() if k not in collection.secret])
-    files[f'{root}/collection.bru'] = settings or 'auth {\n  mode: none\n}\n'
+    files[f'{root}/collection.bru'] = (settings or 'auth {\n  mode: none\n}\n') + _text('docs', collection.description)
+    for path, docs in collection.folder_docs.items():     # a folder's documentation (WB-18)
+        folder = '/'.join(_name(n) for n in path.split('/') if n.strip())
+        files[f'{root}/{folder}/folder.bru'] = _pairs('meta', [('name', path.split(' / ')[-1])]) + '\n' + \
+            _text('docs', docs)
     for environment in collection.environments:
         files[f'{root}/environments/{_name(environment.name)}.bru'] = environment_file(environment)
     taken: set[str] = set()

@@ -247,9 +247,10 @@ __all__ += ['Exporting', 'EXPORT_FORMATS']
 
 
 # --------------------------------------------------------------------------- folders of a collection (WB-17)
-from .domain.collection import folders_of  # noqa: E402
+from .domain.collection import clean_folder, folders_of  # noqa: E402
 
-__all__ += ['folders_of', 'move_item', 'create_folder', 'rename_folder', 'move_folder', 'delete_folder']
+__all__ += ['folders_of', 'clean_folder', 'move_item', 'create_folder', 'rename_folder', 'move_folder', 'delete_folder',
+            'document_folder']
 
 
 def move_item(connection: Connection, item_id: str, **fields) -> CollectionItem:
@@ -270,3 +271,7 @@ def move_folder(connection: Connection, collection_id: str, **fields) -> Collect
 
 def delete_folder(connection: Connection, collection_id: str, **fields) -> Collection:
     return _collections.delete_folder(SqlCollectionRepository(connection), collection_id, **fields)
+
+
+def document_folder(connection: Connection, collection_id: str, **fields) -> Collection:
+    return _collections.document_folder(SqlCollectionRepository(connection), collection_id, **fields)

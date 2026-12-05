@@ -241,12 +241,15 @@ Los flujos y las suites se guardan siempre en el proyecto activo, sin preguntar.
 | Panel | Aparece en | Contenido |
 |---|---|---|
 | **Detalles** | Todas | Dónde está guardado y su componente. |
+| **Documentación** | Peticiones, pruebas UI y conversaciones | Su documentación en Markdown (más abajo). |
 | **Vínculos** | Todas | Caso de prueba que implementa y dónde se usa. |
 | **Lote** | Petición API | La misma petición con varias entradas (capítulo [8](#cap-8)). |
 | **Agente** y **Asistente IA** | Petición API | Trabajo con agentes y con un modelo de IA (más abajo). |
 | **Parámetros**, **Asistente de IA** y **Háblale al Asistente** | Conversación | Capítulo [10](#cap-10). |
 
 Los paneles son íconos en un riel vertical a la derecha (su nombre aparece al pasar el ratón). Pulsar el ícono del panel abierto lo **colapsa** y deja solo el riel; cualquier ícono lo vuelve a abrir. Se recuerda si lo dejaste abierto o colapsado.
+
+**Documentación** es lo que hay que saber de la prueba o del elemento de colección: para qué sirve, qué datos usa, qué esperar. Se escribe en Markdown (`#` títulos, `-` listas, `**negrita**`, `` `código` ``, enlaces) con **Editar** y se lee con **Ver**. Se guarda con **Guardar** (Ctrl+S): en una prueba queda con su versión; en un elemento de colección es su nota. Viaja al exportar a Postman o Bruno y en los documentos de la colección.
 
 **Detalles** muestra dónde está guardado y el **Componente**, que agrupa la prueba en el árbol (se aplica al guardar; no está en flujos ni suites).
 
@@ -271,8 +274,8 @@ Para eliminar una prueba que usa un flujo, quítala antes de él: **Vínculos** 
 Una colección guarda lo que quieres tener a mano sin que sea una prueba. Puedes ejecutar sus elementos cuantas veces quieras y **nunca cuentan**.
 
 - **Nueva colección** (botón de carpeta): **Nombre** y **Compartida con el proyecto**. Sin proyecto activo queda personal y **suelta**. Dos colecciones que ves no pueden llamarse igual (sin distinguir mayúsculas).
-- Al agregar un elemento indicas **Nombre**, **Colección** (o **… o una colección nueva**, que puede ser **La nueva, compartida con el proyecto**), **Fijar la respuesta** y **Nota (opcional)**.
-- En la lista, la chincheta indica respuesta fijada, la hoja una nota y la marca verde que ya se convirtió en prueba.
+- Al agregar un elemento indicas **Nombre**, **Colección** (o **… o una colección nueva**, que puede ser **La nueva, compartida con el proyecto**), **Fijar la respuesta** y **Nota (opcional)**, que es el comienzo de su documentación.
+- En la lista, la chincheta indica respuesta fijada, la hoja que tiene documentación y la marca verde que ya se convirtió en prueba.
 - **Carpetas**: una colección puede tener carpetas dentro de carpetas, plegables, cada una con cuántos elementos tiene. **Arrastra** un elemento a una carpeta (o al nombre de la colección, para dejarlo arriba) para moverlo, o sobre otro elemento para dejarlo justo antes de él. Una carpeta también se arrastra, con todo lo que tiene, a otra o al nombre de la colección. Solo dentro de la misma colección. El menú ⋮ de una carpeta ofrece **Nueva subcarpeta**, **Renombrar** y **Eliminar la carpeta**: lo que tenía sube a la carpeta de arriba, nunca se borra un elemento. Las carpetas de lo importado de Postman, Bruno o Insomnia se conservan, y viajan al exportar.
 
 | Menú de la colección (⋮) | Función |
@@ -280,6 +283,7 @@ Una colección guarda lo que quieres tener a mano sin que sea una prueba. Puedes
 | **Exportar a Markdown**, **HTML**, **PDF** o **Word** | Descarga toda la colección como documento. |
 | **Exportar a Postman** / **Exportar a Bruno** | La descarga para abrirla en ese cliente (ver abajo). |
 | **Nueva carpeta** | Una carpeta arriba de la colección; aunque esté vacía, se conserva. |
+| **Documentación** | La de la colección, en Markdown (es su descripción). Una carpeta tiene la suya en su propio menú ⋮; la sigue si la renombras o la mueves. Al exportar la colección (documento, Postman o Bruno) va con ella. |
 | **Copiar como brief para un agente** | La copia en Markdown para pegarla en otro agente. |
 | **Variables** | Las de la colección: valen para todos sus elementos. Las del ambiente quedan debajo y las de cada petición encima. Nunca escribas credenciales: usa `{{secret:NOMBRE}}`. |
 | **Renombrar** | Solo quien la creó. |
@@ -290,7 +294,7 @@ Con un elemento abierto, **Detalles** ofrece:
 
 | Control | Función |
 |---|---|
-| **Nota** y **Guardar la nota** | La anotación del elemento. |
+| **Documentación** (en el riel) | Su documentación en Markdown; se guarda con **Guardar**. |
 | **Fijar la respuesta actual** / **Quitar la respuesta fijada** | Guarda o quita la respuesta con el elemento. |
 | **Guardar** (en el riel, o **Ctrl+S**) | Actualiza lo que ejecuta. |
 | **Convertir en prueba** | Crea una prueba del proyecto. El elemento sigue en su colección. Si no elegiste **Componente**, se propone el que declara en su contrato la operación que llama (método y ruta), primero entre los que corren en su ambiente; si no hay uno solo, queda sin componente. |

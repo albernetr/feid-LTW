@@ -214,7 +214,7 @@ def move_item(repository, item_id: str, *, actor_id: str, project_id: str | None
 
 
 def _folder_change(repository, collection_id: str, actor_id: str, project_id: str | None, at: dt.datetime,
-                   folder: str, to: str) -> Collection:
+                   folder: str, to: str, drop_own_docs: bool = False) -> Collection:
     """`folder` (and its subfolders) becomes `to`: its items and the empty ones it keeps."""
     collection = collection_for(repository, collection_id, actor_id, project_id)
     items = repository.items([collection.id])
@@ -224,7 +224,14 @@ def _folder_change(repository, collection_id: str, actor_id: str, project_id: st
         if inside(item.folder, folder):
             repository.update_item(dataclasses.replace(item, folder=moved(item.folder, folder, to), updated_at=at))
     kept = [moved(f, folder, to) for f in collection.attributes.get('folders') or []]
-    updated = _kept_folders(dataclasses.replace(collection, updated_at=at), kept)
+    docs = {}       # its documentation goes with it; a folder that goes away loses its own
+    for path, text in (collection.attributes.get('folder_docs') or {}).items():
+        if drop_own_docs and path == folder:
+            continue
+        if moved(path, folder, to):
+            docs[moved(path, folder, to)] = text
+    updated = _kept_folders(dataclasses.replace(collection, updated_at=at,
+                                                attributes={**collection.attributes, 'folder_docs': docs}), kept)
     repository.update_collection(updated)
     return updated
 
@@ -269,4 +276,19 @@ def move_folder(repository, collection_id: str, *, actor_id: str, project_id: st
 def delete_folder(repository, collection_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
                   path: str) -> Collection:
     """The folder goes; what it had goes up to the folder above it (nothing is deleted)."""
-    return _folder_change(repository, collection_id, actor_id, project_id, at, path, parent_of(path))
+    return _folder_change(repository, collection_id, actor_id, project_id, at, path, parent_of(path),
+                          drop_own_docs=True)
+
+
+def document_folder(repository, collection_id: str, *, actor_id: str, project_id: str | None, at: dt.datetime,
+                    path: str, docs: str) -> Collection:
+    """A folder's documentation, in Markdown (WB-18); empty: it has none."""
+    collection = collection_for(repository, collection_id, actor_id, project_id)
+    if path not in folders_of(collection, repository.items([collection.id])):
+        raise NotFound(f'La carpeta «{path}» no existe')
+    kept = {k: v for k, v in (collection.attributes.get('folder_docs') or {}).items() if k != path}
+    if (docs or '').strip():
+        kept[path] = docs
+    updated = dataclasses.replace(collection, updated_at=at, attributes={**collection.attributes, 'folder_docs': kept})
+    repository.update_collection(updated)
+    return updated

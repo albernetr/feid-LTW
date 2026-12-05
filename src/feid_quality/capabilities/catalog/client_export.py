@@ -54,14 +54,15 @@ def _collection(ctx: CapabilityContext, data: CollectionInput) -> FileOutput:
     items = next((items for c, items in exploration.collections(ctx.connection, actor_id=ctx.actor.id,
                                                                 project_id=ctx.project_id, include_loose=True)
                   if c.id == found.id), [])
-    exporting = exploration.Exporting(found.title, (found.attributes or {}).get('variables'))
+    exporting = exploration.Exporting(found.title, (found.attributes or {}).get('variables'), found.description,
+                                      (found.attributes or {}).get('folder_docs'))
     skipped = 0
     for item in sorted(items, key=lambda i: (i.folder, i.position)):
         if item.kind.value != 'HTTP':
             skipped += 1
             continue
         exporting.add_draft(item.title, item.folder, item.request,
-                            environment_record(ctx.connection, item.request.get('env_id') or None))
+                            environment_record(ctx.connection, item.request.get('env_id') or None), docs=item.note)
     if skipped:
         exporting.collection.warn(f'{skipped} elemento(s) de UI o conversación no se exportan: el otro cliente solo '
                                   'tiene peticiones')
@@ -96,7 +97,8 @@ def _tests(ctx: CapabilityContext, data: TestsInput) -> FileOutput:
             title = specification.title if specification else ''
         exporting.add_technical(title or 'Sin nombre', components.get(implementation.attributes.get('module_id'), ''),
                                 steps[0].technical,
-                                environment_record(ctx.connection, implementation.environment_id))
+                                environment_record(ctx.connection, implementation.environment_id),
+                                docs=implementation.attributes.get('docs') or '')
     if skipped:
         exporting.collection.warn(f'{skipped} prueba(s) de UI, conversación o de varios pasos no se exportan')
     return _file(exporting, data.format)

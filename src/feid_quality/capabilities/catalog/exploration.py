@@ -146,6 +146,7 @@ class CollectionItemDoc(BaseModel):
     note: str = ''
     pinned: bool = False
     converted_to: str | None = None
+    folder: str = ''
 
 
 class CollectionDoc(_Input):
@@ -153,6 +154,7 @@ class CollectionDoc(_Input):
     description: str = ''
     shared: bool = False
     items: list[CollectionItemDoc] = []
+    folder_docs: dict = Field({}, description='La documentación (Markdown) de sus carpetas: ruta → texto')
 
 
 class ExportInput(_Input):
@@ -226,9 +228,16 @@ def _request_view(kind: str, request: dict) -> tuple[list, str, str]:
 
 def collection_blocks(collection: CollectionDoc) -> list:
     rd = representation.blocks
-    blocks = [rd.text(collection.description)] if collection.description else []
-    for item in collection.items:
-        blocks.append(rd.heading(item.title, 2))
+    blocks = rd.from_markdown(collection.description, level=2) if collection.description else []
+    foldered = any(i.folder for i in collection.items)
+    current = None
+    for item in sorted(collection.items, key=lambda i: i.folder) if foldered else collection.items:
+        if foldered and item.folder != current:     # each folder, with its documentation (WB-18)
+            current = item.folder
+            blocks.append(rd.heading(f'Carpeta: {current}' if current else 'Sin carpeta', 2))
+            if collection.folder_docs.get(current):
+                blocks += rd.from_markdown(collection.folder_docs[current], level=3)
+        blocks.append(rd.heading(item.title, 3 if foldered else 2))
         rows, code, language = _request_view(item.kind, item.request)
         rows.insert(0, ('Tipo', ITEM_KIND_LABELS.get(item.kind, item.kind)))
         if item.converted_to:
@@ -236,8 +245,9 @@ def collection_blocks(collection: CollectionDoc) -> list:
         blocks.append(rd.kv(rows))
         if code:
             blocks.append(rd.code(code, language))
-        if item.note:
-            blocks.append(rd.text(f'Nota: {item.note}'))
+        if item.note:      # its documentation, in Markdown (WB-18)
+            blocks.append(rd.heading('Documentación', 4 if foldered else 3))
+            blocks += rd.from_markdown(item.note, level=5 if foldered else 4)
         response, summary = item.response or {}, item.summary or {}
         if item.pinned or response:
             status = summary.get('http_status') or summary.get('status') or '—'
@@ -327,6 +337,7 @@ class CollectionOut(BaseModel):
     variables: dict = Field({}, description='Sus variables: valen para todos sus elementos (ambiente < colección < '
                                             'petición)')
     folders: list[str] = Field([], description="Sus carpetas, también las vacías, en orden ('A', 'A / B')")
+    folder_docs: dict = Field({}, description='La documentación (Markdown) de sus carpetas: ruta → texto')
     created_at: dt.datetime
     updated_at: dt.datetime
     items: list[ItemOut]
@@ -346,7 +357,8 @@ def _collection_out(ctx: CapabilityContext, c: exploration.Collection, items=(),
     return CollectionOut(id=c.id, title=c.title, description=c.description, shared=c.shared, project_id=c.project_id,
                          owner_id=c.owner_id, mine=c.owner_id == ctx.actor.id,
                          variables=dict((c.attributes or {}).get('variables') or {}),
-                         folders=exploration.folders_of(c, items), created_at=c.created_at,
+                         folders=exploration.folders_of(c, items),
+                         folder_docs=dict((c.attributes or {}).get('folder_docs') or {}), created_at=c.created_at,
                          updated_at=c.updated_at, items=[_item_out(i, full) for i in items])
 
 
@@ -501,6 +513,10 @@ class FolderRenameInput(FolderInput):
     name: str = Field(..., min_length=1, max_length=255, description='Su nuevo nombre (solo el último tramo)')
 
 
+class FolderDocsInput(FolderInput):
+    docs: str = Field('', max_length=100_000, description='Su documentación en Markdown; vacío: ninguna')
+
+
 class FolderMoveInput(FolderInput):
     into: str = Field('', max_length=1000, description="La carpeta a la que va ('': la raíz)")
 
@@ -550,6 +566,9 @@ CAPABILITIES += [
     Capability('exploration.collections.folders.move', 'Mueve una carpeta dentro de otra (o a la raíz) de su colección.',
                EffectClass.WRITE, FolderMoveInput, CollectionOutput,
                _folder_capability(exploration.move_folder, 'path', 'into')),
+    Capability('exploration.collections.folders.document', 'La documentación (Markdown) de una carpeta de una '
+               'colección.', EffectClass.WRITE, FolderDocsInput, CollectionOutput,
+               _folder_capability(exploration.document_folder, 'path', 'docs')),
     Capability('exploration.collections.folders.delete', 'Quita una carpeta: lo que tenía sube a la carpeta de arriba '
                '(no borra elementos).', EffectClass.WRITE, FolderInput, CollectionOutput,
                _folder_capability(exploration.delete_folder, 'path')),

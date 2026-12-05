@@ -64,6 +64,8 @@ class ImportedCollection:
     environments: list[ImportedEnvironment] = dataclasses.field(default_factory=list)
     warnings: list[str] = dataclasses.field(default_factory=list)
     secrets_needed: dict = dataclasses.field(default_factory=dict)   # name -> where its value is in the original
+    description: str = ''                                            # its documentation, in Markdown (WB-18)
+    folder_docs: dict = dataclasses.field(default_factory=dict)      # folder path -> its documentation
 
     def warn(self, text: str) -> None:
         if text not in self.warnings:

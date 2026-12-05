@@ -153,12 +153,18 @@ def parse(files: dict[str, str]) -> ImportedCollection:
     if settings:
         found = blocks(settings)
         inherited = _auth(found, _map(found.get('auth', '')).get('mode', 'none'), collection, 'colección')
+        collection.description = found.get('docs', '')
         for row in pairs(found.get('vars:pre-request', '')):
             if row.on:
                 collection.variables[row.key] = normalize_variables(row.value, collection)
     for path in sorted(files):
         relative = posixpath.relpath(path, root) if root else path
-        if not path.endswith('.bru') or relative in ('collection.bru',) or posixpath.basename(path) == 'folder.bru':
+        if posixpath.basename(path) == 'folder.bru' and posixpath.dirname(relative):
+            docs = blocks(files[path]).get('docs', '')
+            if docs.strip():
+                collection.folder_docs[' / '.join(posixpath.dirname(relative).split('/'))] = docs
+            continue
+        if not path.endswith('.bru') or relative in ('collection.bru',):
             continue
         if relative.startswith('environments/'):
             collection.environments.append(_environment(posixpath.basename(path)[:-4], files[path]))

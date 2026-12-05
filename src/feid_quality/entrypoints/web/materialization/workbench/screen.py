@@ -81,6 +81,8 @@ ALL_SHORTCUTS = (('Enviar la petición (o correr la prueba)', 'Ctrl + Enter'), (
                  ('Esta ayuda (fuera de un campo de texto)', '?'))
 # The star of a tab shows on hover (always when it is a favorite); the strip hides its own scrollbar (‹ › scroll it).
 TAB_CSS = '''
+/* the documentation of a test, rendered in the narrow inspector (WB-18) */
+.wb-docs h1{font-size:1.2rem;margin:.4rem 0} .wb-docs h2{font-size:1.08rem;margin:.4rem 0} .wb-docs h3,.wb-docs h4{font-size:1rem;margin:.3rem 0}
 .wb-tab .wb-star{visibility:hidden} .wb-tab:hover .wb-star, .wb-tab .wb-star.pinned{visibility:visible}
 .wb-tabs::-webkit-scrollbar{display:none}
 /* the tree: one line per test, no gaps between them (NiceGUI spaces the content of an expansion) */
@@ -747,6 +749,9 @@ class _Workbench:
         attributes.pop('module_id', None)
         if draft.get('module_id'):
             attributes['module_id'] = draft['module_id']
+        attributes.pop('docs', None)
+        if (draft.get('docs') or '').strip():      # its documentation, in Markdown (WB-18)
+            attributes['docs'] = draft['docs']
         if editing:
             current = session.invoke('materialization.implementations.get', {'implementation_id': source['id']},
                                     project_id=project_id)['implementation']
@@ -1927,7 +1932,7 @@ class _Workbench:
 
     def _draw_inspector(self):
         panels = self.extensions_for('inspector') + self.extensions_for('assistant')
-        tabs = [('details', 'Detalles', 'info'), ('links', 'Vínculos', 'link')] + \
+        tabs = [('details', 'Detalles', 'info'), ('docs', 'Documentación', 'description'), ('links', 'Vínculos', 'link')] + \
                [(e.id, e.label, e.icon) for e in panels]
         chosen = self.inspector_tab if any(t[0] == self.inspector_tab for t in tabs) else 'details'
         collapsed = self.inspector_collapsed
@@ -1941,6 +1946,8 @@ class _Workbench:
                 with ui.tab_panels(None, value=chosen).classes('w-full'):
                     with ui.tab_panel('details').classes('p-3 gap-2'):
                         self._draw_details()
+                    with ui.tab_panel('docs').classes('p-3 gap-2'):
+                        self._draw_docs()
                     with ui.tab_panel('links').classes('p-3 gap-2'):
                         self._draw_links()
                     for extension in panels:
@@ -1956,6 +1963,32 @@ class _Workbench:
                 ui.separator()
                 with ui.column().classes('w-full items-center gap-1 py-2'):
                     self._draw_rail_actions()
+
+    def _draw_docs(self):
+        """Its documentation in Markdown (WB-18): what it is for, its data, what to know. Seen rendered or edited;
+        «Guardar» keeps it with the test (or as the note of a collection item) and it goes with the exports."""
+        draft = self.tab['draft']
+        if drafts.kind_of(draft) in drafts.COMPOSITES:
+            ui.label('Los flujos y las suites se documentan en su descripción.').classes('text-sm text-gray-500')
+            return
+        state = self.tab['state'].setdefault('docs', {'editing': not (draft.get('docs') or '').strip()})
+
+        @ui.refreshable
+        def view():
+            if state['editing']:
+                ui.textarea(placeholder='Para qué sirve, qué datos usa, qué hay que saber… (Markdown: # títulos, '
+                                        '- listas, **negrita**, `código`, [enlaces](https://…))',
+                            value=draft.get('docs') or '',
+                            on_change=lambda e: draft.__setitem__('docs', e.value or ''))                     .props('outlined autogrow').classes('w-full font-mono text-sm').mark('wb-docs-editor')
+            elif (draft.get('docs') or '').strip():
+                ui.markdown(draft['docs']).classes('w-full text-sm wb-docs').mark('wb-docs-view')
+            else:
+                ui.label('Sin documentación todavía.').classes('text-sm text-gray-500')
+        with ui.row().classes('items-center gap-1'):
+            ui.toggle({False: 'Ver', True: 'Editar'}, value=state['editing'],
+                      on_change=lambda e: (state.__setitem__('editing', e.value), view.refresh()))                 .props('dense no-caps size=sm').mark('wb-docs-mode')
+            ui.label('Se guarda con «Guardar» (Ctrl+S).').classes('text-xs text-gray-500')
+        view()
 
     def _draw_rail_actions(self):
         """What can be done with what the tab shows (as the rails of Historias and Casos de prueba do): always

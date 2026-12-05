@@ -142,6 +142,8 @@ def _walk(items, folder: str, inherited: dict | None, collection: ImportedCollec
         name = str(item.get('name') or 'Sin nombre').strip()
         if isinstance(item.get('item'), list):          # a folder
             _scripts(item, collection, f'carpeta «{name}»')
+            if isinstance(item.get('description'), str) and item['description'].strip():
+                collection.folder_docs[f'{folder} / {name}' if folder else name] = item['description']
             own = _auth(item.get('auth'), collection, name)
             _walk(item['item'], f'{folder} / {name}' if folder else name, own or inherited, collection)
             continue
@@ -168,7 +170,8 @@ def _walk(items, folder: str, inherited: dict | None, collection: ImportedCollec
 def parse(data: dict, environments: list[dict] = ()) -> ImportedCollection:
     info = data['info']
     schema = str(info.get('schema') or '')
-    collection = ImportedCollection(format='Postman', title=str(info.get('name') or 'Colección importada'))
+    collection = ImportedCollection(format='Postman', title=str(info.get('name') or 'Colección importada'),
+                                    description=info['description'] if isinstance(info.get('description'), str) else '')
     if schema and 'v2' not in schema:
         collection.warn('La colección no es v2.x: puede faltar algo; expórtala de nuevo como Collection v2.1')
     for variable in data.get('variable') or []:

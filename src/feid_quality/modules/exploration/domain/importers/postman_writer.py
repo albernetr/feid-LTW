@@ -104,11 +104,13 @@ def write(collection: ImportedCollection) -> dict:
             parent, path = folders[path], f'{path}/{name}' if path else name
             if path not in folders:
                 folder = {'name': name, 'item': []}
+                if collection.folder_docs.get(path):
+                    folder['description'] = collection.folder_docs[path]
                 parent.append(folder)
                 folders[path] = folder['item']
         folders[path].append(_item(request, collection))
     return {'info': {'_postman_id': str(uuid.uuid4()), 'name': collection.title, 'schema': SCHEMA,
-                     'description': 'Exportada de Local Test Workspace.'},
+                     'description': collection.description or 'Exportada de Local Test Workspace.'},
             'item': root,
             'variable': [{'key': k, 'value': v, **({'type': 'secret'} if k in collection.secret else {})}
                          for k, v in collection.variables.items()]}

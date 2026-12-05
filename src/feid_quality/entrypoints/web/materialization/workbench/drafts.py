@@ -18,7 +18,7 @@ import json
 from feid_quality.entrypoints.web.design_system.components import row
 from feid_quality.entrypoints.web.shared.request_draft import request_of, rows_to_dict  # noqa: F401  (drafts.request_of)
 
-FINGERPRINT_VERSION = 12       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
+FINGERPRINT_VERSION = 13       # bump when EDITABLE or the drafts' shape changes: remembered tabs are re-baselined
 KINDS = {'api': 'Petición API', 'ui': 'Prueba UI', 'chat': 'Conversación', 'flow': 'Flujo', 'suite': 'Suite'}
 COMPOSITES = ('flow', 'suite')
 TEST_SOURCES = ('implementation', 'workflow', 'suite')        # what counts when it runs
@@ -27,7 +27,7 @@ ITEM_KINDS = {'api': 'HTTP', 'ui': 'UI', 'chat': 'CONVERSATION'}   # tab kind ->
 STEP_KINDS = {'HTTP': 'api', 'UI': 'ui', 'CONVERSATION': 'chat'}     # implementation kind -> tab kind
 UI_SETTINGS = ('timeout_ms', 'record_video', 'record_step_screenshots')
 CHAT_ATTRIBUTES = ('hu_text', 'feature_id', 'context_data')        # what a conversation keeps besides its request
-EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'body_mode', 'body_fields', 'graphql', 'timeout', 'follow_redirects', 'verify_tls', 'path_params', 'auth', 'headers', 'query', 'variables',
+EDITABLE = ('kind', 'name', 'method', 'scheme', 'env_id', 'url', 'body', 'body_mode', 'body_fields', 'graphql', 'timeout', 'follow_redirects', 'verify_tls', 'path_params', 'auth', 'docs', 'headers', 'query', 'variables',
             'assertions', 'extract', 'module_id', 'steps', *UI_SETTINGS, 'chat', 'hu_text', 'feature_id', 'members',
             'on_failure', 'retries', 'retry_delay_s', 'seq_start', 'draws')
 
@@ -71,7 +71,7 @@ def is_test(source: dict | None) -> bool:
 
 def snapshot(draft: dict) -> dict:
     """What a collection item keeps to run again: the tab as it was typed, without where it came from."""
-    return copy.deepcopy({k: v for k, v in draft.items() if k != 'source'})
+    return copy.deepcopy({k: v for k, v in draft.items() if k not in ('source', 'docs')})   # its docs: its note
 
 
 def from_item(item: dict, collection: dict) -> dict:
@@ -82,6 +82,7 @@ def from_item(item: dict, collection: dict) -> dict:
     _as_typed(draft)
     draft['kind'] = kind
     draft['name'] = draft.get('name') or item['title']
+    draft['docs'] = item.get('note') or ''      # an item's documentation is its note (WB-18)
     draft['source'] = {'type': 'collection_item', 'id': item['id'], 'collection_id': collection['id'],
                        'collection_title': collection['title'], 'project_id': collection.get('project_id'),
                        'updated_at': str(item['updated_at']), 'converted_to': item.get('converted_to'),
@@ -281,6 +282,7 @@ def from_implementation(implementation: dict, env_id: str = '') -> dict:
                          **{k: copy.deepcopy(attributes.get(k)) for k in CHAT_ATTRIBUTES})
             draft['hu_text'] = draft['hu_text'] or ''
     draft['module_id'] = (implementation.get('attributes') or {}).get('module_id')
+    draft['docs'] = (implementation.get('attributes') or {}).get('docs') or ''    # its documentation (WB-18)
     draft['source'] = {'type': 'implementation', 'id': implementation['id'], 'project_id': implementation['project_id'],
                        'step_id': step.get('id'), 'step_ids': [x['id'] for x in implementation.get('steps') or []],
                        'updated_at': str(implementation['updated_at']),

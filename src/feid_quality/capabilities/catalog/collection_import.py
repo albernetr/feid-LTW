@@ -171,7 +171,8 @@ def _import(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
     collection = exploration.create_collection(
         ctx.connection, owner_id=ctx.actor.id, project_id=ctx.project_id,
         title=_free_title(ctx, (data.title or imported.title).strip() or 'Colección importada'),
-        shared=data.shared and bool(ctx.project_id), description=f'Importada de {imported.format}.', at=at)
+        shared=data.shared and bool(ctx.project_id), at=at,
+        description=imported.description or f'Importada de {imported.format}.')
     if plan.variables:
         collection = exploration.update_collection(ctx.connection, collection.id, actor_id=ctx.actor.id,
                                                    project_id=ctx.project_id, at=at, variables=plan.variables)
@@ -179,6 +180,15 @@ def _import(ctx: CapabilityContext, data: ImportInput) -> ImportOutput:
         exploration.add_item(ctx.connection, collection_id=collection.id, actor_id=ctx.actor.id,
                              project_id=ctx.project_id, kind='HTTP', title=item['title'][:255] or 'Sin nombre',
                              request=item['request'], note=item['note'] or '', folder=item['folder'][:1000], at=at)
+    for path, docs in imported.folder_docs.items():     # the documentation of its folders (WB-18)
+        folder = exploration.clean_folder(path)
+        if folder not in exploration.folders_of(exploration.get_collection(
+                ctx.connection, collection.id, ctx.actor.id, ctx.project_id), []) and not any(
+                i['folder'] == folder or i['folder'].startswith(folder + ' / ') for i in plan.items):
+            exploration.create_folder(ctx.connection, collection.id, actor_id=ctx.actor.id, project_id=ctx.project_id,
+                                      at=at, path=folder)
+        exploration.document_folder(ctx.connection, collection.id, actor_id=ctx.actor.id, project_id=ctx.project_id,
+                                    at=at, path=folder, docs=docs)
     ctx.touch(COLLECTION, collection.id)
     return ImportOutput(collection_id=collection.id, title=collection.title, items=len(plan.items),
                         created_environments=created, reused_environments=sorted(set(reused)), secrets=plan.secrets,

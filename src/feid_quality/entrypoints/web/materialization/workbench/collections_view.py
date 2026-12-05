@@ -134,12 +134,46 @@ def _folder_menu(wb, collection, path: str) -> None:
         ui.menu_item('Nueva subcarpeta', on_click=lambda: folder_dialog(wb, collection, parent=path)) \
             .mark('wb-folder-new')
         ui.menu_item('Renombrar', on_click=lambda: folder_dialog(wb, collection, rename=path)).mark('wb-folder-rename')
+        ui.menu_item('Documentación', on_click=lambda: docs_dialog(
+            f'Carpeta «{path.rpartition(" / ")[2]}»', (collection.get('folder_docs') or {}).get(path, ''),
+            lambda text: (_invoke('exploration.collections.folders.document', {'collection_id': collection['id'],
+                                                                               'path': path, 'docs': text},
+                                  collection['project_id']), wb.tree_list.refresh()))).mark('wb-folder-docs')
         ui.menu_item('Eliminar la carpeta', on_click=lambda: confirm(
             f'Se quita la carpeta «{path.rpartition(" / ")[2]}»; lo que tenía sube a la carpeta de arriba (no se borra '
             'ningún elemento).', guard(lambda: (_invoke('exploration.collections.folders.delete',
                                                         {'collection_id': collection['id'], 'path': path},
                                                         collection['project_id']), wb.tree_list.refresh())))) \
             .mark('wb-folder-delete')
+
+
+def docs_dialog(title: str, text: str, save) -> None:
+    """The documentation of a folder or a collection, in Markdown (WB-18): seen rendered, or edited."""
+    state = {'text': text or '', 'editing': not (text or '').strip()}
+    with ui.dialog() as dialog, ui.card().classes('w-[720px] max-w-full'):
+        ui.label(f'Documentación · {title}').classes('text-lg font-semibold')
+
+        @ui.refreshable
+        def view():
+            if state['editing']:
+                ui.textarea(placeholder='Para qué sirve, qué hay dentro, qué hay que saber… (Markdown)',
+                            value=state['text'], on_change=lambda e: state.__setitem__('text', e.value or ''))                     .props('outlined autogrow').classes('w-full font-mono text-sm').mark('wb-docs-dialog-editor')
+            elif state['text'].strip():
+                ui.markdown(state['text']).classes('w-full text-sm').style('max-height:60vh;overflow:auto')
+            else:
+                ui.label('Sin documentación todavía.').classes('text-sm text-gray-500')
+        ui.toggle({False: 'Ver', True: 'Editar'}, value=state['editing'],
+                  on_change=lambda e: (state.__setitem__('editing', e.value), view.refresh()))             .props('dense no-caps size=sm')
+        view()
+
+        def done():
+            save(state['text'])
+            dialog.close()
+            ui.notify('Documentación guardada', type='positive')
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancelar', on_click=dialog.close).props('flat')
+            ui.button('Guardar', on_click=guard(done)).props('color=primary').mark('wb-docs-dialog-save')
+    dialog.open()
 
 
 def folder_dialog(wb, collection, parent: str = '', rename: str | None = None) -> None:
@@ -203,6 +237,11 @@ def _collection_menu(wb, collection):
                      on_click=lambda: guard(lambda: copy_brief(wb, collection['id']))()).mark('wb-copy-brief')
         ui.separator()
         ui.menu_item('Nueva carpeta', on_click=lambda: folder_dialog(wb, collection)).mark('wb-collection-new-folder')
+        ui.menu_item('Documentación', on_click=lambda: docs_dialog(
+            f'Colección «{collection["title"]}»', collection.get('description') or '',
+            lambda text: (_invoke('exploration.collections.update', {'collection_id': collection['id'],
+                                                                     'description': text}, collection['project_id']),
+                          wb.tree_list.refresh()))).mark('wb-collection-docs')
         ui.menu_item(f'Variables ({len(collection.get("variables") or {})})',
                      on_click=lambda: variables_dialog(wb, collection)).mark('wb-collection-variables')
         if collection['mine']:
@@ -432,7 +471,8 @@ def save_item(wb, tab):
     if str(current['updated_at']) != source.get('updated_at'):
         raise ValueError('Otra persona cambió este elemento mientras lo editabas: ábrelo de nuevo desde la colección.')
     saved = _invoke('exploration.collections.items.update',
-                    {'item_id': source['id'], 'title': drafts.title_of(draft), 'request': drafts.snapshot(draft)},
+                    {'item_id': source['id'], 'title': drafts.title_of(draft), 'request': drafts.snapshot(draft),
+                     'note': draft.get('docs') or ''},
                     source['project_id'])['item']
     source.update(updated_at=str(saved['updated_at']))
     tab['clean'] = drafts.fingerprint(draft)
@@ -460,10 +500,8 @@ def draw_item_details(wb):
         wb.inspector_view.refresh()
         return saved
 
-    note = ui.textarea('Nota', value=source.get('note') or '').props('outlined dense autogrow').classes('w-full') \
-        .mark('wb-item-note')
-    ui.button('Guardar la nota', icon='sticky_note_2', on_click=guard(lambda: (
-        update(note=note.value or ''), ui.notify('Nota guardada', type='positive')))).props('flat dense no-caps')
+    ui.label('Su documentación (Markdown) está en «Documentación», en el riel; se guarda con «Guardar».') \
+        .classes('text-xs text-gray-500')
     response, summary = _response_of(tab)
     with ui.row().classes('gap-1'):
         if response:
@@ -563,10 +601,11 @@ def _full(wb, collection_id):
 def _document(collection):
     """What `exploration.collections.export/brief` take of a collection as the screen holds it."""
     return {'title': collection['title'], 'description': collection.get('description') or '',
-            'shared': bool(collection.get('shared')),
+            'shared': bool(collection.get('shared')), 'folder_docs': collection.get('folder_docs') or {},
             'items': [{'title': i['title'], 'kind': i.get('kind') or 'HTTP', 'request': i.get('request') or {},
                        'response': i.get('response'), 'summary': i.get('summary'), 'note': i.get('note') or '',
-                       'pinned': bool(i.get('pinned')), 'converted_to': i.get('converted_to')}
+                       'pinned': bool(i.get('pinned')), 'converted_to': i.get('converted_to'),
+                       'folder': i.get('folder') or ''}
                       for i in collection.get('items') or []]}
 
 

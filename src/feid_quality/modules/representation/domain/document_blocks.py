@@ -111,3 +111,57 @@ def embed_images(blocks: list) -> list:
             block['url'] = f'data:{media};base64,{base64.b64encode(Path(block["path"]).read_bytes()).decode("ascii")}'
         return block
     return [embedded(b) for b in blocks]
+
+
+def from_markdown(source: str, level: int = 3) -> list:
+    """Markdown written by a person (WB-18) as blocks every renderer already knows: headings (# → `level`),
+    bullet and numbered lists, fenced code and paragraphs. Inline marks (**, _, `) are dropped and a link keeps its
+    address: «texto (https://…)»."""
+    import re
+
+    def plain(line: str) -> str:
+        line = re.sub(r'!?\[([^\]]*)\]\(([^)]+)\)', r'\1 (\2)', line)
+        return re.sub(r'(\*\*|__|`|(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w))', '', line).strip()
+    blocks, paragraph, items, ordered, fence, language = [], [], [], False, None, ''
+
+    def flush():
+        nonlocal items
+        if paragraph:
+            blocks.append(text(plain(' '.join(paragraph))))
+            paragraph.clear()
+        if items:
+            blocks.append(bullet_list([plain(i) for i in items], ordered))
+            items = []
+    for line in (source or '').replace('\r\n', '\n').split('\n'):
+        stripped = line.strip()
+        if fence is not None:
+            if stripped.startswith('```'):
+                blocks.append(code('\n'.join(fence), language))
+                fence = None
+            else:
+                fence.append(line)
+            continue
+        if stripped.startswith('```'):
+            flush()
+            fence, language = [], stripped[3:].strip()
+            continue
+        title = re.match(r'^(#{1,6})\s+(.*)$', stripped)
+        item = re.match(r'^([-*+]|\d+[.)])\s+(.*)$', stripped)
+        if title:
+            flush()
+            blocks.append(heading(plain(title.group(2)), min(6, level + len(title.group(1)) - 1)))
+        elif item:
+            if paragraph:
+                flush()
+            ordered = item.group(1)[0].isdigit()
+            items.append(item.group(2))
+        elif not stripped:
+            flush()
+        else:
+            if items:
+                flush()
+            paragraph.append(stripped)
+    if fence is not None:
+        blocks.append(code('\n'.join(fence), language))
+    flush()
+    return blocks

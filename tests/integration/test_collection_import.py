@@ -238,3 +238,37 @@ def test_one_search_finds_tests_flows_collections_and_history(project, call, sam
     assert {h['title'] for h in by_address} == {'Listar pedidos', 'Crear pedido'}
     [record] = project('exploration.search', query='health')['hits']
     assert record['kind'] == 'record' and record['record']['id']
+
+
+def test_documentation_goes_with_items_folders_and_collections(project, sample_app):
+    """WB-18: Markdown of an item, a folder and the collection — imported, kept, exported to another client and to
+    a document."""
+    collection = {'info': {'name': 'Documentada', 'description': '# Para qué\nPruebas de **pedidos**.',
+                           'schema': 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json'},
+                  'item': [{'name': 'Pedidos', 'description': 'Lo de *pedidos*.', 'item': [
+                      {'name': 'Listar', 'request': {'method': 'GET', 'url': f'{sample_app.url}/api/items',
+                                                     'description': '- devuelve todos\n- sin filtro'}}]}]}
+    done = project('exploration.collections.import', content_base64=_b64(json.dumps(collection).encode()))
+    found = next(c for c in project('exploration.collections.list', full=True)['collections']
+                 if c['id'] == done['collection_id'])
+    assert found['description'].startswith('# Para qué') and found['folder_docs'] == {'Pedidos': 'Lo de *pedidos*.'}
+    assert found['items'][0]['note'] == '- devuelve todos\n- sin filtro'
+
+    project('exploration.collections.folders.rename', collection_id=found['id'], path='Pedidos', name='Órdenes')
+    renamed = next(c for c in project('exploration.collections.list')['collections'] if c['id'] == found['id'])
+    assert renamed['folder_docs'] == {'Órdenes': 'Lo de *pedidos*.'}           # it goes with its folder
+
+    files = _unzip(project('exploration.collections.export_client', collection_id=found['id'],
+                           format='bruno')['content_base64'])
+    assert any(n.endswith('Órdenes/folder.bru') and 'Lo de *pedidos*.' in t for n, t in files.items())
+    assert any(n.endswith('collection.bru') and 'Para qué' in t for n, t in files.items())
+    back = project('exploration.collections.import_preview', content_base64=_zip(files))
+    assert back['requests'] == 1
+
+    full = next(c for c in project('exploration.collections.list', full=True)['collections'] if c['id'] == found['id'])
+    document = project('exploration.collections.export', format='md', collection={
+        'title': full['title'], 'description': full['description'], 'folder_docs': full['folder_docs'],
+        'items': [{'title': i['title'], 'request': i['request'], 'note': i['note'], 'folder': i['folder']}
+                  for i in full['items']]})
+    text = base64.b64decode(document['content_base64']).decode('utf-8')
+    assert 'Carpeta: Órdenes' in text and 'devuelve todos' in text and 'Para qué' in text and '**' not in text

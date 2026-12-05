@@ -20,8 +20,10 @@ FORMATS = ('postman', 'bruno')
 class Exporting:
     """Collects requests and the environments they use, then writes them in one format."""
 
-    def __init__(self, title: str, variables: dict | None = None) -> None:
-        self.collection = ImportedCollection(format='LTW', title=title)
+    def __init__(self, title: str, variables: dict | None = None, description: str = '',
+                 folder_docs: dict | None = None) -> None:
+        self.collection = ImportedCollection(format='LTW', title=title, description=description or '',
+                                             folder_docs=dict(folder_docs or {}))
         self.collection.variables = dict(variables or {})
         self._environments: dict[str, dict] = {}       # id -> the environment record
         self._secrets: set[str] = set()
@@ -62,7 +64,7 @@ class Exporting:
         rows += [Row(k, self._text(v), False, (descriptions or {}).get(k, '')) for k, v in (disabled or {}).items()]
         return rows
 
-    def add_draft(self, title: str, folder: str, draft: dict, environment: dict | None) -> None:
+    def add_draft(self, title: str, folder: str, draft: dict, environment: dict | None, docs: str = '') -> None:
         """An item of a collection: the tab's draft (rows, the body as text)."""
         url = (draft.get('url') or '').strip()
         address = self._text(url if url.startswith(('http://', 'https://')) or not environment
@@ -75,7 +77,7 @@ class Exporting:
                                   body_mode=mode, auth=self._auth(draft.get('auth'), environment),
                                   assertions=list(draft.get('assertions') or []),
                                   variables={r['key']: self._text(r.get('value')) for r in draft.get('variables') or []
-                                             if r.get('key') and r.get('on', True)})
+                                             if r.get('key') and r.get('on', True)}, description=docs or '')
         if mode in ('json', 'text', 'xml'):
             request.body = self._text(draft.get('body') or '')
             if mode == 'json' and not request.body.strip():
@@ -89,7 +91,8 @@ class Exporting:
             request.body = {'query': self._text(graphql.get('query')), 'variables': self._text(graphql.get('variables'))}
         self._add(request)
 
-    def add_technical(self, title: str, folder: str, technical: dict, environment: dict | None) -> None:
+    def add_technical(self, title: str, folder: str, technical: dict, environment: dict | None,
+                      docs: str = '') -> None:
         """An API test of the project: its technical step (mappings, the body by kind)."""
         path = technical.get('path') or '/'
         disabled, descriptions = technical.get('disabled') or {}, technical.get('descriptions') or {}
@@ -102,7 +105,7 @@ class Exporting:
             path_params={k: self._text(v) for k, v in (technical.get('path_params') or {}).items()},
             body_mode=mode, auth=self._auth(technical.get('auth'), environment),
             assertions=list(technical.get('assertions') or []),
-            variables={k: self._text(v) for k, v in (technical.get('variables') or {}).items()})
+            variables={k: self._text(v) for k, v in (technical.get('variables') or {}).items()}, description=docs or '')
         body = technical.get('body')
         if mode == 'json':
             request.body = self._text(json.dumps(body, indent=2, ensure_ascii=False)) if body is not None else ''
