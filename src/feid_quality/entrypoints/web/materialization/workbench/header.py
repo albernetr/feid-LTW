@@ -47,7 +47,7 @@ def name_row(draft: dict, placeholder: str, icon: str, env_options: dict | None,
         if env_options is not None:
             if draft.get('env_id') not in env_options:
                 draft['env_id'] = ''
-            ui.select(env_options, label=env_label).props('dense options-dense borderless').classes('text-sm') \
+            ui.select(env_options, label=env_label).props('dense options-dense borderless').classes('text-sm wb-env-select') \
                 .style('min-width:160px;max-width:280px').bind_value(draft, 'env_id').mark(env_mark).tooltip(env_tip)
         ui.space()
         if extras:

@@ -372,7 +372,10 @@ Necesita un modelo conectado. Si no lo hay, **Ir a Modelos de IA** te lleva a co
 |---|---|
 | Enviar o ejecutar la pestaña | **Ctrl+Enter** (en una conversación, **Enter** en la caja de escribir) |
 | Guardar la pestaña | **Ctrl+S** |
+| Buscar en todo el banco | **Ctrl+K** (ver [6.3](#s-6-3)) |
+| Elegir el ambiente de la pestaña | **Ctrl+E** abre su lista; ↑/↓ y **Enter** eligen, **Esc** la cierra |
 | Pestaña nueva / cerrar la pestaña | **Alt+N** / **Alt+W** (Ctrl+N y Ctrl+W son del navegador) |
+| Ver todos los atajos | **?**, fuera de un campo de texto (dentro de uno, es un carácter más) |
 | Repetir algo anterior | Clic en el historial → **Enviar** |
 | Comparar con la respuesta anterior | Pestaña **Diff** |
 | Reenviar lo recibido con cambios | **Body → Usar la última respuesta** |

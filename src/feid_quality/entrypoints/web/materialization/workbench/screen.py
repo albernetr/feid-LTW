@@ -71,7 +71,14 @@ COLLAPSED_SPLIT = 95     # % of the editor when the inspector shows only its rai
 TABS_SCROLLER = 'wb-tabs-scroller'
 # Ctrl+N / Ctrl+W / Ctrl+Tab belong to the browser (a page cannot take them): Alt for the tabs of the workbench.
 SHORTCUTS = (('Enviar', 'Ctrl + Enter'), ('Guardar', 'Ctrl + S'), ('Buscar en todo', 'Ctrl + K'),
-             ('Pestaña nueva', 'Alt + N'), ('Cerrar la pestaña', 'Alt + W'))
+             ('Ambiente de la pestaña', 'Ctrl + E'), ('Pestaña nueva', 'Alt + N'), ('Cerrar la pestaña', 'Alt + W'),
+             ('Todos los atajos', '?'))
+# the whole list, for «?» (also where they work)
+ALL_SHORTCUTS = (('Enviar la petición (o correr la prueba)', 'Ctrl + Enter'), ('Guardar la pestaña', 'Ctrl + S'),
+                 ('Buscar en todo el banco', 'Ctrl + K'), ('Elegir el ambiente de la pestaña', 'Ctrl + E'),
+                 ('Pestaña nueva', 'Alt + N'), ('Cerrar la pestaña', 'Alt + W'),
+                 ('En el buscador: elegir / abrir / cerrar', '↑ ↓ · Enter · Esc'),
+                 ('Esta ayuda (fuera de un campo de texto)', '?'))
 # The star of a tab shows on hover (always when it is a favorite); the strip hides its own scrollbar (‹ › scroll it).
 TAB_CSS = '''
 .wb-tab .wb-star{visibility:hidden} .wb-tab:hover .wb-star, .wb-tab .wb-star.pinned{visibility:visible}
@@ -181,6 +188,18 @@ def workbench_page(item: str = '', method: str = '', path: str = '', environment
 
 def _tabs_key(actor_id, focus):
     return f'workbench_tabs:{actor_id}' + (f':{focus}' if focus else '')
+
+
+def shortcuts_dialog() -> None:
+    """«?»: every shortcut of the bench."""
+    with ui.dialog() as dialog, ui.card().classes('w-[460px] max-w-full'):
+        ui.label('Atajos del banco').classes('text-lg font-semibold')
+        with ui.grid(columns=2).classes('w-full gap-x-6 gap-y-2 text-sm').mark('wb-shortcuts-help'):
+            for action, keys in ALL_SHORTCUTS:
+                ui.label(action)
+                ui.label(keys).classes('font-mono text-gray-700 text-right')
+        ui.button('Cerrar', on_click=dialog.close).props('flat').classes('self-end')
+    dialog.open()
 
 
 def _collection_of(draft: dict) -> str | None:
@@ -805,6 +824,10 @@ class _Workbench:
             return guard(self.save)()
         if event.action.keydown and (event.modifiers.ctrl or event.modifiers.meta) and event.key.code == 'KeyK':
             return search_view.search_dialog(self)
+        if event.action.keydown and (event.modifiers.ctrl or event.modifiers.meta) and event.key.code == 'KeyE':
+            # the environment of the tab, its list open to choose with the keyboard
+            return ui.run_javascript('const s = document.querySelector(".wb-env-select .q-field__control");'
+                                     ' if (s) { s.click(); s.focus(); }')
         if event.action.keydown and event.modifiers.alt and event.key.code == 'KeyN':
             return self.new_tab()
         if event.action.keydown and event.modifiers.alt and event.key.code == 'KeyW':
@@ -1002,8 +1025,14 @@ class _Workbench:
         ui.keyboard(on_key=self._key, ignore=[])
         # Ctrl+S saves the tab: the browser's own «save page» must not open over it.
         ui.add_body_html('<script>document.addEventListener("keydown", e => { if (((e.ctrlKey || e.metaKey) && '
-                         '(e.code === "KeyS" || e.code === "KeyK")) || (e.altKey && (e.code === "KeyN" || e.code === "KeyW"))) '
+                         '(e.code === "KeyS" || e.code === "KeyK" || e.code === "KeyE")) || (e.altKey && (e.code === "KeyN" || e.code === "KeyW"))) '
                          'e.preventDefault(); });</script>')
+        # «?» outside a text field: the help of the shortcuts (in a field it is a character like any other)
+        ui.add_body_html('<script>document.addEventListener("keydown", e => { const t = e.target; '
+                         'const typing = t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)); '
+                         'if (e.key === "?" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); '
+                         'emitEvent("wb-shortcuts"); } });</script>')
+        ui.on('wb-shortcuts', lambda: shortcuts_dialog())
         ui.add_css(TAB_CSS)
         with ui.element('div').classes('w-full').style('height: calc(100vh - 50px)'):
             with ui.splitter(value=left, limits=(12, 35), on_change=lambda e: set_left(e.value)) \

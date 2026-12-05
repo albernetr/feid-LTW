@@ -511,7 +511,7 @@ Decisiones (2026-12-05):
 | WB-17 | 4 · Organización | Carpetas anidadas en las colecciones, con arrastrar para mover | ✅ 2026-12-05: la carpeta es la ruta de cada elemento (`A / B`) y la colección guarda las vacías (`attributes.folders`); mover un elemento (a una carpeta, antes de otro), crear, renombrar, mover y eliminar carpetas (lo que tenía sube; nunca borra) — `exploration.collections.items.move` y `folders.*`; árbol anidado y plegable con arrastrar y soltar (HTML5) en el banco, solo dentro de su colección |
 | WB-18 | 4 | Docs en Markdown por prueba, elemento y carpeta; se exportan con los reportes | |
 | WB-19 | 4 | Búsqueda global (Ctrl+K): pruebas, colecciones, historial, flujos, suites | ✅ 2026-12-05: `exploration.search` (pruebas, flujos y suites del proyecto, elementos de las colecciones que se ven, historial propio sin repetir el mismo envío) por nombre, método, dirección, carpeta y colección; orden: empieza con, el nombre lo tiene, otro campo, luego por tipo; paleta Ctrl+K (y lupa junto a «Filtrar») con ↑/↓, Enter, Esc |
-| WB-20 | 4 | Atajos: Ctrl+E (ambiente de la pestaña) y ayuda de atajos (`?`) | |
+| WB-20 | 4 | Atajos: Ctrl+E (ambiente de la pestaña) y ayuda de atajos (`?`) | ✅ 2026-12-05: Ctrl+E abre la lista de ambientes de la pestaña (bloqueado en el navegador); `?` fuera de un campo de texto abre la ayuda con todos los atajos (lo decide el navegador, que sabe dónde está el foco: `emitEvent`); la lista corta del banco vacío los incluye |
 | WB-21 | 4 | Vista del banco con varios tipos a la vez | |
 | WB-22 | 4 | Variables resaltadas dentro del campo de la dirección, no solo debajo | |
 | WB-24 | 6 · Aspecto | Modo oscuro desde los tokens: claro, oscuro o el del sistema, por persona; toda la aplicación | |
