@@ -1562,7 +1562,7 @@ def build(tab, bench):
             top_actions()
         chat_view()
         debug_view()
-        with ui.row().classes('items-center gap-1 w-full px-3 py-2 no-wrap bg-white').style('position:sticky;bottom:0;border-top:1px solid #e5e7eb'):
+        with ui.row().classes('items-center gap-1 w-full px-3 py-2 no-wrap').style('background:var(--ltw-surface);position:sticky;bottom:0;border-top:1px solid var(--ltw-border)'):
             bottom_actions()
             box = ui.input(placeholder='Escribe un mensaje…').props('outlined dense').classes('grow').mark('chat-input')
             box.on('keydown.enter', lambda: send_chat_message(box))

@@ -57,7 +57,7 @@ new MutationObserver(fix).observe(document.documentElement,{childList:true,subtr
 # Historias de usuario / Casos de prueba / Plantillas, porque conceptualmente SON documentos de especificación.
 # Inyectado por página (ui.add_head_html vuelve a renderizar en cada carga), nunca toca el resto de la app.
 DOC_CSS = '''<style>
-body{background:#f3f4f6}
+body{background:var(--ltw-page)}
 .ltw-doc .q-card,.ltw-doc .q-table{border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.04);border:1px solid #e9eaee;overflow:hidden}
 .ltw-doc .q-card+.q-card{margin-top:4px}
 .ltw-doc>.q-page-title,.ltw-doc .ltw-doc-title{font-size:26px;font-weight:700;letter-spacing:-.01em;margin-bottom:2px}
@@ -85,7 +85,7 @@ body{background:#f3f4f6}
 .ltw-live-doc ol{list-style:decimal;padding-left:22px}
 .ltw-live-doc table{width:100%;border-collapse:collapse;font-size:var(--ltw-doc-size,15px)}
 .ltw-live-doc th,.ltw-live-doc td{text-align:left;padding:4px 8px;border-bottom:1px solid #e5e7eb;vertical-align:top}
-.ltw-live-doc th{background:#f9fafb;color:#374151}
+.ltw-live-doc th{background:var(--ltw-surface-muted);color:#374151}
 /* <details>/<summary> (Historia ligada de un Caso de prueba, ver spec_report.render_test_case_view_html): el
    triángulo nativo del navegador para expandir/colapsar también queda anulado por el reset de Quasar (mismo
    motivo que list-style:none en ol/ul más arriba) — sin esto, un <summary> se ve como texto plano sin ninguna

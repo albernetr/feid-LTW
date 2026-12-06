@@ -16,7 +16,7 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 
 from . import collection_import_view, drafts, header
 
-ui.add_css('.wb-drop { outline: 2px dashed #3b82f6; outline-offset: -2px; background: #eff6ff; }', shared=True)
+ui.add_css('.wb-drop { outline: 2px dashed #3b82f6; outline-offset: -2px; background: var(--ltw-info-soft); }', shared=True)
 KIND_ICONS = {'HTTP': None, 'UI': 'web', 'CONVERSATION': 'forum'}
 CLIENTS = (('postman', 'Postman'), ('bruno', 'Bruno'))
 EXPORTS = (('md', 'Markdown', 'code'), ('html', 'HTML', 'language'), ('pdf', 'PDF', 'picture_as_pdf'),

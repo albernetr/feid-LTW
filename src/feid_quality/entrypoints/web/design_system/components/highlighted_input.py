@@ -53,10 +53,10 @@ SCRIPT = '''<script>
 </script>''' % (json.dumps(STATES), CLASS, CLASS, CLASS, CLASS)
 
 CSS = f'''
-.{CLASS} input {{ color: transparent !important; caret-color: #111827; background: transparent; position: relative; }}
+.{CLASS} input {{ color: transparent !important; caret-color: var(--ltw-text); background: transparent; position: relative; }}
 .{CLASS} input::selection {{ color: transparent; background: rgba(59,130,246,.25); }}
 .hl-mirror {{ position: absolute; inset: 0; white-space: pre; overflow: hidden; pointer-events: none;
-             color: #111827; display: flex; align-items: center; }}
+             color: var(--ltw-text); display: flex; align-items: center; }}
 '''
 
 

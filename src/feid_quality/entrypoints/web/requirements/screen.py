@@ -215,7 +215,7 @@ def _page(pid, current):
         if not state['criteria']:
             ui.label('Ningún criterio todavía.').classes('text-sm text-gray-400')
         for c in state['criteria']:
-            with ui.column().classes('w-full gap-1 p-2 border rounded').style('border-color:#e5e7eb') \
+            with ui.column().classes('w-full gap-1 p-2 border rounded').style('border-color:var(--ltw-border)') \
                     .mark('requirement-criterion'):
                 with ui.row().classes('items-center gap-2 w-full no-wrap'):
                     ui.label(c.get('code') or '•').classes('text-xs text-gray-500 font-mono w-14')

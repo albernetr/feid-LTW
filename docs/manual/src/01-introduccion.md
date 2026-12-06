@@ -218,7 +218,7 @@ Banco de trabajo: además, tu historial y tus colecciones (no necesitan proyecto
 
 ## 4.1 Elementos comunes
 
-- **Encabezado.** A la izquierda, **☰** muestra u oculta el menú. A la derecha, el selector **Proyecto activo** (o **Crear primer proyecto**) y tu nombre, con **Usuarios** y **Cerrar sesión**.
+- **Encabezado.** A la izquierda, **☰** muestra u oculta el menú. A la derecha, el botón del **tema** (sol, luna o automático: **Como el sistema**, **Claro** u **Oscuro**; se aplica al instante y se recuerda para ti, también en la pantalla de inicio de sesión), el selector **Proyecto activo** (o **Crear primer proyecto**) y tu nombre, con **Usuarios** y **Cerrar sesión**.
 - **Menú lateral.** **Inicio**, **Resumen** y **Banco de trabajo** están siempre a la vista; el resto se agrupa en secciones que se abren con un clic.
 
 | Sección | Opción | Para qué sirve |

@@ -106,8 +106,8 @@ TAB_CSS = '''
 .wb-tree .q-expansion-item .q-item {min-height:28px;padding-top:0;padding-bottom:0}
 .wb-tree .wb-tree-row {min-height:26px}
 /* the fields of the workbench: thin grey lines (as its tables) and a smaller text */
-.wb-compact .q-field--outlined .q-field__control:before {border-color:#e5e7eb}
-.wb-compact .q-field--outlined:hover .q-field__control:before {border-color:#9ca3af}
+.wb-compact .q-field--outlined .q-field__control:before {border-color:var(--ltw-border)}
+.wb-compact .q-field--outlined:hover .q-field__control:before {border-color:var(--ltw-border-strong)}
 .wb-compact .q-field--outlined .q-field__native, .wb-compact .q-field--outlined .q-field__input {font-size:13px}
 .wb-compact .q-field--outlined.q-field--dense .q-field__label {font-size:12px}
 '''
@@ -871,13 +871,13 @@ class _Workbench:
         unverified."""
         if result.get('tls_unverified'):
             with ui.row().classes('mx-3 mt-2 px-3 py-1 items-center gap-2 no-wrap rounded').style(
-                    'background:#fef2f2;border:1px solid #ef4444').mark('wb-tls-warning'):
+                    'background:var(--ltw-danger-soft);border:1px solid #ef4444').mark('wb-tls-warning'):
                 ui.icon('gpp_maybe', color='negative', size='sm')
                 ui.label('TLS sin verificar: no se comprobó el certificado del servidor').classes('text-sm text-red-800')
         hops = result.get('redirects') or []
         if hops:
             with ui.column().classes('mx-3 mt-2 px-3 py-2 gap-1 rounded').style(
-                    'background:#fffbeb;border:1px solid #f59e0b').mark('wb-redirects'):
+                    'background:var(--ltw-warning-soft);border:1px solid #f59e0b').mark('wb-redirects'):
                 with ui.row().classes('items-center gap-2 no-wrap'):
                     ui.icon('alt_route', color='amber-9', size='sm')
                     ui.label(f'Se siguieron {len(hops)} redirección(es): la respuesta y las pruebas son las del '
@@ -975,7 +975,7 @@ class _Workbench:
             with ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
                     .mark('wb-resp-headers'):
                 with ui.row().classes('w-full items-center no-wrap gap-0 text-xs font-medium text-gray-600') \
-                        .style(f'background:#f9fafb;min-height:28px;border-bottom:{line}'):
+                        .style(f'background:var(--ltw-surface-muted);min-height:28px;border-bottom:{line}'):
                     ui.label('Nombre').classes('px-2').style('width:35%')
                     ui.label('Valor').classes('px-2 grow').style(f'border-left:{line}')
                     ui.element('div').style('width:32px')
@@ -1334,7 +1334,7 @@ class _Workbench:
         draft, active, pinned = tab['draft'], tab['id'] == self.active, bool(tab.get('pinned'))
         chip = ui.row().classes('wb-tab items-center gap-1 no-wrap px-2 py-1 cursor-pointer rounded-t shrink-0').style(
             'max-width:220px;' + (f'background:#fff;border:1px solid {BORDER};border-bottom-color:#fff;margin-bottom:-1px'
-                                  if active else 'color:#6b7280')).mark('wb-tab')
+                                  if active else 'color:var(--ltw-text-muted)')).mark('wb-tab')
         chip.on('click', lambda _, i=tab['id']: self.focus_tab(i))
         with chip:
             ui.button(icon='star' if pinned else 'star_outline') \
@@ -1635,7 +1635,7 @@ class _Workbench:
             with ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
                     .mark('wb-multipart'):
                 with ui.row().classes('w-full items-center no-wrap gap-0 text-xs font-medium text-gray-600') \
-                        .style('background:#f9fafb;min-height:30px' + (f';border-bottom:{line}' if rows else '')):
+                        .style('background:var(--ltw-surface-muted);min-height:30px' + (f';border-bottom:{line}' if rows else '')):
                     ui.element('div').style('width:36px')
                     ui.label('Campo').classes('px-2').style(f'width:30%;border-left:{line}')
                     ui.label('Valor o archivo').classes('px-2 grow').style(f'border-left:{line}')

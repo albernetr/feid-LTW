@@ -96,7 +96,7 @@ def _http(record: dict, project_id: str) -> None:
         hops = (record['response'] or {}).get('redirects') or []
         if hops:     # followed on purpose: never silent
             with ui.column().classes('w-full gap-0 px-2 py-1 rounded').style(
-                    'background:#fffbeb;border:1px solid #f59e0b').mark('detail-redirects'):
+                    'background:var(--ltw-warning-soft);border:1px solid #f59e0b').mark('detail-redirects'):
                 ui.label(f'↪ Se siguieron {len(hops)} redirección(es); la respuesta es la del destino final') \
                     .classes('text-sm font-medium text-amber-900')
                 for index, hop in enumerate(hops, 1):

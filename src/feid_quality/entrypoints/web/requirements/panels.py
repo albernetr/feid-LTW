@@ -126,7 +126,7 @@ def assistant_of(context) -> AssistantChat:
             ui.label(f'{len(draft_cases["items"])} caso(s) de prueba propuestos: revisa y ajusta antes de crear.').classes('font-semibold')
             checks = []
             for tc in draft_cases['items']:
-                with ui.column().classes('w-full gap-1 p-2 border rounded bg-white').style('border-color:#e5e7eb'):
+                with ui.column().classes('w-full gap-1 p-2 border rounded').style('border-color:var(--ltw-border);background:var(--ltw-surface)'):
                     with ui.row().classes('items-center gap-2 w-full no-wrap'):
                         check = ui.checkbox(value=True).mark('story-draft-case')
                         checks.append((check, tc))

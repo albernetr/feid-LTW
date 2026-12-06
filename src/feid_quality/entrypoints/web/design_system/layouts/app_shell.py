@@ -5,7 +5,8 @@ from typing import Callable, Optional, Sequence
 
 from nicegui import ui
 
-from ..tokens import BORDER, apply_theme
+from ..components.preferences import remembered
+from ..tokens import BORDER, SURFACE, TEXT, THEME_ICONS, THEMES, apply_theme, dark_value
 
 # Mini drawer: icon only, label hidden (Tailwind's !important .block wins over display:none). `.layout-pane`
 # is the scrollable pane of a wide screen.
@@ -39,7 +40,8 @@ def app_shell(
     - `header_right`: called INSIDE `ui.header()`, after the title.
     - `drawer_content`: called INSIDE `ui.left_drawer()`.
     - `extra_head_html`: `<script>`/`<style>` strings the caller needs on this page."""
-    apply_theme()
+    theme, set_theme = remembered('theme', 'auto')      # per person: light, dark or the system's (WB-24)
+    dark = apply_theme(theme)
     for html in extra_head_html:
         ui.add_head_html(html)
     if doc_style and doc_css:
@@ -51,10 +53,12 @@ def app_shell(
         drawer.props('mini mini-to-overlay mini-width=64 width=240')
         drawer.on('mouseenter', lambda: drawer.props(remove='mini'))
         drawer.on('mouseleave', lambda: drawer.props('mini'))
-    with ui.header(elevated=False).classes('bg-white text-gray-800 border-b items-center gap-3 px-4'):
+    # its colors are tokens (not bg-white: Quasar's is !important in a layer, so no dark rule could undo it)
+    with ui.header(elevated=False).classes('border-b items-center gap-3 px-4')             .style(f'background:{SURFACE};color:{TEXT}'):
         ui.button(icon='menu', on_click=drawer.toggle).props('flat round dense').tooltip('Mostrar u ocultar el menú')
         ui.label(app_name).classes('text-lg font-semibold')
         ui.space()
+        _theme_button(theme, set_theme, dark)
         if header_right:
             header_right()
     with drawer:
@@ -67,3 +71,15 @@ def app_shell(
     with ui.column().classes('w-full p-4 gap-4' + (f' max-w-7xl mx-auto {doc_class}' if doc_style else ' max-w-6xl mx-auto')):
         ui.label(title).classes(f'{doc_class}-title text-2xl font-semibold' if doc_style else 'text-2xl font-semibold')
         yield
+
+
+def _theme_button(theme: str, set_theme, dark) -> None:
+    """Light, dark or the system's: changes at once and is remembered for the person."""
+    def choose(value: str, button) -> None:
+        set_theme(value)
+        dark.set_value(dark_value(value))
+        button.props(f'icon={THEME_ICONS[value]}')
+    with ui.button(icon=THEME_ICONS.get(theme, THEME_ICONS['auto'])).props('flat round dense')             .tooltip('Tema: claro, oscuro o como el sistema').mark('theme-menu') as button:
+        with ui.menu():
+            for value, label in THEMES.items():
+                ui.menu_item(label, on_click=lambda _, v=value: choose(v, button)).mark(f'theme-{value}')

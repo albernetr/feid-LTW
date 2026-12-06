@@ -37,7 +37,7 @@ def cookies_dialog(wb) -> None:
             with ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
                     .mark('wb-cookies'):
                 with ui.row().classes('w-full items-center no-wrap gap-0 text-xs font-medium text-gray-600') \
-                        .style(f'background:#f9fafb;min-height:28px;border-bottom:{line}'):
+                        .style(f'background:var(--ltw-surface-muted);min-height:28px;border-bottom:{line}'):
                     for label, width in (('Nombre', '22%'), ('Valor', None), ('Dominio', '20%'), ('Ruta', '12%')):
                         ui.label(label).classes('px-2' + ('' if width else ' grow')).style(
                             (f'width:{width};' if width else '') + f'border-left:{line}')

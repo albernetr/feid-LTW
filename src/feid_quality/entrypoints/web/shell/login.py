@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from nicegui import run, ui
 
+from feid_quality.entrypoints.web.design_system.components.preferences import remembered
+from feid_quality.entrypoints.web.design_system.tokens import apply_theme
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import guard
 
@@ -117,6 +119,7 @@ def _entry(windows: str, account: str | None) -> None:
 
 def login() -> None:
     ui.page_title('Entrar · Local Test Workspace')
+    apply_theme(remembered('theme', 'auto')[0])      # the theme this browser chose last (WB-24)
     if session.current_user():
         ui.navigate.to(HOME)
         return

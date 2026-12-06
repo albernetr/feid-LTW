@@ -34,7 +34,7 @@ def draw_timeline(rows: list[dict]) -> None:
                 if row.get('status'):
                     ui.label(str(row['status'])).classes('font-mono text-gray-600')
                 ui.label(_ms(row.get('total_ms') or 0)).classes('font-medium')
-            with ui.element('div').classes('w-full').style('display:flex;height:12px;background:#f3f4f6;'
+            with ui.element('div').classes('w-full').style('display:flex;height:12px;background:var(--ltw-surface-soft);'
                                                             'border-radius:3px;overflow:hidden'):
                 for key, label, color in PHASES:
                     if key in phases:

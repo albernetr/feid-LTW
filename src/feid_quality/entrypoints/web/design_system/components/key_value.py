@@ -63,7 +63,7 @@ def key_value_rows(get_rows: Callable[[], list], key_label: str = 'Nombre', valu
             with ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
                     .mark('kv-table'):
                 with ui.row().classes('w-full items-center no-wrap gap-0 text-xs font-medium text-gray-600') \
-                        .style(f'background:#f9fafb;min-height:30px' + (f';border-bottom:{line}' if rows else '')):
+                        .style(f'background:var(--ltw-surface-muted);min-height:30px' + (f';border-bottom:{line}' if rows else '')):
                     ui.element('div').style('width:36px')
                     ui.label(key_label).classes('px-2').style(f'width:{key_width};border-left:{line}')
                     ui.label(value_label).classes('px-2 grow').style(f'border-left:{line}')
