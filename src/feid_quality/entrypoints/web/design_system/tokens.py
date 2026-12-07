@@ -60,6 +60,11 @@ body.body--dark .text-green-700,body.body--dark .text-green-800{color:#4ade80!im
 body.body--dark .text-blue-800{color:#93c5fd!important}
 body.body--dark .border-b,body.body--dark .border{border-color:var(--ltw-border)!important}
 }
+/* compact density, everywhere: the fields are thin grey lines and a smaller text (as the tables) */
+.q-field--outlined .q-field__control:before{border-color:var(--ltw-border)}
+.q-field--outlined:hover .q-field__control:before{border-color:var(--ltw-border-strong)}
+.q-field--outlined .q-field__native,.q-field--outlined .q-field__input{font-size:13px}
+.q-field--outlined.q-field--dense .q-field__label{font-size:12px}
 /* what the app shows of a document (Historias, Casos de prueba) and its cards */
 body.body--dark .ltw-live-doc{color:#e5e7eb}
 body.body--dark .ltw-live-doc h1,body.body--dark .ltw-live-doc h2,body.body--dark .ltw-live-doc h3{color:#d1d5db;border-color:var(--ltw-border)}

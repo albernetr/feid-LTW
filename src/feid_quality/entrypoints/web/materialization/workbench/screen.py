@@ -105,11 +105,6 @@ TAB_CSS = '''
 .wb-tree .q-expansion-item__content, .wb-tree .q-expansion-item__content > * {gap:0 !important;row-gap:0 !important;padding-top:0 !important;padding-bottom:0 !important}
 .wb-tree .q-expansion-item .q-item {min-height:28px;padding-top:0;padding-bottom:0}
 .wb-tree .wb-tree-row {min-height:26px}
-/* the fields of the workbench: thin grey lines (as its tables) and a smaller text */
-.wb-compact .q-field--outlined .q-field__control:before {border-color:var(--ltw-border)}
-.wb-compact .q-field--outlined:hover .q-field__control:before {border-color:var(--ltw-border-strong)}
-.wb-compact .q-field--outlined .q-field__native, .wb-compact .q-field--outlined .q-field__input {font-size:13px}
-.wb-compact .q-field--outlined.q-field--dense .q-field__label {font-size:12px}
 '''
 
 
@@ -1074,7 +1069,7 @@ class _Workbench:
                             .classes('w-full').style('height:100%') as inner:
                         self.inner_split = inner
                         with inner.before:
-                            with ui.column().classes('wb-compact w-full no-wrap gap-0 ltw-capture-pane').style('height:100%'):
+                            with ui.column().classes('w-full no-wrap gap-0 ltw-capture-pane').style('height:100%'):
                                 # The tabs and the active tab's actions share one line; each editor draws its
                                 # actions in `toolbar_slot` (see _draw_editor).
                                 with ui.row().classes('w-full items-start no-wrap gap-0') \
@@ -1972,7 +1967,7 @@ class _Workbench:
         # The panel on the left, the icon rail on the right (as workspace_layout does): every panel is one click
         # away, and clicking the active icon again leaves only the rail (VS Code style).
         with ui.row().classes('w-full no-wrap gap-0').style('height:100%'):
-            with ui.column().classes('wb-compact gap-0 min-w-0 layout-pane').style('flex:1 1 0;height:100%;overflow:auto') as body:
+            with ui.column().classes('gap-0 min-w-0 layout-pane').style('flex:1 1 0;height:100%;overflow:auto') as body:
                 title = next(label for key, label, _ in tabs if key == chosen)
                 ui.label(title).classes('text-base font-semibold px-3 pt-3').mark('wb-inspector-title')
                 with ui.tab_panels(None, value=chosen).classes('w-full'):
