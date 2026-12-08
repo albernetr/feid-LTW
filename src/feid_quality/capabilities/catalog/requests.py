@@ -981,33 +981,120 @@ def _contract_rule(ctx: CapabilityContext, data: ContractRuleInput) -> ContractR
     """The rule that checks a request's answer against its contract: the operation of the component (or of any
     component of the project) whose method and templated path match the request, and its 2xx response schema."""
     environment, technical = _target(ctx, data.request)
-    if data.component_id:
-        found = test_items.get_item(ctx.connection, data.component_id)
-        components = [found] if found is not None else []
-    elif ctx.project_id:
-        components = test_items.list_items(ctx.connection, ctx.project_id, test_items.TestItemKind.COMPONENT)
-    else:
+    components = _contract_components(ctx, data.component_id)
+    if components is None:
         return ContractRuleOutput(problem='Elige el componente de la prueba o un proyecto activo con contratos')
     path = '/' + technical['path'].lstrip('/')
     paths = {path, urlsplit(environment.get('base_url') or '').path.rstrip('/') + path}
-    for component in components:
-        for operation in component.definition.get('operations') or []:
-            if operation.get('method') != technical['method'].upper() \
-                    or not any(exploration.template_regex(operation.get('path', '')).match(p) for p in paths):
-                continue
-            name = f'{operation["method"]} {operation["path"]}'
-            codes = sorted(str(c) for c in operation.get('responses') or {} if str(c).startswith('2'))
-            schema = test_items.operation_response_schema(operation, codes[0]) if codes else None
-            if not schema:
-                return ContractRuleOutput(operation=name, component=component.name,
-                                          problem=f'El contrato de «{component.name}» declara {name}, pero no un schema '
-                                                  'para su respuesta 2xx')
-            return ContractRuleOutput(rule={'type': 'json_schema', 'schema': schema}, operation=name,
-                                      component=component.name)
+    found = _declared_operation(components, technical['method'], paths)
+    if found is not None:
+        component, operation = found
+        name = f'{operation["method"]} {operation["path"]}'
+        codes = sorted(str(c) for c in operation.get('responses') or {} if str(c).startswith('2'))
+        schema = test_items.operation_response_schema(operation, codes[0]) if codes else None
+        if not schema:
+            return ContractRuleOutput(operation=name, component=component.name,
+                                      problem=f'El contrato de «{component.name}» declara {name}, pero no un schema '
+                                              'para su respuesta 2xx')
+        return ContractRuleOutput(rule={'type': 'json_schema', 'schema': schema}, operation=name,
+                                  component=component.name)
     operation = f'{technical["method"].upper()} {path}'
     if data.component_id and components:
         return ContractRuleOutput(problem=f'El contrato de «{components[0].name}» no declara {operation}')
     return ContractRuleOutput(problem=f'Ningún contrato del proyecto declara {operation}')
+
+
+def _contract_components(ctx: CapabilityContext, component_id: str | None):
+    """The component whose contract to look in, or the project's components; None when there is neither."""
+    if component_id:
+        found = test_items.get_item(ctx.connection, component_id)
+        return [found] if found is not None else []
+    if ctx.project_id:
+        return test_items.list_items(ctx.connection, ctx.project_id, test_items.TestItemKind.COMPONENT)
+    return None
+
+
+def _declared_operation(components, method: str, paths: set[str]):
+    """(component, operation) of the first contract that declares this method on a path (templated or not)."""
+    for component in components:
+        for operation in component.definition.get('operations') or []:
+            if operation.get('method') == method.upper() \
+                    and any(exploration.template_regex(operation.get('path', '')).match(p) for p in paths):
+                return component, operation
+    return None
+
+
+# --------------------------------------------------------------------------- proposing cases for an operation (AI-6)
+
+class ProposeCasesInput(_Model):
+    component_id: str | None = Field(None, max_length=36, description='El componente cuyo contrato declara la '
+                                                                      'operación; vacío: los del proyecto activo')
+    method: str = Field('GET', max_length=16)
+    path: str = Field('', max_length=4000, description='La ruta de la petición base (con la plantilla del contrato '
+                                                       'si la tiene)')
+    query: dict = Field({}, description='La query de la petición base')
+    body: str = Field('', max_length=200_000, description='El cuerpo de la petición base')
+    path_params: dict = Field({}, description='Los parámetros de ruta de la petición base')
+    documentation: str = Field('', max_length=20000, description='Lo que se escribió de la prueba')
+    send: bool = Field(False, description='false: solo lo que se enviaría (para mostrarlo antes); true: preguntarle')
+
+
+class CaseProposal(BaseModel):
+    name: str
+    reason: str
+    expected_status: int
+    query: dict
+    body: str = Field(description='JSON como texto; vacío si el caso no lleva cuerpo')
+    path_params: dict
+    assertions: list[dict] = Field(description='El código esperado y las reglas extra que trae el caso')
+    declared: bool = Field(description='Si el contrato declara ese código de estado para la operación')
+
+
+class ProposeCasesOutput(BaseModel):
+    system: str
+    user: str = Field(description='Lo que sale de esta máquina, con los secretos ya quitados')
+    operation: str = Field(description='La operación del contrato (método + ruta) de la que se parte')
+    component: str
+    cases: list[CaseProposal] | None = Field(description='None si no se le preguntó')
+    dropped: list[str] = Field([], description='Lo que el modelo escribió y no es un caso válido')
+
+
+def _propose_cases(ctx: CapabilityContext, data: ProposeCasesInput) -> ProposeCasesOutput:
+    """New test cases the AI model suggests for an operation of a contract, as variations of a base request. The
+    request is not sent and nothing is created: a person picks the cases and opens them."""
+    components = _contract_components(ctx, data.component_id)
+    if components is None:
+        raise PreconditionFailed('Elige el componente de la prueba o un proyecto activo con contratos')
+    path = '/' + (urlsplit(data.path).path if '://' in data.path else data.path).lstrip('/')
+    found = _declared_operation(components, data.method, {path})
+    if found is None:
+        raise PreconditionFailed(f'Ningún contrato {"de ese componente " if data.component_id else "del proyecto "}'
+                                 f'declara {data.method.upper()} {path}')
+    component, operation = found
+    name = f'{operation["method"]} {operation["path"]}'
+    base = {'method': data.method.upper(), 'path': path, 'query': data.query, 'body': data.body,
+            'path_params': data.path_params, 'operation': name}
+    system, user = materialization.case_proposal_messages(operation, base, data.documentation)
+    user = governance.redact_secrets(ctx.connection, user)
+    if not data.send:
+        return ProposeCasesOutput(system=system, user=user, operation=name, component=component.name, cases=None)
+    statuses = materialization.declared_statuses(operation)
+    for _ in range(2):                                    # the second round repairs an answer that is not a case list
+        try:
+            raw = governance.ask_model(ctx.connection, system, user)
+        except governance.ModelUnavailable as exc:
+            raise PreconditionFailed(str(exc)) from exc
+        try:
+            cases, dropped = materialization.read_case_proposals(json_object(raw), base, statuses)
+            break
+        except ValueError as exc:
+            problem = str(exc)
+            user = clip(user.split('\n\nTu respuesta anterior')[0] + '\n\nTu respuesta anterior no servía '
+                        f'({problem}); devuelve solo el objeto JSON {{"cases": [...]}}.')
+    else:
+        raise PreconditionFailed(f'El modelo no devolvió casos que se puedan leer: {problem}')
+    return ProposeCasesOutput(system=system, user=user, operation=name, component=component.name,
+                              cases=[CaseProposal(**case) for case in cases], dropped=dropped)
 
 
 # --------------------------------------------------------------------------- the browser on the desktop
@@ -1120,6 +1207,10 @@ CAPABILITIES = [
     Capability('execution.requests.sample', 'Una petición de ejemplo para una operación del contrato de un '
                'componente: su query y su body armados desde lo que el contrato declara.', EffectClass.READ,
                SampleInput, SampleOutput, _sample),
+    Capability('materialization.cases.propose', 'Casos de prueba nuevos que el modelo de IA propone para una operación '
+               'del contrato (negativos, de límites, válidos distintos), como variaciones de una petición base y con el '
+               'código esperado; sin `send`, solo lo que se le enviaría. No envía ni crea nada.', EffectClass.SUGGEST,
+               ProposeCasesInput, ProposeCasesOutput, _propose_cases),
     Capability('execution.requests.contract_rule', 'La regla que valida la respuesta de una petición contra el JSON '
                'Schema que su contrato declara (la operación con el mismo método y ruta).', EffectClass.READ,
                ContractRuleInput, ContractRuleOutput, _contract_rule),

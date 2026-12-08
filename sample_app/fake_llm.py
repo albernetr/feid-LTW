@@ -48,6 +48,14 @@ def _default_reply(user):
         if isinstance(item.get('title'), str):
             item['title'] += ' (refinada)'
         return json.dumps(item, ensure_ascii=False)
+    if user.startswith('## Operación del contrato'):   # materialization.cases.propose
+        return json.dumps({'cases': [
+            {'name': 'Dataset que no existe', 'reason': 'Un id desconocido debe dar «no encontrado».', 'expected_status': 404,
+             'path_params': {'dataset_id': 'no-existe'}, 'assertions': [{'type': 'json_exists', 'path': '$.error'}]},
+            {'name': 'Id con caracteres extraños', 'reason': 'No debe fallar con un error del servidor.',
+             'expected_status': 404, 'path_params': {'dataset_id': 'a b%'}},
+            {'name': 'Igual que la base', 'reason': 'Repite la petición base.', 'expected_status': 200},
+            {'name': 'Sin código', 'reason': 'Esta no trae un estado válido.', 'expected_status': 'abc'}]})
     if user.startswith('## Petición') and '## Respuesta' in user:   # materialization.assertions.propose
         return json.dumps({'rules': [
             {'type': 'status', 'expected': 200, 'reason': 'El servicio debe responder 200.'},

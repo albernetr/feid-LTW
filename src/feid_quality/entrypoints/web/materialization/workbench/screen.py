@@ -37,7 +37,7 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.design_system.tokens import BORDER
 from feid_quality.entrypoints.web.shared import (
-    execution_detail, failure_explanation, report_export, rule_proposals, run_follow)
+    case_proposals, execution_detail, failure_explanation, report_export, rule_proposals, run_follow)
 from feid_quality.entrypoints.web.shared.failure_explanation import failing
 
 from feid_quality.entrypoints.web.shared.auth_editor import auth_editor
@@ -1800,6 +1800,29 @@ class _Workbench:
                                                                        self.pid or session.active_project_id()))) \
             .props('outline dense no-caps').mark('wb-propose-rules') \
             .tooltip('El modelo propone reglas desde la respuesta; tú eliges cuáles agregar (no reemplaza las que hay)')
+        ui.separator()
+
+        def case_source():
+            request = drafts.request_of(draft)
+            return {'component_id': draft.get('module_id'), 'method': draft['method'], 'path': draft['url'],
+                    'query': request['query'], 'body': draft.get('body') or '', 'path_params': request['path_params'],
+                    'documentation': draft.get('docs') or ''}
+
+        def open_cases(cases):
+            for case in cases:
+                variant = copy.deepcopy(drafts.snapshot(draft))
+                variant.update(name=f'{drafts.title_of(draft)} · {case["name"]}', url=re.sub(r'\{(\w+)\}', r':\1', draft['url']),   # the contract's {id} is the bench's :id
+                               query=drafts.dict_to_rows(case['query']),
+                               body=case['body'], path_params={k: str(v) for k, v in case['path_params'].items()},
+                               assertions=case['assertions'], source=None)
+                self.tabs.append(self._tab(variant, clean=''))      # unsaved: it counts as edited, and none replaces another
+            self.focus_tab(self.tabs[-len(cases)]['id'])
+            ui.notify(f'{len(cases)} caso(s) abierto(s) como pestañas nuevas; envíalos y guarda los que sirvan',
+                      type='positive')
+        ui.button('Proponer casos con IA', icon='playlist_add',
+                  on_click=guard(lambda: case_proposals.propose_cases_dialog(
+                      case_source, open_cases, self.pid or session.active_project_id())))             .props('outline dense no-caps').mark('wb-propose-cases')             .tooltip('El modelo propone casos nuevos (negativos, de límites) para la operación del contrato de esta '
+                     'petición; tú eliges cuáles abrir')
         ui.separator()
 
         def add_contract():

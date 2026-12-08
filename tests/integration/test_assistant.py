@@ -3,6 +3,8 @@ and its next turn suggested— and that what goes to a report never carries the 
 import base64
 import json
 
+import pytest
+
 from feid_quality.entrypoints.agents import protocol
 
 FILE = lambda out: base64.b64decode(out['content_base64'])      # noqa: E731
@@ -202,3 +204,53 @@ def test_each_proposed_check_is_validated_tried_on_the_answer_and_only_offered(p
     model.server.replies += ['no es JSON'] * 2
     with refused('PRECONDITION_FAILED'):
         project('materialization.assertions.propose', method='GET', path='/x', answer=ANSWER, send=True)
+
+
+# --------------------------------------------------------------------------- proposing cases for an operation (AI-6)
+
+CONTRACT = {'openapi': '3.0.0', 'info': {'title': 'Pedidos', 'version': '1'}, 'paths': {'/orders': {'post': {
+    'summary': 'Crear un pedido',
+    'requestBody': {'content': {'application/json': {'schema': {'type': 'object', 'required': ['qty'], 'properties': {
+        'qty': {'type': 'integer', 'minimum': 1, 'maximum': 99}}}}}},
+    'responses': {'201': {'description': 'creado'}, '400': {'description': 'cantidad inválida'}}}}}}
+
+
+@pytest.fixture
+def orders(project):
+    item = project('test_items.components.register', name='Pedidos')['item']
+    project('test_items.components.contract.attach', test_item_id=item['id'], raw=json.dumps(CONTRACT))
+    return item['id']
+
+
+def test_proposed_cases_show_the_operation_and_never_carry_a_secret(project, model, call, orders, refused):
+    call('governance.secrets.store', name='CLAVE', value='tok-secreto-789')
+    before = len(model.requests)
+    seen = project('materialization.cases.propose', component_id=orders, method='POST', path='/orders',
+                   body='{"qty": 2, "token": "tok-secreto-789"}', documentation='La cantidad es por línea')
+    assert seen['cases'] is None and len(model.requests) == before and seen['operation'] == 'POST /orders'
+    assert '"maximum": 99' in seen['user'] and '400' in seen['user'] and 'La cantidad es por línea' in seen['user']
+    assert 'tok-secreto-789' not in seen['user']
+    with refused('PRECONDITION_FAILED'):                      # the contract does not declare it
+        project('materialization.cases.propose', component_id=orders, method='GET', path='/orders')
+
+
+def test_each_proposed_case_is_validated_completed_from_the_base_and_only_offered(project, model, orders, refused):
+    cases = [{'name': 'Cantidad cero', 'reason': 'por debajo del mínimo', 'expected_status': 400, 'body': {'qty': 0},
+              'assertions': [{'type': 'json_exists', 'path': '$.error'}]},
+             {'name': 'Sin cuerpo', 'reason': 'falta lo requerido', 'expected_status': 422, 'body': None},
+             {'name': 'Igual que la base', 'expected_status': 201},
+             {'name': 'Estado raro', 'expected_status': 'x'},
+             {'name': 'Regla inventada', 'expected_status': 400, 'body': {'qty': 100},
+              'assertions': [{'type': 'inventada'}]},
+             {'name': 'Query rara', 'expected_status': 400, 'query': {'a': {'b': 1}}}]
+    model.server.replies.append('```json\n' + json.dumps({'cases': cases}) + '\n```')
+    found = project('materialization.cases.propose', component_id=orders, method='POST', path='/orders',
+                    body='{"qty": 2}', query={'dry': 'true'}, send=True)
+    assert [c['name'] for c in found['cases']] == ['Cantidad cero', 'Sin cuerpo'] and len(found['dropped']) == 3
+    zero, bare = found['cases']
+    assert json.loads(zero['body']) == {'qty': 0} and zero['query'] == {'dry': 'true'}      # the base fills what it leaves out
+    assert zero['assertions'][0] == {'type': 'status', 'expected': 400} and len(zero['assertions']) == 2
+    assert zero['declared'] is True and bare['declared'] is False and bare['body'] == ''
+    model.server.replies += ['no es JSON'] * 2
+    with refused('PRECONDITION_FAILED'):
+        project('materialization.cases.propose', component_id=orders, method='POST', path='/orders', send=True)

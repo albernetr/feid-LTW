@@ -156,6 +156,12 @@ from .application import rule_proposal as _rule_proposal  # noqa: E402
 __all__ += ['rule_proposal_messages', 'read_rule_proposals']
 rule_proposal_messages = _rule_proposal.messages
 read_rule_proposals = _rule_proposal.read_proposals
+from .application import case_proposal as _case_proposal  # noqa: E402
+
+__all__ += ['case_proposal_messages', 'read_case_proposals', 'declared_statuses']
+case_proposal_messages = _case_proposal.messages
+read_case_proposals = _case_proposal.read_cases
+declared_statuses = _case_proposal.declared_statuses
 
 
 # --------------------------------------------------------------------------- from a specification (CR-9)
