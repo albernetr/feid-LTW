@@ -20,6 +20,13 @@
 - Rechaza (413) un cuerpo de más de 5 MB y bloquea (429) una dirección tras 10 tokens incorrectos en 60 segundos.
 
 ## Banco de trabajo
+- **Importar** Postman (v2.x), Bruno (carpeta en zip), Insomnia (exportación v4) y HAR: los scripts de Postman y Bruno **no se importan** (las aserciones se escriben en «Pruebas»), ni los flujos ni los mocks; una autenticación o un cuerpo que LTW no soporta queda vacío y la importación lo avisa; hay un máximo de peticiones por importación. Lo importado va a Colecciones, nunca crea componentes. Al **exportar** a Postman y Bruno, las aserciones se traducen a scripts de chai; las reglas sin equivalente allí no se exportan, y se avisa.
+- **Cookies**: viven en la memoria del proceso, por persona, y se pierden al cerrar la aplicación; solo las usa el banco (no flujos, suites ni programaciones).
+- **Certificado de cliente**: el almacén de Windows rechaza valores de unos 3 KB, así que el secreto es la **ruta** al `.pem`/`.pfx`/`.p12` (o el PEM en una variable de entorno), no el contenido. Proxy y certificado valen para peticiones API, no para pruebas UI.
+- **Archivos adjuntos** (multipart): se guardan en la base, con un límite por archivo y por proyecto configurable (5 y 20 MB por omisión). Quitar un archivo de una prueba no lo borra: queda hasta borrar el proyecto.
+- Las carpetas de una colección se ordenan por nombre. La documentación de una prueba no viaja en su evidencia de ejecución.
+- **Tema oscuro**: las pantallas del banco, historias y ajustes están adaptadas; los documentos exportados (PDF, Word, HTML) siempre salen con el aspecto claro.
+- Sin **mocks** de servicios ni ejecución de colecciones con un «runner» como el de Postman: para eso están los flujos y suites.
 - De cada respuesta se guardan hasta 50 000 caracteres (en el historial del banco y en el de ejecuciones). Las aserciones se evalúan con la respuesta completa y la pantalla avisa del corte. El historial guarda también el cuerpo enviado: usa datos de preproducción.
 - El visor de respuestas muestra hasta 200 000 caracteres; el editor JSON no autocompleta.
 - Se conservan los últimos 300 registros del historial de cada tipo por proyecto (los marcados con estrella no se borran).
@@ -56,7 +63,7 @@
 - **Cuidado con aserciones débiles**: verificar la URL no prueba que la página cargó (cambia antes, y también en páginas de bloqueo). Espera un elemento del contenido y, si aplica, verifica que *no* aparece un mensaje de error.
 
 ## Funcionalidad
-- Sin importadores de Postman, Bruno o HAR. La autenticación de un ambiente es **Bearer** o **API Key** (con renovación opcional); no hay OAuth2 ni Basic integrados.
+- La autenticación de un ambiente o de una petición es Bearer, API Key, Basic u OAuth2 (client credentials y password); no hay OAuth2 con navegador (authorization code), AWS Signature, Digest ni NTLM. El token OAuth2 se obtiene al ejecutar y vive solo en memoria.
 - Las pruebas de una suite y los pasos de un flujo corren uno tras otro, no en paralelo.
 - **Exploración automática de un contrato**: solo lecturas (GET). Empareja identificadores con parámetros de ruta por **nombre** (`dataset_id` ↔ un listado `datasets`), así que puede probar con un identificador del formato equivocado y mostrar un «400» que no es un hallazgo. Si el servicio pide token, pásalo con `--header` (línea de comandos) o con la cabecera de la pantalla.
 - JSONPath es un subconjunto: `$.a.b[0]['k'][*]`, siempre con `$` y el índice entre corchetes; sin filtros `?()` ni recursión `..`.

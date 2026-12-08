@@ -92,6 +92,8 @@ El buscador filtra por nombre y, en el historial, también por método y URL.
 | **Reportar un defecto con la evidencia de esta pestaña** (junto a las pestañas) | Abre el reporte de defecto. |
 | **Guardar** (en el riel del inspector, o **Ctrl+S**) | Guarda la petición. |
 
+![Código de la petición en Python](img/63-codigo-peticion.jpg)
+
 Con un ambiente elegido, una URL completa solo se acepta si es de ese ambiente.
 
 La dirección colorea, dentro del mismo campo y mientras escribes, cada `{{variable}}` y cada `:parámetro` de ruta: **verde** si tiene valor, **gris** si se calcula sola en cada envío y **rojo** si falta (azul, un instante, mientras se comprueba). Bajo la barra, **Variables:** lista las `{{variables}}` que usa la petición: en verde las que tienen valor, en gris las que se calculan solas y en ámbar las que están **sin valor**. Si falta alguna, la petición **no se envía** y el error dice cuáles.
@@ -187,6 +189,8 @@ Al enviar ves la línea de estado (por ejemplo **200 OK · 1,4 s · 12,3 KB**, e
 | **Tiempos** | Dónde se fue el tiempo, en cascada: una barra por petición enviada (cada redirección seguida es otra) con **Conexión (DNS + TCP)**, **TLS**, **Envío**, **Espera (primer byte)** y **Descarga**, en milisegundos. Una conexión reusada no tiene conexión ni TLS propios, y lo dice. También aparecen en el detalle de la ejecución, la evidencia y el brief de un fallo. |
 | **Diff** | Las diferencias con tu respuesta anterior al mismo método y URL que esté en tu historial. |
 | **Conectividad** | Solo si la comprobaste. |
+
+![Tiempos por fase de una petición](img/62-tiempos.jpg)
 
 ![Respuesta como árbol plegable](img/12-respuesta-arbol.png)
 
@@ -371,6 +375,8 @@ Necesita un modelo conectado. Si no lo hay, **Ir a Modelos de IA** te lleva a co
 - **Generar casos con el modelo**: escribe **Qué quieres probar**, elige si quieres un **Contrato OpenAPI como contexto** y pulsa **Generar especificación**. Si es válida, puedes **Cargar el primer caso** o **Importar todo al proyecto**. No se guarda nada hasta que lo importas.
 
 ## 6.15 Atajos y trucos
+
+![Búsqueda global con Ctrl+K](img/61-busqueda-global.jpg)
 
 | Acción | Cómo |
 |---|---|

@@ -2,6 +2,17 @@
 
 ## 2.0.0 — en curso
 
+### Añadido (Banco de trabajo)
+- Autenticación por petición y ambiente: Basic, API Key (cabecera o query), OAuth2 (client credentials y password, token en memoria con reintento ante 401).
+- Archivos en multipart guardados en la base, con límites configurables; cuerpo texto, XML, formulario, GraphQL; parámetros de ruta `:nombre`; filas desactivadas y descripciones; redirecciones (no seguidas por omisión) y verificación TLS por petición.
+- Colecciones con carpetas anidadas y arrastrar para mover; documentación en Markdown de pruebas, elementos, carpetas y colecciones.
+- Importar Postman, Bruno, Insomnia y HAR; exportar a Postman y Bruno.
+- Código de la petición en curl, Python, JavaScript, C#, Java, PowerShell y Go.
+- Respuesta: tabla de cabeceras, copiar/guardar, vista previa HTML aislada, línea de tiempos por fase (DNS, TCP, TLS, espera, descarga).
+- Cookies por ambiente, certificado de cliente (mTLS) y proxy por ambiente.
+- Búsqueda global (Ctrl+K), Ctrl+E para el ambiente, ayuda de atajos (`?`), variables resaltadas dentro de la dirección, vista con varios tipos de prueba a la vez.
+- Modo oscuro (claro, oscuro o el del sistema, por persona) y densidad compacta de campos en toda la aplicación.
+
 ### Cambiado
 - La aplicación se rehízo sobre la arquitectura de [docs/architecture](docs/architecture/README.md); la v1 (`app/`) ya no existe.
 - La carpeta de datos se elige con `FEID_QUALITY_HOME` (antes `TEST_WORKSPACE_HOME`); por defecto, `data` junto a la aplicación (se crea sola); solo si no se puede escribir ahí, `%LOCALAPPDATA%\FEID Quality`. `FEID_QUALITY_PORTABLE` ya no existe.

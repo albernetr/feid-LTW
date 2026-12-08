@@ -136,7 +136,8 @@ def embed_images(html_text):
         if not path.exists():
             raise SystemExit(f'Falta la imagen {name}')
         data = base64.b64encode(path.read_bytes()).decode()
-        return f'src="data:image/png;base64,{data}"'
+        kind = 'jpeg' if path.suffix.lower() in ('.jpg', '.jpeg') else 'png'
+        return f'src="data:image/{kind};base64,{data}"'
     return re.sub(r'src="img/([^"]+)"', repl, html_text)
 
 

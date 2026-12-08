@@ -16,6 +16,7 @@ LEVELS = (
      'summary': 'Funciona y tiene pruebas, pero con menos uso real sostenido o un límite conocido que conviene vigilar.',
      'items': ['Suites y flujos con enriquecimiento entre componentes', 'Observador de interfaces (el tap/proxy en vivo, más que aprender del historial)',
                'Resumen ejecutivo y reporte de estatus', 'Banco de trabajo con API, UI y conversaciones en la misma pantalla',
+               'Cliente tipo Postman en el banco (colecciones con carpetas, importar/exportar Postman · Bruno · Insomnia · HAR, autenticación Basic/API Key/OAuth2, cookies, certificado de cliente y proxy, código de la petición en 7 lenguajes, búsqueda Ctrl+K)',
                'Actualización automática de token por petición HTTP (proactiva por expiración y reactiva ante 401)',
                'Componentes creados manualmente sin contrato (frontends, backends sin OpenAPI publicado)',
                'Módulos (agrupación por dominio) y Funcionalidades (trazabilidad de negocio sobre Flujos)',
