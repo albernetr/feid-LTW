@@ -492,9 +492,10 @@ option_labels = _conversation.option_labels
 from .application import conversation_ai as _conversation_ai  # noqa: E402
 from .application import failure_explanation as _failure_explanation  # noqa: E402
 
-__all__ += ['explanation_messages', 'conversation_verdict_messages', 'read_conversation_verdict', 'turn_messages',
+__all__ += ['explanation_messages', 'follow_up_messages', 'conversation_verdict_messages', 'read_conversation_verdict', 'turn_messages',
             'read_turn', 'assistant_messages', 'read_assistant']
 explanation_messages = _failure_explanation.messages
+follow_up_messages = _failure_explanation.follow_up_messages
 conversation_verdict_messages = _conversation_ai.verdict_messages
 read_conversation_verdict = _conversation_ai.read_verdict
 turn_messages = _conversation_ai.turn_messages

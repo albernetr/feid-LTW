@@ -431,19 +431,44 @@ def _documentation(ctx: CapabilityContext, data: ExplainInput, view: dict) -> li
     return found + [('La prueba', text)]
 
 
-def _explain(ctx: CapabilityContext, data: ExplainInput) -> ExplainOutput:
-    """The model's explanation of why a run failed, from its ltw.failure/1 brief; first, what would be sent."""
-    view = source_view(ctx, data)
-    brief = failure_of_view(ctx.connection, view, within_flow=False)
-    system, user = execution.explanation_messages(brief, _documentation(ctx, data, view))
+def _ask_about_failure(ctx: CapabilityContext, system: str, user: str, send: bool) -> ExplainOutput:
     user = governance.redact_secrets(ctx.connection, user)
     answer = None
-    if data.send:
+    if send:
         try:
             answer = governance.ask_model(ctx.connection, system, user)
         except governance.ModelUnavailable as exc:
             raise PreconditionFailed(str(exc)) from exc
     return ExplainOutput(system=system, user=user, answer=answer)
+
+
+def _explain(ctx: CapabilityContext, data: ExplainInput) -> ExplainOutput:
+    """The model's explanation of why a run failed, from its ltw.failure/1 brief; first, what would be sent."""
+    view = source_view(ctx, data)
+    brief = failure_of_view(ctx.connection, view, within_flow=False)
+    system, user = execution.explanation_messages(brief, _documentation(ctx, data, view))
+    return _ask_about_failure(ctx, system, user, data.send)
+
+
+class FollowUpTurn(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    who: str = Field(description='user o assistant')
+    text: str = Field(max_length=20000)
+
+
+class FollowUpInput(ExplainInput):
+    turns: list[FollowUpTurn] = Field([], max_length=100, description='Lo hablado hasta ahora sobre este fallo; se '
+                                      'guarda en quien pregunta, no aquí: cada pregunta reenvía el informe y lo último dicho')
+    question: str = Field(..., min_length=1, max_length=20000)
+
+
+def _follow_up(ctx: CapabilityContext, data: FollowUpInput) -> ExplainOutput:
+    """One more question about the same failure; first, what would be sent. Nothing is kept on this side."""
+    view = source_view(ctx, data)
+    brief = failure_of_view(ctx.connection, view, within_flow=False)
+    system, user = execution.follow_up_messages(brief, _documentation(ctx, data, view),
+                                                [t.model_dump() for t in data.turns], data.question)
+    return _ask_about_failure(ctx, system, user, data.send)
 
 
 # --------------------------------------------------------------------------- its evidence, into a ticket
@@ -520,6 +545,9 @@ CAPABILITIES = [
     Capability('execution.failure.explain', 'Lo que el modelo de IA conectado explica de una corrida que falló (qué '
                'pasó, causa probable, dónde corregir); sin `send`, solo lo que se le enviaría. No guarda nada.',
                EffectClass.SUGGEST, ExplainInput, ExplainOutput, _explain, requires_project=True),
+    Capability('execution.failure.follow_up', 'Una pregunta más al modelo de IA conectado sobre el mismo fallo, con lo '
+               'hablado hasta ahora; sin `send`, solo lo que se le enviaría. No guarda nada.', EffectClass.SUGGEST,
+               FollowUpInput, ExplainOutput, _follow_up, requires_project=True),
     Capability('execution.failure.get', 'Por qué falló una corrida (ltw.failure/1): lo enviado, lo esperado, lo '
                'recibido, un diagnóstico heurístico, dónde mirar y cómo reproducirlo.', EffectClass.READ, FailureInput,
                FailureOutput, _failure, requires_project=True),

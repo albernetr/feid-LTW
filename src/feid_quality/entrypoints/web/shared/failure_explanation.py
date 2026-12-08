@@ -19,7 +19,7 @@ def failing(execution: dict | None) -> bool:
 def explanation_view(source: dict, project_id: str | None) -> None:
     """Inline: the model's state, what would be sent, the button and the answer. `source` is a record_id or an
     unsaved run, as `execution.failure.explain` takes it."""
-    state = {'answer': None, 'busy': False}
+    state = {'turns': [], 'busy': False, 'question': ''}      # the talk lives here, in memory: nothing is kept
 
     async def explain():
         state['busy'] = True
@@ -27,10 +27,27 @@ def explanation_view(source: dict, project_id: str | None) -> None:
         try:
             asked = await run.io_bound(session.in_background('execution.failure.explain', {**source, 'send': True},
                                                              project_id=project_id))
-            state['answer'] = asked['answer']
+            state['turns'] = [{'who': 'assistant', 'text': asked['answer']}]
         except ValueError as exc:
-            state['answer'] = None
             ui.notify(str(exc), type='negative', multi_line=True)
+        finally:
+            state['busy'] = False
+            view.refresh()
+
+    async def ask_more():
+        question = state['question'].strip()
+        if not question:
+            return
+        state['busy'] = True
+        view.refresh()
+        try:
+            asked = await run.io_bound(session.in_background(
+                'execution.failure.follow_up', {**source, 'send': True, 'turns': state['turns'], 'question': question},
+                project_id=project_id))
+            state['turns'] += [{'who': 'user', 'text': question}, {'who': 'assistant', 'text': asked['answer']}]
+            state['question'] = ''
+        except ValueError as exc:
+            ui.notify(str(exc), type='negative', multi_line=True)     # the question stays to try again
         finally:
             state['busy'] = False
             view.refresh()
@@ -58,10 +75,25 @@ def explanation_view(source: dict, project_id: str | None) -> None:
             .props('dense size=sm no-caps').mark('explain-ask').set_enabled(not state['busy'])
         if state['busy']:
             ui.label('Consultando al modelo… los modelos locales pueden tardar.').classes('text-xs text-gray-500')
-        if state['answer']:
-            ui.markdown(state['answer']).classes('w-full text-sm').mark('explain-answer')
+        for turn in state['turns']:
+            if turn['who'] == 'user':
+                ui.label(turn['text']).classes('w-full text-sm font-medium whitespace-pre-wrap rounded px-2 py-1') \
+                    .style('background:var(--ltw-surface-soft)').mark('explain-question')
+            else:
+                ui.markdown(turn['text']).classes('w-full text-sm').mark('explain-answer')
+        if state['turns']:
             ui.label('Sugerencia del modelo: contrástala con la evidencia antes de actuar.') \
                 .classes('text-xs text-gray-500')
+            with ui.row().classes('w-full items-center no-wrap gap-2'):
+                ui.input(placeholder='Pregunta algo más sobre este fallo (por ejemplo: ¿y si es el token?)',
+                         value=state['question'],
+                         on_change=lambda e: state.__setitem__('question', e.value or '')) \
+                    .props('outlined dense').classes('grow').mark('explain-question-input') \
+                    .on('keydown.enter', guard(ask_more))
+                ui.button('Preguntar', icon='send', on_click=guard(ask_more)) \
+                    .props('dense size=sm no-caps').mark('explain-send').set_enabled(not state['busy'])
+            ui.label('Cada pregunta reenvía el informe de arriba y lo hablado hasta ahora. La conversación no se guarda: '
+                     'se pierde al cerrar.').classes('text-xs text-gray-500')
     view()
 
 

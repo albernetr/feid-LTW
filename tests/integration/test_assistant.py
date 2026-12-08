@@ -147,3 +147,22 @@ def test_a_try_from_a_collection_brings_the_documentation_of_its_collection_and_
     assert order == sorted(order) and 'Nada que ver' not in preview                    # outermost first, only its own
     assert 'Los items requieren token' in preview and 'Solo lecturas' in preview
     assert 'Documentación del equipo' not in project('execution.failure.explain', unsaved=sent, send=False)['user']
+
+
+def test_a_follow_up_question_goes_with_the_report_and_what_was_said_and_the_question_is_never_cut(
+        project, sample_app, model, call):
+    call('governance.secrets.store', name='CLAVE_SEGUIR', value='tok-seguir-555')
+    unsaved = _unsaved_failure(project, sample_app, headers={'X-Clave': '{{secret:CLAVE_SEGUIR}}'})
+    talk = [{'who': 'assistant', 'text': 'Falta el token.'}, {'who': 'user', 'text': 'Tengo tok-seguir-555 en el header'}]
+    preview = project('execution.failure.follow_up', unsaved=unsaved, turns=talk, question='¿Y si es el ambiente?',
+                      send=False)
+    assert preview['answer'] is None and model.requests == []
+    user = preview['user']
+    assert '/api/items' in user and 'Falta el token.' in user and user.rstrip().endswith('¿Y si es el ambiente?')
+    assert 'tok-seguir-555' not in user and 'continuación' in preview['system']       # secrets out, even from the talk
+    asked = project('execution.failure.follow_up', unsaved=unsaved, turns=talk, question='¿Y si es el ambiente?',
+                    send=True)
+    assert asked['answer'] and model.requests[-1]['body']['messages'][-1]['content'] == user
+    long = 'p' * 20000                                                                # a huge question: the report gives way
+    cut = project('execution.failure.follow_up', unsaved=unsaved, question=long, send=False)['user']
+    assert cut.endswith('p' * 3000) and '/api/items' in cut and len(cut) < 14100
