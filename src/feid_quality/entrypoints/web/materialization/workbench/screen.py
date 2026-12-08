@@ -36,7 +36,8 @@ from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, highlighted_input, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.design_system.tokens import BORDER
-from feid_quality.entrypoints.web.shared import execution_detail, report_export, run_follow
+from feid_quality.entrypoints.web.shared import execution_detail, failure_explanation, report_export, run_follow
+from feid_quality.entrypoints.web.shared.failure_explanation import failing
 
 from feid_quality.entrypoints.web.shared.auth_editor import auth_editor
 from feid_quality.entrypoints.web.shared.timeline_view import draw_timeline
@@ -629,6 +630,12 @@ class _Workbench:
             execution_detail.show(project_id, tab['run']['id'])
         else:
             execution_detail.show(project_id, unsaved=tab['run'])
+
+    def explain_failure(self):
+        """The model's explanation of the tab's last run (the entry of the history when it counted, the try otherwise)."""
+        tab = self.tab
+        source = {'record_id': tab['run']['id']} if tab.get('counted') else {'unsaved': tab['run']}
+        failure_explanation.explain_dialog(source, self.pid or session.active_project_id())
 
     def _explore(self, kind, draft, response, summary, project_id):
         """Records a try that does not count in the person's own history; answers the record's id."""
@@ -1883,6 +1890,10 @@ class _Workbench:
                 if tab['run']:   # only for a fresh send, not a response loaded from history
                     ui.button('Ver detalle y evidencia', icon='fact_check', on_click=guard(self.show_execution)) \
                         .props('flat dense size=sm no-caps color=grey-8').mark('wb-evidence')
+                    if failing(tab['run']):
+                        ui.button('Explicar con IA', icon='auto_awesome', on_click=guard(self.explain_failure)) \
+                            .props('flat dense size=sm no-caps color=primary').mark('wb-explain') \
+                            .tooltip('Qué pasó y dónde mirar, según el modelo conectado; antes ves lo que se enviaría')
         available = ['Cuerpo', 'Headers', 'Pruebas', 'Tiempos', 'Diff'] if result is not None else []
         if tab['conn']:
             available.append('Conectividad')

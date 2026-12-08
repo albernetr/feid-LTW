@@ -75,3 +75,39 @@ def test_the_evidence_of_a_run_never_carries_the_secret(project, call, sample_ap
     for format in ('md', 'html'):
         text = FILE(project('execution.evidence_report.export', record_id=record['id'], format=format)).decode('utf-8')
         assert 'items' in text and 'tok-secreto-456' not in text, format
+
+
+# --------------------------------------------------------------------------- explaining a failure
+
+def _unsaved_failure(project, sample_app, **request):
+    """A try in the bench that came back 401 (the service asks for a token), with nothing saved behind it."""
+    env = project.environment(sample_app.url)
+    sent = project('execution.requests.send', request={'environment_id': env, 'url': '/api/items', **request})
+    assert sent['result']['http_status'] == 401
+    return sent['execution']
+
+
+def test_a_failure_is_explained_after_showing_what_would_leave_the_machine(project, sample_app, model, call):
+    call('governance.secrets.store', name='CLAVE_EXPLICAR', value='tok-explicar-987')
+    unsaved = _unsaved_failure(project, sample_app, headers={'X-Clave': '{{secret:CLAVE_EXPLICAR}}'})
+    preview = project('execution.failure.explain', unsaved=unsaved, send=False)
+    assert preview['answer'] is None and model.requests == []              # looking is not sending
+    assert '/api/items' in preview['user'] and '401' in preview['user']
+    assert 'tok-explicar-987' not in preview['user']
+    asked = project('execution.failure.explain', unsaved=unsaved, send=True)
+    assert asked['answer'].startswith('**Qué pasó**')
+    sent = model.requests[-1]['body']['messages'][-1]['content']
+    assert sent == preview['user'] and 'tok-explicar-987' not in json.dumps(model.requests)
+
+
+def test_a_failure_cannot_be_explained_without_a_model_or_with_one_that_may_not_receive_data(
+        project, sample_app, call, refused):
+    unsaved = _unsaved_failure(project, sample_app)
+    with refused('PRECONDITION_FAILED'):                                         # none in use
+        project('execution.failure.explain', unsaved=unsaved, send=True)
+    saved = call('governance.models.save', name='nube', provider='openai', endpoint='https://modelo.example.com/v1',
+                 model='x', secret_ref='')
+    call('governance.models.activate', model_id=saved['model']['id'])
+    assert project('execution.failure.explain', unsaved=unsaved, send=False)['user']      # the preview needs no model
+    with refused('PRECONDITION_FAILED'):                                         # cloud, not allowed to leave
+        project('execution.failure.explain', unsaved=unsaved, send=True)

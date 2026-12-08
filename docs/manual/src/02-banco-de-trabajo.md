@@ -371,7 +371,9 @@ Intercambia casos y fallos con otros agentes (capítulo [17](#cap-17)).
 
 Necesita un modelo conectado. Si no lo hay, **Ir a Modelos de IA** te lleva a conectarlo. **Modelo activo** cambia entre los modelos registrados.
 
-- **Explicar el último fallo**: **Ver exactamente lo que se enviará** muestra el texto antes de mandarlo; **Explicar con el modelo** lo envía y muestra la respuesta.
+- **Explicar el último fallo**: **Ver exactamente lo que se enviará** muestra el texto antes de mandarlo (los secretos ya van quitados, y dice si sale hacia un modelo de esta máquina o de fuera); **Explicar con el modelo** lo envía y muestra la respuesta: qué pasó, causa más probable, dónde corregir y siguiente paso. Cuenta como fallo un error, una prueba que no pasa o una respuesta 4xx/5xx, aunque la petición aún no tenga pruebas. La respuesta no se guarda.
+
+Lo mismo está donde ves el fallo, sin abrir este panel: **Explicar con IA**, junto a **Ver detalle y evidencia** bajo la respuesta, y **Explicar el fallo con IA** en el detalle de una ejecución que falló.
 - **Generar casos con el modelo**: escribe **Qué quieres probar**, elige si quieres un **Contrato OpenAPI como contexto** y pulsa **Generar especificación**. Si es válida, puedes **Cargar el primer caso** o **Importar todo al proyecto**. No se guarda nada hasta que lo importas.
 
 ## 6.15 Atajos y trucos

@@ -523,3 +523,14 @@ Decisiones (2026-12-05):
 Decisiones de la fase 1 (2026-12-05): los archivos de multipart se guardan en la base (adjuntos de `materialization`, hasta 5 MB por archivo) para que viajen con la prueba en una base compartida y con Importar/Exportar; OAuth2 con *client credentials* y *password* (*authorization code*, después); un solo `AuthSpec` para el ambiente y la petición (quedó en `shared_kernel`, ver WB-6) (el ambiente también gana Basic y OAuth2); parámetros de ruta con `:nombre`, además de las `{{variables}}`.
 
 Fuera de este cierre: WB-23 Mock servers (desde el contrato OpenAPI, las interfaces observadas y las respuestas fijadas), después del asistente de IA.
+
+## Asistente de IA (después del banco)
+
+Decisión (2026-12-07): empezar por **explicar y diagnosticar fallos**, que ya existía para corridas y respuestas del banco (`execution.failure.explain`, con vista previa de lo que sale y respeto del permiso de la nube). Etapas: **AI-1** pruebas de la explicación y que una respuesta ≥ 400 cuente como fallo; **AI-2** la explicación donde se ve el fallo; **AI-3** la documentación de la prueba y de la colección en el contexto; **AI-4** preguntas de seguimiento sobre el mismo fallo, en un hilo de la persona.
+
+| ID | Estado |
+|---|---|
+| AI-1 | ✅ 2026-12-07: dos pruebas de integración (vista previa sin enviar y sin el secreto; sin modelo y con un modelo de la nube no autorizado se rehúsa) y `failing()` cuenta `outcome` FAILED, no solo ERROR |
+| AI-2 | ✅ 2026-12-07: `shared/failure_explanation.py` (vista previa → preguntar → respuesta), usada en el panel Asistente IA (que dejó su copia), en un diálogo junto a la respuesta del banco («Explicar con IA») y en el detalle de una ejecución fallida; verificado en vivo con el modelo local en uso |
+| AI-3 | |
+| AI-4 | |

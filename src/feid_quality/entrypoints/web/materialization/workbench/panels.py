@@ -14,6 +14,7 @@ from feid_quality.entrypoints.web.design_system.components import confirm, guard
 from feid_quality.entrypoints.web.shared.widgets import status_chip
 from feid_quality.entrypoints.web.shared import execution_detail, screen_capture
 from feid_quality.entrypoints.web.shared.defect_report import report_dialog
+from feid_quality.entrypoints.web.shared.failure_explanation import explanation_view, failing
 
 from . import drafts
 from .context import Extension, WorkbenchContext
@@ -255,12 +256,6 @@ def _render_batch(context: WorkbenchContext) -> None:
 
 # --------------------------------------------------------------------------- the agents' protocol
 
-def failing(execution: dict | None) -> bool:
-    """The tab's last execution failed (an error, or a check that did not pass)."""
-    return execution is not None and (execution['outcome'] == 'ERROR'
-                                      or any(not e['passed'] for e in execution.get('evaluations', [])))
-
-
 def failure_of(context: WorkbenchContext) -> dict:
     """The ltw.failure/1 of the tab's last execution, on its own (not within a flow)."""
     execution = context.run()
@@ -381,7 +376,7 @@ def _render_agent(context: WorkbenchContext) -> None:
 def _render_ai(context: WorkbenchContext) -> None:
     """Optional model assistant: explain the last failure, generate cases. Off until a connection works; nothing
     it answers is saved unless a person imports it."""
-    state = {'answer': None, 'generated': None, 'busy': False}
+    state = {'generated': None, 'busy': False}
     out = {}
 
     def ref():
@@ -415,22 +410,9 @@ def _render_ai(context: WorkbenchContext) -> None:
             return
         with ui.expansion('Explicar el último fallo', icon='bug_report', value=failing_now).classes('w-full border rounded'):
             if not failing_now:
-                ui.label('Cuando una petición con pruebas falle, aquí podrás pedirle una explicación al modelo.') \
-                    .classes('text-xs text-gray-500')
-            elif not (context.project_id or session.active_project_id()):
-                ui.label('Elige el proyecto activo para pedir la explicación de este fallo.').classes('text-xs text-amber-700')
+                ui.label('Cuando una petición falle, aquí podrás pedirle una explicación al modelo.')                     .classes('text-xs text-gray-500')
             else:
-                preview = session.invoke('execution.failure.explain', {**ref(), 'send': False},
-                                         project_id=context.project_id or session.active_project_id())
-                with ui.expansion('Ver exactamente lo que se enviará', icon='visibility') \
-                        .classes('w-full border rounded').props('dense'):
-                    source_text(preview['user'], '200px')
-                ui.button('Explicar con el modelo', icon='auto_awesome', on_click=guard(explain)) \
-                    .props('dense size=sm no-caps').set_enabled(not state['busy'])
-                if state['answer']:
-                    ui.markdown(state['answer']).classes('w-full text-sm')
-                    ui.label('Sugerencia del modelo: contrástala con la evidencia antes de actuar.') \
-                        .classes('text-xs text-gray-500')
+                explanation_view(ref(), context.project_id or session.active_project_id())
         with ui.expansion('Generar casos con el modelo', icon='playlist_add_check', value=state['generated'] is not None) \
                 .classes('w-full border rounded'):
             description = ui.textarea('Qué quieres probar').props('outlined dense autogrow').classes('w-full')
@@ -462,21 +444,6 @@ def _render_ai(context: WorkbenchContext) -> None:
                     ui.label('El modelo no logró una especificación válida; esto es lo que devolvió:') \
                         .classes('text-xs text-gray-500')
                     ui.code(result['raw'][:3000], language='json').classes('w-full').style('max-height:200px;overflow:auto')
-
-    async def explain():
-        state['busy'] = True
-        ui.notify('Consultando al modelo…')
-        try:
-            asked = await run.io_bound(session.in_background(
-                'execution.failure.explain', {**ref(), 'send': True},
-                project_id=context.project_id or session.active_project_id()))
-            state['answer'] = asked['answer']
-        except ValueError as exc:
-            state['answer'] = None
-            ui.notify(str(exc), type='negative', multi_line=True)
-        finally:
-            state['busy'] = False
-            view.refresh()
 
     async def generate(text, component_id):
         if not context.project_id:

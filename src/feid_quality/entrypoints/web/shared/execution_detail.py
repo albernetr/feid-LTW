@@ -11,6 +11,7 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, guard, local_time, source_text
+from feid_quality.entrypoints.web.shared.failure_explanation import explanation_view
 from feid_quality.entrypoints.web.shared.timeline_view import draw_timeline
 from feid_quality.platform.files import evidence_folder
 
@@ -328,6 +329,9 @@ def show(project_id: str, record_id: str | None = None, *, unsaved: dict | None 
             _http(record, project_id)
         if kind in ('api', 'ui'):
             _verdict(record, project_id, state)
+            if record['status'] in FAILED:
+                with ui.expansion('Explicar el fallo con IA', icon='auto_awesome').classes('w-full border rounded')                         .mark('run-explain'):
+                    explanation_view(record['source'], project_id)
         if kind not in ('screenshot', 'video'):
             _evidence_actions(record, project_id, state)
             if record['status'] in FAILED and kind in ('api', 'ui'):
