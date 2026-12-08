@@ -166,3 +166,39 @@ def test_a_follow_up_question_goes_with_the_report_and_what_was_said_and_the_que
     long = 'p' * 20000                                                                # a huge question: the report gives way
     cut = project('execution.failure.follow_up', unsaved=unsaved, question=long, send=False)['user']
     assert cut.endswith('p' * 3000) and '/api/items' in cut and len(cut) < 14100
+
+
+# --------------------------------------------------------------------------- proposing checks for a request (AI-5)
+
+ANSWER = {'http_status': 200, 'duration_ms': 42, 'headers': {'content-type': 'application/json', 'set-cookie': 'sid=zzz'},
+          'body': json.dumps({'id': 7, 'name': 'café', 'created_at': '2026-01-01T00:00:00Z'})}
+
+
+def test_proposed_checks_are_shown_first_and_never_carry_a_secret(project, model, call):
+    call('governance.secrets.store', name='CLAVE', value='tok-secreto-789')
+    answer = {**ANSWER, 'body': json.dumps({'id': 7, 'token': 'tok-secreto-789'})}
+    before = len(model.requests)
+    seen = project('materialization.assertions.propose', method='GET', path='/api/items/7', answer=answer,
+                   volatile=['$.created_at'], documentation='El id es numérico')
+    assert seen['proposals'] is None and len(model.requests) == before            # nothing was asked
+    assert 'GET /api/items/7' in seen['user'] and '$.created_at' in seen['user'] and 'El id es numérico' in seen['user']
+    assert 'tok-secreto-789' not in seen['user'] and 'sid=zzz' not in seen['user']   # secret value and Set-Cookie stay
+
+
+def test_each_proposed_check_is_validated_tried_on_the_answer_and_only_offered(project, model, refused):
+    rules = [{'type': 'json_equals', 'path': '$.name', 'expected': 'té', 'reason': 'el nombre'},      # does not hold
+             {'type': 'status', 'expected': 200, 'reason': 'el servicio responde'},
+             {'type': 'json_type', 'path': '$.id', 'expected': 'integer', 'reason': 'el id es numérico'},
+             {'type': 'json_exists', 'path': '$.name', 'reason': 'ya la tiene'},                       # already on the request
+             {'type': 'inventada', 'reason': 'no existe'},
+             {'type': 'json_exists', 'path': 'id', 'reason': 'ruta sin $'}]
+    model.server.replies.append('```json\n' + json.dumps({'rules': rules}) + '\n```')
+    found = project('materialization.assertions.propose', method='GET', path='/api/items/7', answer=ANSWER, send=True,
+                    existing=[{'type': 'json_exists', 'path': '$.name'}])
+    assert [p['rule']['type'] for p in found['proposals']] == ['status', 'json_type', 'json_equals']   # holding ones first
+    assert [p['holds'] for p in found['proposals']] == [True, True, False]
+    assert found['proposals'][0]['reason'] == 'el servicio responde' and found['proposals'][2]['actual']
+    assert 'reason' not in found['proposals'][0]['rule'] and len(found['dropped']) == 2
+    model.server.replies += ['no es JSON'] * 2
+    with refused('PRECONDITION_FAILED'):
+        project('materialization.assertions.propose', method='GET', path='/x', answer=ANSWER, send=True)

@@ -38,6 +38,8 @@ Un caso sin pruebas se puede guardar, pero al ejecutarlo no pasa: sin una regla 
 
 Los campos que suelen cambiar se rellenan solos en **Ignorar campos** tras enviar. **Generar pruebas** reemplaza las reglas que tengas.
 
+**Proponer con IA** (necesita un modelo conectado) le pide al modelo reglas a partir de la última respuesta y de la documentación de la prueba. **Ver exactamente lo que se enviará** muestra el texto antes (sin secretos ni `Set-Cookie`). Cada propuesta trae su razón y se **prueba contra esa misma respuesta**: las que se cumplen vienen marcadas; las que no, sin marcar y con lo que se encontró. Las inválidas y las que ya tienes se descartan. **Agregar las marcadas** las suma a tus reglas sin quitar ninguna; son sugerencias, contrástalas con el contrato.
+
 **Agregar validación del contrato** agrega una regla **JSON Schema** con lo que el contrato declara para la respuesta 2xx de esa operación. Busca la operación con el mismo método y ruta en el componente de la prueba o, si no tiene, en los componentes del proyecto. Si el contrato no la declara o no declara un schema, lo dice.
 
 > **Respuestas que cambian.** **Respuesta exacta** sirve cuando las entradas y los datos son fijos. Si la respuesta crece o cambia, usa datos estables o **Solo estructura**.

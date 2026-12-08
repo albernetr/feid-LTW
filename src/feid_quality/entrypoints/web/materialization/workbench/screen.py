@@ -36,7 +36,8 @@ from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import badge, confirm, guard, highlighted_input, key_value_rows
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.design_system.tokens import BORDER
-from feid_quality.entrypoints.web.shared import execution_detail, failure_explanation, report_export, run_follow
+from feid_quality.entrypoints.web.shared import (
+    execution_detail, failure_explanation, report_export, rule_proposals, run_follow)
 from feid_quality.entrypoints.web.shared.failure_explanation import failing
 
 from feid_quality.entrypoints.web.shared.auth_editor import auth_editor
@@ -1773,12 +1774,32 @@ class _Workbench:
             draft['assertions'] = session.invoke('materialization.assertions.snapshot', {
                 'http_status': result['http_status'], 'body': result.get('body') or '', 'mode': mode.value,
                 'ignore': paths})['assertions']
-            self.W['tests_refresh']()
+            self.W['tests_refresh'].refresh()
             ui.notify(f'{len(draft["assertions"])} prueba(s) generadas desde la respuesta', type='positive')
         ui.button('Generar pruebas', icon='auto_fix_high', on_click=guard(generate)).props('outline dense no-caps') \
             .mark('wb-generate-tests')
         ui.label('Se reemplazan las pruebas actuales. Los campos que suelen cambiar se rellenan tras enviar.') \
             .classes('text-xs text-gray-500')
+        ui.separator()
+
+        def proposal_source():
+            result = self.tab['result']
+            if not result or result.get('status') == 'error':
+                raise ValueError('Primero envía una petición que obtenga respuesta')
+            return {'method': draft['method'], 'path': draft['url'], 'request_body': draft.get('body') or '',
+                    'answer': {key: result.get(key) for key in ('http_status', 'duration_ms', 'headers', 'body')},
+                    'existing': draft['assertions'], 'volatile': list(tab['volatile']),
+                    'documentation': draft.get('docs') or ''}
+
+        def add_proposed(rules):
+            draft['assertions'] = draft['assertions'] + rules
+            self.W['tests_refresh'].refresh()
+            ui.notify(f'{len(rules)} regla(s) agregada(s) a las que ya tenía', type='positive')
+        ui.button('Proponer con IA', icon='auto_awesome',
+                  on_click=guard(lambda: rule_proposals.propose_dialog(proposal_source, add_proposed,
+                                                                       self.pid or session.active_project_id()))) \
+            .props('outline dense no-caps').mark('wb-propose-rules') \
+            .tooltip('El modelo propone reglas desde la respuesta; tú eliges cuáles agregar (no reemplaza las que hay)')
         ui.separator()
 
         def add_contract():
@@ -1788,7 +1809,7 @@ class _Workbench:
             if not found['rule']:
                 raise ValueError(found['problem'])
             draft['assertions'] = [r for r in draft['assertions'] if r != found['rule']] + [found['rule']]
-            self.W['tests_refresh']()
+            self.W['tests_refresh'].refresh()
             ui.notify(f'Validación del contrato agregada: {found["operation"]} de «{found["component"]}»',
                       type='positive')
         ui.button('Agregar validación del contrato', icon='verified', on_click=guard(add_contract)) \

@@ -55,7 +55,7 @@ def assertion_rows(get_rules, get_results=lambda: [], on_change=None, get_paths=
             ui.label('Sin pruebas. Agrégalas o genéralas desde la respuesta.').classes('text-gray-500 text-sm')
         line = f'1px solid {BORDER}'
         # A compact table, one line per rule (the result, its type, its fields), as the key/value tables
-        table = ui.element('div').classes('w-full').style(f'border:{line};border-radius:6px;overflow:hidden') \
+        table = ui.element('div').classes('w-full shrink-0').style(f'border:{line};border-radius:6px;overflow:hidden') \
             .mark('assertion-table') if rules else None
         for index, rule in enumerate(rules):
             fields = _assertion_vocabulary()['types'].get(rule['type'], {}).get('fields', [])

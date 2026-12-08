@@ -150,6 +150,14 @@ spec_generation_messages = _spec_generation.messages
 spec_repair_prompt = _spec_generation.repair_prompt
 
 
+# --------------------------------------------------------------------------- checks proposed by the AI model (AI-5)
+from .application import rule_proposal as _rule_proposal  # noqa: E402
+
+__all__ += ['rule_proposal_messages', 'read_rule_proposals']
+rule_proposal_messages = _rule_proposal.messages
+read_rule_proposals = _rule_proposal.read_proposals
+
+
 # --------------------------------------------------------------------------- from a specification (CR-9)
 from .application import from_specification  # noqa: E402,F401
 from .domain.step_proof import REQUEST_KEYS, is_proven, proof  # noqa: E402

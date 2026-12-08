@@ -22,6 +22,7 @@ from feid_quality.platform.persistence.engine import short_transaction
 from feid_quality.platform.persistence.schema import utc_now
 from feid_quality.shared_kernel.effects import EffectClass
 from feid_quality.shared_kernel.errors import InvalidValue, NotFound, PreconditionFailed
+from feid_quality.shared_kernel.model_text import clip, json_object
 
 from ..context import CapabilityContext
 from ..descriptor import Capability
@@ -565,6 +566,72 @@ def _snapshot(ctx: CapabilityContext, data: SnapshotInput) -> SnapshotOutput:
         raise InvalidValue(str(exc)) from exc
 
 
+class ProposeRulesInput(_Model):
+    method: str = Field('GET', max_length=16)
+    path: str = Field('', max_length=4000, description='La ruta o URL de la petición, como la ve quien la prueba')
+    request_body: str = Field('', max_length=200_000, description='Lo que se envió, si algo')
+    answer: dict = Field(..., description='{http_status, duration_ms, headers, body} de la respuesta observada')
+    existing: list[dict] = Field([], max_length=100, description='Las reglas que la petición ya tiene')
+    volatile: list[str] = Field([], max_length=100, description='Rutas JSON cuyo valor cambia entre llamadas')
+    documentation: str = Field('', max_length=20000, description='Lo que se escribió de la prueba')
+    send: bool = Field(False, description='false: solo lo que se enviaría (para mostrarlo antes); true: preguntarle')
+
+
+class RuleProposal(BaseModel):
+    rule: dict
+    reason: str
+    holds: bool = Field(description='Si la regla se cumple en la respuesta de la que se partió')
+    actual: object = Field(None, description='Lo que se encontró, cuando la regla no se cumple')
+    description: str = Field(description='La regla dicha en palabras')
+
+
+class ProposeRulesOutput(BaseModel):
+    system: str
+    user: str = Field(description='Lo que sale de esta máquina, con los secretos ya quitados')
+    proposals: list[RuleProposal] | None = Field(description='Las que se cumplen primero; None si no se le preguntó')
+    dropped: list[str] = Field([], description='Lo que el modelo escribió y no es una regla válida (o ya estaba)')
+
+
+def _propose_rules(ctx: CapabilityContext, data: ProposeRulesInput) -> ProposeRulesOutput:
+    """Checks the AI model suggests for a request, from the answer it got. Each one is validated like a rule typed by
+    hand and tried against that same answer; a person picks which to add. Nothing is changed here."""
+    answer = data.answer
+    sensitive = {name.lower() for name in execution.SENSITIVE_HEADERS}
+    shown = {'http_status': answer.get('http_status'), 'duration_ms': answer.get('duration_ms'),
+             'body': answer.get('body') or '',
+             'headers': {k: v for k, v in (answer.get('headers') or {}).items() if str(k).lower() not in sensitive}}
+    system, user = materialization.rule_proposal_messages(
+        {'method': data.method, 'path': data.path, 'body': data.request_body}, shown, data.existing, data.volatile,
+        data.documentation)
+    user = governance.redact_secrets(ctx.connection, user)
+    if not data.send:
+        return ProposeRulesOutput(system=system, user=user, proposals=None)
+    proposals, dropped = [], []
+    for _ in range(2):                                    # the second round repairs an answer that is not a rule list
+        try:
+            raw = governance.ask_model(ctx.connection, system, user)
+        except governance.ModelUnavailable as exc:
+            raise PreconditionFailed(str(exc)) from exc
+        try:
+            proposals, dropped = materialization.read_rule_proposals(json_object(raw), data.existing)
+            break
+        except ValueError as exc:
+            problem = str(exc)
+            user = clip(user.split('\n\nTu respuesta anterior')[0] + '\n\nTu respuesta anterior no servía '
+                        f'({problem}); devuelve solo el objeto JSON {{"rules": [...]}}.')
+    else:
+        raise PreconditionFailed(f'El modelo no devolvió reglas que se puedan leer: {problem}')
+    checked = execution.check_rules(int(answer.get('http_status') or 0), shown['headers'], shown['body'],
+                                    float(answer.get('duration_ms') or 0), [p['rule'] for p in proposals])
+    ports = FailureReportPorts(ctx.connection)
+    found = [RuleProposal(rule=p['rule'], reason=p['reason'], holds=c['passed'],
+                          actual=None if c['passed'] else c['actual'],
+                          description=execution.describe_rule(p['rule'], ports))
+             for p, c in zip(proposals, checked)]
+    return ProposeRulesOutput(system=system, user=user, proposals=sorted(found, key=lambda p: not p.holds),
+                              dropped=dropped)
+
+
 class AnswerBriefInput(_Model):
     request: RequestIn
     answer: dict = Field(..., description='{http_status, duration_ms, headers, body, assertions, error} de la respuesta')
@@ -1021,6 +1088,10 @@ CAPABILITIES = [
     Capability('materialization.assertions.snapshot', 'Genera las reglas de una petición desde una respuesta '
                'observada: solo el código, la estructura o el cuerpo exacto (ignorando campos).', EffectClass.READ,
                SnapshotInput, SnapshotOutput, _snapshot),
+    Capability('materialization.assertions.propose', 'Reglas que el modelo de IA propone para una petición, a partir de '
+               'la respuesta que dio: cada una con su razón, ya validada y probada contra esa respuesta; sin `send`, '
+               'solo lo que se le enviaría. No cambia la petición.', EffectClass.SUGGEST, ProposeRulesInput,
+               ProposeRulesOutput, _propose_rules),
     Capability('execution.requests.implementation_parts', 'Una pestaña del banco (petición, prueba UI o '
                'conversación) como implementación para guardar; sin ambiente propio, le da el del proyecto para esa '
                'dirección (lo crea si falta).', EffectClass.WRITE, PartsInput, PartsOutput, _parts, requires_project=True),

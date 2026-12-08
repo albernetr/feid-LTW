@@ -48,6 +48,12 @@ def _default_reply(user):
         if isinstance(item.get('title'), str):
             item['title'] += ' (refinada)'
         return json.dumps(item, ensure_ascii=False)
+    if user.startswith('## Petición') and '## Respuesta' in user:   # materialization.assertions.propose
+        return json.dumps({'rules': [
+            {'type': 'status', 'expected': 200, 'reason': 'El servicio debe responder 200.'},
+            {'type': 'json_equals', 'path': '$.status', 'expected': 'ok', 'reason': 'Indica que el servicio está sano.'},
+            {'type': 'json_exists', 'path': '$.version', 'reason': 'Se espera que informe su versión.'},
+            {'type': 'inventada', 'reason': 'Esta no es una regla válida.'}]})
     if 'Conversación:' in user:   # llm.judge_conversation (veredicto de una conversación de Chat)
         return json.dumps({'pass': True, 'reasoning': 'La conversación cumple con lo pedido en el criterio.'})
     if 'Objetivo de la conversación' in user or 'Conversación hasta ahora' in user:   # llm.suggest_next_turn
