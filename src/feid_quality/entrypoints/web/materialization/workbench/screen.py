@@ -635,6 +635,7 @@ class _Workbench:
         """The model's explanation of the tab's last run (the entry of the history when it counted, the try otherwise)."""
         tab = self.tab
         source = {'record_id': tab['run']['id']} if tab.get('counted') else {'unsaved': tab['run']}
+        source.update(drafts.explanation_context(tab['draft']))
         failure_explanation.explain_dialog(source, self.pid or session.active_project_id())
 
     def _explore(self, kind, draft, response, summary, project_id):

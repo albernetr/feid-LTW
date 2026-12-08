@@ -74,6 +74,16 @@ def snapshot(draft: dict) -> dict:
     return copy.deepcopy({k: v for k, v in draft.items() if k not in ('source', 'docs')})   # its docs: its note
 
 
+def explanation_context(draft: dict) -> dict:
+    """What the model may know besides the failure (AI-3): the tab's documentation as it is written now, and the
+    collection item it came from (its collection and folders have their own)."""
+    found = {'documentation': draft.get('docs') or ''}
+    source = draft.get('source') or {}
+    if source.get('type') == 'collection_item':
+        found['collection_item_id'] = source['id']
+    return found
+
+
 def from_item(item: dict, collection: dict) -> dict:
     """A tab from a collection item (capability output, with its request)."""
     kind = STEP_KINDS.get(item['kind'], 'api')

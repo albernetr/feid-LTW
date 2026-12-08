@@ -14,7 +14,7 @@ __all__ = [
     'MAX_BODY_STORED', 'ExplorationRecord', 'ExplorationSession', 'SessionKind', 'SessionScope',
     'record', 'history', 'get_record', 'get_session', 'set_star',
     'delete_record', 'clear_history', 'delete_for_project', 'Collection', 'CollectionItem', 'create_collection', 'collections', 'get_collection', 'update_collection',
-    'delete_collection', 'add_item', 'get_item', 'update_item', 'delete_item',
+    'delete_collection', 'add_item', 'get_item', 'item_documentation', 'update_item', 'delete_item',
 ]
 
 
@@ -92,6 +92,10 @@ def add_item(connection: Connection, **fields) -> CollectionItem:
 
 def get_item(connection: Connection, item_id: str, actor_id: str, project_id: str | None):
     return _collections.item_for(SqlCollectionRepository(connection), item_id, actor_id, project_id)
+
+
+def item_documentation(connection: Connection, item_id: str, actor_id: str, project_id: str | None) -> list[tuple[str, str]]:
+    return _collections.documentation_of(SqlCollectionRepository(connection), item_id, actor_id, project_id)
 
 
 def update_item(connection: Connection, item_id: str, **fields) -> CollectionItem:

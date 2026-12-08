@@ -403,6 +403,10 @@ def _failure(ctx: CapabilityContext, data: FailureInput) -> FailureOutput:
 
 class ExplainInput(RecordRef):
     send: bool = Field(False, description='false: solo lo que se enviaría (para mostrarlo antes); true: preguntarle')
+    documentation: str = Field('', max_length=20000, description='Lo que se escribió de la prueba tal como la ve quien '
+                               'pregunta (puede tener cambios sin guardar); vacío: la de la prueba guardada, si la hay')
+    collection_item_id: str | None = Field(None, max_length=36, description='El elemento de colección que se probó: '
+                                           'aporta la documentación de su colección y de sus carpetas')
 
 
 class ExplainOutput(BaseModel):
@@ -411,10 +415,27 @@ class ExplainOutput(BaseModel):
     answer: str | None = Field(description='La explicación del modelo (Markdown), si se le preguntó')
 
 
+def _documentation(ctx: CapabilityContext, data: ExplainInput, view: dict) -> list[tuple[str, str]]:
+    """What the team wrote about the test and where it lives: its collection and folders, then the test itself."""
+    found: list[tuple[str, str]] = []
+    if data.collection_item_id:
+        try:
+            found += exploration.item_documentation(ctx.connection, data.collection_item_id, ctx.actor.id,
+                                                    ctx.project_id)
+        except NotFound:
+            pass                                      # an item that is no longer there only means less context
+    text = data.documentation
+    if not text.strip() and view.get('implementation_id'):
+        saved = materialization.get_implementation(ctx.connection, view['implementation_id'])
+        text = ((saved.attributes if saved else {}) or {}).get('docs') or ''
+    return found + [('La prueba', text)]
+
+
 def _explain(ctx: CapabilityContext, data: ExplainInput) -> ExplainOutput:
     """The model's explanation of why a run failed, from its ltw.failure/1 brief; first, what would be sent."""
-    brief = failure_of_view(ctx.connection, source_view(ctx, data), within_flow=False)
-    system, user = execution.explanation_messages(brief)
+    view = source_view(ctx, data)
+    brief = failure_of_view(ctx.connection, view, within_flow=False)
+    system, user = execution.explanation_messages(brief, _documentation(ctx, data, view))
     user = governance.redact_secrets(ctx.connection, user)
     answer = None
     if data.send:

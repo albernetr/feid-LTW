@@ -111,3 +111,39 @@ def test_a_failure_cannot_be_explained_without_a_model_or_with_one_that_may_not_
     assert project('execution.failure.explain', unsaved=unsaved, send=False)['user']      # the preview needs no model
     with refused('PRECONDITION_FAILED'):                                         # cloud, not allowed to leave
         project('execution.failure.explain', unsaved=unsaved, send=True)
+
+
+def test_what_the_team_wrote_about_a_test_goes_after_the_failure_when_it_is_explained(project, sample_app, model):
+    env = project.environment(sample_app.url)
+    test = project.http('Ver items', 'GET', '/api/items', {'type': 'status', 'expected': 200}, environment=env)
+    project('materialization.implementations.update', implementation_id=test,
+            attributes={'docs': 'Debe devolver la lista **solo** con sesión. Dueño: equipo-pedidos.'})
+    record = project.run(test)
+    assert record['status'] == 'failed'
+    preview = project('execution.failure.explain', record_id=record['id'], send=False)['user']
+    assert 'equipo-pedidos' in preview and 'Documentación del equipo' in preview
+    assert preview.index('/api/items') < preview.index('Documentación del equipo')       # the failure comes first
+    project('execution.failure.explain', record_id=record['id'], send=True)
+    assert 'equipo-pedidos' in model.requests[-1]['body']['messages'][-1]['content']
+    edited = project('execution.failure.explain', record_id=record['id'], send=False,
+                     documentation='Lo que escribí ahora, sin guardar.')['user']
+    assert 'Lo que escribí ahora' in edited and 'equipo-pedidos' not in edited         # what the person sees wins
+
+
+def test_a_try_from_a_collection_brings_the_documentation_of_its_collection_and_folders(project, sample_app):
+    env = project.environment(sample_app.url)
+    made = project('exploration.collections.create', title='API de pedidos', description='Servicio de **pedidos**.')[
+        'collection']
+    other = project('exploration.collections.create', title='Otra', description='Nada que ver con esto.')['collection']
+    for path, docs in (('Items', 'Los items requieren token.'), ('Items / Lectura', 'Solo lecturas.')):
+        project('exploration.collections.folders.create', collection_id=made['id'], path=path)
+        project('exploration.collections.folders.document', collection_id=made['id'], path=path, docs=docs)
+    item = project('exploration.collections.items.add', collection_id=made['id'], kind='HTTP', title='Listar',
+                   request={'method': 'GET'}, folder='Items / Lectura', note='Lista todo.')['item']
+    sent = project('execution.requests.send', request={'environment_id': env, 'url': '/api/items'})['execution']
+    preview = project('execution.failure.explain', unsaved=sent, send=False, collection_item_id=item['id'],
+                      documentation='Lista todo.')['user']
+    order = [preview.index(x) for x in ('API de pedidos', 'Carpeta «Items»', 'Carpeta «Items / Lectura»', 'Lista todo.')]
+    assert order == sorted(order) and 'Nada que ver' not in preview                    # outermost first, only its own
+    assert 'Los items requieren token' in preview and 'Solo lecturas' in preview
+    assert 'Documentación del equipo' not in project('execution.failure.explain', unsaved=sent, send=False)['user']

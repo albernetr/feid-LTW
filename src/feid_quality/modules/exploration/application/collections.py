@@ -292,3 +292,15 @@ def document_folder(repository, collection_id: str, *, actor_id: str, project_id
     updated = dataclasses.replace(collection, updated_at=at, attributes={**collection.attributes, 'folder_docs': kept})
     repository.update_collection(updated)
     return updated
+
+
+def documentation_of(repository, item_id: str, actor_id: str, project_id: str | None) -> list[tuple[str, str]]:
+    """What the people wrote about where an item lives, outermost first: its collection and each folder above it
+    (label, text); the item's own note is the item's documentation, not part of this."""
+    item, collection = item_for(repository, item_id, actor_id, project_id)
+    found = [(f'Colección «{collection.title}»', collection.description or '')]
+    docs, path = collection.attributes.get('folder_docs') or {}, ''
+    for name in (item.folder or '').split(SEPARATOR) if item.folder else []:
+        path = f'{path}{SEPARATOR}{name}' if path else name
+        found.append((f'Carpeta «{path}»', docs.get(path) or ''))
+    return [(label, text.strip()) for label, text in found if text.strip()]

@@ -381,7 +381,8 @@ def _render_ai(context: WorkbenchContext) -> None:
 
     def ref():
         execution = context.run()
-        return {'record_id': execution['id']} if context.counted() else {'unsaved': execution}
+        found = {'record_id': execution['id']} if context.counted() else {'unsaved': execution}
+        return {**found, **drafts.explanation_context(context.draft())}
 
     @ui.refreshable
     def view():

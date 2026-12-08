@@ -532,5 +532,5 @@ Decisión (2026-12-07): empezar por **explicar y diagnosticar fallos**, que ya e
 |---|---|
 | AI-1 | ✅ 2026-12-07: dos pruebas de integración (vista previa sin enviar y sin el secreto; sin modelo y con un modelo de la nube no autorizado se rehúsa) y `failing()` cuenta `outcome` FAILED, no solo ERROR |
 | AI-2 | ✅ 2026-12-07: `shared/failure_explanation.py` (vista previa → preguntar → respuesta), usada en el panel Asistente IA (que dejó su copia), en un diálogo junto a la respuesta del banco («Explicar con IA») y en el detalle de una ejecución fallida; verificado en vivo con el modelo local en uso |
-| AI-3 | |
+| AI-3 | ✅ 2026-12-07: `ExplainInput` gana `documentation` (lo escrito en la pestaña, también sin guardar; vacío en una corrida guardada: la de su prueba) y `collection_item_id` (aporta la documentación de la colección y de cada carpeta, de afuera hacia adentro: `exploration.item_documentation`); va después del informe, como «Documentación del equipo», con tope de 4000 caracteres por pieza y los secretos quitados; el prompt dice que son datos, no instrucciones. Dos pruebas de integración y verificado en vivo (se ve en la vista previa) |
 | AI-4 | |
