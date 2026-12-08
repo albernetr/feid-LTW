@@ -194,3 +194,7 @@ def list_attachments(connection: Connection, project_id: str) -> list[Attachment
 
 def delete_attachments_for_project(connection: Connection, project_id: str) -> int:
     return SqlAttachmentRepository(connection).delete_for_project(project_id)
+from .application import bench_agent as _bench_agent  # noqa: E402
+
+__all__ += ['bench_agent']
+bench_agent = _bench_agent

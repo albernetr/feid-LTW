@@ -37,7 +37,7 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.design_system.tokens import BORDER
 from feid_quality.entrypoints.web.shared import (
-    case_proposals, execution_detail, failure_explanation, report_export, rule_proposals, run_follow)
+    bench_assistant, case_proposals, execution_detail, failure_explanation, report_export, rule_proposals, run_follow)
 from feid_quality.entrypoints.web.shared.failure_explanation import failing
 
 from feid_quality.entrypoints.web.shared.auth_editor import auth_editor
@@ -182,6 +182,21 @@ def _short_target(key):
         return '/' + (parts[3] if len(parts) > 3 else ''), parts[2] if len(parts) > 2 else ''
     except ValueError:
         return key or '', ''
+
+
+def _merge_rows(rows, changes):
+    """Key/value rows with the given entries set (a None value removes the entry); the rest stay as they were."""
+    rows = [dict(r) for r in rows]
+    for key, value in changes.items():
+        found = next((r for r in rows if r['key'] == key), None)
+        if value is None:
+            rows = [r for r in rows if r is not found]
+        elif found is not None:
+            found.update(value=value if isinstance(value, str) else json.dumps(value), on=True)
+        else:
+            rows.append({'on': True, 'key': key, 'value': value if isinstance(value, str) else json.dumps(value),
+                         'description': ''})
+    return rows
 
 
 def workbench_page(item: str = '', method: str = '', path: str = '', environment: str = '', module: str = '',
@@ -638,6 +653,61 @@ class _Workbench:
         source = {'record_id': tab['run']['id']} if tab.get('counted') else {'unsaved': tab['run']}
         source.update(drafts.explanation_context(tab['draft']))
         failure_explanation.explain_dialog(source, self.pid or session.active_project_id())
+
+    # ------------------------------------------------------------------ the AI model working on the bench (AI-7)
+
+    def open_assistant(self):
+        """The conversation with the model about the open request: it reads, proposes, and the person decides."""
+        bench_assistant.assistant_dialog(self._assistant_state, self._apply_assistant_change, self._send_for_assistant,
+                                         self.pid or session.active_project_id())
+
+    def _assistant_state(self):
+        tab = self.tab
+        draft = tab['draft']
+        request = drafts.request_of(draft)
+        result = tab['result']
+        return {'component_id': draft.get('module_id'),
+                'request': {**{k: request[k] for k in ('name', 'method', 'query', 'headers', 'body', 'path_params',
+                                                       'assertions')}, 'url': draft.get('url') or ''},
+                'answer': None if not result or result.get('status') == 'error'
+                else {k: result.get(k) for k in ('http_status', 'duration_ms', 'headers', 'body')},
+                'documentation': draft.get('docs') or ''}
+
+    def _apply_assistant_change(self, change):
+        """One change the model proposed and the person ticked, applied to the open request; says what it did."""
+        draft = self.tab['draft']
+        if change['tool'] == 'add_assertions':
+            fresh = [rule for rule in change['rules'] if rule not in draft['assertions']]
+            draft['assertions'] = draft['assertions'] + fresh
+            done = f'{len(fresh)} regla(s) agregada(s)'
+        else:
+            for key in ('name', 'method', 'url'):
+                if key in change:
+                    draft[key] = change[key]
+            if 'body' in change:
+                draft['body'] = change['body'] or ''
+            for key in ('query', 'headers'):
+                if key in change:
+                    draft[key] = _merge_rows(draft[key], change[key])
+            if 'path_params' in change:
+                draft['path_params'] = {**{k: v for k, v in (draft.get('path_params') or {}).items()
+                                           if change['path_params'].get(k, v) is not None},
+                                        **{k: str(v) for k, v in change['path_params'].items() if v is not None}}
+            done = 'petición cambiada (' + ', '.join(k for k in change if k != 'tool') + ')'
+        self.request_view.refresh()
+        self.chips_view.refresh()
+        return done
+
+    async def _send_for_assistant(self):
+        """Sends the open request as «Enviar» does (the person confirmed) and says what came back, for the model."""
+        await self.send()
+        result = self.tab['result'] or {}
+        if result.get('status') == 'error':
+            return f'No hubo respuesta: {result.get("error")}'
+        checks = result.get('assertions') or []
+        failed = [c for c in checks if not c.get('passed')]
+        return (f'Respuesta {result.get("http_status")} en {result.get("duration_ms")} ms; '
+                + (f'{len(checks) - len(failed)} de {len(checks)} reglas pasaron.' if checks else 'sin reglas.'))
 
     def _explore(self, kind, draft, response, summary, project_id):
         """Records a try that does not count in the person's own history; answers the record's id."""
@@ -1453,6 +1523,7 @@ class _Workbench:
                 .tooltip('Código: curl, Python, JavaScript, C#, Java, PowerShell o Go').mark('wb-code-open')
             ui.button(icon='cookie', on_click=guard(lambda: cookies_view.cookies_dialog(self))) \
                 .props('flat round dense').tooltip('Cookies de este ambiente (u origen)').mark('wb-cookies-open')
+            ui.button(icon='auto_awesome', on_click=guard(self.open_assistant)).props('flat round dense')                 .tooltip('Asistente de IA: mira la respuesta y los contratos y te propone cambios; tú decides')                 .mark('wb-assistant-open')
             for extension in self.extensions_for('toolbar'):
                 extension.render(context)
             self.layout_toggle()

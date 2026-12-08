@@ -1097,6 +1097,105 @@ def _propose_cases(ctx: CapabilityContext, data: ProposeCasesInput) -> ProposeCa
                               cases=[CaseProposal(**case) for case in cases], dropped=dropped)
 
 
+# --------------------------------------------------------------------------- the model working on the bench (AI-7)
+
+class BenchStepInput(_Model):
+    component_id: str | None = Field(None, max_length=36, description='El componente de la petición; vacío: los '
+                                                                      'contratos del proyecto activo')
+    request: dict = Field(..., description='La petición abierta: {name, method, url, query, headers, body, '
+                                           'path_params, assertions}')
+    answer: dict | None = Field(None, description='{http_status, duration_ms, headers, body} de la última respuesta')
+    documentation: str = Field('', max_length=20000, description='Lo que se escribió de la prueba')
+    turns: list[dict] = Field([], max_length=200, description='[{who: user|assistant|note, text}] hasta ahora')
+    message: str = Field('', max_length=20000, description='Lo nuevo que dice la persona (vacío: seguir con lo ocurrido)')
+    send: bool = Field(False, description='false: solo lo que se enviaría (para mostrarlo antes); true: preguntarle')
+
+
+class BenchChange(BaseModel):
+    id: str
+    tool: str
+    change: dict = Field(description='Lo que se aplicaría, ya validado: solo lo que la herramienta permite')
+    description: str
+
+
+class BenchStepOutput(BaseModel):
+    system: str
+    user: str = Field(description='Lo que sale de esta máquina, con los secretos ya quitados')
+    say: str | None = Field(None, description='Lo que dice el modelo; None si no se le preguntó')
+    looked_at: list[str] = Field([], description='Lo que consultó con herramientas de lectura en este turno')
+    changes: list[BenchChange] = Field([], description='Lo que propone cambiar; nada se aplica solo')
+    dropped: list[str] = Field([], description='Lo que pidió y no se puede (o no es válido)')
+
+
+BENCH_ROUNDS = 3        # model answers per step: read tools are answered between them
+
+
+def _bench_operations(ctx: CapabilityContext, component_id: str | None) -> list:
+    return [(component.name, operation) for component in _contract_components(ctx, component_id) or []
+            for operation in component.definition.get('operations') or []]
+
+
+def _bench_step(ctx: CapabilityContext, data: BenchStepInput) -> BenchStepOutput:
+    """One turn of the model working on the bench: it reads what it needs (the response, the contracts) and answers with
+    what it says and what it would change. Nothing is changed, sent or saved here."""
+    agent = materialization.bench_agent
+    sensitive = tuple(execution.SENSITIVE_HEADERS)
+    operations = _bench_operations(ctx, data.component_id)
+    answer = data.answer
+    results: list[str] = []
+    looked: list[str] = []
+
+    def prompt():
+        system, user = agent.messages(data.request, answer, data.turns, data.message, data.documentation, results,
+                                      sensitive)
+        return system, governance.redact_secrets(ctx.connection, user)
+    system, user = prompt()
+    if not data.send:
+        return BenchStepOutput(system=system, user=user)
+    say, calls, problem = '', [], ''
+    for round_number in range(BENCH_ROUNDS):
+        for _ in range(2):                                # the second try repairs an answer that is not the protocol
+            try:
+                raw = governance.ask_model(ctx.connection, system, user)
+            except governance.ModelUnavailable as exc:
+                raise PreconditionFailed(str(exc)) from exc
+            try:
+                say, calls = agent.read_reply(json_object(raw))
+                problem = ''
+                break
+            except ValueError as exc:
+                problem = str(exc)
+                user = clip(user.split('\n\nTu respuesta anterior')[0] + '\n\nTu respuesta anterior no servía '
+                            f'({problem}); devuelve solo el objeto JSON {{"say": "...", "calls": [...]}}.')
+        else:
+            say, calls = raw.strip(), []                    # a model that only talks: its words are the answer
+        reads = [c for c in calls if c.get('tool') in agent.READ_TOOLS]
+        if not reads or round_number == BENCH_ROUNDS - 1:
+            break
+        for call in reads:
+            tool = call['tool']
+            if tool == 'find_operations':
+                looked.append(f'buscó operaciones «{call.get("text", "")}»')
+                results.append(f'find_operations «{call.get("text", "")}»:\n'
+                               + agent.find_operations(operations, str(call.get('text') or '')))
+            elif tool == 'read_operation':
+                looked.append(f'leyó {call.get("method", "")} {call.get("path", "")} del contrato')
+                results.append(f'read_operation {call.get("method", "")} {call.get("path", "")}:\n'
+                               + agent.read_operation(operations, call.get('method') or '', str(call.get('path') or '')))
+            else:
+                looked.append('leyó la respuesta completa')
+                results.append('read_response:\n' + clip((answer or {}).get('body') or '(todavía no hay respuesta)', 6000))
+        system, user = prompt()
+    changes, dropped = [], []
+    for call in (c for c in calls if c.get('tool') not in agent.READ_TOOLS):
+        change, why = agent.check_change(call, sensitive)
+        dropped.extend(why)
+        if change is not None:
+            changes.append(BenchChange(id=f'c{len(changes) + 1}', tool=change['tool'], change=change,
+                                       description=agent.describe_change(change)))
+    return BenchStepOutput(system=system, user=user, say=say, looked_at=looked, changes=changes, dropped=dropped)
+
+
 # --------------------------------------------------------------------------- the browser on the desktop
 
 class AddressInput(_Model):
@@ -1211,6 +1310,10 @@ CAPABILITIES = [
                'del contrato (negativos, de límites, válidos distintos), como variaciones de una petición base y con el '
                'código esperado; sin `send`, solo lo que se le enviaría. No envía ni crea nada.', EffectClass.SUGGEST,
                ProposeCasesInput, ProposeCasesOutput, _propose_cases),
+    Capability('materialization.bench_agent.step', 'Un turno del modelo de IA trabajando en el banco con herramientas: '
+               'lee lo que necesita (la respuesta, los contratos) y contesta con lo que dice y lo que cambiaría '
+               '(editar la petición, agregar reglas, enviarla). Nada se aplica, se envía ni se guarda aquí; sin '
+               '`send`, solo lo que se le enviaría.', EffectClass.SUGGEST, BenchStepInput, BenchStepOutput, _bench_step),
     Capability('execution.requests.contract_rule', 'La regla que valida la respuesta de una petición contra el JSON '
                'Schema que su contrato declara (la operación con el mismo método y ruta).', EffectClass.READ,
                ContractRuleInput, ContractRuleOutput, _contract_rule),

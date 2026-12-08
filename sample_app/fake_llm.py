@@ -48,6 +48,15 @@ def _default_reply(user):
         if isinstance(item.get('title'), str):
             item['title'] += ' (refinada)'
         return json.dumps(item, ensure_ascii=False)
+    if user.startswith('## Banco de trabajo'):   # materialization.bench_agent.step
+        if '## Resultados de herramientas' in user:
+            return json.dumps({'say': 'Encontré la operación: apunto la petición a ella y compruebo el código.', 'calls': [
+                {'tool': 'set_request', 'method': 'GET', 'url': '/datasets/:dataset_id', 'path_params': {'dataset_id': '1'}},
+                {'tool': 'add_assertions', 'rules': [{'type': 'status', 'expected': 200}, {'type': 'inventada'}]},
+                {'tool': 'send'}]})
+        if 'Lo ocurrido: Envié la petición' in user:
+            return json.dumps({'say': 'Con esa respuesta la petición queda como esperabas.', 'calls': []})
+        return json.dumps({'say': 'Busco la operación en el contrato.', 'calls': [{'tool': 'find_operations', 'text': 'dataset'}]})
     if user.startswith('## Operación del contrato'):   # materialization.cases.propose
         return json.dumps({'cases': [
             {'name': 'Dataset que no existe', 'reason': 'Un id desconocido debe dar «no encontrado».', 'expected_status': 404,

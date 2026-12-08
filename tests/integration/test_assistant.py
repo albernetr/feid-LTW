@@ -254,3 +254,42 @@ def test_each_proposed_case_is_validated_completed_from_the_base_and_only_offere
     model.server.replies += ['no es JSON'] * 2
     with refused('PRECONDITION_FAILED'):
         project('materialization.cases.propose', component_id=orders, method='POST', path='/orders', send=True)
+
+
+# --------------------------------------------------------------------------- the model working on the bench (AI-7)
+
+OPEN = {'name': 'crear pedido', 'method': 'POST', 'url': '/orders', 'query': {}, 'body': '{"qty": 2}', 'path_params': {},
+        'headers': {'Authorization': 'Bearer tok-secreto-789', 'X-Tenant': 'acme'}, 'assertions': []}
+
+
+def test_the_bench_assistant_shows_what_it_would_send_without_secrets_and_asks_nothing(project, model, call):
+    call('governance.secrets.store', name='CLAVE', value='tok-secreto-789')
+    before = len(model.requests)
+    seen = project('materialization.bench_agent.step', request=OPEN, documentation='La cantidad es por línea',
+                   answer={'http_status': 201, 'duration_ms': 9, 'headers': {'Set-Cookie': 'sid=zzz'}, 'body': '{"id": 1}'},
+                   turns=[{'who': 'user', 'text': 'hola'}], message='agrega reglas')
+    assert seen['say'] is None and len(model.requests) == before
+    assert 'POST /orders' in seen['user'] and 'La cantidad es por línea' in seen['user'] and 'agrega reglas' in seen['user']
+    assert 'tok-secreto-789' not in seen['user'] and 'sid=zzz' not in seen['user'] and 'acme' in seen['user']
+
+
+def test_the_bench_assistant_reads_between_answers_and_only_proposes_what_a_tool_allows(project, model, orders, refused):
+    first = {'say': 'Busco la operación.', 'calls': [{'tool': 'find_operations', 'text': 'orders'},
+                                                      {'tool': 'read_operation', 'method': 'POST', 'path': '/orders'}]}
+    second = {'say': 'Propongo esto.', 'calls': [
+        {'tool': 'set_request', 'method': 'put', 'body': {'qty': 5}, 'query': {'dry': None}},
+        {'tool': 'set_request', 'headers': {'Authorization': 'Bearer otro'}},             # a credential: not allowed
+        {'tool': 'add_assertions', 'rules': [{'type': 'status', 'expected': 201}, {'type': 'inventada'}]},
+        {'tool': 'send'}, {'tool': 'guardar'}]}                                            # saving is not a tool
+    model.server.replies += [json.dumps(first), json.dumps(second)]
+    before = len(model.requests)
+    found = project('materialization.bench_agent.step', component_id=orders, request=OPEN, message='ajusta', send=True)
+    assert len(model.requests) == before + 2 and len(found['looked_at']) == 2           # it read, then answered
+    assert '"maximum": 99' in model.requests[-1]['body']['messages'][-1]['content']      # what the contract says reached it
+    assert [c['tool'] for c in found['changes']] == ['set_request', 'add_assertions', 'send']
+    edit, rules, _ = found['changes']
+    assert edit['change']['method'] == 'PUT' and json.loads(edit['change']['body']) == {'qty': 5}
+    assert rules['change']['rules'] == [{'type': 'status', 'expected': 201}] and len(found['dropped']) == 3
+    model.server.replies += ['dime más, sin JSON'] * 2                                    # a model that only talks
+    talk = project('materialization.bench_agent.step', request=OPEN, message='hola', send=True)
+    assert talk['say'] == 'dime más, sin JSON' and talk['changes'] == []
