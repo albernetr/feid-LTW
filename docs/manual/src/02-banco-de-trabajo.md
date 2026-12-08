@@ -92,7 +92,7 @@ El buscador filtra por nombre y, en el historial, también por método y URL.
 | **Reportar un defecto con la evidencia de esta pestaña** (junto a las pestañas) | Abre el reporte de defecto. |
 | **Guardar** (en el riel del inspector, o **Ctrl+S**) | Guarda la petición. |
 
-![Código de la petición en Python](img/63-codigo-peticion.jpg)
+![Código de la petición en Python](img/63-codigo-peticion.png)
 
 Con un ambiente elegido, una URL completa solo se acepta si es de ese ambiente.
 
@@ -190,7 +190,7 @@ Al enviar ves la línea de estado (por ejemplo **200 OK · 1,4 s · 12,3 KB**, e
 | **Diff** | Las diferencias con tu respuesta anterior al mismo método y URL que esté en tu historial. |
 | **Conectividad** | Solo si la comprobaste. |
 
-![Tiempos por fase de una petición](img/62-tiempos.jpg)
+![Tiempos por fase de una petición](img/62-tiempos.png)
 
 ![Respuesta como árbol plegable](img/12-respuesta-arbol.png)
 
@@ -376,7 +376,7 @@ Necesita un modelo conectado. Si no lo hay, **Ir a Modelos de IA** te lleva a co
 
 ## 6.15 Atajos y trucos
 
-![Búsqueda global con Ctrl+K](img/61-busqueda-global.jpg)
+![Búsqueda global con Ctrl+K](img/61-busqueda-global.png)
 
 | Acción | Cómo |
 |---|---|
