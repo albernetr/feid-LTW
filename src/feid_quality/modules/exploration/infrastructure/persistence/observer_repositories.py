@@ -5,9 +5,10 @@ import dataclasses
 
 from sqlalchemy import Connection, delete, insert, select, update
 
+from ...domain.mock import Mock
 from ...domain.observed_interface import ObservedInterface
 from ...domain.tap import Tap
-from .tables import OBSERVED_EXECUTIONS, OBSERVED_INTERFACES, TAPS
+from .tables import MOCKS, OBSERVED_EXECUTIONS, OBSERVED_INTERFACES, TAPS
 
 
 class _Repository:
@@ -51,6 +52,13 @@ class SqlTapRepository(_Repository):
 
     def on_port(self, port: int) -> Tap | None:
         return self._one(TAPS.c.listen_port == port)
+
+
+class SqlMockRepository(_Repository):
+    table, kind = MOCKS, Mock
+
+    def on_port(self, port: int) -> Mock | None:
+        return self._one(MOCKS.c.listen_port == port)
 
 
 class SqlInterfaceRepository(_Repository):

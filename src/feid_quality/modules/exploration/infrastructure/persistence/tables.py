@@ -115,6 +115,21 @@ TAPS = Table(
     Index(None, 'project_id'),
 )
 
+MOCKS = Table(
+    'mocks', METADATA,
+    Column('id', UUID, primary_key=True),
+    Column('project_id', UUID, ForeignKey('projects.id'), nullable=False),
+    Column('name', Name, nullable=False),
+    Column('listen_port', Number, nullable=False, unique=True),
+    Column('test_item_id', UUID, nullable=False),     # the component whose contract it answers; it may be deleted later
+    Column('revision', Number, nullable=False, server_default='1'),
+    Column('created_by', UUID, nullable=False),
+    Column('created_at', UtcTimestamp, nullable=False),
+    Column('updated_by', UUID, nullable=False),
+    Column('updated_at', UtcTimestamp, nullable=False),
+    Index(None, 'project_id'),
+)
+
 OBSERVED_INTERFACES = Table(
     'observed_interfaces', METADATA,
     Column('id', Unicode(64), primary_key=True),      # a hash of who it is

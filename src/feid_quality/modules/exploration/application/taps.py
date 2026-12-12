@@ -10,15 +10,16 @@ from feid_quality.shared_kernel.errors import Conflict, NotFound
 from ..domain.tap import Tap, free_port
 
 
-def create(repo, *, project_id: str, name: str, listen_port: int, target: str, company: str = '', owner: str = '',
+def create(repo, mocks, *, project_id: str, name: str, listen_port: int, target: str, company: str = '', owner: str = '',
            test_item_id: str | None = None, by: str, at: dt.datetime, tap_id: str | None = None) -> Tap:
     tap = Tap(id=tap_id or str(uuid.uuid4()), project_id=project_id, name=(name or '').strip(),
               company=(company or '').strip(), owner=(owner or '').strip(), listen_port=listen_port,
               target=(target or '').strip(), test_item_id=test_item_id, revision=1, created_by=by, created_at=at,
               updated_by=by, updated_at=at)
     other = repo.on_port(tap.listen_port)
-    if other is not None:
-        raise Conflict(f'El puerto {tap.listen_port} ya lo usa el tap «{other.name}»')
+    mock = mocks.on_port(tap.listen_port)
+    if other is not None or mock is not None:
+        raise Conflict(f'El puerto {tap.listen_port} ya lo usa {f"el tap «{other.name}»" if other else f"el mock «{mock.name}»"}')
     repo.add(tap)
     return tap
 
@@ -37,5 +38,5 @@ def delete(repo, tap_id: str, *, project_id: str) -> Tap:
     return found
 
 
-def suggested_port(repo) -> int:
-    return free_port(t.listen_port for t in repo.list())
+def suggested_port(repo, mocks) -> int:
+    return free_port([t.listen_port for t in repo.list()] + [m.listen_port for m in mocks.list()])

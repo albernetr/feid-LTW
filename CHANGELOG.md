@@ -13,6 +13,7 @@
 - Búsqueda global (Ctrl+K), Ctrl+E para el ambiente, ayuda de atajos (`?`), variables resaltadas dentro de la dirección, vista con varios tipos de prueba a la vez.
 - Modo oscuro (claro, oscuro o el del sistema, por persona) y densidad compacta de campos en toda la aplicación.
 - Asistente de IA en el banco: explicar un fallo donde se ve (con la documentación de la prueba y de su colección) y seguir preguntando; proponer reglas desde la respuesta, probadas contra ella y que tú eliges agregar; proponer casos nuevos (negativos, de límites) para una operación del contrato, que se abren como pestañas sin enviar ni guardar; un asistente que mira la respuesta y los contratos y propone cambios a la petición (editarla, agregar reglas, enviarla) que tú aplicas uno por uno, y también importar un contrato OpenAPI desde una dirección en un componente del proyecto, o dejar la petición en una colección (descarga y escribe solo cuando lo confirmas, viendo adónde); lo hablado sobre una prueba guardada (explicar un fallo y el asistente) se recuerda, solo para ti, y se olvida cuando quieras.
+- Mocks (Observador): un servidor local que responde como el contrato de un componente; contesta con la respuesta fijada en una colección, la última muestra observada o un ejemplo del contrato; `X-Mock-Status` pide otro código declarado.
 
 ### Cambiado
 - La aplicación se rehízo sobre la arquitectura de [docs/architecture](docs/architecture/README.md); la v1 (`app/`) ya no existe.

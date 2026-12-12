@@ -197,6 +197,7 @@ def _delete(ctx: CapabilityContext, data: DeleteInput) -> DeleteOutput:
     projects.delete_sequences_for_project(ctx.connection, ctx.project_id)
     execution.delete_datasets_for_project(ctx.connection, ctx.project_id)
     exploration.delete_taps_for_project(ctx.connection, ctx.project_id)
+    exploration.delete_mocks_for_project(ctx.connection, ctx.project_id)
     exploration.delete_interfaces_for_project(ctx.connection, ctx.project_id)
     exploration.delete_conversations_for_project(ctx.connection, ctx.project_id)
     governance.forget_threads_for_project(ctx.connection, ctx.project_id)

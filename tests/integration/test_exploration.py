@@ -89,6 +89,47 @@ def test_the_recording_proxy_answers_as_its_target(project, sample_app):
     assert answer.status_code == 200 and answer.json() == {'status': 'ok'} and len(heard) == 1
 
 
+def test_a_mock_answers_from_what_was_pinned_then_observed_then_the_contract(project, component, refused):
+    from feid_quality.platform.http.mock_server import MockServer
+
+    def ask(mock_id, method, path, **headers):
+        return project('exploration.mocks.respond', mock_id=mock_id, method=method, path=path, headers=headers)
+    with refused('VALIDATION_ERROR'):       # a component without a contract has nothing to answer with
+        bare = project('test_items.components.register', name='Sin contrato')['item']
+        project('exploration.mocks.create', name='vacío', listen_port=9391, test_item_id=bare['id'])
+    mock = project('exploration.mocks.create', name='demo', listen_port=9391, test_item_id=component['id'])['mock']
+    with refused('CONFLICT'):               # one port, one thing: the taps count too
+        project('exploration.taps.create', name='t', listen_port=9391, target='http://127.0.0.1:1')
+    first = ask(mock['id'], 'GET', '/datasets/DST-0001')
+    assert first['source'] == 'contract' and first['status'] == 200 and 'dataset' in json.loads(first['body'])
+    assert ask(mock['id'], 'GET', '/nada')['status'] == 404 and ask(mock['id'], 'GET', '/datasets/x', **{'x-mock-status': '500'})['status'] == 400
+    tap = project('exploration.taps.create', name='observado', listen_port=9392, target='http://127.0.0.1:1',
+                  test_item_id=component['id'])['tap']
+    project('exploration.taps.record', tap_id=tap['id'], method='GET', path='/datasets/DST-0002', status=200,
+            response_text=json.dumps({'dataset': {'id': 'DST-0002', 'name': 'clientes', 'rows': 5}}), duration_ms=1)
+    seen = ask(mock['id'], 'GET', '/datasets/DST-0009')
+    assert seen['source'] == 'observed' and json.loads(seen['body'])['dataset']['name'] == 'clientes'
+    collection = project('exploration.collections.create', title='fijadas')['collection']
+    project('exploration.collections.items.add', collection_id=collection['id'], title='uno', kind='HTTP',
+            request={'kind': 'api', 'method': 'GET', 'url': '{{base}}/datasets/:dataset_id'},
+            response={'body': '{"dataset": {"id": "FIJO"}}', 'headers': {'content-type': 'application/json'}},
+            summary={'http_status': 200})
+    pinned = ask(mock['id'], 'GET', '/datasets/DST-0001')
+    assert pinned['source'] == 'pinned' and json.loads(pinned['body'])['dataset']['id'] == 'FIJO'
+    heard = []
+    with socket.socket() as free:
+        free.bind(('127.0.0.1', 0))
+        port = free.getsockname()[1]
+    server = MockServer('x', port, lambda m, p, q, h, b: (heard.append((m, p, q)) or (201, 'application/json', '{"ok": 1}', 'contract')))
+    try:
+        answer = httpx.post(f'http://127.0.0.1:{port}/a?b=1', json={}, trust_env=False)
+        preflight = httpx.options(f'http://127.0.0.1:{port}/a', trust_env=False)
+    finally:
+        server.close()
+    assert answer.status_code == 201 and answer.headers['x-mock-source'] == 'contract' and heard == [('POST', '/a', 'b=1')]
+    assert preflight.status_code == 204 and preflight.headers['access-control-allow-origin'] == '*'
+
+
 # --------------------------------------------------------------------------- conversations
 
 def test_a_turn_is_sent_and_its_answer_read(project, chat_app):

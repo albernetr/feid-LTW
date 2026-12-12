@@ -9,6 +9,7 @@ from nicegui import run, ui
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, empty_state, guard, local_time
 from feid_quality.entrypoints.web.shell.frame import frame, protected_page, require_project
+from feid_quality.entrypoints.worker.mocks import mocks as mock_worker
 from feid_quality.entrypoints.worker.taps import taps as worker
 
 ROUTE, DETAIL_ROUTE = '/observer', '/observer/interface'
@@ -111,6 +112,66 @@ def _tap_card(project_id: str, tap: dict) -> None:
             .props('flat round dense color=negative').tooltip('Eliminar')
 
 
+# --------------------------------------------------------------------------- mocks (WB-23)
+
+SOURCE_LABEL = {'pinned': 'fijadas', 'observed': 'observadas', 'contract': 'del contrato', 'none': 'sin ruta'}
+
+
+def _new_mock(project_id: str, suggested_port: int, opened: bool) -> None:
+    contracts = _contracts(project_id)
+    with ui.expansion('Nuevo mock (responde como un contrato)', icon='theater_comedy', value=opened).classes('w-full border rounded'):
+        ui.label('Un mock escucha en tu equipo (127.0.0.1) y responde como el contrato de un componente, sin llamar a nadie. Para cada '
+                 'operación contesta, en este orden: la respuesta que fijaste en una colección, la última muestra que el Observador vio y, '
+                 'si no hay ninguna, un ejemplo del contrato. Con la cabecera X-Mock-Status pides otro código que el contrato declare '
+                 '(un 404, un 422…).').classes('text-sm text-gray-600')
+        if not contracts:
+            ui.label('Ningún componente del proyecto tiene operaciones: importa un contrato en Componentes.').classes('text-sm text-amber-700')
+            return
+        with ui.row().classes('w-full gap-3 items-start no-wrap'):
+            name = ui.input('Nombre').props('outlined dense').classes('w-60').mark('mock-name')
+            port = ui.number('Puerto local', value=suggested_port, min=1024, max=65535, precision=0).props('outlined dense').classes('w-36')
+            component = ui.select(contracts, value=next(iter(contracts)), label='Componente cuyo contrato responde')                 .props('outlined dense').classes('grow').mark('mock-component')
+
+        def create():
+            _invoke('mocks.create', {'name': name.value or contracts[component.value], 'listen_port': int(port.value or 0),
+                                     'test_item_id': component.value}, project_id)
+            session.notify_next('Mock creado. Pulsa «Iniciar» para que responda.', type='positive')
+            ui.navigate.reload()
+        ui.button('Crear mock', icon='add', on_click=guard(create)).props('color=primary').mark('mock-create')
+
+
+def _mock_card(project_id: str, mock: dict) -> None:
+    running = mock_worker.running(mock['id'])
+
+    def toggle():
+        if mock_worker.running(mock['id']):
+            mock_worker.stop(mock['id'])
+        else:
+            mock_worker.start(mock, session.in_background('exploration.mocks.respond', project_id=project_id))
+        ui.navigate.reload()
+
+    def remove():
+        mock_worker.stop(mock['id'])
+        _invoke('mocks.delete', {'mock_id': mock['id']}, project_id)
+        session.notify_next('Mock eliminado', type='positive')
+        ui.navigate.reload()
+
+    def served() -> str:
+        calls = mock_worker.calls(mock['id'])
+        return (f'{sum(calls.values())} llamadas · ' + ', '.join(f'{n} {SOURCE_LABEL.get(k, k)}' for k, n in sorted(calls.items())))             if calls else 'sin llamadas'
+    with ui.card().classes('w-full').props('flat bordered').mark('mock-card'), ui.row().classes('items-center gap-3 w-full no-wrap'):
+        ui.icon('theater_comedy', color='positive' if running else 'grey')
+        with ui.column().classes('gap-0 grow'):
+            ui.label(mock['name']).classes('font-semibold')
+            ui.label(f'http://127.0.0.1:{mock["listen_port"]}  ←  contrato de {mock["component"] or "un componente que ya no existe"} '
+                     f'({mock["operations"]} operaciones)').classes('font-mono text-sm text-gray-600')
+        calls = ui.label(served() if running else 'detenido').classes('text-sm text-gray-500')
+        if running:
+            ui.timer(2.0, lambda: calls.set_text(served()))
+        ui.button('Detener' if running else 'Iniciar', icon='stop' if running else 'play_arrow', on_click=guard(toggle))             .props('outline dense color=' + ('negative' if running else 'positive')).mark('mock-toggle')
+        ui.button(icon='delete', on_click=lambda: confirm(f'¿Eliminar el mock «{mock["name"]}»?', remove))             .props('flat round dense color=negative').tooltip('Eliminar')
+
+
 def _learn_button(project_id: str) -> None:
     async def learn():
         learnt = (await run.io_bound(session.in_background('exploration.interfaces.learn_history', project_id=project_id)))['learnt']
@@ -173,6 +234,10 @@ def observer_page() -> None:
         _new_tap(project_id, found['suggested_port'], not found['taps'])
         for tap in found['taps']:
             _tap_card(project_id, tap)
+        mocks = _invoke('mocks.list', None, project_id)
+        _new_mock(project_id, mocks['suggested_port'], False)
+        for mock in mocks['mocks']:
+            _mock_card(project_id, mock)
         _learn_button(project_id)
         if not interfaces:
             empty_state('Todavía no se ha observado nada. Crea y arranca un tap, o aprende del historial.')

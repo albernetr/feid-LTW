@@ -90,6 +90,18 @@ Los valores de campos con nombres sensibles (`password`, `secret`, `token`, `aut
 
 ---
 
+## 11.8 Mocks: un servidor que responde como un contrato
+
+Un **mock** escucha en tu equipo (`127.0.0.1`) y **responde como el contrato de un componente**, sin llamar a nadie: sirve para que un frontend, otro servicio o una prueba trabaje antes de que el componente exista o mientras está caído. En **Nuevo mock** elige el **componente** (debe tener operaciones: importa su contrato en Componentes), un **nombre** y un **puerto** (el primero libre; lo comparten taps y mocks). **Crear mock** e **Iniciar**; la tarjeta dice la dirección y cuántas llamadas contestó, y con qué.
+
+Para cada petición el mock busca la operación del contrato (la ruta más literal gana: `/users/me` antes que `/users/{id}`) y contesta, **en este orden**:
+
+1. la **respuesta fijada** en una colección para esa operación (la más reciente de las que ves);
+2. la **última muestra** que el Observador vio para ella (la buena, 2xx; los valores sensibles vienen tapados);
+3. lo que el **contrato** declara: su ejemplo, o uno armado con el esquema de la respuesta.
+
+Una ruta que el contrato no tiene responde `404` y lista las que sí. La cabecera **`X-Mock-Status: 404`** pide otro código **que el contrato declare** (para probar errores); si no lo declara, `400`. Cada respuesta lleva `X-Mock-Source` (`pinned`, `observed`, `contract` o `none`) y CORS abierto, así que un navegador en otro puerto puede llamarlo. Los mocks viven en memoria: se detienen con la aplicación, y los del proyecto se borran con él.
+
 # 12. Programaciones, secuencias y conjuntos de datos
 
 Lo que hace que las pruebas corran solas y con datos distintos cada vez. Está en el menú **Automatización**.

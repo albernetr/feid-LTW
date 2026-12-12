@@ -139,18 +139,20 @@ def delete_conversations_for_project(connection: Connection, project_id: str) ->
 
 
 # --------------------------------------------------------------------------- the Observador (CR-16)
-from .application import interfaces as _interfaces, taps as _taps  # noqa: E402
+from .application import interfaces as _interfaces, mocks as _mocks, taps as _taps  # noqa: E402
 from .application.observed_summary import module_summaries as _module_summaries  # noqa: E402
-from .domain import contract_comparison, interface_shape  # noqa: E402
+from .domain import contract_comparison, interface_shape, mock_response  # noqa: E402
+from .domain.mock import Mock  # noqa: E402
 from .domain.observed_interface import ObservedInterface  # noqa: E402
 from .domain.tap import Tap  # noqa: E402
 from .infrastructure.persistence.observer_repositories import (  # noqa: E402
-    SqlInterfaceRepository, SqlObservedExecutions, SqlTapRepository)
+    SqlInterfaceRepository, SqlMockRepository, SqlObservedExecutions, SqlTapRepository)
 
 __all__ += ['Tap', 'get_tap', 'list_taps', 'create_tap', 'delete_tap', 'delete_taps_for_project', 'suggested_tap_port',
             'ObservedInterface', 'get_interface', 'list_interfaces', 'learn_interface', 'set_interface_baseline',
             'forget_interface', 'delete_interfaces_for_project', 'observed_executions', 'mark_observed',
-            'observed_modules', 'interface_shape', 'contract_comparison']
+            'observed_modules', 'interface_shape', 'contract_comparison',
+            'Mock', 'mock_response', 'get_mock', 'list_mocks', 'create_mock', 'delete_mock', 'delete_mocks_for_project']
 
 
 def get_tap(connection: Connection, tap_id: str, project_id: str) -> Tap:
@@ -163,7 +165,7 @@ def list_taps(connection: Connection, project_id: str | None = None) -> list[Tap
 
 
 def create_tap(connection: Connection, **fields) -> Tap:
-    return _taps.create(SqlTapRepository(connection), **fields)
+    return _taps.create(SqlTapRepository(connection), SqlMockRepository(connection), **fields)
 
 
 def delete_tap(connection: Connection, tap_id: str, project_id: str) -> Tap:
@@ -175,7 +177,30 @@ def delete_taps_for_project(connection: Connection, project_id: str) -> int:
 
 
 def suggested_tap_port(connection: Connection) -> int:
-    return _taps.suggested_port(SqlTapRepository(connection))
+    return _taps.suggested_port(SqlTapRepository(connection), SqlMockRepository(connection))
+
+
+# --------------------------------------------------------------------------- mock servers (WB-23)
+
+def get_mock(connection: Connection, mock_id: str, project_id: str) -> Mock:
+    return _mocks.get(SqlMockRepository(connection), mock_id, project_id=project_id)
+
+
+def list_mocks(connection: Connection, project_id: str | None = None) -> list[Mock]:
+    """Newest first; without a project, all of them."""
+    return SqlMockRepository(connection).list(project_id)
+
+
+def create_mock(connection: Connection, **fields) -> Mock:
+    return _mocks.create(SqlMockRepository(connection), SqlTapRepository(connection), **fields)
+
+
+def delete_mock(connection: Connection, mock_id: str, project_id: str) -> Mock:
+    return _mocks.delete(SqlMockRepository(connection), mock_id, project_id=project_id)
+
+
+def delete_mocks_for_project(connection: Connection, project_id: str) -> int:
+    return SqlMockRepository(connection).delete_for_project(project_id)
 
 
 def get_interface(connection: Connection, interface_id_: str) -> ObservedInterface | None:
