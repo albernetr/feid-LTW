@@ -1145,6 +1145,11 @@ def _bench_step(ctx: CapabilityContext, data: BenchStepInput) -> BenchStepOutput
     results: list[str] = []
     looked: list[str] = []
 
+    def project_components():
+        if not ctx.project_id:
+            return []
+        return test_items.list_items(ctx.connection, ctx.project_id, test_items.TestItemKind.COMPONENT)
+
     def prompt():
         system, user = agent.messages(data.request, answer, data.turns, data.message, data.documentation, results,
                                       sensitive)
@@ -1182,6 +1187,10 @@ def _bench_step(ctx: CapabilityContext, data: BenchStepInput) -> BenchStepOutput
                 looked.append(f'leyó {call.get("method", "")} {call.get("path", "")} del contrato')
                 results.append(f'read_operation {call.get("method", "")} {call.get("path", "")}:\n'
                                + agent.read_operation(operations, call.get('method') or '', str(call.get('path') or '')))
+            elif tool == 'list_components':
+                looked.append('listó los componentes del proyecto')
+                results.append('list_components:\n' + agent.list_components(
+                    [(c.name, len(c.definition.get('operations') or [])) for c in project_components()]))
             else:
                 looked.append('leyó la respuesta completa')
                 results.append('read_response:\n' + clip((answer or {}).get('body') or '(todavía no hay respuesta)', 6000))
@@ -1190,6 +1199,15 @@ def _bench_step(ctx: CapabilityContext, data: BenchStepInput) -> BenchStepOutput
     for call in (c for c in calls if c.get('tool') not in agent.READ_TOOLS):
         change, why = agent.check_change(call, sensitive)
         dropped.extend(why)
+        if change is not None and change['tool'] == 'import_contract':
+            known = {c.name.strip().lower(): c for c in project_components()}
+            target = known.get(change['component'].lower())
+            if target is None:
+                dropped.append(f'import_contract: no hay un componente «{change["component"]}» en el proyecto'
+                               + (f' (hay: {", ".join(c.name for c in known.values())})' if known else ''))
+                change = None
+            else:
+                change = {**change, 'component': target.name, 'component_id': target.id}
         if change is not None:
             changes.append(BenchChange(id=f'c{len(changes) + 1}', tool=change['tool'], change=change,
                                        description=agent.describe_change(change)))

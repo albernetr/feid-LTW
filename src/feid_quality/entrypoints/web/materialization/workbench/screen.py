@@ -660,7 +660,7 @@ class _Workbench:
     def open_assistant(self):
         """The conversation with the model about the open request: it reads, proposes, and the person decides."""
         bench_assistant.assistant_dialog(self._assistant_state, self._apply_assistant_change, self._send_for_assistant,
-                                         self.pid or session.active_project_id(),
+                                         self._import_for_assistant, self.pid or session.active_project_id(),
                                          assistant_memory.memory_of_test(self.tab['draft']))
 
     def _assistant_state(self):
@@ -710,6 +710,27 @@ class _Workbench:
         failed = [c for c in checks if not c.get('passed')]
         return (f'Respuesta {result.get("http_status")} en {result.get("duration_ms")} ms; '
                 + (f'{len(checks) - len(failed)} de {len(checks)} reglas pasaron.' if checks else 'sin reglas.'))
+
+    async def _import_for_assistant(self, change):
+        """Downloads the contract the model named and imports it into that component, as the components screen does
+        (the person confirmed); says what it did, for the model."""
+        pid = self.pid or session.active_project_id()
+        fetched = await run.io_bound(session.in_background('test_items.components.contract.fetch',
+                                                           {'url': change['url']}))
+        asked = change.get('tags') or []
+        tags = [tag for tag in asked if tag in fetched['tags']]
+        if asked and not tags:
+            raise ValueError('El contrato no declara ninguna de las etiquetas pedidas ('
+                             + (', '.join(fetched['tags']) or 'no declara etiquetas') + ')')
+        done = await run.io_bound(session.in_background(
+            'test_items.components.contract.attach',
+            {'test_item_id': change['component_id'], 'raw': fetched['raw'], 'source_url': fetched['source_url'],
+             'tags': tags}, project_id=pid))
+        count = len(done['item']['definition'].get('operations') or [])
+        environment = done.get('environment')
+        return (f'«{done["item"]["name"]}» ahora tiene {count} operación(es) desde {fetched["source_url"]}'
+                + (f' (solo {", ".join(tags)})' if tags else '')
+                + (f'; ligó el ambiente «{environment["name"]}»' if environment else '') + '.')
 
     def _explore(self, kind, draft, response, summary, project_id):
         """Records a try that does not count in the person's own history; answers the record's id."""

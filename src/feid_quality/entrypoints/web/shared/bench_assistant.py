@@ -1,27 +1,33 @@
 """The AI model working on the bench with tools (AI-7): a conversation next to the open request. The model reads what it
 needs (the response, the contracts) and says what it would change; it never changes anything itself. What it proposes
-comes back as a list the person ticks and applies, and sending the request asks again, every time. Nothing is saved
+comes back as a list the person ticks and applies; sending the request and importing a contract (it downloads from an
+address and writes the component's catalog) ask again, every time, showing what they will do. Nothing is saved
 (the person does that) and the conversation is not kept: it is lost on closing, as in the failure explanation."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from nicegui import run, ui
+from nicegui import context, run, ui
 
 from feid_quality.entrypoints.web import session
-from feid_quality.entrypoints.web.design_system.components import confirm, guard, source_text
+from feid_quality.entrypoints.web.design_system.components import confirm, guard, notify_on, source_text
 from feid_quality.entrypoints.web.shared import assistant_memory
+
+ASKS = ('send', 'import_contract')      # confirmed one by one, every time; never part of «Aplicar las marcadas»
 
 
 def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict], str],
-                     send_now: Callable[[], Awaitable[str]], project_id: str | None, memory=None) -> None:
+                     send_now: Callable[[], Awaitable[str]], import_now: Callable[[dict], Awaitable[str]],
+                     project_id: str | None, memory=None) -> None:
     """`get_state()`: the fields `materialization.bench_agent.step` takes about the open request (component_id,
     request, answer, documentation). `apply_change(change)` applies one validated change to the request and answers what
-    it did in words. `send_now()` sends the request and answers what came back in words. `memory`: where the talk is
+    it did in words. `send_now()` sends the request and answers what came back in words. `import_now(change)` downloads
+    and imports the contract the change names and answers what it did in words. `memory`: where the talk is
     kept when the request is a saved test (it is there when opened again); without it, it is lost on closing."""
     saved = assistant_memory.readable(memory)
     memory = memory if saved is not None else None
     state = {'turns': saved or [], 'busy': False, 'message': '', 'changes': [], 'dropped': [], 'picked': set()}
+    client = context.client           # the confirmation dialogs that run send and import are closed when they fail
 
     def keep(*turns: dict):
         if memory is not None:
@@ -43,7 +49,7 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
             state['turns'] += said
             keep(*said)
             state.update(changes=found['changes'], dropped=found['dropped'], message='',
-                         picked={c['id'] for c in found['changes'] if c['tool'] != 'send'})
+                         picked={c['id'] for c in found['changes'] if c['tool'] not in ASKS})
         except ValueError as exc:
             ui.notify(str(exc), type='negative', multi_line=True)       # what was typed stays to try again
         finally:
@@ -56,13 +62,13 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
             await step(message)
 
     def apply():
-        chosen = [c for c in state['changes'] if c['id'] in state['picked'] and c['tool'] != 'send']
+        chosen = [c for c in state['changes'] if c['id'] in state['picked'] and c['tool'] not in ASKS]
         if not chosen:
             ui.notify('Marca al menos un cambio', type='warning')
             return
         done = [apply_change(c['change']) for c in chosen]
         note('Apliqué: ' + '; '.join(done))
-        state['changes'] = [c for c in state['changes'] if c['tool'] == 'send']
+        state['changes'] = [c for c in state['changes'] if c['tool'] in ASKS]
         view.refresh()
 
     async def send():
@@ -71,7 +77,7 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
         try:
             summary = await send_now()
         except ValueError as exc:
-            ui.notify(str(exc), type='negative', multi_line=True)
+            notify_on(client, str(exc), type='negative', multi_line=True)
             return
         finally:
             state['busy'] = False
@@ -79,6 +85,21 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
         note(f'Envié la petición. {summary}')
         state['changes'] = [c for c in state['changes'] if c['tool'] != 'send']
         await step('')                                  # the model sees what came back and can go on
+
+    async def import_contract(change: dict):
+        state['busy'] = True
+        view.refresh()
+        try:
+            summary = await import_now(change['change'])
+        except ValueError as exc:
+            notify_on(client, str(exc), type='negative', multi_line=True)
+            return
+        finally:
+            state['busy'] = False
+            view.refresh()
+        note(f'Importé el contrato. {summary}')
+        state['changes'] = [c for c in state['changes'] if c['id'] != change['id']]
+        await step('')                                  # the model sees the new operations and can go on
 
     def toggle(change_id: str, on: bool):
         state['picked'].add(change_id) if on else state['picked'].discard(change_id)
@@ -127,11 +148,23 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
                     ui.button('Enviar…', on_click=lambda: confirm(
                         'Se enviará la petición abierta tal como está ahora. ¿Enviarla?', send, confirm_label='Enviar')) \
                         .props('dense size=sm no-caps').mark('agent-send').set_enabled(not state['busy'])
+                elif change['tool'] == 'import_contract':
+                    ui.icon('cloud_download', size='xs').classes('mt-1 text-amber-700')
+                    ui.label(change['description']).classes('text-sm grow')
+                    wanted = change['change']
+                    scope = f'solo las etiquetas {", ".join(wanted["tags"])}' if wanted.get('tags') \
+                        else 'todas sus operaciones'
+                    ui.button('Importar…', on_click=lambda c=change, w=wanted, sc=scope: confirm(
+                        f'Se descargará el contrato de {w["url"]} y se importará en el componente «{w["component"]}» '
+                        f'({sc}). Cambia el catálogo del componente y liga (o registra) el ambiente del servidor que '
+                        'declara. ¿Importarlo?',
+                        lambda: import_contract(c), confirm_label='Importar')) \
+                        .props('dense size=sm no-caps').mark('agent-import').set_enabled(not state['busy'])
                 else:
                     ui.checkbox(value=change['id'] in state['picked'],
                                 on_change=lambda e, i=change['id']: toggle(i, e.value)).props('dense')
                     ui.label(change['description']).classes('text-sm grow')
-        if any(c['tool'] != 'send' for c in state['changes']):
+        if any(c['tool'] not in ASKS for c in state['changes']):
             ui.button('Aplicar las marcadas', icon='done', on_click=guard(apply)).props('dense size=sm no-caps') \
                 .mark('agent-apply')
         if state['dropped']:

@@ -49,6 +49,21 @@ def _default_reply(user):
             item['title'] += ' (refinada)'
         return json.dumps(item, ensure_ascii=False)
     if user.startswith('## Banco de trabajo'):   # materialization.bench_agent.step
+        talk = user.split('## Conversación', 1)[-1]
+        if talk.split('## Resultados de herramientas')[0].strip().splitlines()[-1].startswith('Lo ocurrido: Importé el contrato'):
+            return json.dumps({'say': 'Listo: el contrato ya está en el componente.', 'calls': []})
+        if 'importa el contrato' in talk.lower():      # the person gives the address (and maybe «etiqueta X»)
+            if 'list_components:' in user:
+                import re
+                names = re.findall(r'^- (.+?) — ', user.split('list_components:', 1)[1], re.M)
+                names.sort(key=lambda name: name.lower() not in talk.lower())      # the one the person named first
+                url = re.search(r'https?://\S+', talk)
+                tag = re.search(r'etiqueta (\w+)', talk)
+                return json.dumps({'say': 'Importo el contrato en el primer componente.', 'calls': [
+                    {'tool': 'import_contract', 'url': url.group(0) if url else 'ftp://mal', 'component': names[0] if names else 'x',
+                     'tags': [tag.group(1)] if tag else []},
+                    {'tool': 'import_contract', 'url': 'http://127.0.0.1:1/x', 'component': 'No existe'}]})
+            return json.dumps({'say': 'Miro qué componentes hay.', 'calls': [{'tool': 'list_components'}]})
         if '## Resultados de herramientas' in user:
             return json.dumps({'say': 'Encontré la operación: apunto la petición a ella y compruebo el código.', 'calls': [
                 {'tool': 'set_request', 'method': 'GET', 'url': '/datasets/:dataset_id', 'path_params': {'dataset_id': '1'}},

@@ -295,6 +295,29 @@ def test_the_bench_assistant_reads_between_answers_and_only_proposes_what_a_tool
     assert talk['say'] == 'dime más, sin JSON' and talk['changes'] == []
 
 
+def test_the_bench_assistant_only_proposes_importing_a_contract_into_a_component_that_exists(project, model, orders):
+    project('test_items.components.register', name='Sin contrato')
+    first = {'say': 'Miro los componentes.', 'calls': [{'tool': 'list_components'}]}
+    second = {'say': 'Lo importo.', 'calls': [
+        {'tool': 'import_contract', 'url': 'https://api.example.com/openapi.json', 'component': 'pedidos', 'tags': ['orders']},
+        {'tool': 'import_contract', 'url': 'https://api.example.com/openapi.json', 'component': 'Fantasma'},
+        {'tool': 'import_contract', 'url': 'ftp://api.example.com/openapi.json', 'component': 'Pedidos'},
+        {'tool': 'import_contract', 'url': 'https://api.example.com/openapi.json'}]}
+    model.server.replies += [json.dumps(first), json.dumps(second)]
+    found = project('materialization.bench_agent.step', request=OPEN, message='importa el contrato', send=True)
+    assert found['looked_at'] == ['listó los componentes del proyecto']
+    listing = model.requests[-1]['body']['messages'][-1]['content']
+    assert '- Pedidos — 1 operación(es)' in listing and '- Sin contrato — sin contrato' in listing   # what the model saw
+    (proposal,) = found['changes']                          # the other three: unknown component, not http(s), no component
+    assert proposal['tool'] == 'import_contract' and len(found['dropped']) == 3
+    assert proposal['change'] == {'tool': 'import_contract', 'url': 'https://api.example.com/openapi.json',
+                                  'component': 'Pedidos', 'component_id': orders, 'tags': ['orders']}
+    assert 'Pedidos' in proposal['description'] and 'orders' in proposal['description']
+    assert any('Fantasma' in why and 'Pedidos' in why for why in found['dropped'])      # it says which components exist
+    # asking changes nothing: the component keeps the contract it had
+    assert len(project('test_items.components.get', test_item_id=orders)['item']['definition']['operations']) == 1
+
+
 # --------------------------------------------------------------------------- what is said about a saved test is kept (AI-8)
 
 def test_what_is_said_about_a_saved_test_is_kept_noted_forgotten_and_goes_with_the_test(project, sample_app, installation):
