@@ -37,7 +37,7 @@ from feid_quality.entrypoints.web.design_system.components import badge, confirm
 from feid_quality.entrypoints.web.design_system.components.preferences import remembered
 from feid_quality.entrypoints.web.design_system.tokens import BORDER
 from feid_quality.entrypoints.web.shared import (
-    bench_assistant, case_proposals, execution_detail, failure_explanation, report_export, rule_proposals, run_follow)
+    assistant_memory, bench_assistant, case_proposals, execution_detail, failure_explanation, report_export, rule_proposals, run_follow)
 from feid_quality.entrypoints.web.shared.failure_explanation import failing
 
 from feid_quality.entrypoints.web.shared.auth_editor import auth_editor
@@ -652,14 +652,16 @@ class _Workbench:
         tab = self.tab
         source = {'record_id': tab['run']['id']} if tab.get('counted') else {'unsaved': tab['run']}
         source.update(drafts.explanation_context(tab['draft']))
-        failure_explanation.explain_dialog(source, self.pid or session.active_project_id())
+        failure_explanation.explain_dialog(source, self.pid or session.active_project_id(),
+                                           assistant_memory.memory_of_test(tab['draft']))
 
     # ------------------------------------------------------------------ the AI model working on the bench (AI-7)
 
     def open_assistant(self):
         """The conversation with the model about the open request: it reads, proposes, and the person decides."""
         bench_assistant.assistant_dialog(self._assistant_state, self._apply_assistant_change, self._send_for_assistant,
-                                         self.pid or session.active_project_id())
+                                         self.pid or session.active_project_id(),
+                                         assistant_memory.memory_of_test(self.tab['draft']))
 
     def _assistant_state(self):
         tab = self.tab

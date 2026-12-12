@@ -293,3 +293,25 @@ def test_the_bench_assistant_reads_between_answers_and_only_proposes_what_a_tool
     model.server.replies += ['dime más, sin JSON'] * 2                                    # a model that only talks
     talk = project('materialization.bench_agent.step', request=OPEN, message='hola', send=True)
     assert talk['say'] == 'dime más, sin JSON' and talk['changes'] == []
+
+
+# --------------------------------------------------------------------------- what is said about a saved test is kept (AI-8)
+
+def test_what_is_said_about_a_saved_test_is_kept_noted_forgotten_and_goes_with_the_test(project, sample_app, installation):
+    from feid_quality.modules.governance.api import Actor, ActorKind
+    test = project.http('Ver items', 'GET', '/api/items', {'type': 'status', 'expected': 200})
+    subject = {'subject_type': 'TEST_IMPLEMENTATION', 'subject_id': test}
+    ana, beto = (installation.as_(Actor(n, ActorKind.HUMAN, n)) for n in ('ana', 'beto'))
+    thread = 'governance.assistant_threads.'
+    ana(thread + 'append', {**subject, 'turns': [{'who': 'user', 'text': 'Explica el fallo'},
+                                                  {'who': 'assistant', 'text': 'Falta la sesión'},
+                                                  {'who': 'note', 'text': 'Envié la petición. Respuesta 401'}]},
+        project_id=project.id)
+    assert [t['who'] for t in ana(thread + 'get', subject, project_id=project.id)['turns']] == ['user', 'assistant', 'note']
+    assert beto(thread + 'get', subject, project_id=project.id)['exists'] is False                # only the one who said it
+    assert ana(thread + 'list')['threads'][0]['kind'] == 'Prueba o conversación'
+    ana(thread + 'trim', {**subject, 'keep_last': 0}, project_id=project.id)                      # «Olvidar lo hablado»
+    assert ana(thread + 'get', subject, project_id=project.id)['turns'] == []
+    ana(thread + 'append', {**subject, 'turns': [{'who': 'user', 'text': 'otra vez'}]}, project_id=project.id)
+    project('materialization.implementations.delete', implementation_id=test)
+    assert ana(thread + 'list')['threads'] == []

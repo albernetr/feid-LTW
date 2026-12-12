@@ -6,6 +6,7 @@ from __future__ import annotations
 from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
+from feid_quality.entrypoints.web.shared import assistant_memory
 from feid_quality.entrypoints.web.design_system.components import guard, source_text
 
 
@@ -16,10 +17,13 @@ def failing(execution: dict | None) -> bool:
                                       or any(not e['passed'] for e in execution.get('evaluations', [])))
 
 
-def explanation_view(source: dict, project_id: str | None) -> None:
+def explanation_view(source: dict, project_id: str | None, memory=None) -> None:
     """Inline: the model's state, what would be sent, the button and the answer. `source` is a record_id or an
-    unsaved run, as `execution.failure.explain` takes it."""
-    state = {'turns': [], 'busy': False, 'question': ''}      # the talk lives here, in memory: nothing is kept
+    unsaved run, as `execution.failure.explain` takes it. `memory`: where the talk is kept when the failure is of a saved
+    test (what was said before is there when it is opened again); without it the talk lives here and is lost on closing."""
+    saved = assistant_memory.readable(memory)
+    memory = memory if saved is not None else None
+    state = {'turns': saved or [], 'busy': False, 'question': ''}
 
     async def explain():
         state['busy'] = True
@@ -27,7 +31,13 @@ def explanation_view(source: dict, project_id: str | None) -> None:
         try:
             asked = await run.io_bound(session.in_background('execution.failure.explain', {**source, 'send': True},
                                                              project_id=project_id))
-            state['turns'] = [{'who': 'assistant', 'text': asked['answer']}]
+            if memory is None:
+                state['turns'] = [{'who': 'assistant', 'text': asked['answer']}]
+            else:       # it goes after what was said before, introduced so the talk reads on its own
+                said = [{'who': 'user', 'text': 'Explica el fallo de la última ejecución.'},
+                        {'who': 'assistant', 'text': asked['answer']}]
+                state['turns'] += said
+                assistant_memory.keeping(memory, *said)
         except ValueError as exc:
             ui.notify(str(exc), type='negative', multi_line=True)
         finally:
@@ -44,7 +54,10 @@ def explanation_view(source: dict, project_id: str | None) -> None:
             asked = await run.io_bound(session.in_background(
                 'execution.failure.follow_up', {**source, 'send': True, 'turns': state['turns'], 'question': question},
                 project_id=project_id))
-            state['turns'] += [{'who': 'user', 'text': question}, {'who': 'assistant', 'text': asked['answer']}]
+            said = [{'who': 'user', 'text': question}, {'who': 'assistant', 'text': asked['answer']}]
+            state['turns'] += said
+            if memory is not None:
+                assistant_memory.keeping(memory, *said)
             state['question'] = ''
         except ValueError as exc:
             ui.notify(str(exc), type='negative', multi_line=True)     # the question stays to try again
@@ -76,7 +89,9 @@ def explanation_view(source: dict, project_id: str | None) -> None:
         if state['busy']:
             ui.label('Consultando al modelo… los modelos locales pueden tardar.').classes('text-xs text-gray-500')
         for turn in state['turns']:
-            if turn['who'] == 'user':
+            if turn['who'] == 'note':
+                ui.label(turn['text']).classes('w-full text-xs text-gray-600 italic whitespace-pre-wrap')
+            elif turn['who'] == 'user':
                 ui.label(turn['text']).classes('w-full text-sm font-medium whitespace-pre-wrap rounded px-2 py-1') \
                     .style('background:var(--ltw-surface-soft)').mark('explain-question')
             else:
@@ -92,16 +107,21 @@ def explanation_view(source: dict, project_id: str | None) -> None:
                     .on('keydown.enter', guard(ask_more))
                 ui.button('Preguntar', icon='send', on_click=guard(ask_more)) \
                     .props('dense size=sm no-caps').mark('explain-send').set_enabled(not state['busy'])
-            ui.label('Cada pregunta reenvía el informe de arriba y lo hablado hasta ahora. La conversación no se guarda: '
-                     'se pierde al cerrar.').classes('text-xs text-gray-500')
+            if memory is None:
+                ui.label('Cada pregunta reenvía el informe de arriba y lo hablado hasta ahora. La conversación no se guarda: '
+                         'se pierde al cerrar.').classes('text-xs text-gray-500')
+            else:
+                ui.label('Cada pregunta reenvía el informe de arriba y las últimas intervenciones.').classes('text-xs text-gray-500')
+        if memory is not None:
+            assistant_memory.controls(memory, lambda: state['turns'], lambda: (state.update(turns=[]), view.refresh()))
     view()
 
 
-def explain_dialog(source: dict, project_id: str | None) -> None:
+def explain_dialog(source: dict, project_id: str | None, memory=None) -> None:
     """The view in a dialog, for a button next to where the failure is seen."""
     with ui.dialog() as dialog, ui.card().classes('w-[760px] max-w-full gap-2'):
         ui.label('Explicar el fallo con IA').classes('text-lg font-semibold')
-        explanation_view(source, project_id)
+        explanation_view(source, project_id, memory)
         with ui.row().classes('justify-end w-full'):
             ui.button('Cerrar', on_click=dialog.close).props('flat')
     dialog.open()

@@ -10,7 +10,7 @@ from feid_quality.shared_kernel.errors import InvalidValue
 
 MAX_TURNS = 500             # the oldest ones are left behind
 MAX_TEXT = 100_000
-WHO = ('user', 'assistant')
+WHO = ('user', 'assistant', 'note')       # a note: what happened meanwhile (what was applied, what a send returned)
 
 
 class ThreadSubject(str, Enum):
@@ -23,7 +23,7 @@ def checked_turns(turns) -> tuple[dict, ...]:
     """`{who, text}` per turn, in order."""
     for turn in turns:
         if turn.get('who') not in WHO or not isinstance(turn.get('text'), str):
-            raise InvalidValue('Un turno del asistente es quién lo dijo (user o assistant) y su texto')
+            raise InvalidValue('Un turno del asistente es quién lo dijo (user, assistant o note) y su texto')
         if len(turn['text']) > MAX_TEXT:
             raise InvalidValue(f'Un turno del asistente admite hasta {MAX_TEXT} caracteres')
     return tuple({'who': turn['who'], 'text': turn['text']} for turn in turns)[-MAX_TURNS:]

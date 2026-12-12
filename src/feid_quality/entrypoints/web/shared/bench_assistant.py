@@ -10,14 +10,26 @@ from nicegui import run, ui
 
 from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, guard, source_text
+from feid_quality.entrypoints.web.shared import assistant_memory
 
 
 def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict], str],
-                     send_now: Callable[[], Awaitable[str]], project_id: str | None) -> None:
+                     send_now: Callable[[], Awaitable[str]], project_id: str | None, memory=None) -> None:
     """`get_state()`: the fields `materialization.bench_agent.step` takes about the open request (component_id,
     request, answer, documentation). `apply_change(change)` applies one validated change to the request and answers what
-    it did in words. `send_now()` sends the request and answers what came back in words."""
-    state = {'turns': [], 'busy': False, 'message': '', 'changes': [], 'dropped': [], 'picked': set()}
+    it did in words. `send_now()` sends the request and answers what came back in words. `memory`: where the talk is
+    kept when the request is a saved test (it is there when opened again); without it, it is lost on closing."""
+    saved = assistant_memory.readable(memory)
+    memory = memory if saved is not None else None
+    state = {'turns': saved or [], 'busy': False, 'message': '', 'changes': [], 'dropped': [], 'picked': set()}
+
+    def keep(*turns: dict):
+        if memory is not None:
+            assistant_memory.keeping(memory, *({'who': t['who'], 'text': t['text']} for t in turns))
+
+    def note(text: str):
+        state['turns'].append({'who': 'note', 'text': text})
+        keep(state['turns'][-1])
 
     async def step(message: str = ''):
         state['busy'] = True
@@ -26,10 +38,10 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
             found = await run.io_bound(session.in_background(
                 'materialization.bench_agent.step',
                 {**get_state(), 'turns': state['turns'], 'message': message, 'send': True}, project_id=project_id))
-            if message:
-                state['turns'].append({'who': 'user', 'text': message})
-            state['turns'].append({'who': 'assistant', 'text': found['say'] or '(sin texto)',
-                                   'looked': found['looked_at']})
+            said = ([{'who': 'user', 'text': message}] if message else []) + [
+                {'who': 'assistant', 'text': found['say'] or '(sin texto)', 'looked': found['looked_at']}]
+            state['turns'] += said
+            keep(*said)
             state.update(changes=found['changes'], dropped=found['dropped'], message='',
                          picked={c['id'] for c in found['changes'] if c['tool'] != 'send'})
         except ValueError as exc:
@@ -49,7 +61,7 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
             ui.notify('Marca al menos un cambio', type='warning')
             return
         done = [apply_change(c['change']) for c in chosen]
-        state['turns'].append({'who': 'note', 'text': 'Apliqué: ' + '; '.join(done)})
+        note('Apliqué: ' + '; '.join(done))
         state['changes'] = [c for c in state['changes'] if c['tool'] == 'send']
         view.refresh()
 
@@ -64,7 +76,7 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
         finally:
             state['busy'] = False
             view.refresh()
-        state['turns'].append({'who': 'note', 'text': f'Envié la petición. {summary}'})
+        note(f'Envié la petición. {summary}')
         state['changes'] = [c for c in state['changes'] if c['tool'] != 'send']
         await step('')                                  # the model sees what came back and can go on
 
@@ -133,8 +145,11 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
                 .props('outlined dense').classes('grow').mark('agent-input').on('keydown.enter', guard(say))
             ui.button('Pedir', icon='send', on_click=guard(say)).props('dense size=sm no-caps') \
                 .mark('agent-ask').set_enabled(not state['busy'])
-        ui.label('Sugerencias del modelo: revisa cada cambio antes de aplicarlo. No guarda nada y la conversación se '
-                 'pierde al cerrar.').classes('text-xs text-gray-500')
+        ui.label('Sugerencias del modelo: revisa cada cambio antes de aplicarlo. No guarda la prueba' + (
+            '.' if memory is not None else ' y la conversación se pierde al cerrar.')).classes('text-xs text-gray-500')
+        if memory is not None:
+            assistant_memory.controls(memory, lambda: state['turns'], lambda: (state.update(turns=[], changes=[]),
+                                                                                 view.refresh()))
 
     with ui.dialog() as dialog, ui.card().classes('w-[820px] max-w-full gap-2'):
         ui.label('Asistente del banco').classes('text-lg font-semibold')

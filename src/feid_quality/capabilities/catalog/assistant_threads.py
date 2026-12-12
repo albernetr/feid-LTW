@@ -22,7 +22,7 @@ from ..descriptor import Capability
 _READ = {ThreadSubject.REQUIREMENT: requirements.get_requirement, ThreadSubject.TEST_SPECIFICATION: test_design.get_specification,
          ThreadSubject.TEST_IMPLEMENTATION: materialization.get_implementation}
 NAMES = {ThreadSubject.REQUIREMENT: 'Historia de usuario', ThreadSubject.TEST_SPECIFICATION: 'Caso de prueba',
-         ThreadSubject.TEST_IMPLEMENTATION: 'Conversación'}
+         ThreadSubject.TEST_IMPLEMENTATION: 'Prueba o conversación'}
 
 
 class _Input(BaseModel):
@@ -35,7 +35,7 @@ class ThreadRef(_Input):
 
 
 class Turn(_Input):
-    who: str = Field(description='user o assistant')
+    who: str = Field(description='user, assistant o note (lo ocurrido entre tanto)')
     text: str
 
 
