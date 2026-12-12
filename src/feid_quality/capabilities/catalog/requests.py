@@ -1145,6 +1145,10 @@ def _bench_step(ctx: CapabilityContext, data: BenchStepInput) -> BenchStepOutput
     results: list[str] = []
     looked: list[str] = []
 
+    def visible_collections():
+        return exploration.collections(ctx.connection, actor_id=ctx.actor.id, project_id=ctx.project_id,
+                                       include_loose=True)
+
     def project_components():
         if not ctx.project_id:
             return []
@@ -1187,6 +1191,10 @@ def _bench_step(ctx: CapabilityContext, data: BenchStepInput) -> BenchStepOutput
                 looked.append(f'leyó {call.get("method", "")} {call.get("path", "")} del contrato')
                 results.append(f'read_operation {call.get("method", "")} {call.get("path", "")}:\n'
                                + agent.read_operation(operations, call.get('method') or '', str(call.get('path') or '')))
+            elif tool == 'list_collections':
+                looked.append('listó las colecciones')
+                results.append('list_collections:\n' + agent.list_collections(
+                    [(c.title, c.shared, len(items)) for c, items in visible_collections()]))
             elif tool == 'list_components':
                 looked.append('listó los componentes del proyecto')
                 results.append('list_components:\n' + agent.list_components(
@@ -1208,6 +1216,11 @@ def _bench_step(ctx: CapabilityContext, data: BenchStepInput) -> BenchStepOutput
                 change = None
             else:
                 change = {**change, 'component': target.name, 'component_id': target.id}
+        if change is not None and change['tool'] == 'save_to_collection':
+            known = {c.title.strip().lower(): c for c, _ in visible_collections()}
+            target = known.get(change['collection'].lower())
+            change = {**change, 'collection': target.title if target else change['collection'],
+                      'collection_id': target.id if target else None}
         if change is not None:
             changes.append(BenchChange(id=f'c{len(changes) + 1}', tool=change['tool'], change=change,
                                        description=agent.describe_change(change)))

@@ -318,6 +318,30 @@ def test_the_bench_assistant_only_proposes_importing_a_contract_into_a_component
     assert len(project('test_items.components.get', test_item_id=orders)['item']['definition']['operations']) == 1
 
 
+def test_the_bench_assistant_only_proposes_keeping_the_request_in_a_collection_and_never_creates_one(project, model):
+    mine = project('exploration.collections.create', title='Mis pedidos')['collection']
+    project('exploration.collections.create', title='Del equipo', shared=True)
+    first = {'say': 'Miro las colecciones.', 'calls': [{'tool': 'list_collections'}]}
+    second = {'say': 'La guardo.', 'calls': [
+        {'tool': 'save_to_collection', 'collection': 'mis PEDIDOS', 'name': 'Crear pedido', 'note': 'ok'},
+        {'tool': 'save_to_collection', 'collection': 'Archivo nuevo'},
+        {'tool': 'save_to_collection', 'collection': '   '},
+        {'tool': 'save_to_collection', 'collection': 'X', 'name': {'a': 1}}]}
+    model.server.replies += [json.dumps(first), json.dumps(second)]
+    found = project('materialization.bench_agent.step', request=OPEN, message='guarda esto', send=True)
+    assert found['looked_at'] == ['listó las colecciones']
+    listing = model.requests[-1]['body']['messages'][-1]['content']
+    assert '- Mis pedidos — personal, 0 elemento(s)' in listing and '- Del equipo — compartida, 0 elemento(s)' in listing
+    existing, new = found['changes']                        # the other two: no name, a name that is not text
+    assert len(found['dropped']) == 2
+    assert existing['change'] == {'tool': 'save_to_collection', 'collection': 'Mis pedidos', 'collection_id': mine['id'],
+                                  'name': 'Crear pedido', 'note': 'ok'}
+    assert new['change']['collection_id'] is None and 'nueva, personal' in new['description']
+    assert 'Mis pedidos' in existing['description'] and 'nueva' not in existing['description']
+    titles = [c['title'] for c in project('exploration.collections.list')['collections']]
+    assert sorted(titles) == ['Del equipo', 'Mis pedidos']       # asking created nothing: no «Archivo nuevo»
+
+
 # --------------------------------------------------------------------------- what is said about a saved test is kept (AI-8)
 
 def test_what_is_said_about_a_saved_test_is_kept_noted_forgotten_and_goes_with_the_test(project, sample_app, installation):

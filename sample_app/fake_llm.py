@@ -50,7 +50,18 @@ def _default_reply(user):
         return json.dumps(item, ensure_ascii=False)
     if user.startswith('## Banco de trabajo'):   # materialization.bench_agent.step
         talk = user.split('## Conversación', 1)[-1]
-        if talk.split('## Resultados de herramientas')[0].strip().splitlines()[-1].startswith('Lo ocurrido: Importé el contrato'):
+        last = talk.split('## Resultados de herramientas')[0].strip().splitlines()[-1]
+        if last.startswith('Lo ocurrido: Guardé la petición'):
+            return json.dumps({'say': 'Listo: la petición quedó en la colección.', 'calls': []})
+        if 'guarda la petición en la colección' in talk.lower():      # the person names the collection at the end
+            if 'list_collections:' in user:
+                import re
+                name = re.search(r'colección (.+)$', last, re.I | re.M)
+                return json.dumps({'say': 'La guardo en esa colección.', 'calls': [
+                    {'tool': 'save_to_collection', 'collection': name.group(1).strip() if name else 'Sin nombre',
+                     'name': 'Pedido guardado', 'note': 'Lo dejó el asistente'}, {'tool': 'save_to_collection'}]})
+            return json.dumps({'say': 'Miro qué colecciones hay.', 'calls': [{'tool': 'list_collections'}]})
+        if last.startswith('Lo ocurrido: Importé el contrato'):
             return json.dumps({'say': 'Listo: el contrato ya está en el componente.', 'calls': []})
         if 'importa el contrato' in talk.lower():      # the person gives the address (and maybe «etiqueta X»)
             if 'list_components:' in user:

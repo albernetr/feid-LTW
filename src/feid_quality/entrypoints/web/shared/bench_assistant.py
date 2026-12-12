@@ -1,8 +1,9 @@
 """The AI model working on the bench with tools (AI-7): a conversation next to the open request. The model reads what it
 needs (the response, the contracts) and says what it would change; it never changes anything itself. What it proposes
-comes back as a list the person ticks and applies; sending the request and importing a contract (it downloads from an
-address and writes the component's catalog) ask again, every time, showing what they will do. Nothing is saved
-(the person does that) and the conversation is not kept: it is lost on closing, as in the failure explanation."""
+comes back as a list the person ticks and applies; sending the request, importing a contract (it downloads from an
+address and writes the component's catalog) and keeping the request in a collection (it writes there) ask again, every
+time, showing what they will do. The request is never saved as a test of the project (the person does that); the
+conversation is kept only for a saved test (AI-8), and lost on closing otherwise."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -13,16 +14,17 @@ from feid_quality.entrypoints.web import session
 from feid_quality.entrypoints.web.design_system.components import confirm, guard, notify_on, source_text
 from feid_quality.entrypoints.web.shared import assistant_memory
 
-ASKS = ('send', 'import_contract')      # confirmed one by one, every time; never part of «Aplicar las marcadas»
+ASKS = ('send', 'import_contract', 'save_to_collection')      # confirmed one by one, every time; never part of «Aplicar las marcadas»
 
 
 def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict], str],
                      send_now: Callable[[], Awaitable[str]], import_now: Callable[[dict], Awaitable[str]],
-                     project_id: str | None, memory=None) -> None:
+                     keep_now: Callable[[dict], Awaitable[str]], project_id: str | None, memory=None) -> None:
     """`get_state()`: the fields `materialization.bench_agent.step` takes about the open request (component_id,
     request, answer, documentation). `apply_change(change)` applies one validated change to the request and answers what
     it did in words. `send_now()` sends the request and answers what came back in words. `import_now(change)` downloads
-    and imports the contract the change names and answers what it did in words. `memory`: where the talk is
+    and imports the contract the change names and `keep_now(change)` keeps the open request in the collection the change
+    names (a new one if it does not exist); both answer what they did in words. `memory`: where the talk is
     kept when the request is a saved test (it is there when opened again); without it, it is lost on closing."""
     saved = assistant_memory.readable(memory)
     memory = memory if saved is not None else None
@@ -86,20 +88,21 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
         state['changes'] = [c for c in state['changes'] if c['tool'] != 'send']
         await step('')                                  # the model sees what came back and can go on
 
-    async def import_contract(change: dict):
+    async def run_change(change: dict, action, said: str):
+        """A confirmed change that writes somewhere (`action(change)` does it): what it did goes back to the model."""
         state['busy'] = True
         view.refresh()
         try:
-            summary = await import_now(change['change'])
+            summary = await action(change['change'])
         except ValueError as exc:
             notify_on(client, str(exc), type='negative', multi_line=True)
             return
         finally:
             state['busy'] = False
             view.refresh()
-        note(f'Importé el contrato. {summary}')
+        note(f'{said} {summary}')
         state['changes'] = [c for c in state['changes'] if c['id'] != change['id']]
-        await step('')                                  # the model sees the new operations and can go on
+        await step('')                                  # the model sees what changed and can go on
 
     def toggle(change_id: str, on: bool):
         state['picked'].add(change_id) if on else state['picked'].discard(change_id)
@@ -158,8 +161,21 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
                         f'Se descargará el contrato de {w["url"]} y se importará en el componente «{w["component"]}» '
                         f'({sc}). Cambia el catálogo del componente y liga (o registra) el ambiente del servidor que '
                         'declara. ¿Importarlo?',
-                        lambda: import_contract(c), confirm_label='Importar')) \
+                        lambda: run_change(c, import_now, 'Importé el contrato.'), confirm_label='Importar')) \
                         .props('dense size=sm no-caps').mark('agent-import').set_enabled(not state['busy'])
+                elif change['tool'] == 'save_to_collection':
+                    ui.icon('bookmark_add', size='xs').classes('mt-1 text-amber-700')
+                    ui.label(change['description']).classes('text-sm grow')
+                    wanted = change['change']
+                    ui.button('Guardar…', on_click=lambda c=change, w=wanted: confirm(
+                        'Se guardará la petición abierta ' + (
+                            f'en la colección «{w["collection"]}»' if w.get('collection_id')
+                            else f'en una colección nueva, personal, «{w["collection"]}»')
+                        + ' tal como está ahora, con su respuesta fijada si ya se envió. Es algo que tienes a mano: '
+                        'no es una prueba del proyecto y nunca cuenta. ¿Guardarla?',
+                        lambda: run_change(c, keep_now, 'Guardé la petición en una colección.'),
+                        confirm_label='Guardar')) \
+                        .props('dense size=sm no-caps').mark('agent-keep').set_enabled(not state['busy'])
                 else:
                     ui.checkbox(value=change['id'] in state['picked'],
                                 on_change=lambda e, i=change['id']: toggle(i, e.value)).props('dense')
@@ -184,9 +200,10 @@ def assistant_dialog(get_state: Callable[[], dict], apply_change: Callable[[dict
             assistant_memory.controls(memory, lambda: state['turns'], lambda: (state.update(turns=[], changes=[]),
                                                                                  view.refresh()))
 
-    with ui.dialog() as dialog, ui.card().classes('w-[820px] max-w-full gap-2'):
-        ui.label('Asistente del banco').classes('text-lg font-semibold')
-        view()
-        with ui.row().classes('justify-end w-full'):
-            ui.button('Cerrar', on_click=dialog.close).props('flat')
+    with client.content:      # not in the toolbar: keeping the request in a collection redraws the editor, and the dialog with it
+        with ui.dialog() as dialog, ui.card().classes('w-[820px] max-w-full gap-2'):
+            ui.label('Asistente del banco').classes('text-lg font-semibold')
+            view()
+            with ui.row().classes('justify-end w-full'):
+                ui.button('Cerrar', on_click=dialog.close).props('flat')
     dialog.open()

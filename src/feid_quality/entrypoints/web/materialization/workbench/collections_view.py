@@ -359,6 +359,25 @@ def _response_of(tab):
     return response, summary
 
 
+def store_item(wb, *, collection_id, new_title, shared, title, kind, request, response, summary, note,
+               source_record_id=None):
+    """Keeps what was tried in the collection `collection_id`, or in a new one called `new_title`; answers
+    (item, collection_id, project_id). What is pinned is `response` and `summary` as given (empty: nothing)."""
+    project_id = None
+    if (new_title or '').strip():
+        created = _invoke('exploration.collections.create',
+                          {'title': new_title.strip(), 'shared': bool(shared) and bool(wb.pid)}, wb.pid)['collection']
+        collection_id, project_id = created['id'], created['project_id']
+    elif collection_id:
+        project_id = next((c['project_id'] for c in visible(wb) if c['id'] == collection_id), None)
+    else:
+        raise ValueError('Elige una colección o escribe el nombre de una nueva')
+    item = _invoke('exploration.collections.items.add', {
+        'collection_id': collection_id, 'kind': kind, 'title': title, 'request': request, 'response': response,
+        'summary': summary, 'note': note or '', 'source_record_id': source_record_id}, project_id)['item']
+    return item, collection_id, project_id
+
+
 def add_dialog(wb, *, title, kind, request, response, summary, source_record_id=None, on_added=None):
     """Choose a collection (or make one) for what was tried; with its response pinned if wanted."""
     found = visible(wb)
@@ -378,21 +397,11 @@ def add_dialog(wb, *, title, kind, request, response, summary, source_record_id=
         note = ui.textarea('Nota (opcional)').props('outlined dense autogrow').classes('w-full')
 
         def add():
-            collection_id, project_id = target.value, None
-            if (new_name.value or '').strip():
-                created = _invoke('exploration.collections.create',
-                                  {'title': new_name.value.strip(), 'shared': bool(shared.value) and bool(wb.pid)},
-                                  wb.pid)['collection']
-                collection_id, project_id = created['id'], created['project_id']
-            elif collection_id:
-                project_id = next(c['project_id'] for c in found if c['id'] == collection_id)
-            else:
-                raise ValueError('Elige una colección o escribe el nombre de una nueva')
-            item = _invoke('exploration.collections.items.add', {
-                'collection_id': collection_id, 'kind': kind, 'title': (name.value or '').strip() or title,
-                'request': request, 'response': response if pinned.value else {},
-                'summary': summary if pinned.value else {}, 'note': note.value or '',
-                'source_record_id': source_record_id}, project_id)['item']
+            item, collection_id, project_id = store_item(
+                wb, collection_id=target.value, new_title=new_name.value, shared=shared.value,
+                title=(name.value or '').strip() or title, kind=kind, request=request,
+                response=response if pinned.value else {}, summary=summary if pinned.value else {},
+                note=note.value, source_record_id=source_record_id)
             dialog.close()
             ui.notify(f'Agregado a la colección{" con su respuesta fijada" if item["pinned"] else ""}', type='positive')
             wb.tree_list.refresh()
@@ -446,21 +455,45 @@ def destination_dialog(wb):
     dialog.open()
 
 
+def _became(wb, tab, item, collection_id, project_id):
+    """The tab now shows the item it was saved as."""
+    title = next((c['title'] for c in visible(wb) if c['id'] == collection_id), '')
+    tab['draft']['source'] = drafts.from_item(item, {'id': collection_id, 'title': title,
+                                                     'project_id': project_id})['source']
+    if not tab['draft'].get('name'):
+        tab['draft']['name'] = item['title']
+    tab['clean'] = drafts.fingerprint(tab['draft'])
+    wb._redraw()
+
+
 def _to_collection(wb, tab):
     response, summary = _response_of(tab)
-
-    def became(item, collection_id, project_id):
-        """The tab now shows the item it was saved as."""
-        title = next((c['title'] for c in visible(wb) if c['id'] == collection_id), '')
-        tab['draft']['source'] = drafts.from_item(item, {'id': collection_id, 'title': title,
-                                                         'project_id': project_id})['source']
-        if not tab['draft'].get('name'):
-            tab['draft']['name'] = item['title']
-        tab['clean'] = drafts.fingerprint(tab['draft'])
-        wb._redraw()
     add_dialog(wb, title=drafts.title_of(tab['draft']), kind=drafts.ITEM_KINDS[drafts.kind_of(tab['draft'])],
                request=drafts.snapshot(tab['draft']), response=response, summary=summary,
-               source_record_id=tab.get('record_id'), on_added=became)
+               source_record_id=tab.get('record_id'), on_added=lambda *kept: _became(wb, tab, *kept))
+
+
+def keep_for_assistant(wb, tab, change) -> str:
+    """What the model proposed and the person confirmed: the tab kept in the collection `change` names (a new, personal
+    one when it has no `collection_id`), with its response pinned if it has run. A tab never saved becomes the item
+    (as with «Guardar» → colección); one that comes from somewhere stays as it is and a copy is kept (as «Agregar a
+    colección»). Says what it did, for the model."""
+    draft = tab['draft']
+    kind = drafts.ITEM_KINDS.get(drafts.kind_of(draft))
+    if kind is None:
+        raise ValueError('Este tipo de pestaña no se puede guardar en una colección')
+    response, summary = _response_of(tab)
+    item, collection_id, project_id = store_item(
+        wb, collection_id=change.get('collection_id'),
+        new_title=None if change.get('collection_id') else change['collection'], shared=False,
+        title=change.get('name') or drafts.title_of(draft), kind=kind, request=drafts.snapshot(draft),
+        response=response, summary=summary, note=change.get('note') or '', source_record_id=tab.get('record_id'))
+    wb.tree_list.refresh()
+    if not draft.get('source'):
+        _became(wb, tab, item, collection_id, project_id)
+    return (f'«{item["title"]}» está en la colección «{change["collection"]}»'
+            + (' (nueva, personal)' if not change.get('collection_id') else '')
+            + (' con su respuesta fijada' if item.get('pinned') else '') + '.')
 
 
 def save_item(wb, tab):

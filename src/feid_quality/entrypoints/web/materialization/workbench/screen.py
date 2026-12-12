@@ -660,7 +660,8 @@ class _Workbench:
     def open_assistant(self):
         """The conversation with the model about the open request: it reads, proposes, and the person decides."""
         bench_assistant.assistant_dialog(self._assistant_state, self._apply_assistant_change, self._send_for_assistant,
-                                         self._import_for_assistant, self.pid or session.active_project_id(),
+                                         self._import_for_assistant, self._keep_for_assistant,
+                                         self.pid or session.active_project_id(),
                                          assistant_memory.memory_of_test(self.tab['draft']))
 
     def _assistant_state(self):
@@ -710,6 +711,10 @@ class _Workbench:
         failed = [c for c in checks if not c.get('passed')]
         return (f'Respuesta {result.get("http_status")} en {result.get("duration_ms")} ms; '
                 + (f'{len(checks) - len(failed)} de {len(checks)} reglas pasaron.' if checks else 'sin reglas.'))
+
+    async def _keep_for_assistant(self, change):
+        """Keeps the open request in the collection the model named, as the person confirmed; says what it did."""
+        return collections_view.keep_for_assistant(self, self.tab, change)
 
     async def _import_for_assistant(self, change):
         """Downloads the contract the model named and imports it into that component, as the components screen does
