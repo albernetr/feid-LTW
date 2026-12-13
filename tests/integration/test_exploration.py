@@ -222,6 +222,13 @@ def test_a_mock_answers_from_what_was_pinned_then_observed_then_the_contract(pro
     with refused('VALIDATION_ERROR'):       # credentials never reach a mock
         project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/ping', 'steps': [{'status': 200}],
                                                                           'when': [{'source': 'header', 'name': 'Authorization', 'op': 'exists'}]}])
+    with refused('VALIDATION_ERROR'):       # a template that does not exist is not left as it is
+        project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/ping', 'steps': [{'status': 200, 'body': '{{nada.x}}'}]}])
+    project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/datasets/{dataset_id}', 'steps': [
+        {'status': 200, 'body': '{"id": "{{path.dataset_id}}", "who": "{{query.who|anónimo}}", "h": "{{header.x-h}}", "age": {{body.u.age}}, "id2": "{{uuid}}"}'}]}])
+    said = json.loads(when('/datasets/DST-0007?who=ana', body='{"u": {"age": 15}}', **{'x-h': 'a"b'})['body'])
+    assert (said['id'], said['who'], said['h'], said['age']) == ('DST-0007', 'ana', 'a"b', 15) and len(said['id2']) == 36
+    assert json.loads(when(body='{"u": {"age": 1}}')['body'])['who'] == 'anónimo'
     heard = []
     with socket.socket() as free:
         free.bind(('127.0.0.1', 0))

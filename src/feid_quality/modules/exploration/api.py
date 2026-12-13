@@ -141,7 +141,7 @@ def delete_conversations_for_project(connection: Connection, project_id: str) ->
 # --------------------------------------------------------------------------- the Observador (CR-16)
 from .application import interfaces as _interfaces, mocks as _mocks, taps as _taps  # noqa: E402
 from .application.observed_summary import module_summaries as _module_summaries  # noqa: E402
-from .domain import contract_comparison, interface_shape, mock as mock_rules, mock_response  # noqa: E402
+from .domain import contract_comparison, interface_shape, mock as mock_rules, mock_response, mock_template  # noqa: E402
 from .domain.mock import Mock  # noqa: E402
 from .domain.observed_interface import ObservedInterface  # noqa: E402
 from .domain.tap import Tap  # noqa: E402
@@ -152,7 +152,7 @@ __all__ += ['Tap', 'get_tap', 'list_taps', 'create_tap', 'delete_tap', 'delete_t
             'ObservedInterface', 'get_interface', 'list_interfaces', 'learn_interface', 'set_interface_baseline',
             'forget_interface', 'delete_interfaces_for_project', 'observed_executions', 'mark_observed',
             'observed_modules', 'interface_shape', 'contract_comparison',
-            'Mock', 'mock_response', 'mock_rules', 'get_mock', 'list_mocks', 'create_mock', 'update_mock', 'delete_mock', 'delete_mocks_for_project']
+            'Mock', 'mock_response', 'mock_rules', 'mock_template', 'get_mock', 'list_mocks', 'create_mock', 'update_mock', 'delete_mock', 'delete_mocks_for_project']
 
 
 def get_tap(connection: Connection, tap_id: str, project_id: str) -> Tap:

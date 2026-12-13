@@ -62,6 +62,16 @@ def match_operation(operations, method: str, path: str, servers=()) -> tuple[dic
     return None
 
 
+def path_values(template: str, path: str, servers=()) -> dict:
+    """{'dataset_id': 'DST-0001'} for '/datasets/{dataset_id}' asked as '/datasets/DST-0001'."""
+    parts = template.strip('/').split('/')
+    for candidate in request_path(path, servers):
+        if template_regex(template).match(candidate):
+            segments = candidate.strip('/').split('/')
+            return {part[1:-1]: segment for part, segment in zip(parts, segments) if re.fullmatch(r'\{[^/]+\}', part)}
+    return {}
+
+
 def known_routes(operations) -> list[str]:
     return sorted(f'{(op.get("method") or "").upper()} {op.get("path")}' for op in operations or [] if op.get('path'))
 

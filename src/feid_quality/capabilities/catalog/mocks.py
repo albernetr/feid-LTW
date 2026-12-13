@@ -196,6 +196,9 @@ def _respond(ctx: CapabilityContext, data: RespondInput) -> AnswerOutput:
         index, scenario = scenario
         route = f'{route}#{index}'                  # each scenario counts its own calls
         step = exploration.mock_rules.step_for(scenario, data.counts.get(route, 0))
+        if step.get('body') is not None:            # its body may take values from this request
+            step = {**step, 'body': exploration.mock_template.render(
+                step['body'], query=query, headers=data.headers, body_text=data.body, path=rules.path_values(template, data.path, servers))}
         answer = rules.rule_answer(operation, step)
         delay = mock.delay_ms if step.get('delay_ms') is None else step['delay_ms']
     else:

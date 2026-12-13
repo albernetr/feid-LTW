@@ -149,8 +149,9 @@ def _scenarios_dialog(project_id: str, mock: dict) -> None:
         ui.label(f'Escenarios de «{mock["name"]}»').classes('text-lg font-semibold')
         ui.label('Un escenario fija, para una operación, lo que contesta en cada llamada: el primer paso a la primera, el segundo a la '
                  'segunda… y luego se queda en el último o vuelve a empezar. Un paso sin cuerpo contesta el que el contrato declara para su '
-                 'código. Sin escenario, contesta lo fijado, lo observado o el contrato. Con X-Mock-Status o X-Mock-Delay, una llamada pide '
-                 'otro código o otra espera.').classes('text-sm text-gray-600')
+                 'código. El cuerpo puede usar valores de la petición: {{query.x}}, {{header.x}}, {{path.x}} (como {id} de la ruta), {{body.a.b}}, '
+                 '{{body}}, y generar otros: {{uuid}}, {{now}}, {{timestamp}}; «{{query.x|otro}}» dice qué poner si falta. Sin escenario, '
+                 'contesta lo fijado, lo observado o el contrato. Con X-Mock-Status o X-Mock-Delay, una llamada pide otro código o otra espera.').classes('text-sm text-gray-600')
         delay = ui.number('Retardo general (ms)', value=mock['delay_ms'], min=0, max=10000, precision=0).props('outlined dense').classes('w-48') \
             .mark('mock-delay')
         listing = ui.column().classes('w-full gap-1')

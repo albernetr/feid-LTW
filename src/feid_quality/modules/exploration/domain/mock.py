@@ -10,6 +10,7 @@ import re
 
 from feid_quality.shared_kernel.errors import InvalidValue
 
+from .mock_template import check as check_template, json_at, text_of
 from .tap import MAX_PORT, MIN_PORT
 
 
@@ -62,6 +63,11 @@ def _checked_step(step, where: str) -> dict:
     body = step.get('body')
     if body is not None and (not isinstance(body, str) or len(body) > MAX_STEP_BODY):
         raise InvalidValue(f'{where}: el cuerpo es un texto de hasta {MAX_STEP_BODY} caracteres')
+    if body is not None:
+        try:
+            check_template(body)
+        except InvalidValue as exc:
+            raise InvalidValue(f'{where}: {exc.message}') from exc
     delay = step.get('delay_ms')
     return {'status': status, 'body': body, 'delay_ms': None if delay is None else checked_delay(delay, f'{where}: el retardo')}
 
@@ -124,22 +130,6 @@ def checked_rules(rules) -> list[dict]:
     return found
 
 
-def _json_at(document, path: str):
-    """(found, value) of '$.a.b[0].c' in a parsed JSON document."""
-    current = document
-    for name, index in re.findall(r'\.([^.\[\]]+)|\[(\d+)\]', path[1:] if path.startswith('$') else path):
-        try:
-            current = current[name] if name else current[int(index)]
-        except (KeyError, IndexError, TypeError):
-            return False, None
-    return True, current
-
-
-def _text_of(value) -> str:
-    return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else 'null' if value is None else \
-        str(value).lower() if isinstance(value, bool) else str(value)
-
-
 def condition_holds(condition: dict, query: dict, headers: dict, body: str) -> bool:
     """One condition against a request: its query (first value of each name), its headers (lowercase names) and body text."""
     source, name, operator, wanted = condition['source'], condition['name'], condition['op'], condition.get('value') or ''
@@ -151,14 +141,14 @@ def condition_holds(condition: dict, query: dict, headers: dict, body: str) -> b
         found, value = bool(body), body
     else:
         try:
-            found, value = _json_at(json.loads(body), name)
+            found, value = json_at(json.loads(body), name)
         except ValueError:
             found, value = False, None
     if operator in ('exists', 'missing'):
         return found if operator == 'exists' else not found
     if not found:
         return False
-    text = _text_of(value)
+    text = text_of(value)
     return text == wanted if operator == 'equals' else wanted in text if operator == 'contains' else bool(re.search(wanted, text))
 
 
