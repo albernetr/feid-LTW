@@ -12,12 +12,13 @@ import re
 from urllib.parse import urlsplit
 
 from .interfaces import template_regex
+from .mock import step_answer_body
 
 MAX_DEPTH = 8
 FORMATS = {'date-time': '2026-01-01T00:00:00Z', 'date': '2026-01-01', 'time': '00:00:00', 'uuid': '00000000-0000-4000-8000-000000000000',
            'email': 'user@example.com', 'uri': 'https://example.com', 'url': 'https://example.com', 'hostname': 'example.com',
            'ipv4': '127.0.0.1', 'ipv6': '::1', 'byte': 'c3RyaW5n', 'password': '***'}
-SOURCES = ('pinned', 'observed', 'contract')
+SOURCES = ('rule', 'pinned', 'observed', 'contract')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -202,3 +203,14 @@ def observed_answer(samples: list[dict]) -> Answer | None:
         return None
     return Answer(int(chosen['status']), 'application/json', _json_or_text(chosen['response']), 'observed',
                   'Última muestra observada (los valores sensibles vienen tapados)')
+
+
+def rule_answer(operation: dict, step: dict) -> Answer:
+    """What a scenario step answers: its own body if it wrote one, else what the contract declares for its code."""
+    status, body = step['status'], step.get('body')
+    if body is not None:
+        content_type, text = step_answer_body(body)
+        return Answer(status, content_type, text, 'rule', 'Escenario')
+    declared = contract_answer(operation, status)
+    return Answer(status, declared.content_type if declared else 'application/json', declared.body if declared else '', 'rule',
+                  'Escenario (el cuerpo es el que el contrato declara para ese código)')

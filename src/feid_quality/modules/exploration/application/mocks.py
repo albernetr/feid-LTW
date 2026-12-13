@@ -1,12 +1,13 @@
 """Use cases of the mock servers (WB-23). Whether the component is of the project comes checked from the capability."""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 
 from feid_quality.shared_kernel.errors import Conflict, NotFound
 
-from ..domain.mock import Mock
+from ..domain.mock import Mock, checked_delay, checked_rules
 
 
 def create(repo, taps, *, project_id: str, name: str, listen_port: int, test_item_id: str, by: str, at: dt.datetime,
@@ -26,6 +27,15 @@ def get(repo, mock_id: str, *, project_id: str) -> Mock:
     if found is None or found.project_id != project_id:
         raise NotFound('Mock inexistente', mock_id=mock_id)
     return found
+
+
+def update(repo, mock_id: str, *, project_id: str, delay_ms: int, rules: list, by: str, at: dt.datetime) -> Mock:
+    """Its delay and scenarios, all at once (what is not sent is not kept)."""
+    found = get(repo, mock_id, project_id=project_id)
+    changed = dataclasses.replace(found, delay_ms=checked_delay(delay_ms), rules=checked_rules(rules), revision=found.revision + 1,
+                                  updated_by=by, updated_at=at)
+    repo.update(changed)
+    return changed
 
 
 def delete(repo, mock_id: str, *, project_id: str) -> Mock:

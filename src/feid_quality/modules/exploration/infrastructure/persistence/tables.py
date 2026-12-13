@@ -122,11 +122,14 @@ MOCKS = Table(
     Column('name', Name, nullable=False),
     Column('listen_port', Number, nullable=False, unique=True),
     Column('test_item_id', UUID, nullable=False),     # the component whose contract it answers; it may be deleted later
+    Column('delay_ms', Number, nullable=False, server_default='0'),
+    Column('rules', Json, nullable=False, server_default='[]'),   # its scenarios
     Column('revision', Number, nullable=False, server_default='1'),
     Column('created_by', UUID, nullable=False),
     Column('created_at', UtcTimestamp, nullable=False),
     Column('updated_by', UUID, nullable=False),
     Column('updated_at', UtcTimestamp, nullable=False),
+    *json_checks('rules', nullable=False),
     Index(None, 'project_id'),
 )
 

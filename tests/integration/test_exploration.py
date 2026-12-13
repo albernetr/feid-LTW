@@ -116,11 +116,100 @@ def test_a_mock_answers_from_what_was_pinned_then_observed_then_the_contract(pro
             summary={'http_status': 200})
     pinned = ask(mock['id'], 'GET', '/datasets/DST-0001')
     assert pinned['source'] == 'pinned' and json.loads(pinned['body'])['dataset']['id'] == 'FIJO'
+    project('exploration.mocks.update', mock_id=mock['id'], delay_ms=30, rules=[{'method': 'GET', 'path': '/datasets/{dataset_id}', 'repeat': 'cycle',
+            'steps': [{'status': 503, 'delay_ms': 5}, {'status': 200, 'body': '{"ok": true}'}]}])
+    with refused('VALIDATION_ERROR'):       # a scenario is for an operation the contract has
+        project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/otra', 'steps': [{'status': 200}]}])
+    again = project('exploration.contract.save', **where, tests=[r['test'] for r in results])
+    assert saved['saved'] == again['saved'] == len(project('materialization.implementations.list')['implementations'])
+    assert '/broken' in project('exploration.contract.report', test_item_id=component['id'], results=[
+        {k: r[k] for k in ('operation', 'classification', 'http_status', 'error')} for r in results])['markdown']
+
+
+def test_a_newer_contract_replaces_the_operations(project, component):
+    project('test_items.components.contract.attach', test_item_id=component['id'], raw=json.dumps(SPEC_V2))
+    operations = project('test_items.components.get', test_item_id=component['id'])['item']['definition']['operations']
+    assert len(operations) == 4 and any('tenant_id' in json.dumps(o) for o in operations)
+
+
+# --------------------------------------------------------------------------- the Observador
+
+def test_what_goes_through_a_tap_is_learnt_masked_and_its_changes_seen(project, refused):
+    with refused('VALIDATION_ERROR'):
+        project('exploration.taps.create', name='mal', listen_port=80, target='no-es-url')
+    tap = project('exploration.taps.create', name='pedidos', listen_port=project('exploration.taps.list')['suggested_port'],
+                  target='http://127.0.0.1:1')['tap']
+
+    def seen(body, path='/api/items/7'):
+        return project('exploration.taps.record', tap_id=tap['id'], method='GET', path=path, status=200,
+                       response_text=json.dumps(body), duration_ms=1)['interface_id']
+    one = seen({'id': 7, 'email': 'ana@acme.com', 'password': 'super-secreta'})
+    assert seen({'id': 8, 'email': 'beto@acme.com', 'password': 'x'}, '/api/items/8') == one      # the same interface
+    found = project('exploration.interfaces.get', interface_id=one)['interface']
+    assert 'super-secreta' not in json.dumps(found)
+    project('exploration.interfaces.set_baseline', interface_id=one)
+    seen({'id': 'ocho'})
+    after = project('exploration.interfaces.get', interface_id=one)['interface']
+    assert after['drift'] and len(project('exploration.interfaces.list')['interfaces']) == 1
+
+
+def test_the_recording_proxy_answers_as_its_target(project, sample_app):
+    from feid_quality.platform.http.recording_proxy import RecordingProxy
     heard = []
     with socket.socket() as free:
         free.bind(('127.0.0.1', 0))
         port = free.getsockname()[1]
-    server = MockServer('x', port, lambda m, p, q, h, b: (heard.append((m, p, q)) or (201, 'application/json', '{"ok": 1}', 'contract')))
+    proxy = RecordingProxy('x', port, sample_app.url, heard.append)
+    try:
+        answer = httpx.get(f'http://127.0.0.1:{port}/health', trust_env=False)
+    finally:
+        proxy.close()
+    assert answer.status_code == 200 and answer.json() == {'status': 'ok'} and len(heard) == 1
+
+
+def test_a_mock_answers_from_what_was_pinned_then_observed_then_the_contract(project, component, refused):
+    from feid_quality.platform.http.mock_server import MockServer
+
+    def ask(mock_id, method, path, **headers):
+        return project('exploration.mocks.respond', mock_id=mock_id, method=method, path=path, headers=headers)
+    with refused('VALIDATION_ERROR'):       # a component without a contract has nothing to answer with
+        bare = project('test_items.components.register', name='Sin contrato')['item']
+        project('exploration.mocks.create', name='vacío', listen_port=9391, test_item_id=bare['id'])
+    mock = project('exploration.mocks.create', name='demo', listen_port=9391, test_item_id=component['id'])['mock']
+    with refused('CONFLICT'):               # one port, one thing: the taps count too
+        project('exploration.taps.create', name='t', listen_port=9391, target='http://127.0.0.1:1')
+    first = ask(mock['id'], 'GET', '/datasets/DST-0001')
+    assert first['source'] == 'contract' and first['status'] == 200 and 'dataset' in json.loads(first['body'])
+    assert ask(mock['id'], 'GET', '/nada')['status'] == 404 and ask(mock['id'], 'GET', '/datasets/x', **{'x-mock-status': '500'})['status'] == 400
+    tap = project('exploration.taps.create', name='observado', listen_port=9392, target='http://127.0.0.1:1',
+                  test_item_id=component['id'])['tap']
+    project('exploration.taps.record', tap_id=tap['id'], method='GET', path='/datasets/DST-0002', status=200,
+            response_text=json.dumps({'dataset': {'id': 'DST-0002', 'name': 'clientes', 'rows': 5}}), duration_ms=1)
+    seen = ask(mock['id'], 'GET', '/datasets/DST-0009')
+    assert seen['source'] == 'observed' and json.loads(seen['body'])['dataset']['name'] == 'clientes'
+    collection = project('exploration.collections.create', title='fijadas')['collection']
+    project('exploration.collections.items.add', collection_id=collection['id'], title='uno', kind='HTTP',
+            request={'kind': 'api', 'method': 'GET', 'url': '{{base}}/datasets/:dataset_id'},
+            response={'body': '{"dataset": {"id": "FIJO"}}', 'headers': {'content-type': 'application/json'}},
+            summary={'http_status': 200})
+    pinned = ask(mock['id'], 'GET', '/datasets/DST-0001')
+    assert pinned['source'] == 'pinned' and json.loads(pinned['body'])['dataset']['id'] == 'FIJO'
+    project('exploration.mocks.update', mock_id=mock['id'], delay_ms=30, rules=[{'method': 'GET', 'path': '/datasets/{dataset_id}', 'repeat': 'cycle',
+            'steps': [{'status': 503, 'delay_ms': 5}, {'status': 200, 'body': '{"ok": true}'}]}])
+    with refused('VALIDATION_ERROR'):       # a scenario is for an operation the contract has
+        project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/otra', 'steps': [{'status': 200}]}])
+    again = project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', counts={'GET /datasets/{dataset_id}': 1})
+    assert (again['status'], again['body'], again['delay_ms']) == (200, '{"ok": true}', 30)
+    first = project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', counts={})
+    assert (first['status'], first['delay_ms'], first['source'], first['route']) == (503, 5, 'rule', 'GET /datasets/{dataset_id}')
+    third = project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', counts={'GET /datasets/{dataset_id}': 2})
+    assert third['status'] == 503          # «cycle»: after the last step it starts over
+    assert project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', headers={'x-mock-delay': '99999'})['delay_ms'] == 10000
+    heard = []
+    with socket.socket() as free:
+        free.bind(('127.0.0.1', 0))
+        port = free.getsockname()[1]
+    server = MockServer('x', port, lambda m, p, q, h, b: (heard.append((m, p, q)) or (201, 'application/json', '{"ok": 1}', 'contract', 0)))
     try:
         answer = httpx.post(f'http://127.0.0.1:{port}/a?b=1', json={}, trust_env=False)
         preflight = httpx.options(f'http://127.0.0.1:{port}/a', trust_env=False)

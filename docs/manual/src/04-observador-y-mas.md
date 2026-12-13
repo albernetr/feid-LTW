@@ -100,7 +100,9 @@ Para cada petición el mock busca la operación del contrato (la ruta más liter
 2. la **última muestra** que el Observador vio para ella (la buena, 2xx; los valores sensibles vienen tapados);
 3. lo que el **contrato** declara: su ejemplo, o uno armado con el esquema de la respuesta.
 
-Una ruta que el contrato no tiene responde `404` y lista las que sí. La cabecera **`X-Mock-Status: 404`** pide otro código **que el contrato declare** (para probar errores); si no lo declara, `400`. Cada respuesta lleva `X-Mock-Source` (`pinned`, `observed`, `contract` o `none`) y CORS abierto, así que un navegador en otro puerto puede llamarlo. Los mocks viven en memoria: se detienen con la aplicación, y los del proyecto se borran con él.
+Una ruta que el contrato no tiene responde `404` y lista las que sí. La cabecera **`X-Mock-Status: 404`** pide otro código **que el contrato declare** (para probar errores); si no lo declara, `400`. Cada respuesta lleva `X-Mock-Source` (`pinned`, `observed`, `contract` o `none`) y CORS abierto, así que un navegador en otro puerto puede llamarlo. **Retardos y escenarios.** El botón de ajustes de la tarjeta abre **Escenarios**. El **retardo general** (0 a 10 000 ms) hace esperar a cada respuesta; la cabecera **`X-Mock-Delay: 700`** lo pide por llamada. Un **escenario** fija, para una operación, lo que contesta en cada llamada: el paso 1 a la primera, el 2 a la segunda… y luego **se queda en el último** o **vuelve a empezar**. Cada paso lleva un código, una espera propia (opcional) y un cuerpo (si está vacío, contesta el que el contrato declara para ese código). Así se prueba un servicio que falla (`503`) y luego se recupera (`200`). Un escenario gana a lo fijado, lo observado y el contrato; `X-Mock-Status` gana a todo. El botón **↻** de la tarjeta (con el mock en marcha) hace que los escenarios vuelvan a su primer paso; los contadores se reinician también al detenerlo.
+
+Los mocks viven en memoria: se detienen con la aplicación, y los del proyecto se borran con él.
 
 # 12. Programaciones, secuencias y conjuntos de datos
 

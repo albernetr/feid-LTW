@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 from urllib.parse import urlsplit
@@ -16,7 +17,7 @@ CORS = (('Access-Control-Allow-Origin', '*'), ('Access-Control-Allow-Methods', '
         ('Access-Control-Allow-Headers', '*'), ('Access-Control-Expose-Headers', 'X-Mock-Source'))
 _log = logging.getLogger(__name__)
 
-# (method, path, query, headers with lowercase names, body text) -> (status, content type, body text, source)
+# (method, path, query, headers with lowercase names, body text) -> (status, content type, body text, source, delay in ms)
 Responder = Callable[[str, str, str, dict, str], tuple[int, str, str, str]]
 
 
@@ -45,13 +46,15 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(length).decode('utf-8', 'replace') if length else ''
         parts = urlsplit(self.path)
         try:
-            status, content_type, text, source = server.respond(self.command, parts.path, parts.query,
+            status, content_type, text, source, delay_ms = server.respond(self.command, parts.path, parts.query,
                                                                 {k.lower(): v for k, v in self.headers.items()}, body)
         except Exception as exc:   # whoever decides failed: say so, never leave the caller waiting
             _log.exception('mock %s: it could not answer', server.name)
-            status, content_type, source = 500, 'application/json', 'none'
+            status, content_type, source, delay_ms = 500, 'application/json', 'none', 0
             text = json.dumps({'error': f'mock: no pudo responder ({type(exc).__name__})'}, ensure_ascii=False)
         server.served(source)
+        if delay_ms > 0:
+            time.sleep(delay_ms / 1000)
         self._send(status, text.encode('utf-8'), [('Content-Type', f'{content_type}; charset=utf-8'), ('X-Mock-Source', source)])
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _answer

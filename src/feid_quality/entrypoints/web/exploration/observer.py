@@ -140,6 +140,78 @@ def _new_mock(project_id: str, suggested_port: int, opened: bool) -> None:
         ui.button('Crear mock', icon='add', on_click=guard(create)).props('color=primary').mark('mock-create')
 
 
+def _scenarios_dialog(project_id: str, mock: dict) -> None:
+    """Its delay and scenarios: for an operation, the steps it answers in order («first a 503, then a 200»)."""
+    rules = [dict(r) for r in mock['rules']]
+    with ui.dialog().props('persistent') as dialog, ui.card().classes('w-[46rem] max-w-full gap-2').mark('mock-scenarios'):
+        ui.label(f'Escenarios de «{mock["name"]}»').classes('text-lg font-semibold')
+        ui.label('Un escenario fija, para una operación, lo que contesta en cada llamada: el primer paso a la primera, el segundo a la '
+                 'segunda… y luego se queda en el último o vuelve a empezar. Un paso sin cuerpo contesta el que el contrato declara para su '
+                 'código. Sin escenario, contesta lo fijado, lo observado o el contrato. Con X-Mock-Status o X-Mock-Delay, una llamada pide '
+                 'otro código o otra espera.').classes('text-sm text-gray-600')
+        delay = ui.number('Retardo general (ms)', value=mock['delay_ms'], min=0, max=10000, precision=0).props('outlined dense').classes('w-48') \
+            .mark('mock-delay')
+        listing = ui.column().classes('w-full gap-1')
+
+        def draw() -> None:
+            listing.clear()
+            with listing:
+                if not rules:
+                    ui.label('Sin escenarios').classes('text-sm text-gray-500')
+                for rule in list(rules):
+                    codes = ', '.join(str(step['status']) + (f' ({step["delay_ms"]} ms)' if step.get('delay_ms') else '') for step in rule['steps'])
+                    with ui.row().classes('items-center gap-2 w-full no-wrap border rounded px-2'):
+                        ui.label(f'{rule["method"]} {rule["path"]}').classes('font-mono text-sm')
+                        ui.label(f'{codes} · ' + ('vuelve a empezar' if rule['repeat'] == 'cycle' else 'se queda en el último')) \
+                            .classes('text-sm text-gray-600 grow')
+                        ui.button(icon='delete', on_click=lambda _=None, r=rule: (rules.remove(r), draw())) \
+                            .props('flat round dense color=negative').tooltip('Quitar el escenario')
+        draw()
+        ui.separator()
+        ui.label('Nuevo escenario').classes('font-semibold')
+        with ui.row().classes('w-full gap-3 no-wrap'):
+            route = ui.select(mock['routes'], value=mock['routes'][0] if mock['routes'] else None, label='Operación') \
+                .props('outlined dense').classes('grow').mark('scenario-route')
+            repeat = ui.select({'last': 'Se queda en el último', 'cycle': 'Vuelve a empezar'}, value='last', label='Después del último paso') \
+                .props('outlined dense').classes('w-60')
+        steps_box, steps = ui.column().classes('w-full gap-1'), []
+
+        def add_step(status: int = 200) -> None:
+            with steps_box:
+                with ui.row().classes('items-center gap-2 w-full no-wrap') as row:
+                    ui.label(f'Paso {len(steps) + 1}').classes('w-14 text-sm')
+                    code = ui.number('Código', value=status, min=100, max=599, precision=0).props('outlined dense').classes('w-24')
+                    wait = ui.number('Espera (ms)', value=None, min=0, max=10000, precision=0).props('outlined dense').classes('w-28')
+                    body = ui.input('Cuerpo (vacío: el del contrato)').props('outlined dense').classes('grow')
+                    ui.button(icon='close', on_click=lambda: (steps.remove(entry), row.delete())).props('flat round dense').tooltip('Quitar el paso')
+            entry = (code, wait, body)
+            steps.append(entry)
+        add_step(503)
+        add_step(200)
+        ui.button('Agregar paso', icon='add', on_click=lambda: add_step()).props('flat dense')
+
+        def add_rule() -> None:
+            if not route.value or not steps:
+                ui.notify('Elige una operación y al menos un paso', type='warning')
+                return
+            method, path = route.value.split(' ', 1)
+            rule = {'method': method, 'path': path, 'repeat': repeat.value,
+                    'steps': [{'status': int(code.value or 0), 'delay_ms': None if wait.value in (None, '') else int(wait.value),
+                               'body': body.value if (body.value or '').strip() else None} for code, wait, body in steps]}
+            rules[:] = [r for r in rules if (r['method'], r['path']) != (method, path)] + [rule]
+            draw()
+
+        def save() -> None:
+            _invoke('mocks.update', {'mock_id': mock['id'], 'delay_ms': int(delay.value or 0), 'rules': rules}, project_id)
+            session.notify_next('Escenarios guardados', type='positive')
+            ui.navigate.reload()
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Agregar el escenario', icon='playlist_add', on_click=guard(add_rule)).props('outline').mark('scenario-add')
+            ui.button('Cancelar', on_click=dialog.close).props('flat')
+            ui.button('Guardar', icon='save', on_click=guard(save)).props('color=primary').mark('scenario-save')
+    dialog.open()
+
+
 def _mock_card(project_id: str, mock: dict) -> None:
     running = mock_worker.running(mock['id'])
 
@@ -164,11 +236,17 @@ def _mock_card(project_id: str, mock: dict) -> None:
         with ui.column().classes('gap-0 grow'):
             ui.label(mock['name']).classes('font-semibold')
             ui.label(f'http://127.0.0.1:{mock["listen_port"]}  ←  contrato de {mock["component"] or "un componente que ya no existe"} '
-                     f'({mock["operations"]} operaciones)').classes('font-mono text-sm text-gray-600')
+                     f'({mock["operations"]} operaciones)' + (f' · espera {mock["delay_ms"]} ms' if mock['delay_ms'] else '')
+                     + (f' · {len(mock["rules"])} escenario(s)' if mock['rules'] else '')).classes('font-mono text-sm text-gray-600')
         calls = ui.label(served() if running else 'detenido').classes('text-sm text-gray-500')
         if running:
             ui.timer(2.0, lambda: calls.set_text(served()))
         ui.button('Detener' if running else 'Iniciar', icon='stop' if running else 'play_arrow', on_click=guard(toggle))             .props('outline dense color=' + ('negative' if running else 'positive')).mark('mock-toggle')
+        if running:
+            ui.button(icon='restart_alt', on_click=lambda: (mock_worker.restart_counts(mock['id']), ui.notify('Los escenarios empiezan de nuevo')))\
+                .props('flat round dense').tooltip('Reiniciar los escenarios (vuelven a su primer paso)')
+        ui.button(icon='tune', on_click=lambda: _scenarios_dialog(project_id, mock)).props('flat round dense') \
+            .tooltip('Retardo y escenarios').mark('mock-tune')
         ui.button(icon='delete', on_click=lambda: confirm(f'¿Eliminar el mock «{mock["name"]}»?', remove))             .props('flat round dense color=negative').tooltip('Eliminar')
 
 
