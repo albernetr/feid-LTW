@@ -198,13 +198,30 @@ def test_a_mock_answers_from_what_was_pinned_then_observed_then_the_contract(pro
             'steps': [{'status': 503, 'delay_ms': 5}, {'status': 200, 'body': '{"ok": true}'}]}])
     with refused('VALIDATION_ERROR'):       # a scenario is for an operation the contract has
         project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/otra', 'steps': [{'status': 200}]}])
-    again = project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', counts={'GET /datasets/{dataset_id}': 1})
+    again = project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', counts={'GET /datasets/{dataset_id}#0': 1})
     assert (again['status'], again['body'], again['delay_ms']) == (200, '{"ok": true}', 30)
     first = project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', counts={})
-    assert (first['status'], first['delay_ms'], first['source'], first['route']) == (503, 5, 'rule', 'GET /datasets/{dataset_id}')
-    third = project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', counts={'GET /datasets/{dataset_id}': 2})
+    assert (first['status'], first['delay_ms'], first['source'], first['route']) == (503, 5, 'rule', 'GET /datasets/{dataset_id}#0')
+    third = project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', counts={'GET /datasets/{dataset_id}#0': 2})
     assert third['status'] == 503          # «cycle»: after the last step it starts over
     assert project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path='/datasets/DST-0001', headers={'x-mock-delay': '99999'})['delay_ms'] == 10000
+    project('exploration.mocks.update', mock_id=mock['id'], rules=[
+        {'method': 'GET', 'path': '/datasets/{dataset_id}', 'when': [{'source': 'query', 'name': 'tenant', 'op': 'equals', 'value': 'acme'},
+                                                                        {'source': 'header', 'name': 'X-Role', 'op': 'exists'}],
+         'steps': [{'status': 403}]},
+        {'method': 'GET', 'path': '/datasets/{dataset_id}', 'when': [{'source': 'body', 'name': '$.user.age', 'op': 'regex', 'value': '^1[0-7]$'}],
+         'steps': [{'status': 422}]},
+        {'method': 'GET', 'path': '/datasets/{dataset_id}', 'steps': [{'status': 200}]}])
+
+    def when(path='/datasets/DST-0001', body='', **headers):
+        return project('exploration.mocks.respond', mock_id=mock['id'], method='GET', path=path, headers=headers, body=body)
+    assert when('/datasets/DST-0001?tenant=acme', **{'x-role': 'admin'})['status'] == 403
+    assert when('/datasets/DST-0001?tenant=acme')['status'] == 200                 # every condition of a scenario must hold
+    assert when(body='{"user": {"age": 15}}')['status'] == 422 and when(body='{"user": {"age": 30}}')['status'] == 200
+    assert when(body='no es json')['status'] == 200
+    with refused('VALIDATION_ERROR'):       # credentials never reach a mock
+        project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/ping', 'steps': [{'status': 200}],
+                                                                          'when': [{'source': 'header', 'name': 'Authorization', 'op': 'exists'}]}])
     heard = []
     with socket.socket() as free:
         free.bind(('127.0.0.1', 0))

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,7 +40,7 @@ class MockOut(BaseModel):
     operations: int = Field(0, description='Cuántas operaciones declara su contrato')
     routes: list[str] = Field(default_factory=list, description='«MÉTODO /ruta» de cada operación, como las escribe el contrato')
     delay_ms: int = 0
-    rules: list[dict] = Field(default_factory=list, description='Sus escenarios: {method, path, repeat, steps: [{status, body, delay_ms}]}')
+    rules: list[dict] = Field(default_factory=list, description='Sus escenarios: {method, path, repeat, when: [{source, name, op, value}], steps: [{status, body, delay_ms}]}')
 
 
 def _out(ctx: CapabilityContext, mock: exploration.Mock) -> MockOut:
@@ -125,7 +126,8 @@ class RespondInput(MockRef):
     method: str = Field(..., max_length=10)
     path: str = Field(..., max_length=4000)
     headers: dict[str, str] = Field(default_factory=dict, description='Con los nombres en minúsculas')
-    counts: dict[str, int] = Field(default_factory=dict, description='Cuántas veces contestó ya cada «MÉTODO /plantilla»: de ahí sale el paso del escenario')
+    body: str = Field('', max_length=100_000, description='El cuerpo recibido (lo que las condiciones de un escenario miran)')
+    counts: dict[str, int] = Field(default_factory=dict, description='Cuántas veces contestó ya cada escenario («MÉTODO /plantilla#n»): de ahí sale su paso')
 
 
 class AnswerOutput(BaseModel):
@@ -184,12 +186,15 @@ def _respond(ctx: CapabilityContext, data: RespondInput) -> AnswerOutput:
     operation, template = matched
     route, delay = f'{method} {template}', mock.delay_ms
     wanted = data.headers.get(STATUS_HEADER, '').strip()
-    scenario = exploration.mock_rules.rule_for(mock.rules, method, template)
+    query = dict(reversed(parse_qsl(urlsplit(data.path).query, keep_blank_values=True)))      # the first value of each name wins
+    scenario = exploration.mock_rules.rule_for(mock.rules, method, template, query, data.headers, data.body)
     if wanted:                                  # what a call asks for beats what the mock was set up to do
         status = int(wanted) if wanted.isdigit() else -1
         answer = rules.contract_answer(operation, status) or _none(
             400, f'el contrato no declara el código {wanted} para {method} {template}', declared=rules.declared_statuses(operation))
     elif scenario:
+        index, scenario = scenario
+        route = f'{route}#{index}'                  # each scenario counts its own calls
         step = exploration.mock_rules.step_for(scenario, data.counts.get(route, 0))
         answer = rules.rule_answer(operation, step)
         delay = mock.delay_ms if step.get('delay_ms') is None else step['delay_ms']

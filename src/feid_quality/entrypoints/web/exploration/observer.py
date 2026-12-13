@@ -114,6 +114,8 @@ def _tap_card(project_id: str, tap: dict) -> None:
 
 # --------------------------------------------------------------------------- mocks (WB-23)
 
+SOURCE_NAME = {'query': 'query', 'header': 'cabecera', 'body': 'cuerpo'}
+OPERATOR_LABEL = {'equals': 'es igual a', 'contains': 'contiene', 'regex': 'cumple la expresión', 'exists': 'existe', 'missing': 'no existe'}
 SOURCE_LABEL = {'pinned': 'fijadas', 'observed': 'observadas', 'contract': 'del contrato', 'none': 'sin ruta'}
 
 
@@ -162,8 +164,10 @@ def _scenarios_dialog(project_id: str, mock: dict) -> None:
                     codes = ', '.join(str(step['status']) + (f' ({step["delay_ms"]} ms)' if step.get('delay_ms') else '') for step in rule['steps'])
                     with ui.row().classes('items-center gap-2 w-full no-wrap border rounded px-2'):
                         ui.label(f'{rule["method"]} {rule["path"]}').classes('font-mono text-sm')
-                        ui.label(f'{codes} · ' + ('vuelve a empezar' if rule['repeat'] == 'cycle' else 'se queda en el último')) \
-                            .classes('text-sm text-gray-600 grow')
+                        when = ' y '.join(f'{SOURCE_NAME[c["source"]]} {c["name"]} {OPERATOR_LABEL[c["op"]]}' + (f' «{c["value"]}»' if c['value'] else '')
+                                          for c in rule.get('when') or [])
+                        ui.label((f'si {when}: ' if when else 'siempre: ') + f'{codes} · '
+                                 + ('vuelve a empezar' if rule['repeat'] == 'cycle' else 'se queda en el último')).classes('text-sm text-gray-600 grow')
                         ui.button(icon='delete', on_click=lambda _=None, r=rule: (rules.remove(r), draw())) \
                             .props('flat round dense color=negative').tooltip('Quitar el escenario')
         draw()
@@ -174,6 +178,21 @@ def _scenarios_dialog(project_id: str, mock: dict) -> None:
                 .props('outlined dense').classes('grow').mark('scenario-route')
             repeat = ui.select({'last': 'Se queda en el último', 'cycle': 'Vuelve a empezar'}, value='last', label='Después del último paso') \
                 .props('outlined dense').classes('w-60')
+        ui.label('Solo si la petición cumple (opcional; contesta el primer escenario con condiciones que se cumplan y, si ninguno, el que no tiene)')             .classes('text-sm text-gray-600')
+        when_box, conditions = ui.column().classes('w-full gap-1'), []
+
+        def add_condition() -> None:
+            with when_box:
+                with ui.row().classes('items-center gap-2 w-full no-wrap') as row:
+                    source = ui.select(SOURCE_NAME, value='body', label='Mira').props('outlined dense').classes('w-28')
+                    name = ui.input('Nombre o campo ($.a.b[0])').props('outlined dense').classes('grow')
+                    operator = ui.select(OPERATOR_LABEL, value='equals', label='Compara').props('outlined dense').classes('w-48')
+                    value = ui.input('Valor').props('outlined dense').classes('w-40')
+                    ui.button(icon='close', on_click=lambda: (conditions.remove(entry), row.delete())).props('flat round dense')                         .tooltip('Quitar la condición')
+            entry = (source, name, operator, value)
+            conditions.append(entry)
+        ui.button('Agregar condición', icon='filter_alt', on_click=add_condition).props('flat dense').mark('scenario-condition')
+        ui.label('Lo que contesta').classes('text-sm text-gray-600')
         steps_box, steps = ui.column().classes('w-full gap-1'), []
 
         def add_step(status: int = 200) -> None:
@@ -196,9 +215,13 @@ def _scenarios_dialog(project_id: str, mock: dict) -> None:
                 return
             method, path = route.value.split(' ', 1)
             rule = {'method': method, 'path': path, 'repeat': repeat.value,
+                    'when': [{'source': source.value, 'name': (name.value or '').strip(), 'op': operator.value, 'value': value.value or ''}
+                             for source, name, operator, value in conditions],
                     'steps': [{'status': int(code.value or 0), 'delay_ms': None if wait.value in (None, '') else int(wait.value),
                                'body': body.value if (body.value or '').strip() else None} for code, wait, body in steps]}
-            rules[:] = [r for r in rules if (r['method'], r['path']) != (method, path)] + [rule]
+            if not rule['when']:        # one without conditions per operation: the new one takes the place of the old
+                rules[:] = [r for r in rules if (r['method'], r['path'], bool(r.get('when'))) != (method, path, False)]
+            rules.append(rule)
             draw()
 
         def save() -> None:

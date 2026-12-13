@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import json
+import re
 
 from feid_quality.shared_kernel.errors import InvalidValue
 
@@ -40,6 +41,9 @@ class Mock:
 # --------------------------------------------------------------------------- delays and scenarios
 MAX_DELAY_MS, MAX_RULES, MAX_STEPS, MAX_STEP_BODY = 10_000, 50, 20, 100_000
 REPEATS = ('last', 'cycle')
+SOURCES, OPERATORS = ('query', 'header', 'body'), ('equals', 'contains', 'regex', 'exists', 'missing')
+MAX_CONDITIONS, MAX_PATTERN = 10, 300
+NEVER_SEEN = ('authorization', 'proxy-authorization', 'cookie', 'set-cookie')   # credentials never reach a mock, so no condition can look at them
 METHODS = ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 
 
@@ -62,13 +66,40 @@ def _checked_step(step, where: str) -> dict:
     return {'status': status, 'body': body, 'delay_ms': None if delay is None else checked_delay(delay, f'{where}: el retardo')}
 
 
+def _checked_condition(condition, where: str) -> dict:
+    if not isinstance(condition, dict):
+        raise InvalidValue(f'{where}: cada condición es un objeto')
+    source, operator = condition.get('source'), condition.get('op') or 'equals'
+    name, value = str(condition.get('name') or '').strip(), condition.get('value')
+    if source not in SOURCES or operator not in OPERATORS:
+        raise InvalidValue(f'{where}: la condición mira {"/".join(SOURCES)} y compara con {", ".join(OPERATORS)}')
+    if source == 'header' and name.lower() in NEVER_SEEN:
+        raise InvalidValue(f'{where}: un mock no recibe {name}: las credenciales no llegan')
+    if not name and not (source == 'body' and operator in ('contains', 'regex')):    # a body with no path is looked at as a whole text
+        raise InvalidValue(f'{where}: falta el nombre ({"el campo $.a.b del cuerpo" if source == "body" else source})')
+    if source == 'body' and name and not name.startswith('$'):
+        raise InvalidValue(f'{where}: el campo del cuerpo se escribe como $.a.b[0]')
+    if operator in ('exists', 'missing'):
+        value = None
+    else:
+        value = '' if value is None else str(value)
+        if len(value) > MAX_PATTERN:
+            raise InvalidValue(f'{where}: el valor admite hasta {MAX_PATTERN} caracteres')
+    if operator == 'regex':
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise InvalidValue(f'{where}: la expresión regular no es válida ({exc})') from exc
+    return {'source': source, 'name': name, 'op': operator, 'value': value}
+
+
 def checked_rules(rules) -> list[dict]:
     """The scenarios as they are kept. A scenario is, for one operation (method and route as the contract writes it),
     the steps it answers in order — «first a 503, then a 200» — staying on the last or starting over. A step with no
     body answers what the contract declares for its code."""
     if not isinstance(rules, list) or len(rules) > MAX_RULES:
         raise InvalidValue(f'Los escenarios son una lista de hasta {MAX_RULES}')
-    found, seen = [], set()
+    found, unconditional = [], set()
     for number, rule in enumerate(rules, 1):
         where = f'Escenario {number}'
         if not isinstance(rule, dict):
@@ -76,20 +107,70 @@ def checked_rules(rules) -> list[dict]:
         method, path = str(rule.get('method') or '').upper(), str(rule.get('path') or '').strip()
         if method not in METHODS or not path.startswith('/'):
             raise InvalidValue(f'{where}: falta el método o la ruta (empieza con «/»)')
-        if (method, path) in seen:
-            raise InvalidValue(f'{where}: {method} {path} ya tiene un escenario')
-        seen.add((method, path))
+        when = rule.get('when') or []
+        if not isinstance(when, list) or len(when) > MAX_CONDITIONS:
+            raise InvalidValue(f'{where}: las condiciones son una lista de hasta {MAX_CONDITIONS}')
+        if not when:
+            if (method, path) in unconditional:
+                raise InvalidValue(f'{where}: {method} {path} ya tiene un escenario sin condiciones (no se alcanzaría)')
+            unconditional.add((method, path))
         repeat = rule.get('repeat') or 'last'
         steps = rule.get('steps')
         if repeat not in REPEATS or not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
             raise InvalidValue(f'{where}: de 1 a {MAX_STEPS} pasos, y se repite «last» o «cycle»')
         found.append({'method': method, 'path': path, 'repeat': repeat,
+                      'when': [_checked_condition(c, f'{where}, condición {i}') for i, c in enumerate(when, 1)],
                       'steps': [_checked_step(step, f'{where}, paso {i}') for i, step in enumerate(steps, 1)]})
     return found
 
 
-def rule_for(rules, method: str, template: str) -> dict | None:
-    return next((r for r in rules or [] if r['method'] == method.upper() and r['path'] == template), None)
+def _json_at(document, path: str):
+    """(found, value) of '$.a.b[0].c' in a parsed JSON document."""
+    current = document
+    for name, index in re.findall(r'\.([^.\[\]]+)|\[(\d+)\]', path[1:] if path.startswith('$') else path):
+        try:
+            current = current[name] if name else current[int(index)]
+        except (KeyError, IndexError, TypeError):
+            return False, None
+    return True, current
+
+
+def _text_of(value) -> str:
+    return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else 'null' if value is None else \
+        str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def condition_holds(condition: dict, query: dict, headers: dict, body: str) -> bool:
+    """One condition against a request: its query (first value of each name), its headers (lowercase names) and body text."""
+    source, name, operator, wanted = condition['source'], condition['name'], condition['op'], condition.get('value') or ''
+    if source == 'query':
+        found, value = name in query, query.get(name)
+    elif source == 'header':
+        found, value = name.lower() in headers, headers.get(name.lower())
+    elif not name:
+        found, value = bool(body), body
+    else:
+        try:
+            found, value = _json_at(json.loads(body), name)
+        except ValueError:
+            found, value = False, None
+    if operator in ('exists', 'missing'):
+        return found if operator == 'exists' else not found
+    if not found:
+        return False
+    text = _text_of(value)
+    return text == wanted if operator == 'equals' else wanted in text if operator == 'contains' else bool(re.search(wanted, text))
+
+
+def rule_for(rules, method: str, template: str, query: dict | None = None, headers: dict | None = None,
+             body: str = '') -> tuple[int, dict] | None:
+    """(its place in the list, the scenario) that answers this request: the first with conditions that all hold, in the
+    order they were written, and failing that the one with none."""
+    mine = [(i, r) for i, r in enumerate(rules or []) if r['method'] == method.upper() and r['path'] == template]
+    for i, rule in mine:
+        if rule.get('when') and all(condition_holds(c, query or {}, headers or {}, body) for c in rule['when']):
+            return i, rule
+    return next(((i, r) for i, r in mine if not r.get('when')), None)
 
 
 def step_for(rule: dict, calls_before: int) -> dict:

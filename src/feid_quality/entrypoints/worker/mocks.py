@@ -8,7 +8,7 @@ from typing import Callable
 
 from feid_quality.platform.http.mock_server import MockServer
 
-KEPT_HEADERS = ('x-mock-status', 'x-mock-delay')     # the only ones that change what a mock answers; the others never leave the server
+NEVER_SEEN = ('authorization', 'proxy-authorization', 'cookie', 'set-cookie')   # credentials never go further than this server
 
 
 class MockWorker:
@@ -27,7 +27,7 @@ class MockWorker:
             with self._lock:
                 before = dict(counts)
             found = respond({'mock_id': mock['id'], 'method': method, 'path': path + (f'?{query}' if query else ''),
-                             'headers': {k: v for k, v in headers.items() if k in KEPT_HEADERS}, 'counts': before})
+                             'headers': {k: v for k, v in headers.items() if k not in NEVER_SEEN}, 'body': body[:100_000], 'counts': before})
             if found['route']:
                 with self._lock:
                     counts[found['route']] = counts.get(found['route'], 0) + 1
