@@ -229,6 +229,15 @@ def test_a_mock_answers_from_what_was_pinned_then_observed_then_the_contract(pro
     said = json.loads(when('/datasets/DST-0007?who=ana', body='{"u": {"age": 15}}', **{'x-h': 'a"b'})['body'])
     assert (said['id'], said['who'], said['h'], said['age']) == ('DST-0007', 'ana', 'a"b', 15) and len(said['id2']) == 36
     assert json.loads(when(body='{"u": {"age": 1}}')['body'])['who'] == 'anónimo'
+    for broken in ('{{upper()}}', '{{nada(1)}}', '{{upper(query.x}}', '{{add(1)}}'):      # functions are read when saved, not when called
+        with refused('VALIDATION_ERROR'):
+            project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/ping', 'steps': [{'status': 200, 'body': broken}]}])
+    project('exploration.mocks.update', mock_id=mock['id'], rules=[{'method': 'GET', 'path': '/datasets/{dataset_id}', 'steps': [
+        {'status': 200, 'body': '{"hi": "{{concat(\'Hola \', upper(default(query.who, \'anónimo\')))}}", "next": {{add(query.n, 1)}}, "end": "{{date(now(86400))}}"}'}]}])
+    said = json.loads(when('/datasets/DST-0001?who=ana&n=4')['body'])
+    assert (said['hi'], said['next']) == ('Hola ANA', 5) and len(said['end']) == 10
+    nothing = json.loads(when()['body'])             # what the request lacks stays valid JSON
+    assert (nothing['hi'], nothing['next']) == ('Hola ANÓNIMO', None)
     heard = []
     with socket.socket() as free:
         free.bind(('127.0.0.1', 0))
