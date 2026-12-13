@@ -26,7 +26,8 @@
 - **Archivos adjuntos** (multipart): se guardan en la base, con un límite por archivo y por proyecto configurable (5 y 20 MB por omisión). Quitar un archivo de una prueba no lo borra: queda hasta borrar el proyecto.
 - Las carpetas de una colección se ordenan por nombre. La documentación de una prueba no viaja en su evidencia de ejecución.
 - **Tema oscuro**: las pantallas del banco, historias y ajustes están adaptadas; los documentos exportados (PDF, Word, HTML) siempre salen con el aspecto claro.
-- Sin **mocks** de servicios ni ejecución de colecciones con un «runner» como el de Postman: para eso están los flujos y suites.
+- Sin ejecución de colecciones con un «runner» como el de Postman: para eso están los flujos y suites.
+- **Asistente del banco** (✦): el modelo nunca ejecuta nada: propone, y **enviar**, **importar un contrato** y **dejar la petición en una colección** piden tu confirmación cada vez. Guardar la prueba como prueba del proyecto no es algo que pueda hacer. Lo que sale al modelo es la vista previa que ves (sin secretos ni `Set-Cookie`); un modelo de la nube solo si el proyecto lo autoriza. Su conversación se guarda solo para una **prueba guardada** (una por persona y por prueba, no por fallo); una pestaña sin guardar vive solo en la ventana. La calidad de lo que propone depende del modelo que conectes.
 - De cada respuesta se guardan hasta 50 000 caracteres (en el historial del banco y en el de ejecuciones). Las aserciones se evalúan con la respuesta completa y la pantalla avisa del corte. El historial guarda también el cuerpo enviado: usa datos de preproducción.
 - El visor de respuestas muestra hasta 200 000 caracteres; el editor JSON no autocompleta.
 - Se conservan los últimos 300 registros del historial de cada tipo por proyecto (los marcados con estrella no se borran).
@@ -37,6 +38,7 @@
 - Solo JSON: lo que no es JSON se cuenta pero no se analiza; no hay WebSockets ni streaming.
 - El tap escucha solo en `127.0.0.1`, habla HTTP simple con quien llama (no termina TLS; hacia el destino sí puede usar https), atiende una petición por conexión y rechaza (413) cuerpos de más de 5 MB. Se detiene al cerrar la aplicación.
 - Cada llamada que pasa por un tap escribe en la base: no es para carga alta.
+- **Mocks**: escuchan solo en `127.0.0.1`, hablan HTTP simple (sin TLS), atienden una petición por conexión y rechazan (413) cuerpos de más de 5 MB. Se detienen al cerrar la aplicación y **no arrancan solos**; los contadores de los escenarios también viven en memoria. Responden solo por las operaciones del contrato del componente (otra ruta, `404`) y casan por método y ruta. Lo observado se sirve con los valores sensibles tapados (`***`). Las plantillas valen solo en el cuerpo de un paso de escenario (no en lo fijado ni en lo observado), no hay condicionales ni estado compartido entre llamadas, y un mock no recibe `Authorization` ni `Cookie`. No es para carga alta, ni lo incluye el protocolo para agentes.
 - El enmascarado se basa en nombres de campo; un dato sensible con un nombre no previsto quedaría en ejemplos y muestras. Úsalo en preproducción.
 - Lo «obligatorio» y los cambios se infieren de lo observado: un campo que aún no apareció no se conoce, y un cambio de comportamiento que no altera la forma del JSON no se detecta (para eso están las pruebas de regresión).
 - Las interfaces se identifican por el nombre del componente: un tap y el historial solo se unen si usan el mismo nombre.
