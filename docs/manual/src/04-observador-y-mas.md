@@ -6,6 +6,8 @@ El **Observador** responde a una pregunta difícil cuando hay varios componentes
 
 ![Catálogo del observador con un componente y sus interfaces](img/51-observador-catalogo.png)
 
+> **Y al revés.** Lo que el Observador aprendió también sirve para **simular** al componente: los **mocks** (§11.8) responden con lo fijado, lo observado o el ejemplo del contrato.
+
 ## 11.1 Dos fuentes, un solo catálogo
 
 | Fuente | Cómo funciona | Cuándo usarla |
@@ -94,6 +96,8 @@ Los valores de campos con nombres sensibles (`password`, `secret`, `token`, `aut
 
 Un **mock** escucha en tu equipo (`127.0.0.1`) y **responde como el contrato de un componente**, sin llamar a nadie: sirve para que un frontend, otro servicio o una prueba trabaje antes de que el componente exista o mientras está caído. En **Nuevo mock** elige el **componente** (debe tener operaciones: importa su contrato en Componentes), un **nombre** y un **puerto** (el primero libre; lo comparten taps y mocks). **Crear mock** e **Iniciar**; la tarjeta dice la dirección y cuántas llamadas contestó, y con qué.
 
+![Formulario de un mock y su tarjeta en marcha, con el contador de llamadas](img/58-mock-tarjeta.png)
+
 Para cada petición el mock busca la operación del contrato (la ruta más literal gana: `/users/me` antes que `/users/{id}`) y contesta, **en este orden**:
 
 1. la **respuesta fijada** en una colección para esa operación (la más reciente de las que ves);
@@ -105,6 +109,8 @@ Una ruta que el contrato no tiene responde `404` y lista las que sí. La cabecer
 **Plantillas en el cuerpo de un paso.** El cuerpo que escribes en un paso puede tomar valores de la petición que llegó o inventarlos: `{{query.tenant}}`, `{{header.x-quien}}`, `{{path.dataset_id}}` (el `{dataset_id}` de la ruta del contrato), `{{body.usuario.nombre}}` o `{{body[0].id}}` (un campo del cuerpo JSON), `{{body}}` (el cuerpo entero), `{{uuid}}`, `{{now}}` (fecha-hora UTC) y `{{timestamp}}` (segundos). `{{query.tenant|ninguno}}` dice qué poner cuando la petición no lo trae; sin valor por defecto queda vacío. Si el cuerpo es JSON, los valores se escriben **escapados como texto** (una comilla en la petición no rompe la respuesta); un campo que es un objeto o una lista se inserta tal cual. **Funciones.** Una plantilla también puede llamar funciones, anidadas: `{{upper(query.nombre)}}`, `{{concat('Hola ', upper(default(query.nombre, 'anónimo')))}}`, `{{add(body.cantidad, 1)}}`, `{{date(now(86400), '%d/%m/%Y')}}`. Los textos van entre comillas simples o dobles; los números, sin ellas. Hay un conjunto cerrado (no se ejecuta código): `upper`, `lower`, `title`, `trim`, `length`, `concat(a, b, …)`, `replace(texto, viejo, nuevo)`, `substr(texto, inicio, [largo])`, `default(valor, otro)` (el primero que no esté vacío), `add`, `sub`, `mul`, `random_int(mín, máx)`, `pick(a, b, …)` (uno al azar), `now([segundos])` (fecha-hora UTC, con un desfase opcional), `date(valor, [formato])` (con formato `%Y-%m-%d`; acepta una fecha-hora o un `timestamp`) y `base64`. Dentro de una función, el valor por defecto de una referencia se escribe con `default(...)` (el `|valor` solo vale en la plantilla de primer nivel). En un cuerpo JSON, un valor vacío **fuera de comillas** (un número cuyo dato falta) se escribe `null` para que la respuesta siga siendo JSON válido.
 
 Una plantilla que no existe, una función desconocida o con otro número de valores se **rechaza al guardar**. Valen solo en los cuerpos de los pasos: lo fijado y lo observado se contestan tal como se capturaron.
+
+![Diálogo de escenarios de un mock: retardo general, escenarios existentes y formulario para uno nuevo](img/59-mock-escenarios.png)
 
 Un escenario gana a lo fijado, lo observado y el contrato; `X-Mock-Status` gana a todo. El botón **↻** de la tarjeta (con el mock en marcha) hace que los escenarios vuelvan a su primer paso; los contadores se reinician también al detenerlo.
 

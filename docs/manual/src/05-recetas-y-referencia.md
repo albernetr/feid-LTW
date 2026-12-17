@@ -179,6 +179,10 @@ LTW **no incluye ningún modelo**. Lo conectas tú en **Modelos de IA → Nuevo 
 
 - **Explicar el último fallo:** envía el brief del fallo y muestra la explicación del modelo.
 - **Generar casos con el modelo:** describes qué quieres probar (y, si quieres, un contrato como contexto) y el modelo devuelve una `ltw.spec/1` ya validada. **No se guarda nada** hasta que pulses **Cargar el primer caso** o **Importar todo al proyecto**.
+- **Preguntas de seguimiento:** tras una explicación puedes seguir preguntando sobre el mismo fallo sin repetir el contexto.
+- **Asistente del banco (✦):** en el editor de una petición, el botón ✦ propone ajustes sobre la petición abierta; tú decides si los aplicas.
+
+**En Especificación** hay dos botones más: **Proponer con IA** (criterios de aceptación para una historia) y **Proponer casos con IA** (casos de prueba de una historia). Lo propuesto se revisa y solo se guarda lo que aceptes.
 
 > **Consejo.** Con un modelo local, sube el **Tiempo de espera** si no alcanza a responder (por defecto 120 s). Revisa siempre lo generado.
 
@@ -199,6 +203,7 @@ LTW **no incluye ningún modelo**. Lo conectas tú en **Modelos de IA → Nuevo 
 | **Peticiones** | No usan el proxy del sistema y, salvo que se active **Seguir redirecciones** (en **Ajustes**, con cada salto registrado), no siguen redirecciones: se prueba exactamente el destino. |
 | **API de agentes** | Solo local y con token. |
 | **Tap** | Solo local; reenvía sin modificar y enmascara campos sensibles por su nombre. |
+| **Mock** | Solo local (`127.0.0.1`); nunca recibe las credenciales de la petición ni se puede condicionar por ellas; los valores sensibles de lo observado salen enmascarados. |
 | **Evidencias** | Solo se sirven desde su carpeta. |
 
 ## 18.2 Qué datos usar
@@ -346,6 +351,7 @@ Una aserción que no se puede evaluar **no rompe** la ejecución: falla y muestr
 | Ejecutar un flujo N veces o generar copias | 1 a 500 |
 | Programación cada N minutos | 1 a 10 080 |
 | Tap | Puerto 1024 a 65535 · cuerpos hasta 5 MB · 30 s |
+| Mock | Puerto 1024 a 65535 (compartido con los taps) · hasta 50 escenarios, 20 pasos por escenario, 10 condiciones por escenario · cuerpo de un paso hasta 100 000 caracteres · retardo hasta 10 000 ms |
 | Observador | 5 muestras por interfaz · 3 ejemplos por campo · hasta 50 elementos de lista por observación |
 | Cuerpo en la API de agentes | 5 MB |
 | Tiempo de espera de un modelo de IA | 5 a 600 s (120 por defecto) |
@@ -407,6 +413,7 @@ Los archivos están en la carpeta de datos ([capítulo 2](#cap-2)).
 | **JSON Schema** | Formato para describir la estructura de un JSON. |
 | **JSONPath** | Notación para señalar un campo dentro de un JSON. |
 | **Línea base** | Forma aceptada de una interfaz observada. |
+| **Mock** | Servidor local que responde como un contrato: con lo fijado, lo observado o el ejemplo del contrato. |
 | **Observador / tap** | Aprendizaje del tráfico real; el tap es el proxy que lo captura. |
 | **Preproducción** | Entorno de pruebas previo a producción. |
 | **Prueba** | Lo ejecutable: una petición con aserciones, pasos de navegador o una conversación. |

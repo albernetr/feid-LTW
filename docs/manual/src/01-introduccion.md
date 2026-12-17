@@ -181,6 +181,7 @@ Ejemplo para usar otro puerto: `set LTW_PORT=8090` y luego `python run.py`.
 | **Secreto** | Un valor sensible guardado en el almacén del sistema. | `{{secret:TOKEN_QA}}` |
 | **Campo volátil** | Un campo que cambia en cada llamada; se ignora al comparar. | `$.requested_at` |
 | **Tap** | Un proxy ligero que observa el tráfico sin modificarlo. | `127.0.0.1:9101 → componente` |
+| **Mock** | Un servidor local que responde como lo haría el contrato o el componente real. | `127.0.0.1:9201` |
 | **Interfaz observada** | Una operación aprendida del tráfico. | `GET /api/users/{id}` |
 | **Línea base** | La forma aceptada de una interfaz; lo que se aparte es un cambio. | — |
 
@@ -196,7 +197,7 @@ Proyecto
  ├─ Flujos ── pasos (prueba + ambiente + enriquecimiento)
  │    └─ Programaciones
  ├─ Suites ── flujos y pruebas API
- ├─ Observador ── taps, interfaces observadas
+ ├─ Observador ── taps, mocks, interfaces observadas
  └─ Historial de ejecuciones, evidencias y Defectos
 Banco de trabajo: además, tu historial y tus colecciones (no necesitan proyecto)
 ```
@@ -239,7 +240,7 @@ Banco de trabajo: además, tu historial y tus colecciones (no necesitan proyecto
 | | **Funcionalidades** | Capacidades de negocio y los flujos que las validan. |
 | | **Flujos** | La lista de flujos: ejecutar, duplicar, eliminar. |
 | | **Suites** | La lista de suites. |
-| **Automatización** | **Observador** | Taps, catálogo de interfaces y cambios. |
+| **Automatización** | **Observador** | Taps, mocks, catálogo de interfaces y cambios. |
 | | **Programaciones** | Ejecuciones automáticas de flujos. |
 | | **Variables y secuencias** | Variables integradas y consecutivos. |
 | | **Conjuntos de datos** | Valores de referencia para `{{random:conjunto.columna}}` y los sorteos. |
