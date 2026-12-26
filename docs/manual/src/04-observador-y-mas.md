@@ -243,7 +243,7 @@ Un clic en una fila abre su detalle:
 - **Flujo:** sus pasos con estado, alias, ambiente e intentos, y **Ver detalle** de cada uno.
 - **Suite:** cada flujo o caso miembro, con su estado y **Ver detalle**.
 - **Caso API:** petición, enriquecimientos aplicados, **Petición enviada**, aserciones ✓/✗ con lo obtenido, variables extraídas y **Respuesta**. Si falló, **Brief para agente** da el fallo con todo su contexto, para **Copiar Markdown** o **Descargar failure.json** (ver [capítulo 17](#cap-17)).
-- **Caso UI:** cada paso con ✓/✗ (y su captura, si el caso captura cada paso), la captura final, la **traza** si falló y el **video** si el caso lo graba. Cada archivo se descarga con su botón; el video, también con **Guardar video en mi carpeta**. Para abrir una traza: `python -m playwright show-trace archivo.zip`.
+- **Caso UI:** cada paso con ✓/✗ (y su captura, si el caso captura cada paso), la captura final, la **traza** si falló y el **video** si el caso lo graba. Si falló, **Brief para agente** dice qué paso se rompió (con su definición y lo que dijo el navegador), cómo fueron los demás, dónde terminó la página y qué evidencia quedó. Cada archivo se descarga con su botón; el video, también con **Guardar video en mi carpeta**. Para abrir una traza: `python -m playwright show-trace archivo.zip`.
 - **Captura:** la imagen o el video, para descargar.
 
 ![Brief para agente de una ejecución fallida](img/47-brief-agente.png)

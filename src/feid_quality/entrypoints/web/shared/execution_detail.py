@@ -131,12 +131,17 @@ def _http(record: dict, project_id: str) -> None:
                 ui.label(f'→ {shown[:400]}').classes('text-sm text-red-700 whitespace-pre-wrap')
     if record['extracted']:
         ui.label('Variables extraídas: ' + ', '.join(record['extracted'])).classes('text-sm text-gray-600')
-    if record['status'] in FAILED and record['saved']:
-        ui.button('Brief para agente', icon='smart_toy', on_click=guard(lambda: _agent_brief(project_id, record['source']))) \
-            .props('outline dense no-caps').tooltip('Fallo con todo el contexto, listo para que un agente vaya al código')
+    _agent_brief_button(record, project_id)
     if record['response']:
         with ui.expansion('Respuesta').classes('w-full'):
             ui.code(str(record['response'].get('body', ''))[:5000], language='json').classes('w-full')
+
+
+def _agent_brief_button(record: dict, project_id: str) -> None:
+    """The failure of an API or a browser test with all its context, ready for an agent to go to the code."""
+    if record['status'] in FAILED and record['saved']:
+        ui.button('Brief para agente', icon='smart_toy', on_click=guard(lambda: _agent_brief(project_id, record['source']))) \
+            .props('outline dense no-caps').tooltip('Fallo con todo el contexto, listo para que un agente vaya al código')
 
 
 def _evidence(record: dict) -> None:
@@ -322,6 +327,7 @@ def show(project_id: str, record_id: str | None = None, *, unsaved: dict | None 
             _children(record, project_id)
         elif kind == 'ui':
             _ui_steps(record)
+            _agent_brief_button(record, project_id)
             _evidence(record)
         elif kind in ('screenshot', 'video'):   # a hand capture: only its media
             _evidence(record)

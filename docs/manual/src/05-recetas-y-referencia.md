@@ -155,7 +155,7 @@ Errores: `400` el cuerpo no es JSON · `401` token ausente o incorrecto · `403`
 
 ## 17.5 Desde la interfaz
 
-- **Detalle de una ejecución fallida → Brief para agente:** con **Copiar Markdown** y **Descargar failure.json**.
+- **Detalle de una ejecución fallida → Brief para agente:** con **Copiar Markdown** y **Descargar failure.json**. Sirve para pruebas API y de navegador (UI); en una prueba UI el brief nombra el paso que falló, no una petición.
 - **Banco de trabajo → Agente** (inspector de una petición API): el brief del último fallo, la petición como `ltw.spec/1`, importar una spec (**Validar y cargar el primer caso** o **Importar todo al proyecto**) y el token con ejemplos.
 
 ## 17.6 Asistente con modelo de lenguaje (opcional)

@@ -35,7 +35,7 @@ def of_execution(e: TestExecution) -> dict:
         'extracted': dict(exchange.extracted) if exchange else {},
         'assertions': [{'rule': v.rule, 'passed': v.passed, 'actual': v.actual} for v in e.evaluations
                        if v.kind.value == 'DETERMINISTIC'],
-        'steps': browser, 'evidence': evidence, 'children': [], 'draws': [],
+        'steps': browser, 'page': attributes.get('page'), 'evidence': evidence, 'children': [], 'draws': [],
         'snapshot': e.effective_configuration,
     }
 

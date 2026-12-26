@@ -9,6 +9,8 @@ import re
 from typing import Protocol
 from urllib.parse import urlencode, urlsplit
 
+from . import ui_failure
+
 FORMAT = 'ltw.failure/1'
 BODY_EXCERPT = 4000
 
@@ -199,8 +201,25 @@ def body_excerpt(text):
         return (text or '')[:BODY_EXCERPT] + ('…[truncado]' if len(text or '') > BODY_EXCERPT else '')
 
 
+def flow_position(view: dict, flow_run: dict | None) -> tuple[dict | None, list]:
+    """Where the run sits in the flow it was a step of, and how the steps before it went."""
+    previous, step = [], None
+    if flow_run:
+        for index, entry in enumerate(flow_run['children']):
+            if entry.get('run_id') == view['id']:
+                step = {'suite': flow_run['name'], 'index': index + 1, 'alias': entry.get('alias')}
+                break
+            previous.append({'alias': entry.get('alias'), 'case': entry.get('case_name'), 'status': entry.get('status'),
+                             'environment': entry.get('environment')})
+    return step, previous
+
+
 def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_command: str | None = None) -> dict:
     """`flow_run`: the view of the flow run this run was a step of, if any."""
+    if view['kind'] == 'ui':
+        return ui_failure.build(view, ports.environment(view['environment_id']), flow_position(view, flow_run),
+                                rerun_command, {'format': FORMAT, 'id': view['id'],
+                                                'at': view['finished_at'] or view['started_at']})
     snapshot = view['snapshot'] or {}
     request, response = view['request'] or {}, view['response'] or {}
     kind = kind_of(view)
@@ -215,14 +234,7 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
         (str(status) if status else 'sin respuesta')
     goal_rules = [describe_rule(r, ports) for r in snapshot.get('assertions', [])]
     diagnosis = diagnose(view, kind, name)
-    previous, step = [], None
-    if flow_run:
-        for index, entry in enumerate(flow_run['children']):
-            if entry.get('run_id') == view['id']:
-                step = {'suite': flow_run['name'], 'index': index + 1, 'alias': entry.get('alias')}
-                break
-            previous.append({'alias': entry.get('alias'), 'case': entry.get('case_name'), 'status': entry.get('status'),
-                             'environment': entry.get('environment')})
+    step, previous = flow_position(view, flow_run)
     failure = {
         'format': FORMAT, 'id': view['id'], 'at': view['finished_at'] or view['started_at'], 'kind': kind,
         'title': title,
@@ -262,6 +274,8 @@ def build(view: dict, ports: FailurePorts, flow_run: dict | None = None, rerun_c
 
 def brief_markdown(f: dict) -> str:
     """The same failure as a ready-to-paste brief for an agent (or a person)."""
+    if f.get('ui'):
+        return ui_failure.brief_markdown(f)
     lines = [f'# Fallo de prueba: {f["title"]}', '',
              f'`{f["format"]}` · run `{f["id"]}` · tipo **{f["kind"]}** · diagnóstico (heurístico): '
              f'**{f["diagnosis"]["category"]}**', '', '## Objetivo', f['fix_goal'], '']

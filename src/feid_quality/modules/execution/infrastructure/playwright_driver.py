@@ -153,6 +153,10 @@ class PlaywrightDriver:
                         route.continue_()
                 page.route('**/*', guard)
                 self._steps(page, execution_id, steps, base, hosts, settings, timeout_ms, evidence, record)
+                try:
+                    record['page'] = {'url': page.url, 'title': page.title()}   # where the run ended (the failure brief)
+                except Exception:
+                    pass
                 shot = evidence / f'{execution_id}.png'
                 try:
                     page.screenshot(path=str(shot), full_page=True)

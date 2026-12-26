@@ -110,16 +110,17 @@ Cada fallo es **autosuficiente**:
 
 | Campo | Contenido |
 |---|---|
-| `kind` | `assertion`, `error`, `connection`, `unresolved_variable`, `enrichment`, `extraction` |
+| `kind` | `assertion`, `error`, `connection`, `unresolved_variable`, `enrichment`, `extraction`; en una prueba de navegador, `ui_step` (un paso falló), `error` o `unresolved_variable` |
 | `title`, `fix_goal` | frase corta y el objetivo («hacer que pase **sin debilitar** sus aserciones: …») |
 | `case` | nombre, método, ruta, `tags`, `notes` |
 | `suite_step`, `previous_steps` | paso dentro del flujo y estado de los pasos anteriores |
 | `environment` | nombre y `base_url` |
-| `request` | método, URL final, headers (**secretos ocultos**), query, body **tal como salió** |
+| `request` | método, URL final, headers (**secretos ocultos**), query, body **tal como salió**; `null` en una prueba de navegador |
+| `ui` | solo en una prueba de navegador: `failed_step` (número, acción, descripción, definición tal como se escribió y el mensaje del navegador), `steps` (cada paso con ✓/✗ y su captura si la hay), `not_run` (los que no llegaron a ejecutarse), `page` (URL y título donde terminó) y `evidence` (nombres de la captura, la traza y el video) |
 | `enrichment_applied` | reglas de enriquecimiento aplicadas a ese request |
 | `expected` | reglas del caso, las que **fallaron** (con valor obtenido) y cuántas sí pasaron |
 | `response` | estado, tiempo, headers y cuerpo (JSON o extracto de texto, máx. 4000 caracteres) |
-| `diagnosis` | `category` (`auth`, `not_found`, `validation`, `server_error`, `contract_mismatch`, `data_mismatch`, `network`, `test_setup`, `flow`) + `hints[]`. **Heurístico**: orienta, no decide |
+| `diagnosis` | `category` (`auth`, `not_found`, `validation`, `server_error`, `contract_mismatch`, `data_mismatch`, `network`, `test_setup`, `flow`; en navegador, además `ui_element` y `ui_error`) + `hints[]`. **Heurístico**: orienta, no decide |
 | `where_to_look` | `code_hints` que dio el autor de la spec · operación y schema del **contrato OpenAPI** si el módulo está importado · **cambios observados** en el tráfico (Observador) |
 | `repro` | comando `curl` y comando para re-ejecutar |
 | `brief_markdown` | todo lo anterior como texto listo para pegar en otro agente |
