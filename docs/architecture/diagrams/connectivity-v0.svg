@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="412" viewBox="0 0 680 412" role="img" font-family="'Segoe UI', 'Anthropic Sans', Arial, sans-serif">
+<title>Conectividad por servicio</title><desc>Cada servicio externo es un conector opcional; el núcleo funciona igual en entornos cerrados, mixtos y abiertos.</desc>
+<defs><style>
+.ts{font-size:12px}.th{font-size:14px;font-weight:500}
+.hd{font-size:14px;font-weight:500;fill:#444441}.lb{font-size:14px;font-weight:500;fill:#444441}
+.t rect{fill:#E1F5EE;stroke:#0F6E56}.t text{fill:#085041}
+.p rect{fill:#EEEDFE;stroke:#534AB7}.p text{fill:#3C3489}
+.g rect{fill:#F1EFE8;stroke:#5F5E5A}.g .th{fill:#444441}.g .ts{fill:#5F5E5A}
+.lg{font-size:12px;fill:#5F5E5A}
+</style></defs><rect width="680" height="412" fill="#FFFFFF"/>
+<text class="hd" x="295" y="50" text-anchor="middle" dominant-baseline="central">Cerrado</text>
+<text class="hd" x="435" y="50" text-anchor="middle" dominant-baseline="central">Tu cliente actual</text>
+<text class="hd" x="575" y="50" text-anchor="middle" dominant-baseline="central">Abierto</text>
+<text class="lb" x="40" y="96" dominant-baseline="central">Almacenamiento</text>
+<g class="t"><rect x="230" y="74" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="295" y="96" text-anchor="middle" dominant-baseline="central">SQLite local</text></g>
+<g class="t"><rect x="370" y="74" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="435" y="96" text-anchor="middle" dominant-baseline="central">SQLite local</text></g>
+<g class="p"><rect x="510" y="74" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="575" y="96" text-anchor="middle" dominant-baseline="central">Azure SQL</text></g>
+<text class="lb" x="40" y="150" dominant-baseline="central">Modelo de IA</text>
+<g class="t"><rect x="230" y="128" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="295" y="150" text-anchor="middle" dominant-baseline="central">Ollama local</text></g>
+<g class="p"><rect x="370" y="128" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="435" y="150" text-anchor="middle" dominant-baseline="central">Azure Foundry</text></g>
+<g class="p"><rect x="510" y="128" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="575" y="150" text-anchor="middle" dominant-baseline="central">Foundry · OpenAI</text></g>
+<text class="lb" x="40" y="204" dominant-baseline="central">Defectos</text>
+<g class="t"><rect x="230" y="182" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="295" y="204" text-anchor="middle" dominant-baseline="central">Exportar archivo</text></g>
+<g class="t"><rect x="370" y="182" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="435" y="204" text-anchor="middle" dominant-baseline="central">Exportar archivo</text></g>
+<g class="p"><rect x="510" y="182" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="575" y="204" text-anchor="middle" dominant-baseline="central">Azure DevOps</text></g>
+<text class="lb" x="40" y="258" dominant-baseline="central">Navegador UI</text>
+<g class="t"><rect x="230" y="236" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="295" y="258" text-anchor="middle" dominant-baseline="central">Edge instalado</text></g>
+<g class="t"><rect x="370" y="236" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="435" y="258" text-anchor="middle" dominant-baseline="central">Edge instalado</text></g>
+<g class="p"><rect x="510" y="236" width="130" height="44" rx="8" stroke-width="0.5"/><text class="ts" x="575" y="258" text-anchor="middle" dominant-baseline="central">Chromium</text></g>
+<g class="g"><rect x="40" y="296" width="600" height="56" rx="8" stroke-width="0.5"/><text class="th" x="340" y="314" text-anchor="middle" dominant-baseline="central">Núcleo: igual en los tres entornos</text><text class="ts" x="340" y="334" text-anchor="middle" dominant-baseline="central">Requisitos · pruebas · ejecución · trazabilidad · evidencia</text></g>
+<text class="lg" x="340" y="386" text-anchor="middle">Verde: alternativa local · morado: conector externo autorizado</text>
+</svg>

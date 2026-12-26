@@ -1,6 +1,6 @@
 # Protocolo para agentes
 
-Un agente puede **entregar casos de prueba** a Local Test Workspace y **recibir los fallos** en un formato pensado para que otro agente vaya directo al código, pruebe y repare. Todo es JSON, funciona sin navegador y tiene tres puertas equivalentes: **línea de comandos**, **API HTTP local** y la pantalla **Espacio de trabajo → Agente**.
+Un agente puede **entregar casos de prueba** a Local Test Workspace y **recibir los fallos** en un formato pensado para que otro agente vaya directo al código, pruebe y repare. Todo es JSON, funciona sin navegador y tiene tres puertas equivalentes: **línea de comandos**, **API HTTP local** y la pantalla **Banco de trabajo → Agente**.
 
 | Formato | Dirección | Qué es |
 |---|---|---|
@@ -34,7 +34,7 @@ Esquema oficial de la especificación: [`docs/agent/ltw.spec.schema.json`](docs/
   ],
   "cases": [
     {"name": "crear pedido", "method": "POST", "path": "/api/items", "environment": "pedidos",
-     "headers": {}, "query": {}, "body": {"name": "x"}, "variables": {}, "timeout": 20,
+     "headers": {}, "query": {}, "body": {"name": "x"}, "variables": {}, "timeout": 20, "follow_redirects": false,
      "assertions": [{"type": "status", "expected": 201}],
      "extract": [{"name": "id", "source": "json", "path": "$.id"}],
      "tags": ["smoke"], "notes": "...",
@@ -57,12 +57,19 @@ Reglas:
 - **Variables**: `{{nombre}}` en ruta/headers/query/body; `{{secret:NOMBRE}}` toma el valor del almacén de credenciales del sistema o de una variable de entorno con ese nombre. La validación avisa si pones un valor literal en un header sensible.
 - **Flujos entre módulos**: una suite puede cambiar de ambiente por paso (`environment`) y **enriquecer** el request con datos de pasos anteriores (`enrich`): acciones `set | remove | merge`, destinos `body | headers | query | path`, orígenes `literal | step | var | template` (`{{@alias:$.ruta}}`). Una regla solo puede apuntar a pasos *anteriores*; si el dato no existe, el paso termina en error **sin enviar nada**.
 - Los casos que no pertenecen a ninguna suite se ejecutan sueltos, contra `environment` o `default_environment`.
+- **Cuerpo**: `body` es JSON por omisión; `"body_mode"` lo cambia: `text`/`xml` (`body` es texto), `form` (`body` es `{campo: valor}`), `multipart` (`body` es `[{name, value}]`; una parte con archivo es `{name, attachment_id}` de un adjunto que ya está en el proyecto: los archivos se suben desde el banco, una spec no los lleva), `graphql` (`body` es `{query, variables}`), `none`.
+- **Autenticación por caso**: `"auth"` con el mismo formato que la del ambiente; por omisión `{"type": "inherit"}` (la del ambiente). Tipos: `none`, `bearer` y `api_key` (`secret`/`env_var`, `header`, `"in": "header"|"query"`), `basic` (`username`, `secret` = nombre del secreto con la contraseña) y `oauth2` (`grant`: `client_credentials`|`password`, `token_url`, `client_id`, `client_secret` = nombre, `scope`, `client_auth`: `body`|`header`; con `password`, además `username` y `secret`). Solo **nombres** de secretos; los textos admiten `{{variables}}`. El token OAuth2 se obtiene al ejecutar y no se guarda. `ltw.failure/1` dice cuál salió (`request.auth`), sin valores.
+- **Parámetros de ruta**: `"path": "/users/:id"` con `"path_params": {"id": "{{uid}}"}`; un `:nombre` sin valor termina en error sin enviar nada.
+- **Filas apagadas**: `"disabled": {"headers": {"X-Debug": "1"}}` se guardan con el caso y no se envían.
+- **Descripciones**: `"descriptions": {"headers": {"X-Tenant": "el cliente"}, "query": {…}, "variables": {…}}` dice para qué sirve cada uno; solo se guardan las de nombres que el caso tiene.
+- **TLS**: el certificado se verifica siempre; `"verify_tls": false` lo apaga para un servidor de pruebas con certificado propio, y queda en `ltw.failure/1` (`request.verify_tls`, curl con `-k`).
+- **Redirecciones**: por omisión no se siguen (un `302` se prueba tal cual, con su `Location`). Con `"follow_redirects": true` se siguen hasta 10; las aserciones evalúan la respuesta final y cada salto queda en `ltw.failure/1` (`response.redirects`, `response.final_url`) y en el `curl` de reproducción (`-L`).
 
 ## Línea de comandos
 
 ```
 python run.py --validate spec.json                 # 0 válida · 2 inválida (errores por ruta en stdout)
-python run.py --run spec.json [opciones]           # 0 todo pasó · 1 hay fallos · 2 spec inválida
+python run.py --run spec.json [opciones]           # 0 todo pasó · 1 hay fallos · 2 spec inválida o ilegible
 python run.py --schema                             # imprime el JSON Schema
 ```
 
@@ -70,7 +77,7 @@ Opciones de `--run`: `--report out.json` (ltw.report/1) · `--md out.md` (briefs
 
 ## API HTTP local
 
-Solo `127.0.0.1` y con token. El token se muestra en **Espacio de trabajo → Agente** (o variable `LTW_AGENT_TOKEN`). Una página web no puede llamarla (no hay CORS y exige la cabecera `Authorization`).
+Solo `127.0.0.1` y con token. El token se muestra en **Banco de trabajo → Agente** (o variable `LTW_AGENT_TOKEN`). Una página web no puede llamarla (no hay CORS y exige la cabecera `Authorization`).
 
 ```
 GET  /agent/v1/schema                       esquema (público)
@@ -84,12 +91,12 @@ curl -s -X POST http://127.0.0.1:8080/agent/v1/run \
   -H "Authorization: Bearer $LTW_TOKEN" -H "Content-Type: application/json" --data @spec.json
 ```
 
-Errores: `401` sin/ con token incorrecto · `403` host que no es local · `422` spec inválida (`errors[]` con rutas).
+Errores: `400` el cuerpo no es JSON · `401` sin/ con token incorrecto · `403` host que no es local · `413` más de 5 MB · `422` spec inválida (`errors[]` con rutas) · `429` demasiados intentos con un token incorrecto.
 
 ## `ltw.report/1`
 
 ```json
-{"format": "ltw.report/1", "generated_at": "...", "tool": {"name": "local-test-workspace", "version": "1.0.0"},
+{"format": "ltw.report/1", "generated_at": "...", "tool": {"name": "local-test-workspace", "version": "2.0.0.dev0"},
  "spec": {"name": "...", "digest": "ab12…"}, "project": "Integración",
  "summary": {"status": "failed", "total": 4, "passed": 3, "failed": 1, "error": 0, "duration_ms": 412.5},
  "results": [{"case": "login", "alias": "login", "suite": "flujo", "status": "passed", "http_status": 200,
@@ -103,16 +110,17 @@ Cada fallo es **autosuficiente**:
 
 | Campo | Contenido |
 |---|---|
-| `kind` | `assertion`, `error`, `connection`, `unresolved_variable`, `enrichment`, `extraction` |
+| `kind` | `assertion`, `error`, `connection`, `unresolved_variable`, `enrichment`, `extraction`; en una prueba de navegador, `ui_step` (un paso falló), `error` o `unresolved_variable` |
 | `title`, `fix_goal` | frase corta y el objetivo («hacer que pase **sin debilitar** sus aserciones: …») |
 | `case` | nombre, método, ruta, `tags`, `notes` |
 | `suite_step`, `previous_steps` | paso dentro del flujo y estado de los pasos anteriores |
 | `environment` | nombre y `base_url` |
-| `request` | método, URL final, headers (**secretos ocultos**), query, body **tal como salió** |
+| `request` | método, URL final, headers (**secretos ocultos**), query, body **tal como salió**; `null` en una prueba de navegador |
+| `ui` | solo en una prueba de navegador: `failed_step` (número, acción, descripción, definición tal como se escribió y el mensaje del navegador), `steps` (cada paso con ✓/✗ y su captura si la hay), `not_run` (los que no llegaron a ejecutarse), `page` (URL y título donde terminó) y `evidence` (nombres de la captura, la traza y el video) |
 | `enrichment_applied` | reglas de enriquecimiento aplicadas a ese request |
 | `expected` | reglas del caso, las que **fallaron** (con valor obtenido) y cuántas sí pasaron |
 | `response` | estado, tiempo, headers y cuerpo (JSON o extracto de texto, máx. 4000 caracteres) |
-| `diagnosis` | `category` (`auth`, `not_found`, `validation`, `server_error`, `contract_mismatch`, `data_mismatch`, `network`, `test_setup`, `flow`) + `hints[]`. **Heurístico**: orienta, no decide |
+| `diagnosis` | `category` (`auth`, `not_found`, `validation`, `server_error`, `contract_mismatch`, `data_mismatch`, `network`, `test_setup`, `flow`; en navegador, además `ui_element` y `ui_error`) + `hints[]`. **Heurístico**: orienta, no decide |
 | `where_to_look` | `code_hints` que dio el autor de la spec · operación y schema del **contrato OpenAPI** si el módulo está importado · **cambios observados** en el tráfico (Observador) |
 | `repro` | comando `curl` y comando para re-ejecutar |
 | `brief_markdown` | todo lo anterior como texto listo para pegar en otro agente |
@@ -148,8 +156,12 @@ Aparte del protocolo de arriba (que es para **casos ejecutables**: API/UI, pensa
 ```
 
 - **Idempotente**: si el proyecto tiene identificador configurado (pantalla Proyecto → «Identificadores», un prefijo por Historias/Casos de prueba) y el item trae `code`, el upsert es por **`code`** — único dentro del proyecto, lo asigna el servidor y nunca cambia, así que el **título se puede editar libremente sin duplicar**. Si el item no trae `code` (proyecto sin identificador configurado, o un bundle viejo) cae al comportamiento anterior: upsert por **título** — las Historias por su propio título, los Casos de prueba por su título dentro de la Historia a la que pertenecen (el mismo título puede repetirse en otra Historia sin pisarla). `code` nunca se manda en la creación inicial (el servidor lo asigna y lo devuelve); para actualizar en vez de duplicar en el próximo envío, el agente debe guardar el `code` que le devolvió el import/export anterior y reenviarlo.
+- **Lo que no envías no cambia**: un campo omitido conserva su valor. Un criterio con el mismo texto y un paso igual (o en el mismo lugar) conservan su identidad, con las pruebas que tienen detrás. Si envías `criteria` o `steps`, esa es la lista completa.
+- **`status` de un criterio** es informativo: al exportar es `met` si lo que lo verifica corrió y todo pasó; al importar no se guarda.
+- **Todo o nada**: si algo no se puede guardar, no entra nada y `errors[]` dice dónde (`$.stories[0].test_cases[1]`). Un agente no cambia lo que aprobó una persona.
+- Un `code` que no es de ese proyecto se ignora y se busca por título.
 - `GET /agent/v1/specs/schema` — el JSON Schema de `ltw.spec_bundle/1`.
 - `POST /agent/v1/specs/import[?project=NOMBRE]` — body: el bundle → crea/actualiza Historias y Casos de prueba; responde `{format, project, stories: [{code, title}…], test_cases: [{code, title}…]}` (`code` es `""` si el proyecto no tiene identificador configurado) (o `422` con `errors[]` si el bundle no valida).
 - `GET /agent/v1/specs/export?project=NOMBRE` — devuelve el bundle actual de ese proyecto (todas sus Historias y Casos de prueba, con su `code` si lo tienen), en el mismo formato — para que un agente lea lo que ya existe antes de enriquecerlo.
 
-Mismo guard que el resto de la API (`127.0.0.1` + `Authorization: Bearer <token>`, mostrado en **Espacio de trabajo → Agente**). Esto **no** reemplaza `ltw.spec/1`: ese sigue siendo el protocolo para casos ejecutables (API/UI) con sus aserciones; este es solo para el documento de planificación de la Especificación.
+Mismo guard que el resto de la API (`127.0.0.1` + `Authorization: Bearer <token>`, mostrado en **Banco de trabajo → Agente**). Esto **no** reemplaza `ltw.spec/1`: ese sigue siendo el protocolo para casos ejecutables (API/UI) con sus aserciones; este es solo para el documento de planificación de la Especificación.

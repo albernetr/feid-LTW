@@ -5,3 +5,6 @@ pyinstaller>=6
 # starlette.testclient (usado por fastapi.testclient.TestClient en tests/test_agent.py) prefiere httpx2
 # sobre httpx desde Starlette 1.10 y emite StarletteDeprecationWarning si no está instalado.
 httpx2>=2,<3
+
+# Arquitectura LTW 2.0: verifica las reglas de dependencia de src/feid_quality (tests/architecture).
+import-linter>=2.17,<3

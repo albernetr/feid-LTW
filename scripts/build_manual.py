@@ -12,6 +12,7 @@ import datetime as dt
 import html
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import markdown2
@@ -19,7 +20,7 @@ import markdown2
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / 'docs' / 'manual' / 'src'
 IMG = ROOT / 'docs' / 'manual' / 'img'
-VERSION = '1.0.0'
+VERSION = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
 TITLE = 'Manual de usuario'
 SUBTITLE = 'Local Test Workspace'
 
@@ -90,7 +91,7 @@ def clean(label):
 
 def prepare(text):
     """Adds stable anchors (chapters: cap-N, sections: s-N-M), fixes descriptive links, and returns (text, toc entries)."""
-    text = re.sub(r'\(#(\d+)-[^)]*\)', r'(#cap-\1)', text)
+    text = re.sub(r'\(#(\d+)-[^)]*\)', r'(#cap-\1)', text).replace('](../../', '](')      # links are from the root
     out, toc, chapter, section = [], [], 0, 0
     for line in text.splitlines():
         m1 = re.match(r'^# (\d+)\. (.+)$', line)
@@ -135,7 +136,8 @@ def embed_images(html_text):
         if not path.exists():
             raise SystemExit(f'Falta la imagen {name}')
         data = base64.b64encode(path.read_bytes()).decode()
-        return f'src="data:image/png;base64,{data}"'
+        kind = 'jpeg' if path.suffix.lower() in ('.jpg', '.jpeg') else 'png'
+        return f'src="data:image/{kind};base64,{data}"'
     return re.sub(r'src="img/([^"]+)"', repl, html_text)
 
 
@@ -182,7 +184,7 @@ def build_html(body, toc, today):
     body = re.sub(r'<a id="[^"]+"></a>\n\n', '', body)            # anchors are for the Markdown version only
     rendered = markdown2.markdown(body, extras=['tables', 'fenced-code-blocks', 'cuddled-lists', 'strike', 'target-blank-links'])
     # relative links to sibling documents work from docs/manual/
-    rendered = re.sub(r'href="(AGENTS|KNOWN_LIMITATIONS|ARCHITECTURE|DEVELOPER_GUIDE|TEST_REPORT|CHANGELOG)\.md"', r'href="../../\1.md"', rendered)
+    rendered = re.sub(r'href="(AGENTS|KNOWN_LIMITATIONS|ARCHITECTURE|DEVELOPER_GUIDE|CHANGELOG)\.md"', r'href="../../\1.md"', rendered)
     rendered = re.sub(r'href="docs/agent/', 'href="../agent/', rendered)
     rendered = number_headings(rendered, toc)
     rendered = embed_images(rendered)

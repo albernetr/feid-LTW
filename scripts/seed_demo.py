@@ -1,12 +1,13 @@
 """Seeds a workspace with a demo project that targets sample_app (python -m sample_app.server).
 
-Usage: set TEST_WORKSPACE_HOME to an empty folder and run  python scripts/seed_demo.py
+Usage: set FEID_QUALITY_HOME to an empty folder and run  python scripts/seed_demo.py
 """
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import core, automation  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
+from feid_quality.bootstrap.installation import Installation  # noqa: E402
+from feid_quality.platform.config.data_dir import feid_quality_data_dir  # noqa: E402
 
 SPEC = '''openapi: 3.0.3
 info: {title: Sample API, version: "1.0"}
@@ -19,31 +20,42 @@ paths:
 '''
 
 
-def seed(base_url='http://127.0.0.1:8765'):
-    project = core.create_project('Demo Sample App', 'Proyecto de ejemplo contra sample_app')
-    pid = project['id']
-    core.import_openapi(SPEC, pid)
-    env = core.save('environments', {'name': 'Local', 'project_id': pid, 'base_url': base_url, 'auth': {'type': 'none'}, 'variables': {}})
+def seed(invoke, base_url='http://127.0.0.1:8765'):
+    project = invoke('projects.create', {'name': 'Demo Sample App', 'description': 'Proyecto de ejemplo contra sample_app'})
 
-    def case(name, method, path, assertions, **extra):
-        return core.save('cases', {'name': name, 'type': 'api', 'project_id': pid, 'method': method, 'path': path, 'assertions': assertions, **extra})
-    health = case('Health OK', 'GET', '/health', [{'type': 'status', 'expected': 200}, {'type': 'json_equals', 'path': '$.status', 'expected': 'ok'}])
-    login = case('Login', 'POST', '/api/login', [{'type': 'status', 'expected': 200}], body={'user': 'qa', 'password': 'qa-pass'},
-                 extract=[{'name': 'token', 'source': 'json', 'path': '$.token'}])
-    create = case('Crear item', 'POST', '/api/items', [{'type': 'status', 'expected': 201}, {'type': 'json_type', 'path': '$.id', 'expected': 'integer'}],
-                  headers={'Authorization': 'Bearer {{token}}'}, body={'name': 'demo'})
-    case('Sin token (401)', 'GET', '/api/items', [{'type': 'status', 'expected': 401}])
-    ui_case = core.save('cases', {'name': 'Login UI', 'type': 'ui', 'project_id': pid, 'steps': [
-        {'action': 'navigate', 'url': '/login'},
-        {'action': 'fill', 'locator': {'by': 'label', 'value': 'Usuario'}, 'value': 'qa'},
-        {'action': 'fill', 'locator': {'by': 'label', 'value': 'Contraseña'}, 'value': 'qa-pass'},
-        {'action': 'click', 'locator': {'by': 'role', 'role': 'button', 'name': 'Entrar'}},
-        {'action': 'assert_text', 'locator': {'by': 'testid', 'value': 'msg'}, 'expected': 'Bienvenido qa'}]})
-    suite = core.save_suite('Smoke encadenado', env['id'], [health['id'], login['id'], create['id'], ui_case['id']], pid, on_failure='stop', retries=1)
-    automation.create_schedule(suite['id'], 'weekdays', '07:30', 'America/Mexico_City')
+    def call(capability, **payload):
+        return invoke(capability, payload, project_id=project['id'])
+
+    env = call('execution.environments.create', name='Local', base_url=base_url)['environment']
+    component = call('test_items.components.register', name='Sample API', environment_ids=[env['id']])['item']
+    call('test_items.components.contract.attach', test_item_id=component['id'], raw=SPEC)
+
+    def case(title, kind, *steps):
+        created = call('materialization.implementations.create', title=title, environment_id=env['id'],
+                       steps=[{'kind': kind, 'technical': step} for step in steps])
+        return created['implementation']['id']
+
+    def request(title, method, path, assertions, **extra):
+        return case(title, 'HTTP', {'method': method, 'path': path, 'assertions': assertions, **extra})
+    health = request('Health OK', 'GET', '/health', [{'type': 'status', 'expected': 200}, {'type': 'json_equals', 'path': '$.status', 'expected': 'ok'}])
+    login = request('Login', 'POST', '/api/login', [{'type': 'status', 'expected': 200}], body={'user': 'qa', 'password': 'qa-pass'},
+                    extract=[{'name': 'token', 'source': 'json', 'path': '$.token'}])
+    create = request('Crear item', 'POST', '/api/items', [{'type': 'status', 'expected': 201}, {'type': 'json_type', 'path': '$.id', 'expected': 'integer'}],
+                     headers={'Authorization': 'Bearer {{token}}'}, body={'name': 'demo'})
+    request('Sin token (401)', 'GET', '/api/items', [{'type': 'status', 'expected': 401}])
+    in_browser = case('Login UI', 'UI',
+                      {'action': 'navigate', 'url': '/login'},
+                      {'action': 'fill', 'locator': {'by': 'label', 'value': 'Usuario'}, 'value': 'qa'},
+                      {'action': 'fill', 'locator': {'by': 'label', 'value': 'Contraseña'}, 'value': 'qa-pass'},
+                      {'action': 'click', 'locator': {'by': 'role', 'role': 'button', 'name': 'Entrar'}},
+                      {'action': 'assert_text', 'locator': {'by': 'testid', 'value': 'msg'}, 'expected': 'Bienvenido qa'})
+    flow = call('materialization.workflows.create', title='Smoke encadenado', environment_id=env['id'], on_failure='stop', retries=1,
+                steps=[{'implementation_id': i} for i in (health, login, create, in_browser)])['workflow']
+    call('execution.schedules.create', workflow_id=flow['id'], frequency='weekdays', time='07:30', timezone='America/Mexico_City')
     return project
 
 
 if __name__ == '__main__':
-    seed()
-    print('Demo creada en', core.ROOT)
+    installation = Installation(feid_quality_data_dir())
+    seed(installation.local)
+    print('Demo creada en', installation.folder)

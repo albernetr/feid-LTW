@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.0.0 — en curso
+
+### Añadido (Banco de trabajo)
+- Autenticación por petición y ambiente: Basic, API Key (cabecera o query), OAuth2 (client credentials y password, token en memoria con reintento ante 401).
+- Archivos en multipart guardados en la base, con límites configurables; cuerpo texto, XML, formulario, GraphQL; parámetros de ruta `:nombre`; filas desactivadas y descripciones; redirecciones (no seguidas por omisión) y verificación TLS por petición.
+- Colecciones con carpetas anidadas y arrastrar para mover; documentación en Markdown de pruebas, elementos, carpetas y colecciones.
+- Importar Postman, Bruno, Insomnia y HAR; exportar a Postman y Bruno.
+- Código de la petición en curl, Python, JavaScript, C#, Java, PowerShell y Go.
+- Respuesta: tabla de cabeceras, copiar/guardar, vista previa HTML aislada, línea de tiempos por fase (DNS, TCP, TLS, espera, descarga).
+- Cookies por ambiente, certificado de cliente (mTLS) y proxy por ambiente.
+- Búsqueda global (Ctrl+K), Ctrl+E para el ambiente, ayuda de atajos (`?`), variables resaltadas dentro de la dirección, vista con varios tipos de prueba a la vez.
+- Modo oscuro (claro, oscuro o el del sistema, por persona) y densidad compacta de campos en toda la aplicación.
+- Asistente de IA en el banco: explicar un fallo donde se ve (con la documentación de la prueba y de su colección) y seguir preguntando; proponer reglas desde la respuesta, probadas contra ella y que tú eliges agregar; proponer casos nuevos (negativos, de límites) para una operación del contrato, que se abren como pestañas sin enviar ni guardar; un asistente que mira la respuesta y los contratos y propone cambios a la petición (editarla, agregar reglas, enviarla) que tú aplicas uno por uno, y también importar un contrato OpenAPI desde una dirección en un componente del proyecto, o dejar la petición en una colección (descarga y escribe solo cuando lo confirmas, viendo adónde); lo hablado sobre una prueba guardada (explicar un fallo y el asistente) se recuerda, solo para ti, y se olvida cuando quieras.
+- Brief para agente de las pruebas de navegador (`ltw.failure/1` con `kind: ui_step` y un bloque `ui`): el paso que falló con su definición y el mensaje del navegador, los demás pasos, la página donde terminó y la evidencia; diagnóstico `ui_element`, `data_mismatch`, `network` o `test_setup`. El botón **Brief para agente** del detalle ahora sale también en las ejecuciones UI.
+- Mocks (Observador): un servidor local que responde como el contrato de un componente; contesta con la respuesta fijada en una colección, la última muestra observada o un ejemplo del contrato; `X-Mock-Status` pide otro código declarado. Retardo por mock, por paso o por llamada (`X-Mock-Delay`), y escenarios por operación (pasos en orden: «primero 503, luego 200»), que pueden condicionarse al contenido de la petición (query, cabecera o campo del cuerpo), y cuyo cuerpo puede usar valores de la petición (`{{query.x}}`, `{{header.x}}`, `{{path.x}}`, `{{body.a.b}}`) y generados (`{{uuid}}`, `{{now}}`), con funciones anidadas (`{{upper(query.x)}}`, `{{add(body.n, 1)}}`, `{{date(now(86400), '%d/%m/%Y')}}`…).
+
+### Cambiado
+- La aplicación se rehízo sobre la arquitectura de [docs/architecture](docs/architecture/README.md); la v1 (`app/`) ya no existe.
+- La carpeta de datos se elige con `FEID_QUALITY_HOME` (antes `TEST_WORKSPACE_HOME`); por defecto, `data` junto a la aplicación (se crea sola); solo si no se puede escribir ahí, `%LOCALAPPDATA%\FEID Quality`. `FEID_QUALITY_PORTABLE` ya no existe.
+- Los datos de la versión 1 no se leen: para traerlos, abre una vez su carpeta con el commit `d0294a3`.
+- Historias de usuario y Casos de prueba se escriben junto al documento como se lee, con los campos en un riel y el asistente donde quieras.
+
+Qué cambió en cada pantalla: `docs/architecture/backlog-cierre-refactor.md`.
+
 ## 1.2.0 — 2026-11-21
 
 ### Añadido

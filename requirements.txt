@@ -3,13 +3,17 @@ httpx>=0.27,<1
 truststore>=0.9,<1
 PyYAML>=6,<7
 playwright>=1.50,<2
+websockets>=13,<18
 jsonschema>=4.20,<5
 keyring>=25,<26
 python-docx>=1.1,<2
 python-tds>=1.15,<2
 # pyOpenSSL>=25 quita X509.get_extension(), que python-tds todavía usa para validar el certificado del
-# servidor (ver app/azure_sql_backend.py) — probado: 24.2.1 funciona, 26.4.0 falla con
+# servidor (ver platform/persistence/mssql_pytds.py) — probado: 24.2.1 funciona, 26.4.0 falla con
 # "'X509' object has no attribute 'get_extension'". Revisar este techo cuando python-tds lo arregle.
 pyOpenSSL>=24,<25
 certifi>=2024.2.2
 tzdata>=2024.1; platform_system == "Windows"
+pydantic>=2.7,<3
+SQLAlchemy>=2.0,<3
+alembic>=1.13,<2

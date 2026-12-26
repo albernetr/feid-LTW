@@ -43,6 +43,60 @@ def _default_reply(user):
     if 'Descripción de lo que hay que probar' in user:
         return '```json\n' + json.dumps({'format': 'ltw.spec/1', 'name': 'generado', 'environments': [{'name': 'api', 'base_url': 'http://127.0.0.1:8765'}],
                                          'cases': [{'name': 'health', 'method': 'GET', 'path': '/health', 'environment': 'api', 'assertions': [{'type': 'status', 'expected': 200}]}]}) + '\n```'
+    if 'Instrucción de refinamiento' in user and 'actual (JSON):' in user:   # the Specification assistant refines
+        item = json.loads(user.split('actual (JSON):', 1)[1].split('\n\nInstrucción de refinamiento', 1)[0])
+        if isinstance(item.get('title'), str):
+            item['title'] += ' (refinada)'
+        return json.dumps(item, ensure_ascii=False)
+    if user.startswith('## Banco de trabajo'):   # materialization.bench_agent.step
+        talk = user.split('## Conversación', 1)[-1]
+        last = talk.split('## Resultados de herramientas')[0].strip().splitlines()[-1]
+        if last.startswith('Lo ocurrido: Guardé la petición'):
+            return json.dumps({'say': 'Listo: la petición quedó en la colección.', 'calls': []})
+        if 'guarda la petición en la colección' in talk.lower():      # the person names the collection at the end
+            if 'list_collections:' in user:
+                import re
+                name = re.search(r'colección (.+)$', last, re.I | re.M)
+                return json.dumps({'say': 'La guardo en esa colección.', 'calls': [
+                    {'tool': 'save_to_collection', 'collection': name.group(1).strip() if name else 'Sin nombre',
+                     'name': 'Pedido guardado', 'note': 'Lo dejó el asistente'}, {'tool': 'save_to_collection'}]})
+            return json.dumps({'say': 'Miro qué colecciones hay.', 'calls': [{'tool': 'list_collections'}]})
+        if last.startswith('Lo ocurrido: Importé el contrato'):
+            return json.dumps({'say': 'Listo: el contrato ya está en el componente.', 'calls': []})
+        if 'importa el contrato' in talk.lower():      # the person gives the address (and maybe «etiqueta X»)
+            if 'list_components:' in user:
+                import re
+                names = re.findall(r'^- (.+?) — ', user.split('list_components:', 1)[1], re.M)
+                names.sort(key=lambda name: name.lower() not in talk.lower())      # the one the person named first
+                url = re.search(r'https?://\S+', talk)
+                tag = re.search(r'etiqueta (\w+)', talk)
+                return json.dumps({'say': 'Importo el contrato en el primer componente.', 'calls': [
+                    {'tool': 'import_contract', 'url': url.group(0) if url else 'ftp://mal', 'component': names[0] if names else 'x',
+                     'tags': [tag.group(1)] if tag else []},
+                    {'tool': 'import_contract', 'url': 'http://127.0.0.1:1/x', 'component': 'No existe'}]})
+            return json.dumps({'say': 'Miro qué componentes hay.', 'calls': [{'tool': 'list_components'}]})
+        if '## Resultados de herramientas' in user:
+            return json.dumps({'say': 'Encontré la operación: apunto la petición a ella y compruebo el código.', 'calls': [
+                {'tool': 'set_request', 'method': 'GET', 'url': '/datasets/:dataset_id', 'path_params': {'dataset_id': '1'}},
+                {'tool': 'add_assertions', 'rules': [{'type': 'status', 'expected': 200}, {'type': 'inventada'}]},
+                {'tool': 'send'}]})
+        if 'Lo ocurrido: Envié la petición' in user:
+            return json.dumps({'say': 'Con esa respuesta la petición queda como esperabas.', 'calls': []})
+        return json.dumps({'say': 'Busco la operación en el contrato.', 'calls': [{'tool': 'find_operations', 'text': 'dataset'}]})
+    if user.startswith('## Operación del contrato'):   # materialization.cases.propose
+        return json.dumps({'cases': [
+            {'name': 'Dataset que no existe', 'reason': 'Un id desconocido debe dar «no encontrado».', 'expected_status': 404,
+             'path_params': {'dataset_id': 'no-existe'}, 'assertions': [{'type': 'json_exists', 'path': '$.error'}]},
+            {'name': 'Id con caracteres extraños', 'reason': 'No debe fallar con un error del servidor.',
+             'expected_status': 404, 'path_params': {'dataset_id': 'a b%'}},
+            {'name': 'Igual que la base', 'reason': 'Repite la petición base.', 'expected_status': 200},
+            {'name': 'Sin código', 'reason': 'Esta no trae un estado válido.', 'expected_status': 'abc'}]})
+    if user.startswith('## Petición') and '## Respuesta' in user:   # materialization.assertions.propose
+        return json.dumps({'rules': [
+            {'type': 'status', 'expected': 200, 'reason': 'El servicio debe responder 200.'},
+            {'type': 'json_equals', 'path': '$.status', 'expected': 'ok', 'reason': 'Indica que el servicio está sano.'},
+            {'type': 'json_exists', 'path': '$.version', 'reason': 'Se espera que informe su versión.'},
+            {'type': 'inventada', 'reason': 'Esta no es una regla válida.'}]})
     if 'Conversación:' in user:   # llm.judge_conversation (veredicto de una conversación de Chat)
         return json.dumps({'pass': True, 'reasoning': 'La conversación cumple con lo pedido en el criterio.'})
     if 'Objetivo de la conversación' in user or 'Conversación hasta ahora' in user:   # llm.suggest_next_turn

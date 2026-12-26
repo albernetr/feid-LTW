@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="500" viewBox="0 0 680 500" role="img" font-family="'Segoe UI', 'Anthropic Sans', Arial, sans-serif">
+<title>Vista general de la estructura del código</title>
+<desc>Puntos de entrada que solo llaman al registro de capacidades; once módulos por contexto; plataforma técnica transversal.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#888780" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<style>
+.th{font-size:14px;font-weight:500;text-anchor:middle;dominant-baseline:central}
+.ts{font-size:12px;text-anchor:middle;dominant-baseline:central}
+.zl{font-size:14px;font-weight:500;fill:#085041}
+.p rect{fill:#EEEDFE;stroke:#534AB7;stroke-width:.5}.p .th{fill:#3C3489}.p .ts{fill:#534AB7}
+.t rect{fill:#E1F5EE;stroke:#0F6E56;stroke-width:.5}.t .th{fill:#085041}
+.g rect{fill:#F1EFE8;stroke:#5F5E5A;stroke-width:.5}.g .th{fill:#444441}.g .ts{fill:#5F5E5A}
+.arr{stroke:#888780;stroke-width:1.5;fill:none}
+</style></defs>
+<rect width="680" height="500" fill="#FFFFFF"/>
+<g class="g"><rect x="40" y="30" width="108" height="48" rx="8"/><text class="th" x="94" y="54">Web UI</text></g>
+<g class="g"><rect x="163" y="30" width="108" height="48" rx="8"/><text class="th" x="217" y="54">API HTTP</text></g>
+<g class="g"><rect x="286" y="30" width="108" height="48" rx="8"/><text class="th" x="340" y="54">CLI · worker</text></g>
+<g class="g"><rect x="409" y="30" width="108" height="48" rx="8"/><text class="th" x="463" y="54">MCP</text></g>
+<g class="g"><rect x="532" y="30" width="108" height="48" rx="8"/><text class="th" x="586" y="54">Agentes</text></g>
+<path class="arr" d="M94 78 L94 92 M217 78 L217 92 M340 78 L340 92 M463 78 L463 92 M586 78 L586 92 M94 92 L586 92"/>
+<line class="arr" x1="340" y1="92" x2="340" y2="108" marker-end="url(#arrow)"/>
+<g class="p"><rect x="40" y="110" width="600" height="56" rx="8"/><text class="th" x="340" y="128">Capability registry</text><text class="ts" x="340" y="148">Autorizar · política · validar · auditar</text></g>
+<line class="arr" x1="340" y1="166" x2="340" y2="190" marker-end="url(#arrow)"/>
+<rect x="40" y="192" width="600" height="196" rx="16" fill="none" stroke="#0F6E56" stroke-width="1" stroke-dasharray="5 4"/>
+<text class="zl" x="60" y="214">Módulos por contexto</text>
+<g class="t"><rect x="56" y="230" width="132" height="40" rx="8"/><text class="th" x="122" y="250">projects</text></g>
+<g class="t"><rect x="204" y="230" width="132" height="40" rx="8"/><text class="th" x="270" y="250">test_items</text></g>
+<g class="t"><rect x="352" y="230" width="132" height="40" rx="8"/><text class="th" x="418" y="250">requirements</text></g>
+<g class="t"><rect x="500" y="230" width="132" height="40" rx="8"/><text class="th" x="566" y="250">test_design</text></g>
+<g class="t"><rect x="56" y="280" width="132" height="40" rx="8"/><text class="th" x="122" y="300">materialization</text></g>
+<g class="t"><rect x="204" y="280" width="132" height="40" rx="8"/><text class="th" x="270" y="300">execution</text></g>
+<g class="t"><rect x="352" y="280" width="132" height="40" rx="8"/><text class="th" x="418" y="300">defects</text></g>
+<g class="t"><rect x="500" y="280" width="132" height="40" rx="8"/><text class="th" x="566" y="300">traceability</text></g>
+<g class="t"><rect x="130" y="330" width="132" height="40" rx="8"/><text class="th" x="196" y="350">exploration</text></g>
+<g class="t"><rect x="278" y="330" width="132" height="40" rx="8"/><text class="th" x="344" y="350">representation</text></g>
+<g class="t"><rect x="426" y="330" width="132" height="40" rx="8"/><text class="th" x="492" y="350">governance</text></g>
+<line class="arr" x1="340" y1="388" x2="340" y2="412" marker-end="url(#arrow)"/>
+<g class="g"><rect x="40" y="414" width="600" height="56" rx="8"/><text class="th" x="340" y="432">Platform</text><text class="ts" x="340" y="452">Persistencia · eventos · secretos · LLM · logs</text></g>
+</svg>

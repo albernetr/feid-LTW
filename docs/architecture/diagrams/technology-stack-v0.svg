@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="500" viewBox="0 0 680 500" role="img" font-family="'Segoe UI', 'Anthropic Sans', Arial, sans-serif">
+<title>Stack tecnológico por capa</title>
+<desc>Tecnologías por capa; verde las que ya usa la v1, morado las nuevas.</desc>
+<defs><style>
+.ts{font-size:12px}
+.lb{font-size:14px;font-weight:500;fill:#444441;dominant-baseline:central}
+.t rect{fill:#E1F5EE;stroke:#0F6E56}.t text{fill:#085041}
+.p rect{fill:#EEEDFE;stroke:#534AB7}.p text{fill:#3C3489}
+.lg{font-size:12px;fill:#5F5E5A;text-anchor:middle}
+</style></defs>
+<rect width="680" height="500" fill="#FFFFFF"/>
+<rect x="40" y="30" width="600" height="52" rx="10" fill="none" stroke="#D3D1C7" stroke-width="1" stroke-dasharray="4 4"/>
+<text class="lb" x="56" y="56">Entrada</text>
+<g class="t"><rect x="180" y="40" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="232.5" y="56" text-anchor="middle" dominant-baseline="central">NiceGUI</text></g>
+<g class="t"><rect x="294" y="40" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="346.5" y="56" text-anchor="middle" dominant-baseline="central">FastAPI</text></g>
+<g class="t"><rect x="408" y="40" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="460.5" y="56" text-anchor="middle" dominant-baseline="central">CLI</text></g>
+<g class="t"><rect x="522" y="40" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="574.5" y="56" text-anchor="middle" dominant-baseline="central">MCP</text></g>
+<rect x="40" y="92" width="600" height="52" rx="10" fill="none" stroke="#D3D1C7" stroke-width="1" stroke-dasharray="4 4"/>
+<text class="lb" x="56" y="118">Contratos</text>
+<g class="p"><rect x="180" y="102" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="232.5" y="118" text-anchor="middle" dominant-baseline="central">Pydantic v2</text></g>
+<g class="t"><rect x="294" y="102" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="346.5" y="118" text-anchor="middle" dominant-baseline="central">jsonschema</text></g>
+<rect x="40" y="154" width="600" height="52" rx="10" fill="none" stroke="#D3D1C7" stroke-width="1" stroke-dasharray="4 4"/>
+<text class="lb" x="56" y="180">Dominio</text>
+<g class="t"><rect x="180" y="164" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="232.5" y="180" text-anchor="middle" dominant-baseline="central">Python stdlib</text></g>
+<rect x="40" y="216" width="600" height="52" rx="10" fill="none" stroke="#D3D1C7" stroke-width="1" stroke-dasharray="4 4"/>
+<text class="lb" x="56" y="242">Persistencia</text>
+<g class="p"><rect x="180" y="226" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="232.5" y="242" text-anchor="middle" dominant-baseline="central">SQLAlchemy</text></g>
+<g class="p"><rect x="294" y="226" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="346.5" y="242" text-anchor="middle" dominant-baseline="central">Alembic</text></g>
+<g class="t"><rect x="408" y="226" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="460.5" y="242" text-anchor="middle" dominant-baseline="central">SQLite</text></g>
+<g class="t"><rect x="522" y="226" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="574.5" y="242" text-anchor="middle" dominant-baseline="central">python-tds</text></g>
+<rect x="40" y="278" width="600" height="52" rx="10" fill="none" stroke="#D3D1C7" stroke-width="1" stroke-dasharray="4 4"/>
+<text class="lb" x="56" y="304">Integración</text>
+<g class="t"><rect x="180" y="288" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="232.5" y="304" text-anchor="middle" dominant-baseline="central">httpx</text></g>
+<g class="t"><rect x="294" y="288" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="346.5" y="304" text-anchor="middle" dominant-baseline="central">truststore</text></g>
+<g class="t"><rect x="408" y="288" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="460.5" y="304" text-anchor="middle" dominant-baseline="central">Playwright</text></g>
+<g class="t"><rect x="522" y="288" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="574.5" y="304" text-anchor="middle" dominant-baseline="central">keyring</text></g>
+<rect x="40" y="340" width="600" height="52" rx="10" fill="none" stroke="#D3D1C7" stroke-width="1" stroke-dasharray="4 4"/>
+<text class="lb" x="56" y="366">IA</text>
+<g class="t"><rect x="180" y="350" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="232.5" y="366" text-anchor="middle" dominant-baseline="central">Por protocolo</text></g>
+<g class="t"><rect x="294" y="350" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="346.5" y="366" text-anchor="middle" dominant-baseline="central">Ollama · vLLM</text></g>
+<g class="t"><rect x="408" y="350" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="460.5" y="366" text-anchor="middle" dominant-baseline="central">Local primero</text></g>
+<rect x="40" y="402" width="600" height="52" rx="10" fill="none" stroke="#D3D1C7" stroke-width="1" stroke-dasharray="4 4"/>
+<text class="lb" x="56" y="428">Entrega</text>
+<g class="p"><rect x="180" y="412" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="232.5" y="428" text-anchor="middle" dominant-baseline="central">Wheelhouse</text></g>
+<g class="t"><rect x="294" y="412" width="105" height="32" rx="6" stroke-width="0.5"/><text class="ts" x="346.5" y="428" text-anchor="middle" dominant-baseline="central">PyInstaller</text></g>
+<text class="lg" x="340" y="476">Verde: ya en la v1 · morado: nuevo</text>
+</svg>

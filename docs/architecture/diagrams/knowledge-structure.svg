@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="440" viewBox="0 0 680 440" role="img" font-family="'Segoe UI', 'Anthropic Sans', Arial, sans-serif">
+<title>Estructura de conocimiento del proyecto</title>
+<desc>Del documento rector se derivan las reglas para agentes y la documentación de arquitectura; de ellas los ADR, el modelo de dominio y finalmente la implementación.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#888780" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<style>
+.th{font-size:14px;font-weight:500;text-anchor:middle;dominant-baseline:central}
+.ts{font-size:12px;text-anchor:middle;dominant-baseline:central}
+.b rect{fill:#E6F1FB;stroke:#185FA5;stroke-width:.5}.b .th{fill:#0C447C}.b .ts{fill:#185FA5}
+.p rect{fill:#EEEDFE;stroke:#534AB7;stroke-width:.5}.p .th{fill:#3C3489}.p .ts{fill:#534AB7}
+.g rect{fill:#F1EFE8;stroke:#5F5E5A;stroke-width:.5}.g .th{fill:#444441}.g .ts{fill:#5F5E5A}
+.t rect{fill:#E1F5EE;stroke:#0F6E56;stroke-width:.5}.t .th{fill:#085041}.t .ts{fill:#0F6E56}
+.arr{stroke:#888780;stroke-width:1.5;fill:none}
+</style></defs>
+<rect width="680" height="440" fill="#FFFFFF"/>
+<g class="b"><rect x="160" y="30" width="360" height="56" rx="8"/><text class="th" x="340" y="48">Master project context</text><text class="ts" x="340" y="68">Visión · principios · restricciones</text></g>
+<path class="arr" d="M340 86 L340 104 L200 104 L200 120" marker-end="url(#arrow)"/>
+<path class="arr" d="M340 104 L480 104 L480 120" marker-end="url(#arrow)"/>
+<g class="p"><rect x="80" y="122" width="240" height="56" rx="8"/><text class="th" x="200" y="140">Reglas para agentes</text><text class="ts" x="200" y="160">Instrucciones permanentes</text></g>
+<g class="t"><rect x="360" y="122" width="240" height="56" rx="8"/><text class="th" x="480" y="140">docs/architecture</text><text class="ts" x="480" y="160">Conocimiento del producto</text></g>
+<path class="arr" d="M200 178 L200 196 L340 196 L340 212" marker-end="url(#arrow)"/>
+<path class="arr" d="M480 178 L480 196 L340 196"/>
+<g class="g"><rect x="160" y="214" width="360" height="56" rx="8"/><text class="th" x="340" y="232">Architecture decision records</text><text class="ts" x="340" y="252">Decisiones explícitas y aprobadas</text></g>
+<line class="arr" x1="340" y1="270" x2="340" y2="296" marker-end="url(#arrow)"/>
+<g class="g"><rect x="160" y="298" width="360" height="56" rx="8"/><text class="th" x="340" y="316">Modelo de dominio y contratos</text><text class="ts" x="340" y="336">Especificaciones técnicas</text></g>
+<line class="arr" x1="340" y1="354" x2="340" y2="380" marker-end="url(#arrow)"/>
+<g class="t"><rect x="160" y="382" width="360" height="48" rx="8"/><text class="th" x="340" y="398">Implementación</text><text class="ts" x="340" y="416">Código · migraciones · pruebas</text></g>
+</svg>
